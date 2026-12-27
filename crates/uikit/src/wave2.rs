@@ -371,6 +371,8 @@ pub struct Wave2State {
     pub slider_ticks: HashMap<u64, SliderTickState>,
     pub slider_track_configurations: HashMap<u64, SliderTrackConfigurationState>,
     pub smart_reply_suggestions: HashMap<u64, SmartReplySuggestionState>,
+    pub snap_behaviors: HashMap<u64, SnapBehaviorState>,
+    pub split_arrangements: HashMap<u64, SplitArrangementState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4187,6 +4189,44 @@ impl Default for SliderTrackConfigurationState {
 #[derive(Debug, Clone, Default)]
 pub struct SmartReplySuggestionState {
     pub smart_reply: String,
+}
+
+/// A UISnapBehavior
+/// (gate widening 314).
+/// Item, snap point and damping
+/// held real; no physics is
+/// simulated or faked.
+#[derive(Debug, Clone)]
+pub struct SnapBehaviorState {
+    pub item: u64,
+    pub snap_x: f64,
+    pub snap_y: f64,
+    pub damping: f64,
+}
+
+impl Default for SnapBehaviorState {
+    fn default() -> Self {
+        Self { item: 0, snap_x: 0.0, snap_y: 0.0, damping: 0.5 }
+    }
+}
+
+/// A UISplitArrangement
+/// (gate widening 315).
+/// Axes and dimension objects
+/// held real; no split layout
+/// is performed or faked.
+#[derive(Debug, Clone)]
+pub struct SplitArrangementState {
+    pub axes: i64,
+    pub minimum: u64,
+    pub preferred: u64,
+    pub maximum: u64,
+}
+
+impl Default for SplitArrangementState {
+    fn default() -> Self {
+        Self { axes: 3, minimum: 0, preferred: 0, maximum: 0 }
+    }
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9917,6 +9957,10 @@ impl UIKitRuntime {
             Some("UISliderTrackConfiguration")
         } else if w.smart_reply_suggestions.contains_key(&handle) {
             Some("UISmartReplySuggestion")
+        } else if w.snap_behaviors.contains_key(&handle) {
+            Some("UISnapBehavior")
+        } else if w.split_arrangements.contains_key(&handle) {
+            Some("UISplitArrangement")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

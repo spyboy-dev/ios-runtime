@@ -3873,6 +3873,8 @@ impl UIKitRuntime {
             ("UISliderTick", Some("NSObject")),
             ("UISliderTrackConfiguration", Some("NSObject")),
             ("UISmartReplySuggestion", Some("UIInputSuggestion")),
+            ("UISnapBehavior", Some("UIDynamicBehavior")),
+            ("UISplitArrangement", Some("UIArrangement")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18697,6 +18699,158 @@ mod tests {
         assert_eq!(send(&mut rt, sr, "isEqual:", w,
             &[DispatchArg::Object(0)]), DispatchValue::Int(0));
         assert_eq!(send(&mut rt, sr, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn snap_behavior_and_split_arrangement_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let sb = "UISnapBehavior";
+        let sa = "UISplitArrangement";
+
+        let c = rt.alloc_aux(sb);
+        rt.setup_aux_state(c, sb);
+        send(&mut rt, sb, "init", c, &[]);
+        assert_eq!(send(&mut rt, sb, "item", c, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sb, "snapPoint", c, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, sb, "damping", c, &[]),
+            DispatchValue::Double(0.5));
+        let item = rt.alloc_aux("NSObject");
+        send(&mut rt, sb, "initWithItem:snapTo:", c,
+            &[DispatchArg::Object(item),
+              DispatchArg::Point(CGPoint::new(100.0, 200.0))]);
+        assert_eq!(send(&mut rt, sb, "item", c, &[]),
+            DispatchValue::Object(item));
+        assert_eq!(send(&mut rt, sb, "snapPoint", c, &[]),
+            DispatchValue::Point(CGPoint::new(100.0, 200.0)));
+        send(&mut rt, sb, "setSnapPoint:", c,
+            &[DispatchArg::Point(CGPoint::new(50.0, 60.0))]);
+        send(&mut rt, sb, "setDamping:", c,
+            &[DispatchArg::Number(0.25)]);
+        assert_eq!(send(&mut rt, sb, "snapPoint", c, &[]),
+            DispatchValue::Point(CGPoint::new(50.0, 60.0)));
+        assert_eq!(send(&mut rt, sb, "damping", c, &[]),
+            DispatchValue::Double(0.25));
+        match send(&mut rt, sb, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("damping=0.25"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(sb, "initWithItem:snapTo:", c,
+            &[DispatchArg::Object(0),
+              DispatchArg::Point(CGPoint::new(1.0, 2.0))]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(sb, "initWithItem:snapToPoint:", c,
+            &[DispatchArg::Object(item), DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(sb, "setSnapPoint:", c,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(sb, "setDamping:", c,
+            &[DispatchArg::Number(2.0)]).is_err());
+        assert!(rt.dispatch_value(sb, "setDamping:", c,
+            &[DispatchArg::Bool(true)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, sb, "item", c, &[]),
+            DispatchValue::Object(item));
+        assert_eq!(send(&mut rt, sb, "damping", c, &[]),
+            DispatchValue::Double(0.25));
+        send(&mut rt, sb, "initWithItem:snapToPoint:", c,
+            &[DispatchArg::Object(item),
+              DispatchArg::Point(CGPoint::new(10.0, 20.0))]);
+        assert_eq!(send(&mut rt, sb, "snapPoint", c, &[]),
+            DispatchValue::Point(CGPoint::new(10.0, 20.0)));
+        assert_eq!(send(&mut rt, sb, "damping", c, &[]),
+            DispatchValue::Double(0.5));
+        send(&mut rt, sb, "init", c, &[]);
+        assert_eq!(send(&mut rt, sb, "item", c, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, sb, "initWithCoder:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, sb, "damping", c, &[]),
+            DispatchValue::Double(0.5));
+
+        let w = rt.alloc_aux(sa);
+        rt.setup_aux_state(w, sa);
+        send(&mut rt, sa, "init", w, &[]);
+        assert_eq!(send(&mut rt, sa, "axes", w, &[]),
+            DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, sa, "minimum", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sa, "preferred", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sa, "maximum", w, &[]),
+            DispatchValue::Object(0));
+        let dim_min = rt.alloc_aux("NSObject");
+        let dim_pref = rt.alloc_aux("NSObject");
+        let dim_max = rt.alloc_aux("NSObject");
+        send(&mut rt, sa, "setMinimum:", w,
+            &[DispatchArg::Object(dim_min)]);
+        send(&mut rt, sa, "setPreferred:", w,
+            &[DispatchArg::Object(dim_pref)]);
+        send(&mut rt, sa, "setMaximum:", w,
+            &[DispatchArg::Object(dim_max)]);
+        let horiz = match send(&mut rt, sa, "axes:", w,
+            &[DispatchArg::Int(1)]) {
+            DispatchValue::Object(v) => v,
+            other => panic!("axes: {other:?}"),
+        };
+        assert!(horiz != 0 && horiz != w);
+        assert_eq!(send(&mut rt, sa, "axes", horiz, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sa, "minimum", horiz, &[]),
+            DispatchValue::Object(dim_min));
+        assert_eq!(send(&mut rt, sa, "axes", w, &[]),
+            DispatchValue::Int(3));
+        send(&mut rt, sa, "setAxes:", w, &[DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, sa, "axes", w, &[]),
+            DispatchValue::Int(2));
+        match send(&mut rt, sa, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("axes=2"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(sa, "axes:", w,
+            &[DispatchArg::Int(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(sa, "setAxes:", w,
+            &[DispatchArg::Int(4)]).is_err());
+        assert!(rt.dispatch_value(sa, "setAxes:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(sa, "setMinimum:", w,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(sa, "setPreferred:", w,
+            &[DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(sa, "setMaximum:", w,
+            &[DispatchArg::Number(1.0)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, sa, "axes", w, &[]),
+            DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, sa, "minimum", w, &[]),
+            DispatchValue::Object(dim_min));
+        send(&mut rt, sa, "init", w, &[]);
+        assert_eq!(send(&mut rt, sa, "axes", w, &[]),
+            DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, sa, "minimum", w, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, sa, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(sb, "axes", c, &[]).is_err());
+        assert!(rt.dispatch_value(sb, "setMinimum:", c,
+            &[DispatchArg::Object(dim_min)]).is_err());
+        assert!(rt.dispatch_value(sa, "damping", w, &[]).is_err());
+        assert!(rt.dispatch_value(sa, "initWithItem:snapTo:", w,
+            &[DispatchArg::Object(item),
+              DispatchArg::Point(CGPoint::new(1.0, 2.0))]).is_err());
+        assert_eq!(send(&mut rt, sb, "isEqual:", c,
+            &[DispatchArg::Object(c)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sb, "isEqual:", c,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sb, "hash", c, &[]), DispatchValue::Int(c));
+        assert_eq!(send(&mut rt, sa, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sa, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sa, "hash", w, &[]), DispatchValue::Int(w));
     }
 
     #[test]

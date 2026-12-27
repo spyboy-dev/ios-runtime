@@ -14443,6 +14443,164 @@ fn smart_reply_suggestion_dispatch(rt: &mut UIKitRuntime, handle: u64, selector:
     Some(Ok(result))
 }
 
+fn snap_behavior_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 314.
+    // Item, snap point and damping
+    // held real; wrong types, nil
+    // item and out-of-range damping
+    // raise, old values stay.
+    // No physics is simulated.
+    let state = rt.wave2.snap_behaviors.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISnapBehavior {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.snap_behaviors.insert(handle, SnapBehaviorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithItem:snapTo:" | "initWithItem:snapToPoint:" => {
+            let item = match args.get(0) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("item must be a non-nil object"),
+            };
+            let (x, y) = match args.get(1) {
+                Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => {
+                    (p.x as f64, p.y as f64)
+                }
+                _ => return invalid("snapPoint must be a point"),
+            };
+            rt.wave2.snap_behaviors.insert(handle, SnapBehaviorState {
+                item, snap_x: x, snap_y: y, damping: 0.5,
+            });
+            DispatchValue::Object(handle)
+        }
+        "item" => DispatchValue::Object(state.item),
+        "snapPoint" => DispatchValue::Point(CGPoint::new(
+            state.snap_x as f32, state.snap_y as f32)),
+        "setSnapPoint:" => {
+            let (x, y) = match args.get(0) {
+                Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => {
+                    (p.x as f64, p.y as f64)
+                }
+                _ => return invalid("snapPoint must be a point"),
+            };
+            let mut fresh = state.clone(); fresh.snap_x = x; fresh.snap_y = y;
+            rt.wave2.snap_behaviors.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "damping" => DispatchValue::Double(state.damping),
+        "setDamping:" => {
+            let v = match args.get(0) {
+                Some(DispatchArg::Number(v)) if v.is_finite() => *v,
+                Some(DispatchArg::Int(v)) => *v as f64,
+                _ => return invalid("damping must be a number"),
+            };
+            if !(0.0..=1.0).contains(&v) {
+                return invalid("damping must be within 0 to 1");
+            }
+            let mut fresh = state.clone(); fresh.damping = v;
+            rt.wave2.snap_behaviors.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISnapBehavior: item={} snapPoint=({}, {}) damping={}>",
+            state.item, state.snap_x, state.snap_y, state.damping
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn split_arrangement_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 315.
+    // Axes and dimension objects
+    // held real; wrong types and
+    // invalid axes raise, old
+    // values stay. No layout done.
+    let state = rt.wave2.split_arrangements.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISplitArrangement {what}"
+        ))))
+    };
+    let axes_value = |i: usize| match args.get(i) {
+        Some(DispatchArg::Int(v)) if (1..=3).contains(v) => Some(*v),
+        _ => None,
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    if selector == "axes:" {
+        return match axes_value(0) {
+            Some(axes) => {
+                let item = rt.alloc_aux("UISplitArrangement");
+                let mut fresh = state.clone(); fresh.axes = axes;
+                rt.wave2.split_arrangements.insert(item, fresh);
+                Some(Ok(DispatchValue::Object(item)))
+            }
+            None => invalid("axes must be 1, 2 or 3"),
+        };
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.split_arrangements.insert(handle, SplitArrangementState::default());
+            DispatchValue::Object(handle)
+        }
+        "axes" => DispatchValue::Int(state.axes as u64),
+        "setAxes:" => {
+            let Some(axes) = axes_value(0) else {
+                return invalid("axes must be 1, 2 or 3");
+            };
+            let mut fresh = state.clone(); fresh.axes = axes;
+            rt.wave2.split_arrangements.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "minimum" => DispatchValue::Object(state.minimum),
+        "setMinimum:" => {
+            let Some(v) = object(0) else {
+                return invalid("minimum must be an object or nil");
+            };
+            let mut fresh = state.clone(); fresh.minimum = v;
+            rt.wave2.split_arrangements.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "preferred" => DispatchValue::Object(state.preferred),
+        "setPreferred:" => {
+            let Some(v) = object(0) else {
+                return invalid("preferred must be an object or nil");
+            };
+            let mut fresh = state.clone(); fresh.preferred = v;
+            rt.wave2.split_arrangements.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "maximum" => DispatchValue::Object(state.maximum),
+        "setMaximum:" => {
+            let Some(v) = object(0) else {
+                return invalid("maximum must be an object or nil");
+            };
+            let mut fresh = state.clone(); fresh.maximum = v;
+            rt.wave2.split_arrangements.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISplitArrangement: axes={} minimum={} preferred={} maximum={}>",
+            state.axes, state.minimum, state.preferred, state.maximum
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -16633,6 +16791,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(SmartReplySuggestionState::default);
     }
+    if rt.class_inherits(class_name, "UISnapBehavior") {
+        rt.wave2
+            .snap_behaviors
+            .entry(handle)
+            .or_insert_with(SnapBehaviorState::default);
+    }
+    if rt.class_inherits(class_name, "UISplitArrangement") {
+        rt.wave2
+            .split_arrangements
+            .entry(handle)
+            .or_insert_with(SplitArrangementState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -18615,6 +18785,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.snap_behaviors.contains_key(&object) {
+        if let Some(result) = snap_behavior_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.split_arrangements.contains_key(&object) {
+        if let Some(result) = split_arrangement_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -18991,6 +19171,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.smart_reply_suggestions.contains_key(&object) {
         return smart_reply_suggestion_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.snap_behaviors.contains_key(&object) {
+        return snap_behavior_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.split_arrangements.contains_key(&object) {
+        return split_arrangement_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -22182,6 +22368,36 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("suggestionWithSmartReply:", "@@:@"),
             ("smartReply", "@@:"),
             ("setSmartReply:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+                "UISnapBehavior" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithItem:snapTo:", "@@:@@"),
+            ("initWithItem:snapToPoint:", "@@:@@"),
+            ("item", "@@:"),
+            ("snapPoint", "{CGPoint=dd}@:"),
+            ("setSnapPoint:", "v@:{CGPoint=dd}"),
+            ("damping", "d@:"),
+            ("setDamping:", "v@:d"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISplitArrangement" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("axes", "q@:"),
+            ("axes:", "@@:q"),
+            ("setAxes:", "v@:q"),
+            ("minimum", "@@:"),
+            ("setMinimum:", "v@:@"),
+            ("preferred", "@@:"),
+            ("setPreferred:", "v@:@"),
+            ("maximum", "@@:"),
+            ("setMaximum:", "v@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
