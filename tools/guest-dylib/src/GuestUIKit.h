@@ -7290,6 +7290,39 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UISwipeActionsConfiguration : NSObject {
+@public
+    NSArray *_actions;
+    BOOL _performsFirstActionWithFullSwipe;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithActions:(NSArray *)actions;
++ (id)configurationWithActions:(NSArray *)actions;
+- (NSArray *)actions;
+- (BOOL)performsFirstActionWithFullSwipe;
+- (void)setPerformsFirstActionWithFullSwipe:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface UISymbolContentTransition : NSObject {
+@public
+    id _contentTransition;
+    id _options;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithContentTransition:(id)contentTransition;
+- (id)initWithContentTransition:(id)contentTransition
+                        options:(id)options;
++ (id)transitionWithContentTransition:(id)contentTransition;
++ (id)transitionWithContentTransition:(id)contentTransition
+                              options:(id)options;
+- (id)contentTransition;
+- (id)options;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

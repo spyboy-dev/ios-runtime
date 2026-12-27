@@ -23555,3 +23555,83 @@ viewControllerProvider:(id)provider {
         _source, _sender, (void *)_unwindAction];
 }
 @end
+
+@implementation UISwipeActionsConfiguration
+- (id)init {
+    self = [super init];
+    if (self) {
+        _actions = [NSArray array];
+        _performsFirstActionWithFullSwipe = YES;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithActions:(NSArray *)actions {
+    if (!actions) return nil;
+    self = [super init];
+    if (self) {
+        _actions = [NSArray arrayWithArray:actions];
+        _performsFirstActionWithFullSwipe = YES;
+    }
+    return self;
+}
++ (id)configurationWithActions:(NSArray *)actions {
+    return [[UISwipeActionsConfiguration alloc]
+        initWithActions:actions];
+}
+- (NSArray *)actions { return _actions; }
+- (BOOL)performsFirstActionWithFullSwipe {
+    return _performsFirstActionWithFullSwipe;
+}
+- (void)setPerformsFirstActionWithFullSwipe:(BOOL)value {
+    _performsFirstActionWithFullSwipe = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISwipeActionsConfiguration: actions=%lu fullSwipe=%d>",
+        (unsigned long)[_actions count],
+        (int)_performsFirstActionWithFullSwipe];
+}
+@end
+
+@implementation UISymbolContentTransition
+- (id)init {
+    self = [super init];
+    if (self) {
+        _contentTransition = nil;
+        _options = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithContentTransition:(id)contentTransition {
+    return [self initWithContentTransition:contentTransition
+                                   options:nil];
+}
+- (id)initWithContentTransition:(id)contentTransition
+                        options:(id)options {
+    if (!contentTransition) return nil;
+    self = [super init];
+    if (self) {
+        _contentTransition = contentTransition;
+        _options = options;
+    }
+    return self;
+}
++ (id)transitionWithContentTransition:(id)contentTransition {
+    return [[UISymbolContentTransition alloc]
+        initWithContentTransition:contentTransition];
+}
++ (id)transitionWithContentTransition:(id)contentTransition
+                              options:(id)options {
+    return [[UISymbolContentTransition alloc]
+        initWithContentTransition:contentTransition options:options];
+}
+- (id)contentTransition { return _contentTransition; }
+- (id)options { return _options; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISymbolContentTransition: content=%@ options=%@>",
+        _contentTransition, _options];
+}
+@end
