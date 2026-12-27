@@ -5296,7 +5296,34 @@ pub mod libsys_fn {
     pub const EXECV: u32 = 2072;
     pub const EXECVE: u32 = 2073;
     pub const EXECVP: u32 = 2074;
-    pub const LAST: u32 = 2074;
+    // Unwired singles and the
+    // exception_raise MIG trio between
+    // dxprintf and exec in the
+    // registry, past execvp so no
+    // existing index moves: all eight
+    // were registry symbols only, no
+    // alias or handler anywhere in the
+    // bridge. encrypt has no setkey
+    // key state (setkey unwired) and
+    // endrpcent no rpc iteration
+    // (getrpcent/setrpcent unwired);
+    // erfcl/erfl are the long-double
+    // forms (arm64 long double is
+    // double, the erf/erfc path);
+    // etap_trace_thread is a private
+    // trace hook with no tracing
+    // backend; the exception_raise
+    // trio has no exception-server
+    // transport. Nothing faked.
+    pub const ENCRYPT: u32 = 2075;
+    pub const ENDRPCENT: u32 = 2076;
+    pub const ERFCL: u32 = 2077;
+    pub const ERFL: u32 = 2078;
+    pub const ETAP_TRACE_THREAD: u32 = 2079;
+    pub const EXCEPTION_RAISE: u32 = 2080;
+    pub const EXCEPTION_RAISE_STATE: u32 = 2081;
+    pub const EXCEPTION_RAISE_STATE_IDENTITY: u32 = 2082;
+    pub const LAST: u32 = 2082;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6631,6 +6658,18 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_execv" => f::EXECV,
         "_execve" => f::EXECVE,
         "_execvp" => f::EXECVP,
+        "_encrypt" => f::ENCRYPT,
+        "_endrpcent" => f::ENDRPCENT,
+        "_erfcl" => f::ERFCL,
+        "_erfl" => f::ERFL,
+        "_etap_trace_thread" =>
+            f::ETAP_TRACE_THREAD,
+        "_exception_raise" =>
+            f::EXCEPTION_RAISE,
+        "_exception_raise_state" =>
+            f::EXCEPTION_RAISE_STATE,
+        "_exception_raise_state_identity" =>
+            f::EXCEPTION_RAISE_STATE_IDENTITY,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -78785,7 +78824,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::EXECVP);
+        assert_eq!(f::LAST, f::EXCEPTION_RAISE_STATE_IDENTITY);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -79147,7 +79186,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::EXECVP);
+        assert_eq!(f::LAST, f::EXCEPTION_RAISE_STATE_IDENTITY);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -79534,7 +79573,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::EXECVP);
+        assert_eq!(f::LAST, f::EXCEPTION_RAISE_STATE_IDENTITY);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -79891,7 +79930,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::EXECVP);
+        assert_eq!(f::LAST, f::EXCEPTION_RAISE_STATE_IDENTITY);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -80038,7 +80077,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::EXECVP);
+        assert_eq!(f::LAST, f::EXCEPTION_RAISE_STATE_IDENTITY);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -80246,7 +80285,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::EXECVP);
+                   f::EXCEPTION_RAISE_STATE_IDENTITY);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -80544,7 +80583,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::EXECVP);
+                   f::EXCEPTION_RAISE_STATE_IDENTITY);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -80956,7 +80995,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::EXECVP);
+                   f::EXCEPTION_RAISE_STATE_IDENTITY);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -81249,7 +81288,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::EXECVP);
+        assert_eq!(f::LAST, f::EXCEPTION_RAISE_STATE_IDENTITY);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -81493,7 +81532,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::EXECVP);
+                   f::EXCEPTION_RAISE_STATE_IDENTITY);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -81642,7 +81681,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::EXECVP);
+        assert_eq!(f::LAST, f::EXCEPTION_RAISE_STATE_IDENTITY);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
