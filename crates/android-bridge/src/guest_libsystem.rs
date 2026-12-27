@@ -5078,14 +5078,31 @@ pub mod libsys_fn {
     // (48 acl_* registry symbols, 36
     // wired, these 9 the last unwired).
     // Handler slice stores acl copies
-    // keyed by guest path / open fd in
-    // bridge memory only and hands back
-    // fresh copies on get; no host file
-    // ACL is read, written, or enforced,
-    // and no access decision consults
-    // the stored acl. acl_delete_def_
-    // file drops the stored default acl
-    // for a directory path.
+    // keyed by resolved guest path / open
+    // fd in bridge memory only and hands
+    // back fresh copies on get; no host
+    // file ACL is read, written, or
+    // enforced, and no access decision
+    // consults the stored acl. Types:
+    // ACL_TYPE_EXTENDED (0x100) and
+    // ACL_TYPE_DEFAULT (1) stored
+    // separately, ACL_TYPE_ACCESS (0) and
+    // others -1/NULL EINVAL. get on a
+    // file/fd with nothing stored answers
+    // an empty acl, as Darwin does for a
+    // file with no ACL. acl_get_file/
+    // acl_set_file follow a final symlink,
+    // the _link_np pair keys the link
+    // itself; missing path ENOENT, NULL
+    // path EFAULT. fd forms need an open
+    // regular-file/directory fd: unknown
+    // or closed EBADF, stdio/pipe/socket
+    // EINVAL; the fd store entry drops
+    // when the fd is released, so a reused
+    // fd number never inherits an acl.
+    // acl_delete_def_file drops the stored
+    // default acl for a directory path
+    // (file ENOTDIR, none stored ENOENT).
     pub const ACL_DELETE_DEF_FILE: u32 = 2019;
     pub const ACL_GET_FD: u32 = 2020;
     pub const ACL_GET_FD_NP: u32 = 2021;
@@ -7466,6 +7483,62 @@ fn acl_text_parse(
     Some(entries)
 }
 
+/// Snapshot a stored acl_t as entry
+/// states, None for an unknown handle.
+/// See ACL_SET_FILE.
+fn acl_snapshot(
+    libsys: &LibSysState,
+    acl: u64,
+) -> Option<Vec<AclEntryState>> {
+    libsys
+        .acls
+        .get(&acl)?
+        .entries
+        .iter()
+        .map(|h| {
+            let e = libsys.acl_entries.get(h)?;
+            let perms =
+                *libsys.acl_permsets.get(&e.permset)?;
+            Some((e.tag, e.qualifier, perms, e.flags))
+        })
+        .collect()
+}
+
+/// Materialize entry states as a fresh
+/// acl_t with its own entry/permset/
+/// flagset handles. See ACL_GET_FILE.
+fn acl_materialize(
+    libsys: &mut LibSysState,
+    core: &mut BridgeCore,
+    entries: &[AclEntryState],
+) -> u64 {
+    let mut handles = Vec::new();
+    for (tag, guid, perms, flags) in entries {
+        let permset = core.data_alloc(16, 8);
+        libsys.acl_permsets.insert(permset, *perms);
+        let flagset = core.data_alloc(16, 8);
+        let entry = core.data_alloc(16, 8);
+        libsys.acl_flagsets.insert(flagset, entry);
+        libsys.acl_entries.insert(
+            entry,
+            AclEntry {
+                tag: *tag,
+                qualifier: *guid,
+                permset,
+                flagset,
+                flags: *flags,
+            },
+        );
+        handles.push(entry);
+    }
+    let acl = core.data_alloc(16, 8);
+    libsys.acls.insert(
+        acl,
+        AclObject { entries: handles },
+    );
+    acl
+}
+
 /// One cache_t: bridge-held behind the guest
 /// handle cache_create hands out. Callback
 /// words are the function pointers resolved
@@ -7896,6 +7969,15 @@ pub struct LibSysState {
     /// Live acl_to_text strings, freed
     /// by acl_free; see ACL_TO_TEXT.
     acl_texts: HashSet<u64>,
+    /// Bridge-stored file/fd acls by
+    /// (resolved host path, acl_type_t)
+    /// and (fd, acl_type_t); memory only,
+    /// never enforced. See
+    /// ACL_DELETE_DEF_FILE.
+    acl_file_store:
+        HashMap<(String, i32), Vec<AclEntryState>>,
+    acl_fd_store:
+        HashMap<(i32, i32), Vec<AclEntryState>>,
     /// cache_t objects by guest handle and
     /// the seven callback struct data
     /// symbol addresses; see CACHE_CREATE.
@@ -8343,6 +8425,8 @@ impl LibSysState {
             acl_flagsets: HashMap::new(),
             acl_qualifiers: HashSet::new(),
             acl_texts: HashSet::new(),
+            acl_file_store: HashMap::new(),
+            acl_fd_store: HashMap::new(),
             caches: HashMap::new(),
             cache_cb_addrs: [0; 7],
             fsent_entries: None,
@@ -9749,6 +9833,8 @@ impl LibSysState {
             }
         }
         self.fd_flags.remove(&fd);
+        self.acl_fd_store
+            .retain(|(stored, _), _| *stored != fd);
     }
 
     /// Install `kind` at `to`, closing whatever `to` held.
@@ -28937,7 +29023,16 @@ pub fn call_libsys_fn(
         | f::ACL_COPY_INT_NATIVE
         | f::ACL_FROM_TEXT
         | f::ACL_SIZE
-        | f::ACL_TO_TEXT => {
+        | f::ACL_TO_TEXT
+        | f::ACL_DELETE_DEF_FILE
+        | f::ACL_GET_FD
+        | f::ACL_GET_FD_NP
+        | f::ACL_GET_FILE
+        | f::ACL_GET_LINK_NP
+        | f::ACL_SET_FD
+        | f::ACL_SET_FD_NP
+        | f::ACL_SET_FILE
+        | f::ACL_SET_LINK_NP => {
             // ACL core, perm, flag and
             // entry families; see ACL_INIT,
             // ACL_ADD_PERM, ACL_ADD_FLAG_NP
@@ -30044,6 +30139,274 @@ pub fn call_libsys_fn(
                         },
                     );
                     ret(gate, acl);
+                }
+                f::ACL_DELETE_DEF_FILE
+                | f::ACL_GET_FD
+                | f::ACL_GET_FD_NP
+                | f::ACL_GET_FILE
+                | f::ACL_GET_LINK_NP
+                | f::ACL_SET_FD
+                | f::ACL_SET_FD_NP
+                | f::ACL_SET_FILE
+                | f::ACL_SET_LINK_NP => {
+                    // Bridge-stored copies only;
+                    // see ACL_DELETE_DEF_FILE.
+                    let is_get = matches!(
+                        index,
+                        f::ACL_GET_FD
+                            | f::ACL_GET_FD_NP
+                            | f::ACL_GET_FILE
+                            | f::ACL_GET_LINK_NP
+                    );
+                    let (acl_type, acl_arg) =
+                        match index {
+                            f::ACL_GET_FILE
+                            | f::ACL_GET_LINK_NP => {
+                                (x[1] as i32, 0)
+                            }
+                            f::ACL_SET_FILE
+                            | f::ACL_SET_LINK_NP => {
+                                (x[1] as i32, x[2])
+                            }
+                            f::ACL_GET_FD => (0x100, 0),
+                            f::ACL_SET_FD => {
+                                (0x100, x[1])
+                            }
+                            f::ACL_GET_FD_NP => {
+                                (x[1] as i32, 0)
+                            }
+                            f::ACL_SET_FD_NP => {
+                                (x[2] as i32, x[1])
+                            }
+                            _ => (1, 0),
+                        };
+                    if acl_type != 0x100
+                        && acl_type != 1
+                    {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                        if is_get {
+                            ret(gate, 0);
+                        }
+                        return Ok(());
+                    }
+                    let fd_family = matches!(
+                        index,
+                        f::ACL_GET_FD
+                            | f::ACL_GET_FD_NP
+                            | f::ACL_SET_FD
+                            | f::ACL_SET_FD_NP
+                    );
+                    // Target key: fd number, or
+                    // resolved host path (link
+                    // itself for the _link_np
+                    // pair, target otherwise).
+                    let mut fd_key: Option<i32> =
+                        None;
+                    let mut path_key: Option<String> =
+                        None;
+                    if fd_family {
+                        state
+                            .libsys
+                            .ensure_files(core);
+                        let fd = x[0] as i32;
+                        match state.libsys.fds.get(&fd)
+                        {
+                            None => {
+                                fail(
+                                    core, &mut state,
+                                    gate, EBADF,
+                                );
+                                if is_get {
+                                    ret(gate, 0);
+                                }
+                                return Ok(());
+                            }
+                            Some(
+                                Fd::File(_) | Fd::Dir(_),
+                            ) => fd_key = Some(fd),
+                            Some(_) => {
+                                fail(
+                                    core, &mut state,
+                                    gate, EINVAL,
+                                );
+                                if is_get {
+                                    ret(gate, 0);
+                                }
+                                return Ok(());
+                            }
+                        }
+                    } else {
+                        if x[0] == 0 {
+                            fail(core, &mut state,
+                                 gate, EFAULT);
+                            if is_get {
+                                ret(gate, 0);
+                            }
+                            return Ok(());
+                        }
+                        let Ok(path) =
+                            core.read_cstr(x[0])
+                        else {
+                            fail(core, &mut state,
+                                 gate, EFAULT);
+                            if is_get {
+                                ret(gate, 0);
+                            }
+                            return Ok(());
+                        };
+                        let follow = !matches!(
+                            index,
+                            f::ACL_GET_LINK_NP
+                                | f::ACL_SET_LINK_NP
+                        );
+                        match state
+                            .libsys
+                            .resolve_path_checked(
+                                &path, follow,
+                            ) {
+                            Ok((host, _)) => {
+                                // Resolution alone
+                                // tolerates a missing
+                                // final component;
+                                // the file/link must
+                                // exist (target when
+                                // following, link
+                                // itself otherwise).
+                                let exists = if follow {
+                                    std::fs::metadata(
+                                        &host,
+                                    )
+                                    .is_ok()
+                                } else {
+                                    std::fs::symlink_metadata(
+                                        &host,
+                                    )
+                                    .is_ok()
+                                };
+                                if !exists {
+                                    fail(
+                                        core, &mut state,
+                                        gate, ENOENT,
+                                    );
+                                    if is_get {
+                                        ret(gate, 0);
+                                    }
+                                    return Ok(());
+                                }
+                                if index
+                                    == f::ACL_DELETE_DEF_FILE
+                                    && !std::fs::metadata(
+                                        &host,
+                                    )
+                                    .map(|m| m.is_dir())
+                                    .unwrap_or(false)
+                                {
+                                    fail(
+                                        core,
+                                        &mut state,
+                                        gate, ENOTDIR,
+                                    );
+                                    return Ok(());
+                                }
+                                path_key = Some(
+                                    host.to_string_lossy()
+                                        .to_string(),
+                                );
+                            }
+                            Err(errno) => {
+                                fail(
+                                    core, &mut state,
+                                    gate, errno,
+                                );
+                                if is_get {
+                                    ret(gate, 0);
+                                }
+                                return Ok(());
+                            }
+                        }
+                    }
+                    if index
+                        == f::ACL_DELETE_DEF_FILE
+                    {
+                        let key = (
+                            path_key.unwrap(),
+                            acl_type,
+                        );
+                        if state
+                            .libsys
+                            .acl_file_store
+                            .remove(&key)
+                            .is_some()
+                        {
+                            ret(gate, 0);
+                        } else {
+                            fail(core, &mut state,
+                                 gate, ENOENT);
+                        }
+                    } else if is_get {
+                        let entries = match (
+                            fd_key, &path_key,
+                        ) {
+                            (Some(fd), _) => state
+                                .libsys
+                                .acl_fd_store
+                                .get(&(fd, acl_type))
+                                .cloned(),
+                            (_, Some(path)) => state
+                                .libsys
+                                .acl_file_store
+                                .get(&(
+                                    path.clone(),
+                                    acl_type,
+                                ))
+                                .cloned(),
+                            _ => None,
+                        }
+                        .unwrap_or_default();
+                        let acl = acl_materialize(
+                            &mut state.libsys,
+                            core,
+                            &entries,
+                        );
+                        ret(gate, acl);
+                    } else {
+                        match acl_snapshot(
+                            &state.libsys, acl_arg,
+                        ) {
+                            None => fail(
+                                core, &mut state,
+                                gate, EINVAL,
+                            ),
+                            Some(entries) => {
+                                match (fd_key, path_key)
+                                {
+                                    (Some(fd), _) => {
+                                        state
+                                            .libsys
+                                            .acl_fd_store
+                                            .insert(
+                                                (fd,
+                                                 acl_type),
+                                                entries,
+                                            );
+                                    }
+                                    (_, Some(path)) => {
+                                        state
+                                            .libsys
+                                            .acl_file_store
+                                            .insert(
+                                                (path,
+                                                 acl_type),
+                                                entries,
+                                            );
+                                    }
+                                    _ => {}
+                                }
+                                ret(gate, 0);
+                            }
+                        }
+                    }
                 }
                 _ => {
                     // acl_maximal_permset_mask_np
@@ -75199,7 +75562,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ACL_TO_TEXT);
+        assert_eq!(f::LAST, f::ACL_SET_LINK_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -75533,5 +75896,394 @@ mod tests {
                         [acl, 0, 0, 0, 0, 0, 0,
                          0, 0]),
                    -1);
+    }
+
+    #[test]
+    fn acl_file_fd_link_family_guest_round_trip() {
+        // Bridge-stored copies keyed by
+        // resolved path / open fd only; no
+        // host file ACL read, written, or
+        // enforced.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_acl_delete_def_file",
+             f::ACL_DELETE_DEF_FILE),
+            ("_acl_get_fd", f::ACL_GET_FD),
+            ("_acl_get_fd_np", f::ACL_GET_FD_NP),
+            ("_acl_get_file", f::ACL_GET_FILE),
+            ("_acl_get_link_np",
+             f::ACL_GET_LINK_NP),
+            ("_acl_set_fd", f::ACL_SET_FD),
+            ("_acl_set_fd_np", f::ACL_SET_FD_NP),
+            ("_acl_set_file", f::ACL_SET_FILE),
+            ("_acl_set_link_np",
+             f::ACL_SET_LINK_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::ACL_SET_LINK_NP);
+        const EXT: u64 = 0x100;
+        const DEF: u64 = 1;
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let mut call = |core: &mut BridgeCore,
+                        index: u32, x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index,
+                           &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno_cell = cell.clone();
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            errno_cell
+                .borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let cstr = |core: &mut BridgeCore,
+                    text: &str|
+         -> u64 { write_cstr(core, text) };
+        let dir = std::env::temp_dir().join(
+            format!(
+                "ios-runtime-acl-file-{}",
+                std::process::id()
+            ),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("dir1"))
+            .unwrap();
+        std::fs::write(dir.join("probe.txt"), b"x")
+            .unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            "probe.txt",
+            dir.join("link.txt"),
+        )
+        .unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(dir.clone());
+        let file = std::fs::File::open(
+            dir.join("probe.txt"),
+        )
+        .unwrap();
+        cell.borrow_mut()
+            .libsys
+            .fds
+            .insert(42, Fd::File(file));
+        let path = cstr(&mut core, "/probe.txt");
+        let link = cstr(&mut core, "/link.txt");
+        let dir1 = cstr(&mut core, "/dir1");
+        let missing = cstr(&mut core, "/nope.txt");
+        let empty = cstr(&mut core, "");
+        // One-entry acl builder: tag, guid
+        // byte, perm mask.
+        macro_rules! make_acl {
+            ($tag:expr, $guid:expr, $perms:expr) => {{
+            let core = &mut core;
+            let (tag, guid_byte, perms) =
+                ($tag, $guid, $perms);
+            let acl = call(core, f::ACL_INIT,
+                           [1, 0, 0, 0, 0, 0, 0,
+                            0, 0]) as u64;
+            assert!(acl > 0);
+            let acl_cell = core.data_alloc(8, 8);
+            core.write_u64(acl_cell, acl);
+            let entry_cell = core.data_alloc(8, 8);
+            core.write_u64(entry_cell, 0);
+            assert_eq!(
+                call(core, f::ACL_CREATE_ENTRY,
+                     [acl_cell, entry_cell, 0, 0,
+                      0, 0, 0, 0, 0]),
+                0);
+            let entry = u64::from_le_bytes(
+                core.read_bytes(entry_cell, 8)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            );
+            assert_eq!(
+                call(core, f::ACL_SET_TAG_TYPE,
+                     [entry, tag, 0, 0, 0, 0, 0,
+                      0, 0]),
+                0);
+            let guid = core.data_alloc(16, 8);
+            put_bytes(core, guid, &[guid_byte; 16]);
+            assert_eq!(
+                call(core, f::ACL_SET_QUALIFIER,
+                     [entry, guid, 0, 0, 0, 0, 0,
+                      0, 0]),
+                0);
+            let perm_cell = core.data_alloc(8, 8);
+            core.write_u64(perm_cell, 0);
+            assert_eq!(
+                call(core, f::ACL_GET_PERMSET,
+                     [entry, perm_cell, 0, 0, 0,
+                      0, 0, 0, 0]),
+                0);
+            let permset = u64::from_le_bytes(
+                core.read_bytes(perm_cell, 8)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            );
+            assert_eq!(
+                call(core,
+                     f::ACL_SET_PERMSET_MASK_NP,
+                     [permset, perms, 0, 0, 0,
+                      0, 0, 0, 0]),
+                0);
+            acl
+            }};
+        }
+        macro_rules! acl_size {
+            ($acl:expr) => {
+                call(&mut core, f::ACL_SIZE,
+                     [$acl, 0, 0, 0, 0, 0, 0, 0, 0])
+            };
+        }
+        macro_rules! acl_text {
+            ($acl:expr) => {{
+                let text = call(
+                    &mut core, f::ACL_TO_TEXT,
+                    [$acl, 0, 0, 0, 0, 0, 0, 0, 0],
+                ) as u64;
+                assert!(text > 0);
+                let out =
+                    core.read_cstr(text).unwrap();
+                assert_eq!(
+                    call(&mut core, f::ACL_FREE,
+                         [text, 0, 0, 0, 0, 0, 0,
+                          0, 0]),
+                    0);
+                out
+            }};
+        }
+        // Nothing stored yet: empty acl, not
+        // an error, by path and by fd.
+        let got = call(&mut core, f::ACL_GET_FILE,
+                       [path, EXT, 0, 0, 0, 0, 0,
+                        0, 0]) as u64;
+        assert!(got > 0);
+        assert_eq!(acl_size!(got), 16);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [got, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        let got = call(&mut core, f::ACL_GET_FD,
+                       [42, 0, 0, 0, 0, 0, 0, 0,
+                        0]) as u64;
+        assert!(got > 0);
+        assert_eq!(acl_size!(got), 16);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [got, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        // Set by path (allow read, guid 07),
+        // free the source: the stored copy
+        // survives and get hands a fresh one.
+        let acl = make_acl!(1, 7, 1 << 1);
+        assert_eq!(call(&mut core, f::ACL_SET_FILE,
+                        [path, EXT, acl, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [acl, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        let got = call(&mut core, f::ACL_GET_FILE,
+                       [path, EXT, 0, 0, 0, 0, 0,
+                        0, 0]) as u64;
+        assert!(got > 0);
+        assert_eq!(acl_size!(got), 48);
+        let text = acl_text!(got);
+        assert!(text.contains("07070707"), "{text}");
+        assert!(text.contains(":allow:read:"),
+                "{text}");
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [got, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        // The link itself has its own store;
+        // get_file through the link follows
+        // to the target's acl.
+        let got = call(&mut core,
+                       f::ACL_GET_LINK_NP,
+                       [link, EXT, 0, 0, 0, 0, 0,
+                        0, 0]) as u64;
+        assert!(got > 0);
+        assert_eq!(acl_size!(got), 16);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [got, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        let acl = make_acl!(2, 9, 1 << 2);
+        assert_eq!(call(&mut core,
+                        f::ACL_SET_LINK_NP,
+                        [link, EXT, acl, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [acl, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        let got = call(&mut core,
+                       f::ACL_GET_LINK_NP,
+                       [link, EXT, 0, 0, 0, 0, 0,
+                        0, 0]) as u64;
+        let text = acl_text!(got);
+        assert!(text.contains("09090909"), "{text}");
+        assert!(text.contains(":deny:write:"),
+                "{text}");
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [got, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        let got = call(&mut core, f::ACL_GET_FILE,
+                       [link, EXT, 0, 0, 0, 0, 0,
+                        0, 0]) as u64;
+        let text = acl_text!(got);
+        assert!(text.contains("07070707"), "{text}");
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [got, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        // fd store: set_fd/get_fd_np share
+        // the extended slot, the default
+        // slot stays separate.
+        let acl = make_acl!(1, 5, 1 << 3);
+        assert_eq!(call(&mut core, f::ACL_SET_FD,
+                        [42, acl, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [acl, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        let got = call(&mut core, f::ACL_GET_FD_NP,
+                       [42, EXT, 0, 0, 0, 0, 0,
+                        0, 0]) as u64;
+        assert_eq!(acl_size!(got), 48);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [got, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        let got = call(&mut core, f::ACL_GET_FD_NP,
+                       [42, DEF, 0, 0, 0, 0, 0,
+                        0, 0]) as u64;
+        assert_eq!(acl_size!(got), 16);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [got, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        let acl = make_acl!(1, 6, 1 << 1);
+        assert_eq!(call(&mut core,
+                        f::ACL_SET_FD_NP,
+                        [42, acl, DEF, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [acl, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        let got = call(&mut core, f::ACL_GET_FD,
+                       [42, 0, 0, 0, 0, 0, 0, 0,
+                        0]) as u64;
+        let text = acl_text!(got);
+        assert!(text.contains("05050505"), "{text}");
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [got, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        // Default acl on a directory, then
+        // acl_delete_def_file drops it once.
+        let acl = make_acl!(1, 3, 1 << 1);
+        assert_eq!(call(&mut core, f::ACL_SET_FILE,
+                        [dir1, DEF, acl, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [acl, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        assert_eq!(call(&mut core,
+                        f::ACL_DELETE_DEF_FILE,
+                        [dir1, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        assert_eq!(call(&mut core,
+                        f::ACL_DELETE_DEF_FILE,
+                        [dir1, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), ENOENT);
+        assert_eq!(call(&mut core,
+                        f::ACL_DELETE_DEF_FILE,
+                        [path, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), ENOTDIR);
+        // Errors: NULL/missing/empty path,
+        // bad type, unknown acl, bad fd,
+        // stdio fd.
+        assert_eq!(call(&mut core, f::ACL_GET_FILE,
+                        [0, EXT, 0, 0, 0, 0, 0, 0,
+                         0]),
+                   0);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call(&mut core, f::ACL_SET_FILE,
+                        [0, EXT, 0xdead, 0, 0, 0,
+                         0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call(&mut core, f::ACL_GET_FILE,
+                        [missing, EXT, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(errno(&mut core), ENOENT);
+        assert_eq!(call(&mut core, f::ACL_GET_FILE,
+                        [empty, EXT, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(errno(&mut core), ENOENT);
+        assert_eq!(call(&mut core, f::ACL_GET_FILE,
+                        [path, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::ACL_SET_FILE,
+                        [path, EXT, 0xdead, 0, 0,
+                         0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::ACL_GET_FD,
+                        [999, 0, 0, 0, 0, 0, 0, 0,
+                         0]),
+                   0);
+        assert_eq!(errno(&mut core), EBADF);
+        assert_eq!(call(&mut core, f::ACL_SET_FD,
+                        [999, 0xdead, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), EBADF);
+        assert_eq!(call(&mut core, f::ACL_GET_FD,
+                        [1, 0, 0, 0, 0, 0, 0, 0,
+                         0]),
+                   0);
+        assert_eq!(errno(&mut core), EINVAL);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
