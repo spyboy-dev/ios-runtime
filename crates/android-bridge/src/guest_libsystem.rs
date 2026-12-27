@@ -57989,7 +57989,11 @@ mod tests {
         assert_eq!(rd64(&core, info + 24), 0);
         assert_eq!(rd32(&core, countp), 10);
         assert_eq!(rd32(&core, objp), 0);
-        // Query at region start is stable (walk step).
+        // Query at region start returns a region holding
+        // that address (walk step). Exact bounds can grow
+        // when a parallel test maps adjacent memory and
+        // the host coalesces mappings, so assert
+        // containment rather than identical bounds.
         core.write_bytes(addrp, &start.to_le_bytes()).unwrap();
         core.write_bytes(countp, &10u32.to_le_bytes()).unwrap();
         assert_eq!(
@@ -57997,8 +58001,10 @@ mod tests {
                  [1, addrp, sizep, 9, info, countp, objp, 0, 0]),
             0
         );
-        assert_eq!(rd64(&core, addrp), start);
-        assert_eq!(rd64(&core, sizep), size);
+        let (start2, size2) = (rd64(&core, addrp), rd64(&core, sizep));
+        assert!(start2 <= start && start < start2 + size2,
+                "{start2:#x}+{size2:#x} vs {start:#x}");
+        assert!(size2 >= 8192);
         // Past the end: next region or invalid address,
         // never a region overlapping the previous one.
         core.write_bytes(addrp, &(start + size).to_le_bytes()).unwrap();

@@ -10332,6 +10332,12 @@ impl UIKitRuntime {
         if self.class_inherits(class_name, "UIView") {
             let id = self.alloc_view(class_name)?;
             self.setup_view_state(id, class_name);
+            // View subclasses with aux state (gate widening
+            // 320 standard text cursor) need it set up here;
+            // this branch never ran setup_aux_state.
+            if self.class_inherits(class_name, "UIStandardTextCursorView") {
+                self.setup_aux_state(id.0 as u64, class_name);
+            }
             return Ok(id.0 as u64);
         }
         // Everything else is an aux object with per-class
