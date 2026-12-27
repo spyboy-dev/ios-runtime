@@ -111,12 +111,12 @@ UISliderTick *tick1 = [UISliderTick
         [UISliderTrackConfiguration
             configurationWithNumberOfTicks:3];
     check([[numbered ticks] count] == 3);
-    check(doubleEq([[[numbered ticks] objectAtIndex:0]
-        position], 0));
-    check(doubleEq([[[numbered ticks] objectAtIndex:1]
-        position], 0.5));
-    check(doubleEq([[[numbered ticks] objectAtIndex:2]
-        position], 1));
+    check(doubleEq([(UISliderTick *)[[numbered ticks]
+        objectAtIndex:0] position], 0));
+    check(doubleEq([(UISliderTick *)[[numbered ticks]
+        objectAtIndex:1] position], 0.5));
+    check(doubleEq([(UISliderTick *)[[numbered ticks]
+        objectAtIndex:2] position], 1));
     [_subject setAllowsTickValuesOnly:NO];
     [_subject setMinimumEnabledValue:0.25];
     [_subject setMaximumEnabledValue:0.75];
