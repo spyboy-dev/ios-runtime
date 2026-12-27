@@ -377,6 +377,8 @@ pub struct Wave2State {
     pub split_arrangement_dimension_ranges: HashMap<u64, SplitArrangementDimensionRangeState>,
     pub split_arrangement_view_properties: HashMap<u64, SplitArrangementViewPropertiesState>,
     pub spring_loaded_interactions: HashMap<u64, SpringLoadedInteractionState>,
+    pub standard_text_cursor_views: HashMap<u64, StandardTextCursorViewState>,
+    pub status_bar_managers: HashMap<u64, StatusBarManagerState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4286,6 +4288,30 @@ pub struct SpringLoadedInteractionState {
     pub effect: u64,
     pub handler: u64,
     pub view: u64,
+}
+
+/// A UIStandardTextCursorView
+/// (gate widening 320).
+/// Frame, blinking flag and
+/// blink reset count held real;
+/// no caret animation is run.
+#[derive(Debug, Clone, Default)]
+pub struct StandardTextCursorViewState {
+    pub frame: CGRect,
+    pub blinking: bool,
+    pub blink_resets: u64,
+}
+
+/// A UIStatusBarManager
+/// (gate widening 321).
+/// Frame, style and hidden flag
+/// held real; no window scene is
+/// attached, defaults stay zero.
+#[derive(Debug, Clone, Default)]
+pub struct StatusBarManagerState {
+    pub frame: CGRect,
+    pub style: i64,
+    pub hidden: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10028,6 +10054,10 @@ impl UIKitRuntime {
             Some("UISplitArrangementViewProperties")
         } else if w.spring_loaded_interactions.contains_key(&handle) {
             Some("UISpringLoadedInteraction")
+        } else if w.standard_text_cursor_views.contains_key(&handle) {
+            Some("UIStandardTextCursorView")
+        } else if w.status_bar_managers.contains_key(&handle) {
+            Some("UIStatusBarManager")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

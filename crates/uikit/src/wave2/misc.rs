@@ -14864,6 +14864,109 @@ fn spring_loaded_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, select
     Some(Ok(result))
 }
 
+fn standard_text_cursor_view_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 320.
+    // Frame, blinking and reset
+    // count held real; wrong types
+    // and negative sizes raise,
+    // old values stay. No caret
+    // animation is performed.
+    let state = rt.wave2.standard_text_cursor_views.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIStandardTextCursorView {what}"
+        ))))
+    };
+    let valid_frame = |f: &CGRect| {
+        f.origin.x.is_finite() && f.origin.y.is_finite()
+            && f.size.width.is_finite() && f.size.height.is_finite()
+            && f.size.width >= 0.0 && f.size.height >= 0.0
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.standard_text_cursor_views.insert(handle, StandardTextCursorViewState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithFrame:" => {
+            let frame = match args.get(0) {
+                Some(DispatchArg::Rect(f)) if valid_frame(f) => *f,
+                _ => return invalid("frame must be a finite rect with non-negative size"),
+            };
+            rt.wave2.standard_text_cursor_views.insert(handle,
+                StandardTextCursorViewState { frame, ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        "frame" => DispatchValue::Rect(state.frame),
+        "setFrame:" => {
+            let frame = match args.get(0) {
+                Some(DispatchArg::Rect(f)) if valid_frame(f) => *f,
+                _ => return invalid("frame must be a finite rect with non-negative size"),
+            };
+            let mut fresh = state.clone(); fresh.frame = frame;
+            rt.wave2.standard_text_cursor_views.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isBlinking" => dv_int(i64::from(state.blinking)),
+        "setBlinking:" => {
+            let blinking = match args.get(0) {
+                Some(DispatchArg::Bool(v)) => *v,
+                Some(DispatchArg::Int(0)) => false,
+                Some(DispatchArg::Int(1)) => true,
+                _ => return invalid("blinking must be a bool"),
+            };
+            let mut fresh = state.clone(); fresh.blinking = blinking;
+            rt.wave2.standard_text_cursor_views.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "resetBlinkAnimation" => {
+            let mut fresh = state.clone();
+            fresh.blink_resets = fresh.blink_resets.saturating_add(1);
+            rt.wave2.standard_text_cursor_views.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIStandardTextCursorView: frame={},{},{},{} blinking={} resets={}>",
+            state.frame.origin.x, state.frame.origin.y,
+            state.frame.size.width, state.frame.size.height,
+            state.blinking, state.blink_resets
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn status_bar_manager_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 321.
+    // Read-only frame, style and
+    // hidden flag held real; no
+    // window scene is attached, so
+    // defaults are zero/default/
+    // visible and no status bar
+    // is shown or faked.
+    let state = rt.wave2.status_bar_managers.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.status_bar_managers.insert(handle, StatusBarManagerState::default());
+            DispatchValue::Object(handle)
+        }
+        "statusBarFrame" => DispatchValue::Rect(state.frame),
+        "statusBarStyle" => dv_int(state.style),
+        "isStatusBarHidden" | "statusBarHidden" => dv_int(i64::from(state.hidden)),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIStatusBarManager: frame={},{},{},{} style={} hidden={}>",
+            state.frame.origin.x, state.frame.origin.y,
+            state.frame.size.width, state.frame.size.height,
+            state.style, state.hidden
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -17090,6 +17193,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(SpringLoadedInteractionState::default);
     }
+    if rt.class_inherits(class_name, "UIStandardTextCursorView") {
+        rt.wave2
+            .standard_text_cursor_views
+            .entry(handle)
+            .or_insert_with(StandardTextCursorViewState::default);
+    }
+    if rt.class_inherits(class_name, "UIStatusBarManager") {
+        rt.wave2
+            .status_bar_managers
+            .entry(handle)
+            .or_insert_with(StatusBarManagerState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -19114,6 +19229,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.standard_text_cursor_views.contains_key(&object) {
+        if let Some(result) = standard_text_cursor_view_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.status_bar_managers.contains_key(&object) {
+        if let Some(result) = status_bar_manager_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -19508,6 +19633,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.spring_loaded_interactions.contains_key(&object) {
         return spring_loaded_interaction_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.standard_text_cursor_views.contains_key(&object) {
+        return standard_text_cursor_view_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.status_bar_managers.contains_key(&object) {
+        return status_bar_manager_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -22789,6 +22920,30 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("view", "@@:"),
             ("willMoveToView:", "v@:@"),
             ("didMoveToView", "v@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIStandardTextCursorView" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithFrame:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("frame", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("setFrame:", "v@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("isBlinking", "B@:"),
+            ("setBlinking:", "v@:B"),
+            ("resetBlinkAnimation", "v@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIStatusBarManager" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("statusBarFrame", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("statusBarStyle", "q@:"),
+            ("isStatusBarHidden", "B@:"),
+            ("statusBarHidden", "B@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

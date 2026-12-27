@@ -3879,6 +3879,8 @@ impl UIKitRuntime {
             ("UISplitArrangementDimensionRange", Some("NSObject")),
             ("UISplitArrangementViewProperties", Some("NSObject")),
             ("UISpringLoadedInteraction", Some("NSObject")),
+            ("UIStandardTextCursorView", Some("UIView")),
+            ("UIStatusBarManager", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18963,6 +18965,103 @@ mod tests {
         assert_eq!(send(&mut rt, range, "isEqual:", w,
             &[DispatchArg::Object(0)]), DispatchValue::Int(0));
         assert_eq!(send(&mut rt, range, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn standard_cursor_and_status_bar_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let cursor = "UIStandardTextCursorView";
+        let bar = "UIStatusBarManager";
+
+        let c = rt.alloc_aux(cursor);
+        rt.setup_aux_state(c, cursor);
+        send(&mut rt, cursor, "init", c, &[]);
+        assert_eq!(send(&mut rt, cursor, "isBlinking", c, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cursor, "frame", c, &[]),
+            DispatchValue::Rect(CGRect::new(0.0, 0.0, 0.0, 0.0)));
+        let frame = CGRect::new(10.0, 20.0, 2.0, 18.0);
+        send(&mut rt, cursor, "initWithFrame:", c,
+            &[DispatchArg::Rect(frame)]);
+        assert_eq!(send(&mut rt, cursor, "frame", c, &[]),
+            DispatchValue::Rect(frame));
+        send(&mut rt, cursor, "setBlinking:", c,
+            &[DispatchArg::Bool(true)]);
+        send(&mut rt, cursor, "resetBlinkAnimation", c, &[]);
+        send(&mut rt, cursor, "resetBlinkAnimation", c, &[]);
+        assert_eq!(send(&mut rt, cursor, "isBlinking", c, &[]),
+            DispatchValue::Int(1));
+        match send(&mut rt, cursor, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("blinking=true") && d.contains("resets=2"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(cursor, "setBlinking:", c,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(cursor, "setBlinking:", c,
+            &[DispatchArg::Int(2)]).is_err());
+        assert!(rt.dispatch_value(cursor, "setFrame:", c,
+            &[DispatchArg::Rect(CGRect::new(0.0, 0.0, -1.0, 18.0))]).is_err());
+        assert!(rt.dispatch_value(cursor, "initWithFrame:", c,
+            &[DispatchArg::Object(0)]).is_err());
+        assert_eq!(send(&mut rt, cursor, "frame", c, &[]),
+            DispatchValue::Rect(frame));
+        assert_eq!(send(&mut rt, cursor, "isBlinking", c, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, cursor, "init", c, &[]);
+        assert_eq!(send(&mut rt, cursor, "isBlinking", c, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cursor, "frame", c, &[]),
+            DispatchValue::Rect(CGRect::new(0.0, 0.0, 0.0, 0.0)));
+        send(&mut rt, cursor, "initWithCoder:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, cursor, "isBlinking", c, &[]),
+            DispatchValue::Int(0));
+
+        let w = rt.alloc_aux(bar);
+        rt.setup_aux_state(w, bar);
+        send(&mut rt, bar, "init", w, &[]);
+        assert_eq!(send(&mut rt, bar, "statusBarFrame", w, &[]),
+            DispatchValue::Rect(CGRect::new(0.0, 0.0, 0.0, 0.0)));
+        assert_eq!(send(&mut rt, bar, "statusBarStyle", w, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, bar, "isStatusBarHidden", w, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, bar, "statusBarHidden", w, &[]),
+            DispatchValue::Int(0));
+        match send(&mut rt, bar, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("style=0") && d.contains("hidden=false"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        // Read-only: no setters leak in.
+        assert!(rt.dispatch_value(bar, "setStatusBarStyle:", w,
+            &[DispatchArg::Int(1)]).is_err());
+        assert!(rt.dispatch_value(bar, "setStatusBarHidden:", w,
+            &[DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(bar, "setStatusBarFrame:", w,
+            &[DispatchArg::Rect(frame)]).is_err());
+        send(&mut rt, bar, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, bar, "statusBarStyle", w, &[]),
+            DispatchValue::Int(0));
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(cursor, "statusBarStyle", c, &[]).is_err());
+        assert!(rt.dispatch_value(cursor, "isStatusBarHidden", c, &[]).is_err());
+        assert!(rt.dispatch_value(bar, "isBlinking", w, &[]).is_err());
+        assert!(rt.dispatch_value(bar, "resetBlinkAnimation", w, &[]).is_err());
+        assert_eq!(send(&mut rt, cursor, "isEqual:", c,
+            &[DispatchArg::Object(c)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cursor, "isEqual:", c,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cursor, "hash", c, &[]), DispatchValue::Int(c));
+        assert_eq!(send(&mut rt, bar, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, bar, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, bar, "hash", w, &[]), DispatchValue::Int(w));
     }
 
     #[test]
