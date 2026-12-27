@@ -22998,3 +22998,76 @@ viewControllerProvider:(id)provider {
         _bezierPath, _provider];
 }
 @end
+
+@implementation UIShapeResolutionContext
+- (id)init {
+    self = [super init];
+    if (self) {
+        _contentShape = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithContentShape:(id)contentShape {
+    self = [self init];
+    if (self) {
+        _contentShape = contentShape;
+    }
+    return self;
+}
+- (id)contentShape { return _contentShape; }
+- (void)setContentShape:(id)contentShape {
+    _contentShape = contentShape;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIShapeResolutionContext: contentShape=%@>",
+        _contentShape];
+}
+@end
+
+@implementation UISliderTick
+- (id)init {
+    self = [super init];
+    if (self) {
+        _position = 0;
+        _title = nil;
+        _image = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithPosition:(double)position
+                 title:(NSString *)title
+                 image:(id)image {
+    if (position < 0 || position > 1) return nil;
+    self = [self init];
+    if (self) {
+        _position = position;
+        _title = title;
+        _image = image;
+    }
+    return self;
+}
++ (id)tickWithPosition:(double)position
+                 title:(NSString *)title
+                 image:(id)image {
+    return [[self alloc] initWithPosition:position
+                                    title:title
+                                    image:image];
+}
+- (double)position { return _position; }
+- (void)setPosition:(double)position {
+    if (position < 0 || position > 1) return;
+    _position = position;
+}
+- (NSString *)title { return _title; }
+- (void)setTitle:(NSString *)title { _title = title; }
+- (id)image { return _image; }
+- (void)setImage:(id)image { _image = image; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISliderTick: position=%g title=%@ image=%@>",
+        _position, _title, _image];
+}
+@end

@@ -7032,6 +7032,41 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UIShapeResolutionContext : NSObject {
+@public
+    id _contentShape;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithContentShape:(id)contentShape;
+- (id)contentShape;
+- (void)setContentShape:(id)contentShape;
+- (NSString *)description;
+@end
+
+@interface UISliderTick : NSObject {
+@public
+    double _position;
+    NSString *_title;
+    id _image;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithPosition:(double)position
+                 title:(NSString *)title
+                 image:(id)image;
++ (id)tickWithPosition:(double)position
+                 title:(NSString *)title
+                 image:(id)image;
+- (double)position;
+- (void)setPosition:(double)position;
+- (NSString *)title;
+- (void)setTitle:(NSString *)title;
+- (id)image;
+- (void)setImage:(id)image;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

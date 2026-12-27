@@ -650,3 +650,5 @@ build_one searchtextfield GateSearchTextFieldApp com.example.gate.searchtextfiel
 build_one searchtoken GateSearchTokenApp com.example.gate.searchtoken
 build_one shadowproperties GateShadowPropertiesApp com.example.gate.shadowproperties
 build_one shape GateShapeApp com.example.gate.shape
+build_one shaperesolutioncontext GateShapeResolutionContextApp com.example.gate.shaperesolutioncontext
+build_one slidertick GateSliderTickApp com.example.gate.slidertick
