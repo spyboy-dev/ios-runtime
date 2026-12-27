@@ -5284,11 +5284,12 @@ pub mod libsys_fn {
     // trio between dxprintf and exec
     // in the registry are separate
     // singles/families, not this one).
-    // Handler slice: path/argv/envp
-    // validation, then ENOTSUP, since
-    // the guest process image cannot
-    // be replaced; until then no exec
-    // is claimed.
+    // Path/argv/envp validation and
+    // guest-filesystem existence/dir
+    // checks are real, then ENOTSUP,
+    // since the guest process image
+    // cannot be replaced; no exec is
+    // faked.
     pub const EXECL: u32 = 2069;
     pub const EXECLE: u32 = 2070;
     pub const EXECLP: u32 = 2071;
@@ -37464,6 +37465,172 @@ fn call_libsys_fn_rest(
                         libsys.set_errno(core, errno);
                         ret_i64(gate, -1);
                     }
+                }
+            }
+        }
+        f::EXECL | f::EXECLE | f::EXECLP
+        | f::EXECV | f::EXECVE
+        | f::EXECVP => {
+            // exec(3) family: execl/execle/
+            // execlp take arg0 in x1 and the
+            // rest of argv (execle: then
+            // envp) as stack varargs;
+            // execv/execve/execvp take an
+            // argv array (execve: envp
+            // array in x2). Validation and
+            // the guest-filesystem checks
+            // are real: NULL/unreadable
+            // path, argv, envp or strings
+            // EFAULT, empty path ENOENT,
+            // empty argv EINVAL, missing
+            // file the resolver's errno,
+            // directory EACCES. A real
+            // file still cannot replace
+            // the guest process image, so
+            // it fails ENOTSUP; no exec,
+            // PATH search (p forms resolve
+            // like other relative guest
+            // paths) or new image is
+            // faked.
+            const E2BIG: i32 = 7;
+            let list = matches!(
+                index,
+                f::EXECL | f::EXECLE
+                    | f::EXECLP
+            );
+            let with_env = matches!(
+                index,
+                f::EXECLE | f::EXECVE
+            );
+            let result: Result<(), i32> =
+                (|| {
+                    let path = if x[0] == 0 {
+                        return Err(EFAULT);
+                    } else {
+                        core.read_cstr(x[0])
+                            .map_err(|_| EFAULT)?
+                    };
+                    if path.is_empty() {
+                        return Err(ENOENT);
+                    }
+                    let mut argv: Vec<u64> =
+                        Vec::new();
+                    let mut envp = 0u64;
+                    if list {
+                        if x[1] == 0 {
+                            return Err(EINVAL);
+                        }
+                        argv.push(x[1]);
+                        let mut slot = gate.sp;
+                        loop {
+                            if argv.len() > 1024 {
+                                return Err(E2BIG);
+                            }
+                            let ptr = core
+                                .read_u64(slot)
+                                .map_err(|_| {
+                                    EFAULT
+                                })?;
+                            slot += 8;
+                            if ptr == 0 {
+                                break;
+                            }
+                            argv.push(ptr);
+                        }
+                        if with_env {
+                            envp = core
+                                .read_u64(slot)
+                                .map_err(|_| {
+                                    EFAULT
+                                })?;
+                        }
+                    } else {
+                        if x[1] == 0 {
+                            return Err(EFAULT);
+                        }
+                        let mut slot = x[1];
+                        loop {
+                            if argv.len() > 1024 {
+                                return Err(E2BIG);
+                            }
+                            let ptr = core
+                                .read_u64(slot)
+                                .map_err(|_| {
+                                    EFAULT
+                                })?;
+                            slot += 8;
+                            if ptr == 0 {
+                                break;
+                            }
+                            argv.push(ptr);
+                        }
+                        if argv.is_empty() {
+                            return Err(EINVAL);
+                        }
+                        if with_env {
+                            envp = x[2];
+                        }
+                    }
+                    for ptr in &argv {
+                        core.read_cstr(*ptr)
+                            .map_err(|_| EFAULT)?;
+                    }
+                    if with_env {
+                        if envp == 0 {
+                            return Err(EFAULT);
+                        }
+                        let mut slot = envp;
+                        let mut count = 0usize;
+                        loop {
+                            if count > 1024 {
+                                return Err(E2BIG);
+                            }
+                            let ptr = core
+                                .read_u64(slot)
+                                .map_err(|_| {
+                                    EFAULT
+                                })?;
+                            slot += 8;
+                            if ptr == 0 {
+                                break;
+                            }
+                            count += 1;
+                            core.read_cstr(ptr)
+                                .map_err(|_| {
+                                    EFAULT
+                                })?;
+                        }
+                    }
+                    let mut state =
+                        cell.borrow_mut();
+                    let (host, _) = state
+                        .libsys
+                        .resolve_path_checked(
+                            &path, true,
+                        )?;
+                    match std::fs::metadata(
+                        &host,
+                    ) {
+                        Ok(meta)
+                            if meta.is_dir() =>
+                        {
+                            Err(EACCES)
+                        }
+                        Ok(_) => Err(ENOTSUP),
+                        Err(e) => {
+                            Err(errno_of(&e))
+                        }
+                    }
+                })();
+            match result {
+                Ok(()) => ret_i64(gate, -1),
+                Err(errno) => {
+                    let mut state =
+                        cell.borrow_mut();
+                    state
+                        .libsys
+                        .set_errno(core, errno);
+                    ret_i64(gate, -1);
                 }
             }
         }
@@ -81452,5 +81619,216 @@ mod tests {
         }
         assert_eq!(cell.borrow().log_lines,
                    vec!["dx n=42"; 3]);
+    }
+    #[test]
+    fn exec_family_guest_round_trip() {
+        // exec(3) family: validation and
+        // guest-filesystem checks real,
+        // a real file ENOTSUP since the
+        // guest image cannot be
+        // replaced; no exec faked.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_execl", f::EXECL),
+            ("_execle", f::EXECLE),
+            ("_execlp", f::EXECLP),
+            ("_execv", f::EXECV),
+            ("_execve", f::EXECVE),
+            ("_execvp", f::EXECVP),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::EXECVP);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9], sp: u64|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        // Real sandbox file via guest
+        // open (O_RDWR|O_CREAT|O_TRUNC).
+        let path = write_cstr(
+            &mut core,
+            &format!(
+                "/tmp/exec-family-test-{}",
+                std::process::id()),
+        );
+        let fd = call(
+            &mut core, f::OPEN,
+            [path, 0x0602, 0o600, 0, 0, 0,
+             0, 0, 0],
+            0,
+        );
+        assert!(fd > 2, "{fd}");
+        let arg0 = write_cstr(&mut core, "prog");
+        let arg1 = write_cstr(&mut core, "-x");
+        let env0 =
+            write_cstr(&mut core, "A=1");
+        let argv = core.data_alloc(24, 8);
+        core.write_u64(argv, arg0);
+        core.write_u64(argv + 8, arg1);
+        core.write_u64(argv + 16, 0);
+        let envp = core.data_alloc(16, 8);
+        core.write_u64(envp, env0);
+        core.write_u64(envp + 8, 0);
+        let empty_env =
+            core.data_alloc(8, 8);
+        core.write_u64(empty_env, 0);
+        // Stack varargs: [arg1, NULL]
+        // for execl/execlp, [NULL, envp]
+        // for execle.
+        let stack = core.data_alloc(16, 8);
+        core.write_u64(stack, arg1);
+        core.write_u64(stack + 8, 0);
+        let stack_env =
+            core.data_alloc(16, 8);
+        core.write_u64(stack_env, 0);
+        core.write_u64(stack_env + 8, envp);
+        // Valid forms on a real file:
+        // ENOTSUP, image not replaced.
+        for (index, x, sp) in [
+            (f::EXECV,
+             [path, argv, 0, 0, 0, 0, 0, 0, 0],
+             0),
+            (f::EXECVE,
+             [path, argv, envp, 0, 0, 0, 0,
+              0, 0],
+             0),
+            (f::EXECVE,
+             [path, argv, empty_env, 0, 0,
+              0, 0, 0, 0],
+             0),
+            (f::EXECVP,
+             [path, argv, 0, 0, 0, 0, 0, 0, 0],
+             0),
+            (f::EXECL,
+             [path, arg0, 0, 0, 0, 0, 0, 0, 0],
+             stack),
+            (f::EXECLP,
+             [path, arg0, 0, 0, 0, 0, 0, 0, 0],
+             stack),
+            (f::EXECLE,
+             [path, arg0, 0, 0, 0, 0, 0, 0, 0],
+             stack_env),
+        ] {
+            assert_eq!(call(
+                &mut core, index, x, sp,
+            ), -1);
+            assert_eq!(errno(&mut core),
+                       ENOTSUP);
+        }
+        // Missing file ENOENT, directory
+        // EACCES.
+        let missing = write_cstr(
+            &mut core,
+            "/tmp/exec-family-no-such-file");
+        assert_eq!(call(
+            &mut core, f::EXECV,
+            [missing, argv, 0, 0, 0, 0, 0,
+             0, 0],
+            0,
+        ), -1);
+        assert_eq!(errno(&mut core), ENOENT);
+        let dir = write_cstr(&mut core, "/tmp");
+        assert_eq!(call(
+            &mut core, f::EXECV,
+            [dir, argv, 0, 0, 0, 0, 0, 0, 0],
+            0,
+        ), -1);
+        assert_eq!(errno(&mut core), EACCES);
+        // Path validation.
+        let empty = write_cstr(&mut core, "");
+        for (bad, want) in [
+            (0, EFAULT),
+            (0xdead_0000, EFAULT),
+            (empty, ENOENT),
+        ] {
+            assert_eq!(call(
+                &mut core, f::EXECV,
+                [bad, argv, 0, 0, 0, 0, 0,
+                 0, 0],
+                0,
+            ), -1);
+            assert_eq!(errno(&mut core), want);
+        }
+        // argv/envp validation.
+        let empty_argv =
+            core.data_alloc(8, 8);
+        core.write_u64(empty_argv, 0);
+        let bad_argv = core.data_alloc(16, 8);
+        core.write_u64(bad_argv, 0xdead_0000);
+        core.write_u64(bad_argv + 8, 0);
+        let bad_env = core.data_alloc(16, 8);
+        core.write_u64(bad_env, 0xdead_0000);
+        core.write_u64(bad_env + 8, 0);
+        for (index, x, sp, want) in [
+            (f::EXECV,
+             [path, 0, 0, 0, 0, 0, 0, 0, 0],
+             0, EFAULT),
+            (f::EXECV,
+             [path, empty_argv, 0, 0, 0, 0,
+              0, 0, 0],
+             0, EINVAL),
+            (f::EXECV,
+             [path, bad_argv, 0, 0, 0, 0, 0,
+              0, 0],
+             0, EFAULT),
+            (f::EXECVE,
+             [path, argv, 0, 0, 0, 0, 0, 0, 0],
+             0, EFAULT),
+            (f::EXECVE,
+             [path, argv, bad_env, 0, 0, 0,
+              0, 0, 0],
+             0, EFAULT),
+            (f::EXECL,
+             [path, 0, 0, 0, 0, 0, 0, 0, 0],
+             stack, EINVAL),
+            (f::EXECL,
+             [path, arg0, 0, 0, 0, 0, 0, 0, 0],
+             0xdead_0000, EFAULT),
+        ] {
+            assert_eq!(call(
+                &mut core, index, x, sp,
+            ), -1);
+            assert_eq!(errno(&mut core), want);
+        }
+        // execle with NULL envp after the
+        // terminator: EFAULT.
+        let stack_null_env =
+            core.data_alloc(16, 8);
+        core.write_u64(stack_null_env, 0);
+        core.write_u64(stack_null_env + 8, 0);
+        assert_eq!(call(
+            &mut core, f::EXECLE,
+            [path, arg0, 0, 0, 0, 0, 0, 0, 0],
+            stack_null_env,
+        ), -1);
+        assert_eq!(errno(&mut core), EFAULT);
     }
 }
