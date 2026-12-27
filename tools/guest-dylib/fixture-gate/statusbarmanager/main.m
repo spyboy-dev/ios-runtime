@@ -80,6 +80,10 @@ static BOOL doubleEq(double a, double b) {
         initWithFrame:CGRectMake(20, 330, 350, 40)];
     [_stateLabel setTextAlignment:NSTextAlignmentCenter];
     [view addSubview:_stateLabel];
+    [self buttonWithTitle:@"Run" x:60
+        action:@selector(runTapped:) inView:view];
+    [self buttonWithTitle:@"Edges" x:220
+        action:@selector(edgesTapped:) inView:view];
     _subject = [[UIStatusBarManager alloc] init];
     check(_subject != nil);
     check(doubleEq([_subject statusBarFrame].size.height, 0));

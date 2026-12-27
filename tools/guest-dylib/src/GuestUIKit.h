@@ -7256,6 +7256,40 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UIStoryboardPopoverSegue : UIStoryboardSegue {
+@public
+    id _popoverController;
+    NSInteger _performCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithIdentifier:(NSString *)identifier
+                  source:(UIViewController *)source
+             destination:(UIViewController *)destination;
+- (UIViewController *)source;
+- (UIViewController *)destination;
+- (id)popoverController;
+- (void)perform;
+- (NSString *)description;
+@end
+
+@interface UIStoryboardUnwindSegueSource : NSObject {
+@public
+    id _source;
+    id _sender;
+    SEL _unwindAction;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithSource:(id)source sender:(id)sender
+        unwindAction:(SEL)action;
+- (id)source;
+- (id)sourceViewController;
+- (id)sender;
+- (SEL)unwindAction;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

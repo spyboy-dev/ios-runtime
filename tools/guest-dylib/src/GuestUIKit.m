@@ -23483,3 +23483,75 @@ viewControllerProvider:(id)provider {
         (long)_statusBarStyle, (int)_statusBarHidden];
 }
 @end
+
+@implementation UIStoryboardPopoverSegue
+- (id)init {
+    self = [super init];
+    if (self) {
+        _identifier = nil;
+        _sourceViewController = nil;
+        _destinationViewController = nil;
+        _popoverController = nil;
+        _performCount = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithIdentifier:(NSString *)identifier
+                  source:(UIViewController *)source
+             destination:(UIViewController *)destination {
+    if (!source || !destination) return nil;
+    self = [super initWithIdentifier:identifier
+                              source:source
+                         destination:destination];
+    if (self) {
+        _popoverController = nil;
+        _performCount = 0;
+    }
+    return self;
+}
+- (UIViewController *)source { return _sourceViewController; }
+- (UIViewController *)destination {
+    return _destinationViewController;
+}
+- (id)popoverController { return _popoverController; }
+- (void)perform { _performCount++; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIStoryboardPopoverSegue: identifier=%@ popover=%@ performs=%ld>",
+        _identifier, _popoverController, (long)_performCount];
+}
+@end
+
+@implementation UIStoryboardUnwindSegueSource
+- (id)init {
+    self = [super init];
+    if (self) {
+        _source = nil;
+        _sender = nil;
+        _unwindAction = (SEL)0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithSource:(id)source sender:(id)sender
+        unwindAction:(SEL)action {
+    if (!source || !action) return nil;
+    self = [super init];
+    if (self) {
+        _source = source;
+        _sender = sender;
+        _unwindAction = action;
+    }
+    return self;
+}
+- (id)source { return _source; }
+- (id)sourceViewController { return _source; }
+- (id)sender { return _sender; }
+- (SEL)unwindAction { return _unwindAction; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIStoryboardUnwindSegueSource: source=%@ sender=%@ action=%p>",
+        _source, _sender, (void *)_unwindAction];
+}
+@end
