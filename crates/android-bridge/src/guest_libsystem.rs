@@ -5175,7 +5175,29 @@ pub mod libsys_fn {
     pub const DNS_CLASS_STRING: u32 = 2042;
     pub const DNS_TYPE_NUMBER: u32 = 2043;
     pub const DNS_TYPE_STRING: u32 = 2044;
-    pub const LAST: u32 = 2044;
+    // dns handle lifecycle/config past
+    // dns_type_string so no existing
+    // index moves: all seven were
+    // registry symbols only, no alias or
+    // handler anywhere in the bridge.
+    // Handler slice: dns_open(options)
+    // hands out an opaque handle over
+    // modelled defaults, dns_free drops
+    // it, dns_set_debug and the buffer
+    // size pair read/write handle state,
+    // dns_search_list_count/domain answer
+    // the modelled search list; no
+    // resolver or network claimed, the
+    // lookup/query/parse/print family
+    // stays for a later slice.
+    pub const DNS_OPEN: u32 = 2045;
+    pub const DNS_FREE: u32 = 2046;
+    pub const DNS_SET_DEBUG: u32 = 2047;
+    pub const DNS_GET_BUFFER_SIZE: u32 = 2048;
+    pub const DNS_SET_BUFFER_SIZE: u32 = 2049;
+    pub const DNS_SEARCH_LIST_COUNT: u32 = 2050;
+    pub const DNS_SEARCH_LIST_DOMAIN: u32 = 2051;
+    pub const LAST: u32 = 2051;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6467,6 +6489,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_dns_class_string" => f::DNS_CLASS_STRING,
         "_dns_type_number" => f::DNS_TYPE_NUMBER,
         "_dns_type_string" => f::DNS_TYPE_STRING,
+        "_dns_open" => f::DNS_OPEN,
+        "_dns_free" => f::DNS_FREE,
+        "_dns_set_debug" => f::DNS_SET_DEBUG,
+        "_dns_get_buffer_size" =>
+            f::DNS_GET_BUFFER_SIZE,
+        "_dns_set_buffer_size" =>
+            f::DNS_SET_BUFFER_SIZE,
+        "_dns_search_list_count" =>
+            f::DNS_SEARCH_LIST_COUNT,
+        "_dns_search_list_domain" =>
+            f::DNS_SEARCH_LIST_DOMAIN,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -76540,7 +76573,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DNS_TYPE_STRING);
+        assert_eq!(f::LAST, f::DNS_SEARCH_LIST_DOMAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -76902,7 +76935,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DNS_TYPE_STRING);
+        assert_eq!(f::LAST, f::DNS_SEARCH_LIST_DOMAIN);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -77289,7 +77322,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DNS_TYPE_STRING);
+        assert_eq!(f::LAST, f::DNS_SEARCH_LIST_DOMAIN);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -77646,7 +77679,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DNS_TYPE_STRING);
+        assert_eq!(f::LAST, f::DNS_SEARCH_LIST_DOMAIN);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -77793,7 +77826,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DNS_TYPE_STRING);
+        assert_eq!(f::LAST, f::DNS_SEARCH_LIST_DOMAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
