@@ -22528,3 +22528,185 @@ static BOOL guestWidenFinite(double v) {
         _searchBar, (int)_isActive, _searchResultsTitle];
 }
 @end
+
+@implementation UISearchSuggestionItem
+- (id)init {
+    self = [super init];
+    if (self) {
+        _localizedSuggestion = nil;
+        _localizedAttributedSuggestion = nil;
+        _localizedDescription = nil;
+        _iconImage = nil;
+        _representedObject = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithLocalizedSuggestion:(NSString *)suggestion {
+    self = [self init];
+    if (self) {
+        _localizedSuggestion = suggestion;
+    }
+    return self;
+}
+- (id)initWithLocalizedSuggestion:(NSString *)suggestion
+             localizedDescription:(NSString *)description {
+    self = [self initWithLocalizedSuggestion:suggestion];
+    if (self) {
+        _localizedDescription = description;
+    }
+    return self;
+}
+- (id)initWithLocalizedSuggestion:(NSString *)suggestion
+             localizedDescription:(NSString *)description
+                        iconImage:(id)iconImage {
+    self = [self initWithLocalizedSuggestion:suggestion
+                        localizedDescription:description];
+    if (self) {
+        _iconImage = iconImage;
+    }
+    return self;
+}
+- (id)initWithLocalizedAttributedSuggestion:
+    (NSAttributedString *)suggestion {
+    self = [self init];
+    if (self) {
+        _localizedAttributedSuggestion = suggestion;
+    }
+    return self;
+}
+- (id)initWithLocalizedAttributedSuggestion:
+    (NSAttributedString *)suggestion
+             localizedDescription:(NSString *)description {
+    self = [self initWithLocalizedAttributedSuggestion:suggestion];
+    if (self) {
+        _localizedDescription = description;
+    }
+    return self;
+}
+- (id)initWithLocalizedAttributedSuggestion:
+    (NSAttributedString *)suggestion
+             localizedDescription:(NSString *)description
+                        iconImage:(id)iconImage {
+    self = [self initWithLocalizedAttributedSuggestion:suggestion
+                        localizedDescription:description];
+    if (self) {
+        _iconImage = iconImage;
+    }
+    return self;
+}
++ (id)suggestionWithLocalizedSuggestion:(NSString *)suggestion {
+    return [[self alloc] initWithLocalizedSuggestion:suggestion];
+}
++ (id)suggestionWithLocalizedSuggestion:(NSString *)suggestion
+                      descriptionString:(NSString *)description {
+    return [[self alloc] initWithLocalizedSuggestion:suggestion
+                                localizedDescription:description];
+}
++ (id)suggestionWithLocalizedSuggestion:(NSString *)suggestion
+                      descriptionString:(NSString *)description
+                              iconImage:(id)iconImage {
+    return [[self alloc] initWithLocalizedSuggestion:suggestion
+                                localizedDescription:description
+                                           iconImage:iconImage];
+}
++ (id)suggestionWithLocalizedAttributedSuggestion:
+    (NSAttributedString *)suggestion {
+    return [[self alloc]
+        initWithLocalizedAttributedSuggestion:suggestion];
+}
++ (id)suggestionWithLocalizedAttributedSuggestion:
+    (NSAttributedString *)suggestion
+                      descriptionString:(NSString *)description {
+    return [[self alloc]
+        initWithLocalizedAttributedSuggestion:suggestion
+                         localizedDescription:description];
+}
++ (id)suggestionWithLocalizedAttributedSuggestion:
+    (NSAttributedString *)suggestion
+                      descriptionString:(NSString *)description
+                              iconImage:(id)iconImage {
+    return [[self alloc]
+        initWithLocalizedAttributedSuggestion:suggestion
+                         localizedDescription:description
+                                    iconImage:iconImage];
+}
+- (NSString *)localizedSuggestion {
+    if (_localizedSuggestion != nil) {
+        return _localizedSuggestion;
+    }
+    if (_localizedAttributedSuggestion != nil) {
+        return [(id)_localizedAttributedSuggestion string];
+    }
+    return nil;
+}
+- (NSAttributedString *)localizedAttributedSuggestion {
+    return _localizedAttributedSuggestion;
+}
+- (NSString *)localizedDescription {
+    return _localizedDescription;
+}
+- (id)iconImage { return _iconImage; }
+- (id)representedObject { return _representedObject; }
+- (void)setRepresentedObject:(id)representedObject {
+    _representedObject = representedObject;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISearchSuggestionItem: localizedSuggestion=%@ localizedDescription=%@ iconImage=%@>",
+        [self localizedSuggestion], _localizedDescription,
+        _iconImage];
+}
+@end
+
+@implementation UISearchTab
+- (id)init {
+    self = [super init];
+    if (self) {
+        _identifier = nil;
+        _title = nil;
+        _image = nil;
+        _viewControllerProvider = nil;
+        _automaticallyActivatesSearch = YES;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithViewControllerProvider:(id)provider {
+    self = [self init];
+    if (self) {
+        _viewControllerProvider = provider;
+    }
+    return self;
+}
+- (id)initWithTitle:(NSString *)title
+              image:(id)image
+         identifier:(NSString *)identifier
+viewControllerProvider:(id)provider {
+    self = [self init];
+    if (self) {
+        _title = title;
+        _image = image;
+        _identifier = identifier;
+        _viewControllerProvider = provider;
+    }
+    return self;
+}
+- (NSString *)identifier { return _identifier; }
+- (NSString *)title { return _title; }
+- (void)setTitle:(NSString *)title { _title = title; }
+- (id)image { return _image; }
+- (void)setImage:(id)image { _image = image; }
+- (BOOL)automaticallyActivatesSearch {
+    return _automaticallyActivatesSearch;
+}
+- (void)setAutomaticallyActivatesSearch:(BOOL)activates {
+    _automaticallyActivatesSearch = activates;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISearchTab: identifier=%@ title=%@ automaticallyActivatesSearch=%d>",
+        _identifier, _title,
+        (int)_automaticallyActivatesSearch];
+}
+@end
