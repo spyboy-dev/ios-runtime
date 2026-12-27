@@ -5254,7 +5254,24 @@ pub mod libsys_fn {
     pub const DNS_LOOKUP: u32 = 2062;
     pub const DNS_QUERY: u32 = 2063;
     pub const DNS_SEARCH: u32 = 2064;
-    pub const LAST: u32 = 2064;
+    // dxprintf family past dns_search
+    // so no existing index moves: all
+    // four were registry symbols only,
+    // no alias or handler anywhere in
+    // the bridge (dqhashshift and drem
+    // between dns and dxprintf in the
+    // registry are separate singles,
+    // not this family). Handler slice:
+    // Darwin debug xprintf output
+    // through the guest stdio/format
+    // machinery, exec forms taking a
+    // callback; until then nothing is
+    // printed and no output claimed.
+    pub const DXPRINTF: u32 = 2065;
+    pub const DXPRINTF_EXEC: u32 = 2066;
+    pub const VDXPRINTF: u32 = 2067;
+    pub const VDXPRINTF_EXEC: u32 = 2068;
+    pub const LAST: u32 = 2068;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6578,6 +6595,11 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_dns_lookup" => f::DNS_LOOKUP,
         "_dns_query" => f::DNS_QUERY,
         "_dns_search" => f::DNS_SEARCH,
+        "_dxprintf" => f::DXPRINTF,
+        "_dxprintf_exec" => f::DXPRINTF_EXEC,
+        "_vdxprintf" => f::VDXPRINTF,
+        "_vdxprintf_exec" =>
+            f::VDXPRINTF_EXEC,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -78480,7 +78502,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DNS_SEARCH);
+        assert_eq!(f::LAST, f::VDXPRINTF_EXEC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -78842,7 +78864,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DNS_SEARCH);
+        assert_eq!(f::LAST, f::VDXPRINTF_EXEC);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -79229,7 +79251,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DNS_SEARCH);
+        assert_eq!(f::LAST, f::VDXPRINTF_EXEC);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -79586,7 +79608,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DNS_SEARCH);
+        assert_eq!(f::LAST, f::VDXPRINTF_EXEC);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -79733,7 +79755,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DNS_SEARCH);
+        assert_eq!(f::LAST, f::VDXPRINTF_EXEC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -79941,7 +79963,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::DNS_SEARCH);
+                   f::VDXPRINTF_EXEC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -80239,7 +80261,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::DNS_SEARCH);
+                   f::VDXPRINTF_EXEC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -80651,7 +80673,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::DNS_SEARCH);
+                   f::VDXPRINTF_EXEC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -80944,7 +80966,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DNS_SEARCH);
+        assert_eq!(f::LAST, f::VDXPRINTF_EXEC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
