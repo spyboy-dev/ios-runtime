@@ -187,7 +187,7 @@ jobs:
           shared-key: qemu
       - name: Install qemu
         run: |
-          curl -fsSL -o /tmp/qemu-aarch64.tar.gz https://github.com/multiarch/qemu-user-static/releases/download/v7.2.0-1/qemu-aarch64-static.tar.gz
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o /tmp/qemu-aarch64.tar.gz https://github.com/multiarch/qemu-user-static/releases/download/v7.2.0-1/qemu-aarch64-static.tar.gz
           tar -xzf /tmp/qemu-aarch64.tar.gz -C /tmp
           sudo install -m 755 /tmp/qemu-aarch64-static /usr/local/bin/qemu-aarch64-static
           qemu-aarch64-static --version
@@ -221,11 +221,15 @@ jobs:
           # run 50087962335, parallel_damage_hash_probe run
           # 50060822160). A real probe failure fails both attempts.
           # Per-attempt deadline 900s, except app_gate_probe
-          # at 2700s: widening grew it past 300 gate fixtures
+          # at 3900s (run 52115886418, v0.268 widen328-337,
+          # hit the old 2700s at gate-tableviewplaceholder
+          # after 373 GATE launches, gates progressing, no
+          # hang; step/job caps 85/90m already fit):
+          # widening grew it past 300 gate fixtures
           # plus session/wide rows, and run 51384367682
           # launched ~116 fixtures in 900s before exit124
           # near the connection rows, i.e. cumulative fixture
-          # cost, not a hang. 2700s covers the full gate at
+          # cost, not a hang. The deadline covers the full gate at
           # that measured rate with headroom; no fixture or
           # assertion is dropped. A timeout is NOT
           # retried: a guest hang would just hang again and
@@ -240,7 +244,7 @@ jobs:
             # child holding the stdout pipe would keep tee (and
             # the step) hanging past the deadline.
             deadline=900
-            if test "${{ matrix.probe }}" = app_gate_probe; then deadline=2700; fi
+            if test "${{ matrix.probe }}" = app_gate_probe; then deadline=3900; fi
             timeout --signal=TERM --kill-after=30s ${deadline}s \
               cargo test --release --target aarch64-linux-android -p android-bridge --test ${{ matrix.probe }} -- --nocapture > probe.log 2>&1 &
             cpid=$!
