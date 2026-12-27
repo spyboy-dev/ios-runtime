@@ -17235,7 +17235,7 @@ fn text_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str,
             rt.wave2.text_interactions.insert(handle, fresh);
             DispatchValue::Void
         }
-        "textInteractionMode" => DispatchValue::Int(state.mode),
+        "textInteractionMode" => dv_int(state.mode),
         "gesturesForFailureRequirements" => DispatchValue::Object(0),
         "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
         "hash" => DispatchValue::Int(handle),
