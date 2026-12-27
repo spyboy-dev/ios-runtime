@@ -668,3 +668,5 @@ build_one swipeactionsconfiguration GateSwipeActionsConfigurationApp com.example
 build_one symbolcontenttransition GateSymbolContentTransitionApp com.example.gate.symbolcontenttransition
 build_one symboleffectcompletioncontext GateSymbolEffectCompletionContextApp com.example.gate.symboleffectcompletioncontext
 build_one tabaccessory GateTabAccessoryApp com.example.gate.tabaccessory
+build_one tabgroup GateTabGroupApp com.example.gate.tabgroup
+build_one tabsidebaritem GateTabSidebarItemApp com.example.gate.tabsidebaritem

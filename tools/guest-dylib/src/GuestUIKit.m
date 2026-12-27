@@ -23703,3 +23703,72 @@ viewControllerProvider:(id)provider {
         @"<UITabAccessory: contentView=%@>", _contentView];
 }
 @end
+
+@implementation UITabGroup
+- (id)init {
+    self = [super init];
+    if (self) {
+        _title = nil;
+        _image = nil;
+        _identifier = nil;
+        _children = nil;
+        _viewControllerProvider = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTitle:(NSString *)title image:(id)image
+         identifier:(NSString *)identifier
+           children:(id)children
+viewControllerProvider:(id)provider {
+    if (!title || [title length] == 0) return nil;
+    if (!identifier || [identifier length] == 0) return nil;
+    if (!children) return nil;
+    self = [super init];
+    if (self) {
+        _title = title;
+        _image = image;
+        _identifier = identifier;
+        _children = children;
+        _viewControllerProvider = provider;
+    }
+    return self;
+}
+- (NSString *)title { return _title; }
+- (id)image { return _image; }
+- (NSString *)identifier { return _identifier; }
+- (id)children { return _children; }
+- (id)selectedChild { return nil; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITabGroup: title=%@ identifier=%@ children=%@>",
+        _title, _identifier, _children];
+}
+@end
+
+@implementation UITabSidebarItem
+- (id)init {
+    self = [super init];
+    if (self) {
+        _request = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithRequest:(id)request {
+    if (!request) return nil;
+    self = [super init];
+    if (self) {
+        _request = request;
+    }
+    return self;
+}
+- (id)request { return _request; }
+- (id)tab { return nil; }
+- (id)action { return nil; }
+- (id)accessories { return nil; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITabSidebarItem: request=%@>", _request];
+}
+@end

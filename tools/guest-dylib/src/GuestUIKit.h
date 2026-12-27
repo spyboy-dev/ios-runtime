@@ -7355,6 +7355,45 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+// UITabGroup is a UITab subclass
+// on iOS; UITab itself is not
+// a guest class here.
+@interface UITabGroup : NSObject {
+@public
+    NSString *_title;
+    id _image;
+    NSString *_identifier;
+    id _children;
+    id _viewControllerProvider;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTitle:(NSString *)title image:(id)image
+         identifier:(NSString *)identifier
+           children:(id)children
+viewControllerProvider:(id)provider;
+- (NSString *)title;
+- (id)image;
+- (NSString *)identifier;
+- (id)children;
+- (id)selectedChild;
+- (NSString *)description;
+@end
+
+@interface UITabSidebarItem : NSObject {
+@public
+    id _request;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithRequest:(id)request;
+- (id)request;
+- (id)tab;
+- (id)action;
+- (id)accessories;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
