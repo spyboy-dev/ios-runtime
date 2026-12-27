@@ -385,6 +385,16 @@ pub struct Wave2State {
     pub symbol_content_transitions: HashMap<u64, SymbolContentTransitionState>,
     pub symbol_effect_completion_contexts: HashMap<u64, SymbolEffectCompletionContextState>,
     pub tab_accessories: HashMap<u64, TabAccessoryState>,
+    pub tab_groups: HashMap<u64, TabGroupState>,
+    pub tab_sidebar_items: HashMap<u64, TabSidebarItemState>,
+    pub tab_sidebar_scroll_targets: HashMap<u64, TabSidebarScrollTargetState>,
+    pub table_view_diffable_data_sources: HashMap<u64, TableViewDiffableDataSourceState>,
+    pub table_view_diffable_data_source_references: HashMap<u64, TableViewDiffableDataSourceReferenceState>,
+    pub table_view_drop_placeholders: HashMap<u64, TableViewDropPlaceholderState>,
+    pub table_view_drop_proposals: HashMap<u64, TableViewDropProposalState>,
+    pub table_view_focus_update_contexts: HashMap<u64, TableViewFocusUpdateContextState>,
+    pub table_view_placeholders: HashMap<u64, TableViewPlaceholderState>,
+    pub table_view_row_actions: HashMap<u64, TableViewRowActionState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4394,6 +4404,165 @@ pub struct SymbolEffectCompletionContextState {
 #[derive(Debug, Clone, Default)]
 pub struct TabAccessoryState {
     pub content_view: u64,
+}
+
+/// A UITabGroup
+/// (gate widening 328).
+/// Title, image, identifier,
+/// children and provider held
+/// real; no tab group or sidebar
+/// is presented or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TabGroupState {
+    pub title: String,
+    pub image: u64,
+    pub identifier: String,
+    pub children: u64,
+    pub view_controller_provider: u64,
+}
+
+/// A UITabSidebarItem
+/// (gate widening 329).
+/// Request held real; tab,
+/// action and accessories stay
+/// nil with no sidebar. No
+/// sidebar item is presented.
+#[derive(Debug, Clone, Default)]
+pub struct TabSidebarItemState {
+    pub request: u64,
+}
+
+/// A UITabSidebarScrollTarget
+/// (gate widening 330).
+/// Kind (0 unspecified, 1 header,
+/// 2 footer, 3 tab) and tab held
+/// real; no scrolling is
+/// performed or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TabSidebarScrollTargetState {
+    pub kind: i64,
+    pub tab: u64,
+}
+
+/// A UITableViewDiffableDataSource
+/// (gate widening 331).
+/// Table view, cell provider and
+/// default row animation held
+/// real; no snapshot is applied
+/// or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TableViewDiffableDataSourceState {
+    pub table_view: u64,
+    pub cell_provider: u64,
+    pub default_row_animation: i64,
+}
+
+/// A UITableViewDiffableDataSourceReference
+/// (gate widening 332), the ObjC
+/// reference form of the diffable
+/// data source. Table view, cell
+/// provider and default row
+/// animation held real; no
+/// snapshot is applied or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TableViewDiffableDataSourceReferenceState {
+    pub table_view: u64,
+    pub cell_provider: u64,
+    pub default_row_animation: i64,
+}
+
+/// A UITableViewDropPlaceholder
+/// (gate widening 333), a
+/// UITableViewPlaceholder subclass
+/// flattened to NSObject like
+/// guest. Insertion index path,
+/// reuse identifier, cell update
+/// handler and preview parameters
+/// provider held real, handlers
+/// never invoked; no placeholder
+/// cell is shown or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TableViewDropPlaceholderState {
+    pub insertion_index_path: u64,
+    pub reuse_identifier: String,
+    pub cell_update_handler: u64,
+    pub preview_parameters_provider: u64,
+}
+
+/// A UITableViewDropProposal
+/// (gate widening 334), a
+/// UIDropProposal subclass
+/// flattened to NSObject like
+/// guest. Operation (cancel 0,
+/// forbidden 1, copy 2, move 3),
+/// intent (unspecified 0,
+/// insertAtDestinationIndexPath 1,
+/// insertIntoDestinationIndexPath
+/// 2), precise and
+/// prefersFullSizePreview held
+/// real; no drop is performed
+/// or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TableViewDropProposalState {
+    pub operation: i64,
+    pub intent: i64,
+    pub precise: bool,
+    pub prefers_full_size_preview: bool,
+}
+
+/// A UITableViewFocusUpdateContext
+/// (gate widening 335), a
+/// UIFocusUpdateContext subclass
+/// flattened to NSObject like
+/// guest. Real previously/next
+/// focused index path and view
+/// handles and focus heading
+/// (none 0, up 1, down 2, left 3,
+/// right 4, next 5, previous 6)
+/// held as given, nil paths/views
+/// allowed; no focus update is
+/// performed or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct TableViewFocusUpdateContextState {
+    pub previously_focused_index_path: u64,
+    pub next_focused_index_path: u64,
+    pub previously_focused_view: u64,
+    pub next_focused_view: u64,
+    pub focus_heading: i64,
+}
+
+/// A UITableViewPlaceholder
+/// (gate widening 336).
+/// Insertion index path, reuse
+/// identifier, row height and
+/// cell update handler held
+/// real, handler never invoked;
+/// no placeholder cell is
+/// shown or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TableViewPlaceholderState {
+    pub insertion_index_path: u64,
+    pub reuse_identifier: String,
+    pub row_height: f64,
+    pub cell_update_handler: u64,
+}
+
+/// A UITableViewRowAction
+/// (gate widening 337). Style
+/// (default 0, destructive 1,
+/// normal 2), title, handler,
+/// background color and
+/// background effect held real,
+/// handler never invoked; no
+/// row action is performed
+/// or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TableViewRowActionState {
+    pub style: i64,
+    pub title: String,
+    pub handler: u64,
+    pub background_color: u64,
+    pub background_effect: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10158,6 +10327,26 @@ impl UIKitRuntime {
             Some("UISymbolEffectCompletionContext")
         } else if w.tab_accessories.contains_key(&handle) {
             Some("UITabAccessory")
+        } else if w.tab_groups.contains_key(&handle) {
+            Some("UITabGroup")
+        } else if w.tab_sidebar_items.contains_key(&handle) {
+            Some("UITabSidebarItem")
+        } else if w.tab_sidebar_scroll_targets.contains_key(&handle) {
+            Some("UITabSidebarScrollTarget")
+        } else if w.table_view_diffable_data_sources.contains_key(&handle) {
+            Some("UITableViewDiffableDataSource")
+        } else if w.table_view_diffable_data_source_references.contains_key(&handle) {
+            Some("UITableViewDiffableDataSourceReference")
+        } else if w.table_view_drop_placeholders.contains_key(&handle) {
+            Some("UITableViewDropPlaceholder")
+        } else if w.table_view_drop_proposals.contains_key(&handle) {
+            Some("UITableViewDropProposal")
+        } else if w.table_view_focus_update_contexts.contains_key(&handle) {
+            Some("UITableViewFocusUpdateContext")
+        } else if w.table_view_placeholders.contains_key(&handle) {
+            Some("UITableViewPlaceholder")
+        } else if w.table_view_row_actions.contains_key(&handle) {
+            Some("UITableViewRowAction")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

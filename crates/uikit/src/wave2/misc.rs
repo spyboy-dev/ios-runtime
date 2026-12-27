@@ -15292,6 +15292,678 @@ fn tab_accessory_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, ar
     Some(Ok(result))
 }
 
+fn tab_group_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 328.
+    // Title, image, identifier,
+    // children and provider held
+    // real; nil/empty title or
+    // identifier, nil children and
+    // wrong types raise, old
+    // values stay. No tab group
+    // or sidebar is presented.
+    let state = rt.wave2.tab_groups.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITabGroup {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.tab_groups.insert(handle, TabGroupState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTitle:image:identifier:children:viewControllerProvider:" => {
+            let title = match args.get(0) {
+                Some(DispatchArg::Text(v)) if !v.is_empty() => v.clone(),
+                _ => return invalid("title must be a non-empty string"),
+            };
+            let image = match args.get(1) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                Some(DispatchArg::None) => 0,
+                _ => return invalid("image must be an object or nil"),
+            };
+            let identifier = match args.get(2) {
+                Some(DispatchArg::Text(v)) if !v.is_empty() => v.clone(),
+                _ => return invalid("identifier must be a non-empty string"),
+            };
+            let children = match args.get(3) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("children must be a non-nil object"),
+            };
+            let view_controller_provider = match args.get(4) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                Some(DispatchArg::None) => 0,
+                _ => return invalid("viewControllerProvider must be an object or nil"),
+            };
+            rt.wave2.tab_groups.insert(handle, TabGroupState {
+                title, image, identifier, children, view_controller_provider,
+            });
+            DispatchValue::Object(handle)
+        }
+        "title" => DispatchValue::Text(state.title.clone()),
+        "image" => DispatchValue::Object(state.image),
+        "identifier" => DispatchValue::Text(state.identifier.clone()),
+        "children" => DispatchValue::Object(state.children),
+        "selectedChild" => DispatchValue::Object(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITabGroup: title={} identifier={} children={}>",
+            state.title, state.identifier, state.children
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn tab_sidebar_item_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 329.
+    // Request held real; nil
+    // request and wrong types
+    // raise, old value stays.
+    // tab/action/accessories nil
+    // with no sidebar presented.
+    let state = rt.wave2.tab_sidebar_items.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITabSidebarItem {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.tab_sidebar_items.insert(handle, TabSidebarItemState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithRequest:" => {
+            let request = match args.get(0) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("request must be a non-nil object"),
+            };
+            rt.wave2.tab_sidebar_items.insert(handle, TabSidebarItemState { request });
+            DispatchValue::Object(handle)
+        }
+        "request" => DispatchValue::Object(state.request),
+        "tab" => DispatchValue::Object(0),
+        "action" => DispatchValue::Object(0),
+        "accessories" => DispatchValue::Object(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITabSidebarItem: request={}>", state.request
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn tab_sidebar_scroll_target_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 330.
+    // Kind and tab held real; nil
+    // tab and wrong types raise,
+    // old values stay. No scrolling
+    // is performed or faked.
+    let state = rt.wave2.tab_sidebar_scroll_targets.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITabSidebarScrollTarget {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.tab_sidebar_scroll_targets.insert(handle, TabSidebarScrollTargetState::default());
+            DispatchValue::Object(handle)
+        }
+        "targetForHeader" => {
+            rt.wave2.tab_sidebar_scroll_targets.insert(handle,
+                TabSidebarScrollTargetState { kind: 1, tab: 0 });
+            DispatchValue::Object(handle)
+        }
+        "targetForFooter" => {
+            rt.wave2.tab_sidebar_scroll_targets.insert(handle,
+                TabSidebarScrollTargetState { kind: 2, tab: 0 });
+            DispatchValue::Object(handle)
+        }
+        "targetForTab:" => {
+            let tab = match args.get(0) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("tab must be a non-nil object"),
+            };
+            rt.wave2.tab_sidebar_scroll_targets.insert(handle,
+                TabSidebarScrollTargetState { kind: 3, tab });
+            DispatchValue::Object(handle)
+        }
+        "kind" => dv_int(state.kind),
+        "tab" => DispatchValue::Object(state.tab),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITabSidebarScrollTarget: kind={} tab={}>", state.kind, state.tab
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn table_view_diffable_data_source_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 331.
+    // Table view, cell provider and
+    // default row animation held
+    // real; nil table view/provider,
+    // out-of-range animation and
+    // wrong types raise, old values
+    // stay. No snapshot is applied.
+    let state = rt.wave2.table_view_diffable_data_sources.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITableViewDiffableDataSource {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.table_view_diffable_data_sources.insert(handle, TableViewDiffableDataSourceState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTableView:cellProvider:" => {
+            let table_view = match args.get(0) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("tableView must be a non-nil object"),
+            };
+            let cell_provider = match args.get(1) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("cellProvider must be a non-nil object"),
+            };
+            rt.wave2.table_view_diffable_data_sources.insert(handle,
+                TableViewDiffableDataSourceState {
+                    table_view, cell_provider, default_row_animation: 0,
+                });
+            DispatchValue::Object(handle)
+        }
+        "tableView" => DispatchValue::Object(state.table_view),
+        "cellProvider" => DispatchValue::Object(state.cell_provider),
+        "defaultRowAnimation" => dv_int(state.default_row_animation),
+        "setDefaultRowAnimation:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Int(v)) if (0..=6).contains(v) || *v == 100 => *v,
+                _ => return invalid("defaultRowAnimation must be a valid row animation"),
+            };
+            let mut next = state.clone();
+            next.default_row_animation = value;
+            rt.wave2.table_view_diffable_data_sources.insert(handle, next);
+            DispatchValue::Object(handle)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITableViewDiffableDataSource: tableView={} animation={}>",
+            state.table_view, state.default_row_animation
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn table_view_diffable_data_source_reference_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 332.
+    // Table view, cell provider and
+    // default row animation held
+    // real; nil table view/provider,
+    // out-of-range animation and
+    // wrong types raise, old values
+    // stay. No snapshot is applied.
+    let state = rt.wave2.table_view_diffable_data_source_references.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITableViewDiffableDataSourceReference {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.table_view_diffable_data_source_references.insert(handle, TableViewDiffableDataSourceReferenceState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTableView:cellProvider:" => {
+            let table_view = match args.get(0) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("tableView must be a non-nil object"),
+            };
+            let cell_provider = match args.get(1) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("cellProvider must be a non-nil object"),
+            };
+            rt.wave2.table_view_diffable_data_source_references.insert(handle,
+                TableViewDiffableDataSourceReferenceState {
+                    table_view, cell_provider, default_row_animation: 0,
+                });
+            DispatchValue::Object(handle)
+        }
+        "tableView" => DispatchValue::Object(state.table_view),
+        "cellProvider" => DispatchValue::Object(state.cell_provider),
+        "defaultRowAnimation" => dv_int(state.default_row_animation),
+        "setDefaultRowAnimation:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Int(v)) if (0..=6).contains(v) || *v == 100 => *v,
+                _ => return invalid("defaultRowAnimation must be a valid row animation"),
+            };
+            let mut next = state.clone();
+            next.default_row_animation = value;
+            rt.wave2.table_view_diffable_data_source_references.insert(handle, next);
+            DispatchValue::Object(handle)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITableViewDiffableDataSourceReference: tableView={} animation={}>",
+            state.table_view, state.default_row_animation
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn table_view_drop_placeholder_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 333.
+    // Insertion index path, reuse
+    // identifier, cell update
+    // handler and preview
+    // parameters provider held
+    // real, never invoked; nil
+    // index path/handler, empty
+    // reuse identifier and wrong
+    // types raise, old values
+    // stay. Provider settable back
+    // to nil. No placeholder cell
+    // is shown or faked.
+    let state = rt.wave2.table_view_drop_placeholders.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITableViewDropPlaceholder {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.table_view_drop_placeholders.insert(handle, TableViewDropPlaceholderState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithInsertionIndexPath:reuseIdentifier:cellUpdateHandler:" => {
+            let insertion_index_path = match args.get(0) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("insertionIndexPath must be a non-nil object"),
+            };
+            let reuse_identifier = match args.get(1) {
+                Some(DispatchArg::Text(v)) if !v.is_empty() => v.clone(),
+                _ => return invalid("reuseIdentifier must be a non-empty string"),
+            };
+            let cell_update_handler = match args.get(2) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("cellUpdateHandler must be a non-nil object"),
+            };
+            rt.wave2.table_view_drop_placeholders.insert(handle,
+                TableViewDropPlaceholderState {
+                    insertion_index_path, reuse_identifier, cell_update_handler,
+                    preview_parameters_provider: 0,
+                });
+            DispatchValue::Object(handle)
+        }
+        "insertionIndexPath" => DispatchValue::Object(state.insertion_index_path),
+        "reuseIdentifier" => DispatchValue::Text(state.reuse_identifier.clone()),
+        "cellUpdateHandler" => DispatchValue::Object(state.cell_update_handler),
+        "setCellUpdateHandler:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                _ => return invalid("cellUpdateHandler must be an object"),
+            };
+            let mut next = state.clone();
+            next.cell_update_handler = value;
+            rt.wave2.table_view_drop_placeholders.insert(handle, next);
+            DispatchValue::Void
+        }
+        "previewParametersProvider" => DispatchValue::Object(state.preview_parameters_provider),
+        "setPreviewParametersProvider:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                _ => return invalid("previewParametersProvider must be an object"),
+            };
+            let mut next = state.clone();
+            next.preview_parameters_provider = value;
+            rt.wave2.table_view_drop_placeholders.insert(handle, next);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITableViewDropPlaceholder: insertionIndexPath={} reuseIdentifier={} previewParametersProvider={}>",
+            state.insertion_index_path, state.reuse_identifier,
+            state.preview_parameters_provider
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn table_view_drop_proposal_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 334. Real
+    // operation/intent held as
+    // given; operation must be
+    // cancel/forbidden/copy/move
+    // (0-3) and intent
+    // unspecified/insertAt/
+    // insertInto (0-2), wrong
+    // types raise
+    // NSInvalidArgumentException
+    // and old values stay.
+    // Inherited precise and
+    // prefersFullSizePreview
+    // settable. No drop performed.
+    let state = rt.wave2.table_view_drop_proposals.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITableViewDropProposal {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.table_view_drop_proposals.insert(handle, TableViewDropProposalState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithOperation:" | "initWithDropOperation:" | "initWithOperation:intent:" | "initWithDropOperation:intent:" => {
+            let operation = match args.get(0) {
+                Some(DispatchArg::Int(v)) if (0..=3).contains(v) => *v,
+                _ => return invalid("operation must be 0-3"),
+            };
+            let intent = if selector.contains("intent:") {
+                match args.get(1) {
+                    Some(DispatchArg::Int(v)) if (0..=2).contains(v) => *v,
+                    _ => return invalid("intent must be 0-2"),
+                }
+            } else { 0 };
+            rt.wave2.table_view_drop_proposals.insert(handle, TableViewDropProposalState {
+                operation,
+                intent,
+                precise: false,
+                prefers_full_size_preview: false,
+            });
+            DispatchValue::Object(handle)
+        }
+        "operation" => dv_int(state.operation),
+        "intent" => dv_int(state.intent),
+        "isPrecise" | "precise" => dv_int(i64::from(state.precise)),
+        "setPrecise:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Bool(v)) => *v,
+                Some(DispatchArg::Int(v)) => *v != 0,
+                _ => return invalid("precise must be a boolean"),
+            };
+            rt.wave2.table_view_drop_proposals.entry(handle).or_default().precise = value;
+            DispatchValue::Void
+        }
+        "prefersFullSizePreview" => dv_int(i64::from(state.prefers_full_size_preview)),
+        "setPrefersFullSizePreview:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Bool(v)) => *v,
+                Some(DispatchArg::Int(v)) => *v != 0,
+                _ => return invalid("prefersFullSizePreview must be a boolean"),
+            };
+            rt.wave2.table_view_drop_proposals.entry(handle).or_default().prefers_full_size_preview = value;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITableViewDropProposal: operation={} intent={} precise={} prefersFullSizePreview={}>",
+            state.operation, state.intent, i64::from(state.precise), i64::from(state.prefers_full_size_preview)
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn table_view_focus_update_context_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 335. Real
+    // previously/next focused
+    // index paths and views held
+    // as given, nil allowed,
+    // wrong types raise. Focus
+    // heading must be
+    // none/up/down/left/right/
+    // next/previous (0-6), else
+    // NSInvalidArgumentException
+    // and old value stays. No
+    // focus update performed.
+    let state = rt.wave2.table_view_focus_update_contexts.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITableViewFocusUpdateContext {what}"
+        ))))
+    };
+    let object_value = |args: &[DispatchArg]| match args.get(0) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.table_view_focus_update_contexts.insert(handle, TableViewFocusUpdateContextState::default());
+            DispatchValue::Object(handle)
+        }
+        "previouslyFocusedIndexPath" => DispatchValue::Object(state.previously_focused_index_path),
+        "setPreviouslyFocusedIndexPath:" => {
+            let value = match object_value(args) {
+                Some(v) => v,
+                None => return invalid("previouslyFocusedIndexPath must be an object"),
+            };
+            rt.wave2.table_view_focus_update_contexts.entry(handle).or_default().previously_focused_index_path = value;
+            DispatchValue::Void
+        }
+        "nextFocusedIndexPath" => DispatchValue::Object(state.next_focused_index_path),
+        "setNextFocusedIndexPath:" => {
+            let value = match object_value(args) {
+                Some(v) => v,
+                None => return invalid("nextFocusedIndexPath must be an object"),
+            };
+            rt.wave2.table_view_focus_update_contexts.entry(handle).or_default().next_focused_index_path = value;
+            DispatchValue::Void
+        }
+        "previouslyFocusedView" => DispatchValue::Object(state.previously_focused_view),
+        "setPreviouslyFocusedView:" => {
+            let value = match object_value(args) {
+                Some(v) => v,
+                None => return invalid("previouslyFocusedView must be an object"),
+            };
+            rt.wave2.table_view_focus_update_contexts.entry(handle).or_default().previously_focused_view = value;
+            DispatchValue::Void
+        }
+        "nextFocusedView" => DispatchValue::Object(state.next_focused_view),
+        "setNextFocusedView:" => {
+            let value = match object_value(args) {
+                Some(v) => v,
+                None => return invalid("nextFocusedView must be an object"),
+            };
+            rt.wave2.table_view_focus_update_contexts.entry(handle).or_default().next_focused_view = value;
+            DispatchValue::Void
+        }
+        "focusHeading" => dv_int(state.focus_heading),
+        "setFocusHeading:" => {
+            let heading = match args.get(0) {
+                Some(DispatchArg::Int(v)) if (0..=6).contains(v) => *v,
+                _ => return invalid("focusHeading must be 0-6"),
+            };
+            rt.wave2.table_view_focus_update_contexts.entry(handle).or_default().focus_heading = heading;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITableViewFocusUpdateContext: previouslyFocusedIndexPath={} nextFocusedIndexPath={} focusHeading={}>",
+            state.previously_focused_index_path, state.next_focused_index_path, state.focus_heading
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn table_view_placeholder_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 336.
+    // Insertion index path, reuse
+    // identifier, row height and
+    // cell update handler held
+    // real, handler never invoked;
+    // nil path, empty reuse id,
+    // negative/non-finite height
+    // and wrong types raise, old
+    // values stay. Handler
+    // settable back to nil. No
+    // placeholder cell shown.
+    let state = rt.wave2.table_view_placeholders.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITableViewPlaceholder {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.table_view_placeholders.insert(handle, TableViewPlaceholderState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithInsertionIndexPath:reuseIdentifier:rowHeight:" => {
+            let insertion_index_path = match args.get(0) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("insertionIndexPath must be a non-nil object"),
+            };
+            let reuse_identifier = match args.get(1) {
+                Some(DispatchArg::Text(v)) if !v.is_empty() => v.clone(),
+                _ => return invalid("reuseIdentifier must be a non-empty string"),
+            };
+            let row_height = match args.get(2) {
+                Some(DispatchArg::Number(v)) if v.is_finite() && *v >= 0.0 => *v,
+                Some(DispatchArg::Int(v)) if *v >= 0 => *v as f64,
+                _ => return invalid("rowHeight must be a finite number >= 0"),
+            };
+            rt.wave2.table_view_placeholders.insert(handle, TableViewPlaceholderState {
+                insertion_index_path, reuse_identifier, row_height, cell_update_handler: 0,
+            });
+            DispatchValue::Object(handle)
+        }
+        "insertionIndexPath" => DispatchValue::Object(state.insertion_index_path),
+        "reuseIdentifier" => DispatchValue::Text(state.reuse_identifier.clone()),
+        "rowHeight" => DispatchValue::Double(state.row_height),
+        "cellUpdateHandler" => DispatchValue::Object(state.cell_update_handler),
+        "setCellUpdateHandler:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                _ => return invalid("cellUpdateHandler must be an object"),
+            };
+            rt.wave2.table_view_placeholders.entry(handle).or_default().cell_update_handler = value;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITableViewPlaceholder: insertionIndexPath={} reuseIdentifier={} rowHeight={} cellUpdateHandler={}>",
+            state.insertion_index_path, state.reuse_identifier, state.row_height, state.cell_update_handler
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn table_view_row_action_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 337. Style
+    // (default/destructive/normal
+    // 0-2), title, handler,
+    // background color/effect
+    // held real, handler never
+    // invoked; out-of-range
+    // style, nil handler and
+    // wrong types raise, old
+    // values stay. Color/effect
+    // settable back to nil. No
+    // row action performed.
+    let state = rt.wave2.table_view_row_actions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITableViewRowAction {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.table_view_row_actions.insert(handle, TableViewRowActionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithStyle:title:handler:" => {
+            let style = match args.get(0) {
+                Some(DispatchArg::Int(v)) if (0..=2).contains(v) => *v,
+                _ => return invalid("style must be 0-2"),
+            };
+            let title = match args.get(1) {
+                Some(DispatchArg::Text(v)) => v.clone(),
+                _ => return invalid("title must be a string"),
+            };
+            let handler = match args.get(2) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("handler must be a non-nil object"),
+            };
+            rt.wave2.table_view_row_actions.insert(handle, TableViewRowActionState {
+                style, title, handler, background_color: 0, background_effect: 0,
+            });
+            DispatchValue::Object(handle)
+        }
+        "style" => dv_int(state.style),
+        "title" => DispatchValue::Text(state.title.clone()),
+        "setTitle:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Text(v)) => v.clone(),
+                _ => return invalid("title must be a string"),
+            };
+            rt.wave2.table_view_row_actions.entry(handle).or_default().title = value;
+            DispatchValue::Void
+        }
+        "backgroundColor" => DispatchValue::Object(state.background_color),
+        "setBackgroundColor:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                _ => return invalid("backgroundColor must be an object"),
+            };
+            rt.wave2.table_view_row_actions.entry(handle).or_default().background_color = value;
+            DispatchValue::Void
+        }
+        "backgroundEffect" => DispatchValue::Object(state.background_effect),
+        "setBackgroundEffect:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                _ => return invalid("backgroundEffect must be an object"),
+            };
+            rt.wave2.table_view_row_actions.entry(handle).or_default().background_effect = value;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITableViewRowAction: style={} title={} handler={} backgroundColor={} backgroundEffect={}>",
+            state.style, state.title, state.handler, state.background_color, state.background_effect
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -17586,6 +18258,66 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TabAccessoryState::default);
     }
+    if rt.class_inherits(class_name, "UITabGroup") {
+        rt.wave2
+            .tab_groups
+            .entry(handle)
+            .or_insert_with(TabGroupState::default);
+    }
+    if rt.class_inherits(class_name, "UITabSidebarItem") {
+        rt.wave2
+            .tab_sidebar_items
+            .entry(handle)
+            .or_insert_with(TabSidebarItemState::default);
+    }
+    if rt.class_inherits(class_name, "UITabSidebarScrollTarget") {
+        rt.wave2
+            .tab_sidebar_scroll_targets
+            .entry(handle)
+            .or_insert_with(TabSidebarScrollTargetState::default);
+    }
+    if rt.class_inherits(class_name, "UITableViewDiffableDataSource") {
+        rt.wave2
+            .table_view_diffable_data_sources
+            .entry(handle)
+            .or_insert_with(TableViewDiffableDataSourceState::default);
+    }
+    if rt.class_inherits(class_name, "UITableViewDiffableDataSourceReference") {
+        rt.wave2
+            .table_view_diffable_data_source_references
+            .entry(handle)
+            .or_insert_with(TableViewDiffableDataSourceReferenceState::default);
+    }
+    if rt.class_inherits(class_name, "UITableViewDropPlaceholder") {
+        rt.wave2
+            .table_view_drop_placeholders
+            .entry(handle)
+            .or_insert_with(TableViewDropPlaceholderState::default);
+    }
+    if rt.class_inherits(class_name, "UITableViewDropProposal") {
+        rt.wave2
+            .table_view_drop_proposals
+            .entry(handle)
+            .or_insert_with(TableViewDropProposalState::default);
+    }
+    if rt.class_inherits(class_name, "UITableViewFocusUpdateContext") {
+        rt.wave2
+            .table_view_focus_update_contexts
+            .entry(handle)
+            .or_insert_with(TableViewFocusUpdateContextState::default);
+    }
+    if rt.class_inherits(class_name, "UITableViewPlaceholder") {
+        rt.wave2
+            .table_view_placeholders
+            .entry(handle)
+            .or_insert_with(TableViewPlaceholderState::default);
+    }
+    if rt.class_inherits(class_name, "UITableViewRowAction") {
+        rt.wave2
+            .table_view_row_actions
+            .entry(handle)
+            .or_insert_with(TableViewRowActionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -19650,6 +20382,56 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.tab_groups.contains_key(&object) {
+        if let Some(result) = tab_group_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.tab_sidebar_items.contains_key(&object) {
+        if let Some(result) = tab_sidebar_item_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.tab_sidebar_scroll_targets.contains_key(&object) {
+        if let Some(result) = tab_sidebar_scroll_target_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.table_view_diffable_data_sources.contains_key(&object) {
+        if let Some(result) = table_view_diffable_data_source_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.table_view_diffable_data_source_references.contains_key(&object) {
+        if let Some(result) = table_view_diffable_data_source_reference_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.table_view_drop_placeholders.contains_key(&object) {
+        if let Some(result) = table_view_drop_placeholder_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.table_view_drop_proposals.contains_key(&object) {
+        if let Some(result) = table_view_drop_proposal_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.table_view_focus_update_contexts.contains_key(&object) {
+        if let Some(result) = table_view_focus_update_context_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.table_view_placeholders.contains_key(&object) {
+        if let Some(result) = table_view_placeholder_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.table_view_row_actions.contains_key(&object) {
+        if let Some(result) = table_view_row_action_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -20068,6 +20850,36 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.tab_accessories.contains_key(&object) {
         return tab_accessory_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.tab_groups.contains_key(&object) {
+        return tab_group_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.tab_sidebar_items.contains_key(&object) {
+        return tab_sidebar_item_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.tab_sidebar_scroll_targets.contains_key(&object) {
+        return tab_sidebar_scroll_target_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.table_view_diffable_data_sources.contains_key(&object) {
+        return table_view_diffable_data_source_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.table_view_diffable_data_source_references.contains_key(&object) {
+        return table_view_diffable_data_source_reference_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.table_view_drop_placeholders.contains_key(&object) {
+        return table_view_drop_placeholder_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.table_view_drop_proposals.contains_key(&object) {
+        return table_view_drop_proposal_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.table_view_focus_update_contexts.contains_key(&object) {
+        return table_view_focus_update_context_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.table_view_placeholders.contains_key(&object) {
+        return table_view_placeholder_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.table_view_row_actions.contains_key(&object) {
+        return table_view_row_action_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -23448,6 +24260,144 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("accessoryWithContentView:", "@@:@"),
             ("contentView", "@@:"),
             ("unspecified", "q@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITabGroup" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTitle:image:identifier:children:viewControllerProvider:", "@@:@@@@@"),
+            ("title", "@@:"),
+            ("image", "@@:"),
+            ("identifier", "@@:"),
+            ("children", "@@:"),
+            ("selectedChild", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITabSidebarItem" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithRequest:", "@@:@"),
+            ("request", "@@:"),
+            ("tab", "@@:"),
+            ("action", "@@:"),
+            ("accessories", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITabSidebarScrollTarget" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("targetForHeader", "@@:"),
+            ("targetForFooter", "@@:"),
+            ("targetForTab:", "@@:@"),
+            ("kind", "q@:"),
+            ("tab", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITableViewDiffableDataSource" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTableView:cellProvider:", "@@:@@"),
+            ("tableView", "@@:"),
+            ("cellProvider", "@@:"),
+            ("defaultRowAnimation", "q@:"),
+            ("setDefaultRowAnimation:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITableViewDiffableDataSourceReference" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTableView:cellProvider:", "@@:@@"),
+            ("tableView", "@@:"),
+            ("cellProvider", "@@:"),
+            ("defaultRowAnimation", "q@:"),
+            ("setDefaultRowAnimation:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITableViewDropPlaceholder" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithInsertionIndexPath:reuseIdentifier:cellUpdateHandler:", "@@:@@@"),
+            ("insertionIndexPath", "@@:"),
+            ("reuseIdentifier", "@@:"),
+            ("cellUpdateHandler", "@@:"),
+            ("setCellUpdateHandler:", "v@:@"),
+            ("previewParametersProvider", "@@:"),
+            ("setPreviewParametersProvider:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITableViewDropProposal" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithOperation:", "@@:q"),
+            ("initWithDropOperation:", "@@:q"),
+            ("initWithOperation:intent:", "@@:qq"),
+            ("initWithDropOperation:intent:", "@@:qq"),
+            ("operation", "q@:"),
+            ("intent", "q@:"),
+            ("isPrecise", "B@:"),
+            ("precise", "B@:"),
+            ("setPrecise:", "v@:B"),
+            ("prefersFullSizePreview", "B@:"),
+            ("setPrefersFullSizePreview:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITableViewFocusUpdateContext" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("previouslyFocusedIndexPath", "@@:"),
+            ("setPreviouslyFocusedIndexPath:", "v@:@"),
+            ("nextFocusedIndexPath", "@@:"),
+            ("setNextFocusedIndexPath:", "v@:@"),
+            ("previouslyFocusedView", "@@:"),
+            ("setPreviouslyFocusedView:", "v@:@"),
+            ("nextFocusedView", "@@:"),
+            ("setNextFocusedView:", "v@:@"),
+            ("focusHeading", "Q@:"),
+            ("setFocusHeading:", "v@:Q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITableViewPlaceholder" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithInsertionIndexPath:reuseIdentifier:rowHeight:", "@@:@@d"),
+            ("insertionIndexPath", "@@:"),
+            ("reuseIdentifier", "@@:"),
+            ("rowHeight", "d@:"),
+            ("cellUpdateHandler", "@@:"),
+            ("setCellUpdateHandler:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITableViewRowAction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithStyle:title:handler:", "@@:q@@"),
+            ("style", "q@:"),
+            ("title", "@@:"),
+            ("setTitle:", "v@:@"),
+            ("backgroundColor", "@@:"),
+            ("setBackgroundColor:", "v@:@"),
+            ("backgroundEffect", "@@:"),
+            ("setBackgroundEffect:", "v@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

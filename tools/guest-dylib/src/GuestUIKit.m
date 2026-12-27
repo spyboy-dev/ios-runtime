@@ -23809,3 +23809,434 @@ viewControllerProvider:(id)provider {
         @"<UITabAccessory: contentView=%@>", _contentView];
 }
 @end
+
+@implementation UITabGroup
+- (id)init {
+    self = [super init];
+    if (self) {
+        _title = nil;
+        _image = nil;
+        _identifier = nil;
+        _children = nil;
+        _viewControllerProvider = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTitle:(NSString *)title image:(id)image
+         identifier:(NSString *)identifier
+           children:(id)children
+viewControllerProvider:(id)provider {
+    if (!title || [title length] == 0) return nil;
+    if (!identifier || [identifier length] == 0) return nil;
+    if (!children) return nil;
+    self = [super init];
+    if (self) {
+        _title = title;
+        _image = image;
+        _identifier = identifier;
+        _children = children;
+        _viewControllerProvider = provider;
+    }
+    return self;
+}
+- (NSString *)title { return _title; }
+- (id)image { return _image; }
+- (NSString *)identifier { return _identifier; }
+- (id)children { return _children; }
+- (id)selectedChild { return nil; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITabGroup: title=%@ identifier=%@ children=%@>",
+        _title, _identifier, _children];
+}
+@end
+
+@implementation UITabSidebarItem
+- (id)init {
+    self = [super init];
+    if (self) {
+        _request = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithRequest:(id)request {
+    if (!request) return nil;
+    self = [super init];
+    if (self) {
+        _request = request;
+    }
+    return self;
+}
+- (id)request { return _request; }
+- (id)tab { return nil; }
+- (id)action { return nil; }
+- (id)accessories { return nil; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITabSidebarItem: request=%@>", _request];
+}
+@end
+
+@implementation UITabSidebarScrollTarget
+- (id)init {
+    self = [super init];
+    if (self) {
+        _kind = 0;
+        _tab = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
++ (id)targetForHeader {
+    return [[UITabSidebarScrollTarget alloc] targetForHeader];
+}
++ (id)targetForFooter {
+    return [[UITabSidebarScrollTarget alloc] targetForFooter];
+}
++ (id)targetForTab:(id)tab {
+    return [[UITabSidebarScrollTarget alloc] targetForTab:tab];
+}
+- (id)targetForHeader {
+    _kind = 1;
+    _tab = nil;
+    return self;
+}
+- (id)targetForFooter {
+    _kind = 2;
+    _tab = nil;
+    return self;
+}
+- (id)targetForTab:(id)tab {
+    if (!tab) return nil;
+    _kind = 3;
+    _tab = tab;
+    return self;
+}
+- (NSInteger)kind { return _kind; }
+- (id)tab { return _tab; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITabSidebarScrollTarget: kind=%ld tab=%@>",
+        (long)_kind, _tab];
+}
+@end
+
+@implementation UITableViewDiffableDataSource
+- (id)init {
+    self = [super init];
+    if (self) {
+        _tableView = nil;
+        _cellProvider = nil;
+        _defaultRowAnimation = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTableView:(id)tableView
+           cellProvider:(id)cellProvider {
+    if (!tableView) return nil;
+    if (!cellProvider) return nil;
+    self = [super init];
+    if (self) {
+        _tableView = tableView;
+        _cellProvider = cellProvider;
+        _defaultRowAnimation = 0;
+    }
+    return self;
+}
+- (id)tableView { return _tableView; }
+- (id)cellProvider { return _cellProvider; }
+- (NSInteger)defaultRowAnimation {
+    return _defaultRowAnimation;
+}
+- (void)setDefaultRowAnimation:(NSInteger)value {
+    if ((value < 0 || value > 6) && value != 100) return;
+    _defaultRowAnimation = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITableViewDiffableDataSource: tableView=%@ animation=%ld>",
+        _tableView, (long)_defaultRowAnimation];
+}
+@end
+
+@implementation UITableViewDiffableDataSourceReference
+- (id)init {
+    self = [super init];
+    if (self) {
+        _tableView = nil;
+        _cellProvider = nil;
+        _defaultRowAnimation = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTableView:(id)tableView
+           cellProvider:(id)cellProvider {
+    if (!tableView) return nil;
+    if (!cellProvider) return nil;
+    self = [super init];
+    if (self) {
+        _tableView = tableView;
+        _cellProvider = cellProvider;
+        _defaultRowAnimation = 0;
+    }
+    return self;
+}
+- (id)tableView { return _tableView; }
+- (id)cellProvider { return _cellProvider; }
+- (NSInteger)defaultRowAnimation {
+    return _defaultRowAnimation;
+}
+- (void)setDefaultRowAnimation:(NSInteger)value {
+    if ((value < 0 || value > 6) && value != 100) return;
+    _defaultRowAnimation = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITableViewDiffableDataSourceReference: tableView=%@ animation=%ld>",
+        _tableView, (long)_defaultRowAnimation];
+}
+@end
+
+@implementation UITableViewDropPlaceholder
+- (id)init {
+    self = [super init];
+    if (self) {
+        _insertionIndexPath = nil;
+        _reuseIdentifier = nil;
+        _cellUpdateHandler = nil;
+        _previewParametersProvider = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithInsertionIndexPath:(id)indexPath
+    reuseIdentifier:(NSString *)reuseIdentifier
+    cellUpdateHandler:(id)handler {
+    if (!indexPath) return nil;
+    if (!reuseIdentifier || [reuseIdentifier length] == 0) return nil;
+    if (!handler) return nil;
+    self = [super init];
+    if (self) {
+        _insertionIndexPath = indexPath;
+        _reuseIdentifier = reuseIdentifier;
+        _cellUpdateHandler = handler;
+        _previewParametersProvider = nil;
+    }
+    return self;
+}
+- (id)insertionIndexPath { return _insertionIndexPath; }
+- (NSString *)reuseIdentifier { return _reuseIdentifier; }
+- (id)cellUpdateHandler { return _cellUpdateHandler; }
+- (void)setCellUpdateHandler:(id)handler {
+    _cellUpdateHandler = handler;
+}
+- (id)previewParametersProvider {
+    return _previewParametersProvider;
+}
+- (void)setPreviewParametersProvider:(id)provider {
+    _previewParametersProvider = provider;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITableViewDropPlaceholder: insertionIndexPath=%@ reuseIdentifier=%@ previewParametersProvider=%@>",
+        _insertionIndexPath, _reuseIdentifier,
+        _previewParametersProvider];
+}
+@end
+
+@implementation UITableViewDropProposal
+- (id)init {
+    self = [super init];
+    if (self) {
+        _operation = 0;
+        _intent = 0;
+        _precise = NO;
+        _prefersFullSizePreview = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithOperation:(NSInteger)operation {
+    return [self initWithOperation:operation intent:0];
+}
+- (id)initWithDropOperation:(NSInteger)operation {
+    return [self initWithOperation:operation intent:0];
+}
+- (id)initWithOperation:(NSInteger)operation
+    intent:(NSInteger)intent {
+    if (operation < 0 || operation > 3) return nil;
+    if (intent < 0 || intent > 2) return nil;
+    self = [super init];
+    if (self) {
+        _operation = operation;
+        _intent = intent;
+        _precise = NO;
+        _prefersFullSizePreview = NO;
+    }
+    return self;
+}
+- (id)initWithDropOperation:(NSInteger)operation
+    intent:(NSInteger)intent {
+    return [self initWithOperation:operation intent:intent];
+}
+- (NSInteger)operation { return _operation; }
+- (NSInteger)intent { return _intent; }
+- (BOOL)isPrecise { return _precise; }
+- (BOOL)precise { return _precise; }
+- (void)setPrecise:(BOOL)precise { _precise = precise; }
+- (BOOL)prefersFullSizePreview {
+    return _prefersFullSizePreview;
+}
+- (void)setPrefersFullSizePreview:(BOOL)prefers {
+    _prefersFullSizePreview = prefers;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITableViewDropProposal: operation=%ld intent=%ld precise=%d prefersFullSizePreview=%d>",
+        (long)_operation, (long)_intent, _precise,
+        _prefersFullSizePreview];
+}
+@end
+
+@implementation UITableViewFocusUpdateContext
+- (id)init {
+    self = [super init];
+    if (self) {
+        _previouslyFocusedIndexPath = nil;
+        _nextFocusedIndexPath = nil;
+        _previouslyFocusedView = nil;
+        _nextFocusedView = nil;
+        _focusHeading = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)previouslyFocusedIndexPath {
+    return _previouslyFocusedIndexPath;
+}
+- (void)setPreviouslyFocusedIndexPath:(id)path {
+    _previouslyFocusedIndexPath = path;
+}
+- (id)nextFocusedIndexPath { return _nextFocusedIndexPath; }
+- (void)setNextFocusedIndexPath:(id)path {
+    _nextFocusedIndexPath = path;
+}
+- (id)previouslyFocusedView { return _previouslyFocusedView; }
+- (void)setPreviouslyFocusedView:(id)view {
+    _previouslyFocusedView = view;
+}
+- (id)nextFocusedView { return _nextFocusedView; }
+- (void)setNextFocusedView:(id)view {
+    _nextFocusedView = view;
+}
+- (NSInteger)focusHeading { return _focusHeading; }
+- (void)setFocusHeading:(NSInteger)heading {
+    if (heading < 0 || heading > 6) return;
+    _focusHeading = heading;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITableViewFocusUpdateContext: previouslyFocusedIndexPath=%@ nextFocusedIndexPath=%@ focusHeading=%ld>",
+        _previouslyFocusedIndexPath, _nextFocusedIndexPath,
+        (long)_focusHeading];
+}
+@end
+
+
+@implementation UITableViewPlaceholder
+- (id)init {
+    self = [super init];
+    if (self) {
+        _insertionIndexPath = nil;
+        _reuseIdentifier = nil;
+        _rowHeight = 0;
+        _cellUpdateHandler = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithInsertionIndexPath:(id)indexPath
+    reuseIdentifier:(NSString *)reuseIdentifier
+    rowHeight:(double)rowHeight {
+    if (indexPath == nil) return nil;
+    if (reuseIdentifier == nil ||
+        [reuseIdentifier length] == 0) return nil;
+    if (!(rowHeight >= 0)) return nil;
+    self = [super init];
+    if (self) {
+        _insertionIndexPath = indexPath;
+        _reuseIdentifier = reuseIdentifier;
+        _rowHeight = rowHeight;
+        _cellUpdateHandler = nil;
+    }
+    return self;
+}
+- (id)insertionIndexPath { return _insertionIndexPath; }
+- (NSString *)reuseIdentifier { return _reuseIdentifier; }
+- (double)rowHeight { return _rowHeight; }
+- (id)cellUpdateHandler { return _cellUpdateHandler; }
+- (void)setCellUpdateHandler:(id)handler {
+    _cellUpdateHandler = handler;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITableViewPlaceholder: insertionIndexPath=%@ reuseIdentifier=%@ rowHeight=%f cellUpdateHandler=%@>",
+        _insertionIndexPath, _reuseIdentifier,
+        _rowHeight, _cellUpdateHandler];
+}
+@end
+
+@implementation UITableViewRowAction
++ (id)rowActionWithStyle:(NSInteger)style
+    title:(NSString *)title handler:(id)handler {
+    return [[UITableViewRowAction alloc]
+        initWithStyle:style title:title handler:handler];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _style = 0;
+        _title = nil;
+        _handler = nil;
+        _backgroundColor = nil;
+        _backgroundEffect = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithStyle:(NSInteger)style
+    title:(NSString *)title handler:(id)handler {
+    if (style < 0 || style > 2) return nil;
+    if (handler == nil) return nil;
+    self = [super init];
+    if (self) {
+        _style = style;
+        _title = title;
+        _handler = handler;
+        _backgroundColor = nil;
+        _backgroundEffect = nil;
+    }
+    return self;
+}
+- (NSInteger)style { return _style; }
+- (NSString *)title { return _title; }
+- (void)setTitle:(NSString *)title { _title = title; }
+- (id)backgroundColor { return _backgroundColor; }
+- (void)setBackgroundColor:(id)color {
+    _backgroundColor = color;
+}
+- (id)backgroundEffect { return _backgroundEffect; }
+- (void)setBackgroundEffect:(id)effect {
+    _backgroundEffect = effect;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITableViewRowAction: style=%ld title=%@ handler=%@ backgroundColor=%@ backgroundEffect=%@>",
+        (long)_style, _title, _handler,
+        _backgroundColor, _backgroundEffect];
+}
+@end

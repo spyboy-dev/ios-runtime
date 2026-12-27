@@ -7392,6 +7392,210 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+// UITabGroup is a UITab subclass
+// on iOS; UITab itself is not
+// a guest class here.
+@interface UITabGroup : NSObject {
+@public
+    NSString *_title;
+    id _image;
+    NSString *_identifier;
+    id _children;
+    id _viewControllerProvider;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTitle:(NSString *)title image:(id)image
+         identifier:(NSString *)identifier
+           children:(id)children
+viewControllerProvider:(id)provider;
+- (NSString *)title;
+- (id)image;
+- (NSString *)identifier;
+- (id)children;
+- (id)selectedChild;
+- (NSString *)description;
+@end
+
+@interface UITabSidebarItem : NSObject {
+@public
+    id _request;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithRequest:(id)request;
+- (id)request;
+- (id)tab;
+- (id)action;
+- (id)accessories;
+- (NSString *)description;
+@end
+
+@interface UITabSidebarScrollTarget : NSObject {
+@public
+    NSInteger _kind;
+    id _tab;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
++ (id)targetForHeader;
++ (id)targetForFooter;
++ (id)targetForTab:(id)tab;
+- (id)targetForHeader;
+- (id)targetForFooter;
+- (id)targetForTab:(id)tab;
+- (NSInteger)kind;
+- (id)tab;
+- (NSString *)description;
+@end
+
+@interface UITableViewDiffableDataSource : NSObject {
+@public
+    id _tableView;
+    id _cellProvider;
+    NSInteger _defaultRowAnimation;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTableView:(id)tableView
+           cellProvider:(id)cellProvider;
+- (id)tableView;
+- (id)cellProvider;
+- (NSInteger)defaultRowAnimation;
+- (void)setDefaultRowAnimation:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface UITableViewDiffableDataSourceReference : NSObject {
+@public
+    id _tableView;
+    id _cellProvider;
+    NSInteger _defaultRowAnimation;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTableView:(id)tableView
+           cellProvider:(id)cellProvider;
+- (id)tableView;
+- (id)cellProvider;
+- (NSInteger)defaultRowAnimation;
+- (void)setDefaultRowAnimation:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface UITableViewDropPlaceholder : NSObject {
+@public
+    id _insertionIndexPath;
+    NSString *_reuseIdentifier;
+    id _cellUpdateHandler;
+    id _previewParametersProvider;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithInsertionIndexPath:(id)indexPath
+    reuseIdentifier:(NSString *)reuseIdentifier
+    cellUpdateHandler:(id)handler;
+- (id)insertionIndexPath;
+- (NSString *)reuseIdentifier;
+- (id)cellUpdateHandler;
+- (void)setCellUpdateHandler:(id)handler;
+- (id)previewParametersProvider;
+- (void)setPreviewParametersProvider:(id)provider;
+- (NSString *)description;
+@end
+
+@interface UITableViewDropProposal : NSObject {
+@public
+    NSInteger _operation;
+    NSInteger _intent;
+    BOOL _precise;
+    BOOL _prefersFullSizePreview;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithOperation:(NSInteger)operation;
+- (id)initWithDropOperation:(NSInteger)operation;
+- (id)initWithOperation:(NSInteger)operation
+    intent:(NSInteger)intent;
+- (id)initWithDropOperation:(NSInteger)operation
+    intent:(NSInteger)intent;
+- (NSInteger)operation;
+- (NSInteger)intent;
+- (BOOL)isPrecise;
+- (BOOL)precise;
+- (void)setPrecise:(BOOL)precise;
+- (BOOL)prefersFullSizePreview;
+- (void)setPrefersFullSizePreview:(BOOL)prefers;
+- (NSString *)description;
+@end
+
+@interface UITableViewFocusUpdateContext : NSObject {
+@public
+    id _previouslyFocusedIndexPath;
+    id _nextFocusedIndexPath;
+    id _previouslyFocusedView;
+    id _nextFocusedView;
+    NSInteger _focusHeading;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)previouslyFocusedIndexPath;
+- (void)setPreviouslyFocusedIndexPath:(id)path;
+- (id)nextFocusedIndexPath;
+- (void)setNextFocusedIndexPath:(id)path;
+- (id)previouslyFocusedView;
+- (void)setPreviouslyFocusedView:(id)view;
+- (id)nextFocusedView;
+- (void)setNextFocusedView:(id)view;
+- (NSInteger)focusHeading;
+- (void)setFocusHeading:(NSInteger)heading;
+- (NSString *)description;
+@end
+
+@interface UITableViewPlaceholder : NSObject {
+@public
+    id _insertionIndexPath;
+    NSString *_reuseIdentifier;
+    double _rowHeight;
+    id _cellUpdateHandler;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithInsertionIndexPath:(id)indexPath
+    reuseIdentifier:(NSString *)reuseIdentifier
+    rowHeight:(double)rowHeight;
+- (id)insertionIndexPath;
+- (NSString *)reuseIdentifier;
+- (double)rowHeight;
+- (id)cellUpdateHandler;
+- (void)setCellUpdateHandler:(id)handler;
+- (NSString *)description;
+@end
+
+@interface UITableViewRowAction : NSObject {
+@public
+    NSInteger _style;
+    NSString *_title;
+    id _handler;
+    id _backgroundColor;
+    id _backgroundEffect;
+}
++ (id)rowActionWithStyle:(NSInteger)style
+    title:(NSString *)title handler:(id)handler;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithStyle:(NSInteger)style
+    title:(NSString *)title handler:(id)handler;
+- (NSInteger)style;
+- (NSString *)title;
+- (void)setTitle:(NSString *)title;
+- (id)backgroundColor;
+- (void)setBackgroundColor:(id)color;
+- (id)backgroundEffect;
+- (void)setBackgroundEffect:(id)effect;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
