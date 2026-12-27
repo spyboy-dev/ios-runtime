@@ -5261,12 +5261,15 @@ pub mod libsys_fn {
     // the bridge (dqhashshift and drem
     // between dns and dxprintf in the
     // registry are separate singles,
-    // not this family). Handler slice:
-    // Darwin debug xprintf output
-    // through the guest stdio/format
-    // machinery, exec forms taking a
-    // callback; until then nothing is
-    // printed and no output claimed.
+    // not this family). Extensible
+    // printf to an fd: NULL domain
+    // runs standard conversions via
+    // the dprintf path, non-NULL
+    // domain ENOTSUP and exec comps
+    // EINVAL until the printf
+    // domain/comp family is wired;
+    // no custom conversion or exec
+    // is faked.
     pub const DXPRINTF: u32 = 2065;
     pub const DXPRINTF_EXEC: u32 = 2066;
     pub const VDXPRINTF: u32 = 2067;
@@ -37350,6 +37353,92 @@ fn call_libsys_fn_rest(
             let HleState { libsys, log_lines, .. } = &mut *state;
             let n = libsys.fd_write(log_lines, x[0] as i32, text.as_bytes());
             ret_i64(gate, if n < 0 { -1 } else { text.len() as i64 });
+        }
+        f::DXPRINTF | f::VDXPRINTF
+        | f::DXPRINTF_EXEC
+        | f::VDXPRINTF_EXEC => {
+            // Extensible printf to an fd
+            // (printf.h xprintf(3)/
+            // xprintf_exec(3)):
+            // dxprintf(fd, domain, loc,
+            // format, ...) and
+            // vdxprintf(fd, domain, loc,
+            // format, ap) behave like
+            // dprintf/vdprintf with the
+            // domain's conversions;
+            // dxprintf_exec(fd, comp, ...)
+            // and vdxprintf_exec(fd, comp,
+            // ap) execute a printf_comp_t
+            // compiled by new_printf_comp.
+            // Neither new_printf_domain
+            // nor new_printf_comp is wired
+            // yet, so no guest can hold a
+            // real domain or comp: a NULL
+            // domain runs the standard
+            // conversions through the same
+            // format_c/fd_write path as
+            // dprintf, a non-NULL domain
+            // fails ENOTSUP rather than
+            // silently dropping its
+            // registered conversions, and
+            // every exec comp (NULL or
+            // unknown) fails EINVAL with
+            // nothing written; no exec is
+            // faked. loc must be NULL,
+            // LC_GLOBAL_LOCALE, or a C
+            // locale from newlocale.
+            let exec = matches!(
+                index,
+                f::DXPRINTF_EXEC
+                    | f::VDXPRINTF_EXEC
+            );
+            let vform = matches!(
+                index,
+                f::VDXPRINTF
+                    | f::VDXPRINTF_EXEC
+            );
+            let fail = |core: &mut BridgeCore,
+                        gate: &mut DirectGate,
+                        errno: i32| {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, errno);
+                ret_i64(gate, -1);
+            };
+            if exec {
+                fail(core, gate, EINVAL);
+            } else if x[1] != 0 {
+                fail(core, gate, ENOTSUP);
+            } else if x[2] != 0
+                && x[2] != u64::MAX
+                && guest_bytes(core, x[2], 8)
+                    != b"ioslocC\0"
+            {
+                fail(core, gate, EINVAL);
+            } else if x[3] == 0
+                || core.read_bytes(x[3], 1).is_err()
+                || (vform && x[4] == 0)
+            {
+                fail(core, gate, EFAULT);
+            } else {
+                let va = if vform { x[4] } else { gate.sp };
+                let text = format_c(core, x[3], va);
+                let mut state = cell.borrow_mut();
+                let HleState {
+                    libsys, log_lines, ..
+                } = &mut *state;
+                libsys.ensure_files(core);
+                match libsys.fd_write_errno(
+                    log_lines,
+                    x[0] as i32,
+                    text.as_bytes(),
+                ) {
+                    Ok(n) => ret_i64(gate, n as i64),
+                    Err(errno) => {
+                        libsys.set_errno(core, errno);
+                        ret_i64(gate, -1);
+                    }
+                }
+            }
         }
         // --- strings ---
         f::STRCMP | f::STRNCMP => {
@@ -81184,5 +81273,157 @@ mod tests {
             [handle, name, 1, 1, 0, 0, 0, 0, 0],
         ), 0);
         assert_eq!(errno(&mut core), EINVAL);
+    }
+    #[test]
+    fn dxprintf_family_guest_round_trip() {
+        // Extensible printf to an fd:
+        // NULL domain runs standard
+        // conversions to the fd like
+        // dprintf; non-NULL domain
+        // ENOTSUP, exec comps EINVAL
+        // (domain/comp creators are
+        // unwired, nothing faked).
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_dxprintf", f::DXPRINTF),
+            ("_dxprintf_exec",
+             f::DXPRINTF_EXEC),
+            ("_vdxprintf", f::VDXPRINTF),
+            ("_vdxprintf_exec",
+             f::VDXPRINTF_EXEC),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::VDXPRINTF_EXEC);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9], sp: u64|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let fmt = write_cstr(
+            &mut core, "dx %s=%d\n");
+        let word = write_cstr(&mut core, "n");
+        let slots = core.data_alloc(16, 8);
+        core.write_u64(slots, word);
+        core.write_u64(slots + 8, 42);
+        // Variadic form to stdout,
+        // byte count returned, real
+        // line captured.
+        assert_eq!(call(
+            &mut core, f::DXPRINTF,
+            [1, 0, 0, fmt, 0, 0, 0, 0, 0],
+            slots,
+        ), 8);
+        // va_list form to stderr with
+        // LC_GLOBAL_LOCALE, then a C
+        // locale from newlocale.
+        assert_eq!(call(
+            &mut core, f::VDXPRINTF,
+            [2, 0, u64::MAX, fmt, slots,
+             0, 0, 0, 0],
+            0,
+        ), 8);
+        let cname = write_cstr(&mut core, "C");
+        let loc = call(
+            &mut core, f::NEWLOCALE,
+            [0x3f, cname, 0, 0, 0, 0, 0,
+             0, 0],
+            0,
+        ) as u64;
+        assert!(loc > 0);
+        assert_eq!(call(
+            &mut core, f::DXPRINTF,
+            [1, 0, loc, fmt, 0, 0, 0, 0, 0],
+            slots,
+        ), 8);
+        assert_eq!(cell.borrow().log_lines,
+                   vec!["dx n=42"; 3]);
+        // Empty format writes nothing
+        // and returns 0.
+        let empty = write_cstr(&mut core, "");
+        assert_eq!(call(
+            &mut core, f::DXPRINTF,
+            [1, 0, 0, empty, 0, 0, 0, 0, 0],
+            slots,
+        ), 0);
+        // Non-NULL domain: ENOTSUP, no
+        // output. Bad loc: EINVAL.
+        // NULL/unreadable format and
+        // NULL va_list: EFAULT. Bad
+        // fd: EBADF.
+        let domain = core.data_alloc(64, 8);
+        for (x, sp, want) in [
+            ([1, domain, 0, fmt, 0, 0, 0,
+              0, 0], slots, ENOTSUP),
+            ([1, 0, domain, fmt, 0, 0, 0,
+              0, 0], slots, EINVAL),
+            ([1, 0, 0, 0, 0, 0, 0, 0, 0],
+             slots, EFAULT),
+            ([1, 0, 0, 0xdead_0000, 0, 0,
+              0, 0, 0], slots, EFAULT),
+            ([999, 0, 0, fmt, 0, 0, 0, 0,
+              0], slots, EBADF),
+        ] {
+            assert_eq!(call(
+                &mut core, f::DXPRINTF, x, sp,
+            ), -1);
+            assert_eq!(errno(&mut core), want);
+        }
+        assert_eq!(call(
+            &mut core, f::VDXPRINTF,
+            [1, 0, 0, fmt, 0, 0, 0, 0, 0],
+            0,
+        ), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // Exec forms: NULL and unknown
+        // comps EINVAL, nothing
+        // written, no faked exec.
+        for comp in [0, domain] {
+            assert_eq!(call(
+                &mut core, f::DXPRINTF_EXEC,
+                [1, comp, 0, 0, 0, 0, 0, 0, 0],
+                slots,
+            ), -1);
+            assert_eq!(errno(&mut core),
+                       EINVAL);
+            assert_eq!(call(
+                &mut core, f::VDXPRINTF_EXEC,
+                [1, comp, slots, 0, 0, 0, 0,
+                 0, 0],
+                0,
+            ), -1);
+            assert_eq!(errno(&mut core),
+                       EINVAL);
+        }
+        assert_eq!(cell.borrow().log_lines,
+                   vec!["dx n=42"; 3]);
     }
 }
