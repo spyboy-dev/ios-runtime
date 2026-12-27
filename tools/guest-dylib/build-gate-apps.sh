@@ -680,3 +680,5 @@ build_one tableviewplaceholder GateTableViewPlaceholderApp com.example.gate.tabl
 build_one tableviewrowaction GateTableViewRowActionApp com.example.gate.tableviewrowaction
 build_one targeteddragpreview GateTargetedDragPreviewApp com.example.gate.targeteddragpreview
 build_one targetedpreview GateTargetedPreviewApp com.example.gate.targetedpreview
+build_one textchecker GateTextCheckerApp com.example.gate.textchecker
+build_one textcursordroppositionanimator GateTextCursorDropPositionAnimatorApp com.example.gate.textcursordroppositionanimator

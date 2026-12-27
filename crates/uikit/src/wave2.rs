@@ -397,6 +397,9 @@ pub struct Wave2State {
     pub table_view_row_actions: HashMap<u64, TableViewRowActionState>,
     pub targeted_previews: HashMap<u64, TargetedPreviewState>,
     pub targeted_drag_previews: HashMap<u64, TargetedDragPreviewState>,
+    pub text_checkers: HashMap<u64, TextCheckerState>,
+    pub text_checker_learned: Vec<String>,
+    pub text_cursor_drop_animators: HashMap<u64, TextCursorDropAnimatorState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4595,6 +4598,39 @@ pub struct TargetedDragPreviewState {
     pub url_text: String,
     pub title: u64,
     pub title_text: String,
+}
+
+/// A UITextChecker (gate
+/// widening 340). Ignored and
+/// learned words held real;
+/// no spelling or grammar
+/// dictionary exists here, so
+/// no word is flagged and no
+/// guess is invented.
+#[derive(Debug, Clone, Default)]
+pub struct TextCheckerState {
+    pub ignored_words: Vec<String>,
+    pub grammar_ignored: Vec<(u64, u64, String)>,
+}
+
+/// A UITextCursorDropPosition-
+/// Animator (gate widening
+/// 341). Cursor view, text
+/// input, last placed point
+/// and visibility held real.
+/// No cursor is moved, shown
+/// or animated here.
+#[derive(Debug, Clone, Default)]
+pub struct TextCursorDropAnimatorState {
+    pub cursor_view: u64,
+    pub text_input: u64,
+    pub last_x: f32,
+    pub last_y: f32,
+    pub placed_count: u64,
+    pub last_animated: bool,
+    pub cursor_visible: bool,
+    pub visible_set_count: u64,
+    pub animate_count: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10377,6 +10413,10 @@ impl UIKitRuntime {
             Some("UITargetedDragPreview")
         } else if w.targeted_previews.contains_key(&handle) {
             Some("UITargetedPreview")
+        } else if w.text_checkers.contains_key(&handle) {
+            Some("UITextChecker")
+        } else if w.text_cursor_drop_animators.contains_key(&handle) {
+            Some("UITextCursorDropPositionAnimator")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

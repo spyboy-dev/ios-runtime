@@ -3899,6 +3899,8 @@ impl UIKitRuntime {
             ("UITableViewRowAction", Some("NSObject")),
             ("UITargetedPreview", Some("NSObject")),
             ("UITargetedDragPreview", Some("UITargetedPreview")),
+            ("UITextChecker", Some("NSObject")),
+            ("UITextCursorDropPositionAnimator", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19103,6 +19105,122 @@ mod tests {
         assert_eq!(send(&mut rt, dp, "isEqual:", c, &[DispatchArg::Object(c)]), DispatchValue::Int(1));
         assert_eq!(send(&mut rt, dp, "isEqual:", c, &[DispatchArg::Object(0)]), DispatchValue::Int(0));
         assert_eq!(send(&mut rt, dp, "hash", c, &[]), DispatchValue::Int(c));
+    }
+
+    #[test]
+    fn text_checker_and_cursor_animator_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let tc = "UITextChecker";
+        let an = "UITextCursorDropPositionAnimator";
+
+        let w = rt.alloc_aux(tc);
+        rt.setup_aux_state(w, tc);
+        send(&mut rt, tc, "init", w, &[]);
+        assert_eq!(send(&mut rt, tc, "ignoredWords", w, &[]), DispatchValue::Texts(vec![]));
+        assert_eq!(send(&mut rt, tc, "availableLanguages", w, &[]), DispatchValue::Texts(vec![]));
+        send(&mut rt, tc, "setIgnoredWords:", w,
+            &[DispatchArg::Texts(vec!["spyboy".into(), "termx".into()])]);
+        send(&mut rt, tc, "ignoreWord:", w, &[DispatchArg::Text("spytube".into())]);
+        send(&mut rt, tc, "ignoreWord:", w, &[DispatchArg::Text("spytube".into())]);
+        assert_eq!(send(&mut rt, tc, "ignoredWords", w, &[]),
+            DispatchValue::Texts(vec!["spyboy".into(), "termx".into(), "spytube".into()]));
+        // Learned words shared instance <-> class.
+        send(&mut rt, tc, "learnWord:", w, &[DispatchArg::Text("kernarium".into())]);
+        assert_eq!(send(&mut rt, tc, "hasLearnedWord:", w, &[DispatchArg::Text("kernarium".into())]),
+            DispatchValue::Int(1));
+        assert_eq!(rt.dispatch_class(tc, "hasLearnedWord:", &[DispatchArg::Text("kernarium".into())]).unwrap(),
+            DispatchValue::Int(1));
+        rt.dispatch_class(tc, "unlearnWord:", &[DispatchArg::Text("kernarium".into())]).unwrap();
+        assert_eq!(send(&mut rt, tc, "hasLearnedWord:", w, &[DispatchArg::Text("kernarium".into())]),
+            DispatchValue::Int(0));
+        // No dictionary: nothing flagged, no guesses invented.
+        assert_eq!(send(&mut rt, tc, "rangeOfMisspelledWordInString:range:startingAt:wrap:language:", w,
+            &[DispatchArg::Text("helo wrld".into()), DispatchArg::Range(0, 9),
+              DispatchArg::Int(0), DispatchArg::Bool(true), DispatchArg::Text("en_US".into())]),
+            DispatchValue::Range(i64::MAX as u64, 0));
+        assert_eq!(send(&mut rt, tc, "guessesForWordRange:inString:language:", w,
+            &[DispatchArg::Range(0, 4), DispatchArg::Text("helo".into()), DispatchArg::Object(0)]),
+            DispatchValue::Texts(vec![]));
+        assert_eq!(send(&mut rt, tc, "completionsForPartialWordRange:inString:language:", w,
+            &[DispatchArg::Range(0, 2), DispatchArg::Text("he".into()), DispatchArg::Object(0)]),
+            DispatchValue::Texts(vec![]));
+        send(&mut rt, tc, "ignoreGrammarRange:inSentence:", w,
+            &[DispatchArg::Range(0, 4), DispatchArg::Text("helo wrld".into())]);
+        send(&mut rt, tc, "requestGrammarCheckingOf:range:waitForAllResults:completionHandler:", w,
+            &[DispatchArg::Text("helo".into()), DispatchArg::Range(0, 4),
+              DispatchArg::Bool(false), DispatchArg::Object(777)]);
+        match send(&mut rt, tc, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("ignored=3") && d.contains("grammarIgnored=1"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        // Invalid: wrong types, empty words, out-of-bounds; old stays.
+        let err = rt.dispatch_value(tc, "ignoreWord:", w, &[DispatchArg::Text(String::new())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(tc, "setIgnoredWords:", w, &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(tc, "setIgnoredWords:", w,
+            &[DispatchArg::Texts(vec![String::new()])]).is_err());
+        assert!(rt.dispatch_value(tc, "learnWord:", w, &[DispatchArg::Int(1)]).is_err());
+        assert!(rt.dispatch_value(tc, "rangeOfMisspelledWordInString:range:startingAt:wrap:language:", w,
+            &[DispatchArg::Text("hi".into()), DispatchArg::Range(0, 9),
+              DispatchArg::Int(0), DispatchArg::Bool(true), DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(tc, "rangeOfMisspelledWordInString:range:startingAt:wrap:language:", w,
+            &[DispatchArg::Text("hi".into()), DispatchArg::Range(0, 2),
+              DispatchArg::Int(9), DispatchArg::Bool(true), DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(tc, "guessesForWordRange:inString:language:", w,
+            &[DispatchArg::Range(3, 4), DispatchArg::Text("helo".into()), DispatchArg::Object(0)]).is_err());
+        assert_eq!(send(&mut rt, tc, "ignoredWords", w, &[]),
+            DispatchValue::Texts(vec!["spyboy".into(), "termx".into(), "spytube".into()]));
+        assert_eq!(send(&mut rt, tc, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tc, "isEqual:", w, &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tc, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, tc, "init", w, &[]);
+        assert_eq!(send(&mut rt, tc, "ignoredWords", w, &[]), DispatchValue::Texts(vec![]));
+        send(&mut rt, tc, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tc, "ignoredWords", w, &[]), DispatchValue::Texts(vec![]));
+
+        let a = rt.alloc_aux(an);
+        rt.setup_aux_state(a, an);
+        send(&mut rt, an, "init", a, &[]);
+        assert_eq!(send(&mut rt, an, "cursorView", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, an, "textInput", a, &[]), DispatchValue::Object(0));
+        send(&mut rt, an, "initWithTextCursorView:textInput:", a,
+            &[DispatchArg::Object(111), DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, an, "cursorView", a, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, an, "textInput", a, &[]), DispatchValue::Object(222));
+        send(&mut rt, an, "placeCursorAt:animated:", a,
+            &[DispatchArg::Point(CGPoint::new(12.5, 40.0)), DispatchArg::Bool(true)]);
+        send(&mut rt, an, "setCursorVisible:animated:", a,
+            &[DispatchArg::Bool(true), DispatchArg::Bool(false)]);
+        send(&mut rt, an, "animateAlongsideChanges:completion:", a,
+            &[DispatchArg::Object(333), DispatchArg::Object(444)]);
+        match send(&mut rt, an, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("cursorView=111") && d.contains("placed=1") && d.contains("visible=true"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(an, "initWithTextCursorView:textInput:", a,
+            &[DispatchArg::Object(0), DispatchArg::Object(222)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(an, "initWithTextCursorView:textInput:", a,
+            &[DispatchArg::Object(111), DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(an, "placeCursorAt:animated:", a,
+            &[DispatchArg::Point(CGPoint::new(f32::NAN, 0.0)), DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(an, "setCursorVisible:animated:", a,
+            &[DispatchArg::Text("x".into()), DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(an, "animateAlongsideChanges:completion:", a,
+            &[DispatchArg::Int(1), DispatchArg::Object(0)]).is_err());
+        assert_eq!(send(&mut rt, an, "cursorView", a, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, an, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, an, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, an, "init", a, &[]);
+        assert_eq!(send(&mut rt, an, "cursorView", a, &[]), DispatchValue::Object(0));
+        send(&mut rt, an, "initWithTextCursorView:textInput:", a,
+            &[DispatchArg::Object(111), DispatchArg::Object(222)]);
+        send(&mut rt, an, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, an, "textInput", a, &[]), DispatchValue::Object(0));
     }
 
     #[test]

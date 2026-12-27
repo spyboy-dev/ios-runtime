@@ -24289,3 +24289,219 @@ viewControllerProvider:(id)provider {
         _view, _parameters, _target, _url, _title];
 }
 @end
+
+
+static NSMutableArray *gu_learnedWords = nil;
+static NSMutableArray *gu_learned(void) {
+    if (gu_learnedWords == nil) {
+        gu_learnedWords = [[NSMutableArray alloc] init];
+    }
+    return gu_learnedWords;
+}
+static BOOL gu_wordOK(id word) {
+    return [word isKindOfClass:[NSString class]] &&
+        [(NSString *)word length] > 0;
+}
+static BOOL gu_rangeOK(NSRange range, NSString *string) {
+    if (![string isKindOfClass:[NSString class]]) return NO;
+    NSUInteger total = [string length];
+    return range.location <= total &&
+        range.length <= total - range.location;
+}
+
+@implementation UITextChecker
+- (void)gu_checkerReset {
+    _ignoredWords = [NSMutableArray array];
+    _grammarIgnored = [NSMutableArray array];
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_checkerReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+// No spelling/grammar dictionary here: no languages,
+// nothing flagged, no guess invented, handler not run.
+- (NSArray *)availableLanguages { return [NSArray array]; }
+- (NSArray *)ignoredWords {
+    return [NSArray arrayWithArray:_ignoredWords];
+}
+- (void)setIgnoredWords:(NSArray *)words {
+    if (words == nil) {
+        _ignoredWords = [NSMutableArray array];
+        return;
+    }
+    if (![words isKindOfClass:[NSArray class]]) return;
+    for (NSUInteger i = 0; i < [words count]; i++) {
+        if (!gu_wordOK([words objectAtIndex:i])) return;
+    }
+    _ignoredWords = [NSMutableArray arrayWithArray:words];
+}
+- (void)ignoreWord:(NSString *)word {
+    if (!gu_wordOK(word)) return;
+    if (![_ignoredWords containsObject:word]) {
+        [_ignoredWords addObject:word];
+    }
+}
+- (void)learnWord:(NSString *)word {
+    [UITextChecker learnWord:word];
+}
+- (void)unlearnWord:(NSString *)word {
+    [UITextChecker unlearnWord:word];
+}
+- (BOOL)hasLearnedWord:(NSString *)word {
+    return [UITextChecker hasLearnedWord:word];
+}
++ (void)learnWord:(NSString *)word {
+    if (!gu_wordOK(word)) return;
+    if (![gu_learned() containsObject:word]) {
+        [gu_learned() addObject:word];
+    }
+}
++ (void)unlearnWord:(NSString *)word {
+    if (!gu_wordOK(word)) return;
+    [gu_learned() removeObject:word];
+}
++ (BOOL)hasLearnedWord:(NSString *)word {
+    if (!gu_wordOK(word)) return NO;
+    return [gu_learned() containsObject:word];
+}
+- (NSRange)rangeOfMisspelledWordInString:(NSString *)string
+    range:(NSRange)range startingAt:(NSInteger)startingAt
+    wrap:(BOOL)wrap language:(NSString *)language {
+    if (!gu_rangeOK(range, string)) {
+        return NSMakeRange(NSNotFound, 0);
+    }
+    if (startingAt < 0 ||
+        (NSUInteger)startingAt > [string length]) {
+        return NSMakeRange(NSNotFound, 0);
+    }
+    if (language != nil &&
+        ![language isKindOfClass:[NSString class]]) {
+        return NSMakeRange(NSNotFound, 0);
+    }
+    return NSMakeRange(NSNotFound, 0);
+}
+- (NSRange)rangeOfMisspelledWordIn:(NSString *)string
+    range:(NSRange)range startingAt:(NSInteger)startingAt
+    wrap:(BOOL)wrap language:(NSString *)language {
+    return [self rangeOfMisspelledWordInString:string
+        range:range startingAt:startingAt wrap:wrap
+        language:language];
+}
+- (NSArray *)guessesForWordRange:(NSRange)range
+    inString:(NSString *)string language:(NSString *)language {
+    if (!gu_rangeOK(range, string)) return nil;
+    if (language != nil &&
+        ![language isKindOfClass:[NSString class]]) return nil;
+    return nil;
+}
+- (NSArray *)guessesForWordRange:(NSRange)range
+    in:(NSString *)string language:(NSString *)language {
+    return [self guessesForWordRange:range inString:string
+        language:language];
+}
+- (NSArray *)completionsForPartialWordRange:(NSRange)range
+    inString:(NSString *)string language:(NSString *)language {
+    if (!gu_rangeOK(range, string)) return nil;
+    if (language != nil &&
+        ![language isKindOfClass:[NSString class]]) return nil;
+    return nil;
+}
+- (NSArray *)completionsForPartialWordRange:(NSRange)range
+    in:(NSString *)string language:(NSString *)language {
+    return [self completionsForPartialWordRange:range
+        inString:string language:language];
+}
+- (void)ignoreGrammarRange:(NSRange)range
+    inSentence:(NSString *)sentence {
+    if (!gu_rangeOK(range, sentence)) return;
+    [_grammarIgnored addObject:
+        [NSString stringWithFormat:@"%lu:%lu:%@",
+            (unsigned long)range.location,
+            (unsigned long)range.length, sentence]];
+}
+- (void)requestGrammarCheckingOf:(NSString *)string
+    range:(NSRange)range waitForAllResults:(BOOL)wait
+    completionHandler:(id)handler {
+    if (!gu_rangeOK(range, string)) return;
+    if (handler != nil &&
+        ([handler isKindOfClass:[NSString class]] ||
+         [handler isKindOfClass:[NSNumber class]])) return;
+    // No grammar engine: handler never run or faked.
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextChecker: ignored=%lu learned=%lu grammarIgnored=%lu>",
+        (unsigned long)[_ignoredWords count],
+        (unsigned long)[gu_learned() count],
+        (unsigned long)[_grammarIgnored count]];
+}
+@end
+
+@implementation UITextCursorDropPositionAnimator
+- (BOOL)gu_animatorRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (void)gu_animatorReset {
+    _cursorView = nil;
+    _textInput = nil;
+    _lastX = 0;
+    _lastY = 0;
+    _placedCount = 0;
+    _lastAnimated = NO;
+    _cursorVisible = NO;
+    _visibleSetCount = 0;
+    _animateCount = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_animatorReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTextCursorView:(id)cursorView
+    textInput:(id)textInput {
+    if (cursorView == nil || textInput == nil ||
+        [self gu_animatorRefused:cursorView] ||
+        [self gu_animatorRefused:textInput]) return nil;
+    self = [self init];
+    if (self) {
+        _cursorView = cursorView;
+        _textInput = textInput;
+    }
+    return self;
+}
+- (id)cursorView { return _cursorView; }
+- (id)textInput { return _textInput; }
+// Point/visibility held real; no cursor moved or shown.
+- (void)placeCursorAt:(CGPoint)point animated:(BOOL)animated {
+    if (point.x != point.x || point.y != point.y) return;
+    if (point.x > 1e308 || point.x < -1e308) return;
+    if (point.y > 1e308 || point.y < -1e308) return;
+    _lastX = point.x;
+    _lastY = point.y;
+    _placedCount++;
+    _lastAnimated = animated;
+}
+- (void)setCursorVisible:(BOOL)visible animated:(BOOL)animated {
+    _cursorVisible = visible;
+    _visibleSetCount++;
+    _lastAnimated = animated;
+}
+- (void)animateAlongsideChanges:(id)changes
+    completion:(id)completion {
+    if ([self gu_animatorRefused:changes] ||
+        [self gu_animatorRefused:completion]) return;
+    _animateCount++;
+    // Blocks never run or faked.
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextCursorDropPositionAnimator: cursorView=%@ textInput=%@ placed=%ld visible=%d>",
+        _cursorView, _textInput, (long)_placedCount,
+        (int)_cursorVisible];
+}
+@end

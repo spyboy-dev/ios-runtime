@@ -16093,6 +16093,256 @@ fn targeted_preview_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str,
     Some(Ok(result))
 }
 
+fn text_checker_word(args: &[DispatchArg], i: usize) -> Result<String, Option<Result<DispatchValue, UIKitError>>> {
+    match args.get(i) {
+        Some(DispatchArg::Text(w)) if !w.is_empty() => Ok(w.clone()),
+        _ => Err(Some(Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UITextChecker word must be a non-empty string".into())))),
+    }
+}
+
+fn text_checker_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 340.
+    // Ignored/learned words held
+    // real (learned shared across
+    // instances, as on iOS). No
+    // spelling/grammar dictionary
+    // exists here: available
+    // languages is empty, no word
+    // is flagged misspelled, no
+    // guess/completion invented,
+    // grammar handler never run.
+    // Wrong types, nil/empty words
+    // and out-of-bounds ranges
+    // raise NSInvalidArgument-
+    // Exception, old values stay.
+    let state = rt.wave2.text_checkers.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextChecker {what}"
+        ))))
+    };
+    // (string, range) validation shared by check selectors.
+    let check_text_range = |si: usize, ri: usize| -> Result<(String, u64, u64), Option<Result<DispatchValue, UIKitError>>> {
+        let text = match args.get(si) {
+            Some(DispatchArg::Text(s)) => s.clone(),
+            _ => return Err(invalid("string must be a string")),
+        };
+        let (loc, len) = match args.get(ri) {
+            Some(DispatchArg::Range(loc, len)) => (*loc, *len),
+            _ => return Err(invalid("range is required")),
+        };
+        let total = text.chars().count() as u64;
+        if loc > total || len > total.saturating_sub(loc) {
+            return Err(invalid("range out of bounds"));
+        }
+        Ok((text, loc, len))
+    };
+    let lang_ok = |i: usize| matches!(args.get(i),
+        Some(DispatchArg::Text(_)) | Some(DispatchArg::Object(0)) | None);
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_checkers.insert(handle, TextCheckerState::default());
+            DispatchValue::Object(handle)
+        }
+        "ignoredWords" => DispatchValue::Texts(state.ignored_words.clone()),
+        "setIgnoredWords:" => {
+            let words = match args.first() {
+                Some(DispatchArg::Texts(w)) => w.clone(),
+                Some(DispatchArg::Object(0)) | None => Vec::new(),
+                _ => return invalid("ignoredWords must be an array of strings or nil"),
+            };
+            if words.iter().any(|w| w.is_empty()) {
+                return invalid("ignoredWords must not contain empty words");
+            }
+            let mut fresh = state.clone();
+            fresh.ignored_words = words;
+            rt.wave2.text_checkers.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "ignoreWord:" => {
+            let word = match text_checker_word(args, 0) { Ok(w) => w, Err(e) => return e };
+            let mut fresh = state.clone();
+            if !fresh.ignored_words.contains(&word) {
+                fresh.ignored_words.push(word);
+            }
+            rt.wave2.text_checkers.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "learnWord:" => {
+            let word = match text_checker_word(args, 0) { Ok(w) => w, Err(e) => return e };
+            if !rt.wave2.text_checker_learned.contains(&word) {
+                rt.wave2.text_checker_learned.push(word);
+            }
+            DispatchValue::Void
+        }
+        "unlearnWord:" => {
+            let word = match text_checker_word(args, 0) { Ok(w) => w, Err(e) => return e };
+            rt.wave2.text_checker_learned.retain(|w| w != &word);
+            DispatchValue::Void
+        }
+        "hasLearnedWord:" => {
+            let word = match text_checker_word(args, 0) { Ok(w) => w, Err(e) => return e };
+            dv_int(i64::from(rt.wave2.text_checker_learned.contains(&word)))
+        }
+        "availableLanguages" => DispatchValue::Texts(Vec::new()),
+        "rangeOfMisspelledWordInString:range:startingAt:wrap:language:"
+        | "rangeOfMisspelledWordIn:range:startingAt:wrap:language:" => {
+            let (text, _loc, _len) = match check_text_range(0, 1) { Ok(v) => v, Err(e) => return e };
+            let total = text.chars().count() as u64;
+            let starting = match args.get(2) {
+                Some(DispatchArg::Int(v)) if *v >= 0 => *v as u64,
+                Some(DispatchArg::Number(v)) if *v >= 0.0 && v.fract() == 0.0 => *v as u64,
+                _ => return invalid("startingAt must be a non-negative integer"),
+            };
+            if starting > total { return invalid("startingAt out of bounds"); }
+            if !matches!(args.get(3), Some(DispatchArg::Bool(_)) | Some(DispatchArg::Int(_)) | None) {
+                return invalid("wrap must be a boolean");
+            }
+            if !lang_ok(4) { return invalid("language must be a string or nil"); }
+            // No dictionary: nothing flagged.
+            DispatchValue::Range(i64::MAX as u64, 0)
+        }
+        "guessesForWordRange:inString:language:"
+        | "guessesForWordRange:in:language:"
+        | "completionsForPartialWordRange:inString:language:"
+        | "completionsForPartialWordRange:in:language:" => {
+            if let Err(e) = check_text_range(1, 0) { return e; }
+            if !lang_ok(2) { return invalid("language must be a string or nil"); }
+            DispatchValue::Texts(Vec::new())
+        }
+        "ignoreGrammarRange:inSentence:" => {
+            let (sentence, loc, len) = match check_text_range(1, 0) { Ok(v) => v, Err(e) => return e };
+            let mut fresh = state.clone();
+            fresh.grammar_ignored.push((loc, len, sentence));
+            rt.wave2.text_checkers.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "requestGrammarCheckingOf:range:waitForAllResults:completionHandler:" => {
+            if let Err(e) = check_text_range(0, 1) { return e; }
+            if !matches!(args.get(2), Some(DispatchArg::Bool(_)) | Some(DispatchArg::Int(_)) | None) {
+                return invalid("waitForAllResults must be a boolean");
+            }
+            match args.get(3) {
+                Some(DispatchArg::Object(_)) | Some(DispatchArg::Guest(_)) | None => {}
+                _ => return invalid("completionHandler must be a block or nil"),
+            }
+            // No grammar engine: handler not run, none faked.
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextChecker: ignored={} learned={} grammarIgnored={}>",
+            state.ignored_words.len(),
+            rt.wave2.text_checker_learned.len(),
+            state.grammar_ignored.len()
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_cursor_drop_animator_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 341. Cursor
+    // view/text input, last placed
+    // point and visibility held
+    // real. Nil cursor view/text
+    // input, wrong types and
+    // non-finite points raise
+    // NSInvalidArgumentException,
+    // old values stay. Readonly:
+    // no cursorView/textInput
+    // setters. No cursor moved,
+    // shown or animated, blocks
+    // never run or faked.
+    let state = rt.wave2.text_cursor_drop_animators.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextCursorDropPositionAnimator {what}"
+        ))))
+    };
+    let obj_at = |i: usize, what: &str| -> Result<u64, Option<Result<DispatchValue, UIKitError>>> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Ok(*v),
+            Some(DispatchArg::Guest(v)) => Ok(*v),
+            None => Ok(0),
+            _ => Err(invalid(&format!("{what} must be an object"))),
+        }
+    };
+    let bool_at = |i: usize, what: &str| -> Result<bool, Option<Result<DispatchValue, UIKitError>>> {
+        match args.get(i) {
+            Some(DispatchArg::Bool(b)) => Ok(*b),
+            Some(DispatchArg::Int(v)) => Ok(*v != 0),
+            None => Ok(false),
+            _ => Err(invalid(&format!("{what} must be a boolean"))),
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_cursor_drop_animators.insert(handle, TextCursorDropAnimatorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTextCursorView:textInput:" => {
+            let cursor_view = match obj_at(0, "textCursorView") { Ok(v) => v, Err(e) => return e };
+            if cursor_view == 0 { return invalid("textCursorView must not be nil"); }
+            let text_input = match obj_at(1, "textInput") { Ok(v) => v, Err(e) => return e };
+            if text_input == 0 { return invalid("textInput must not be nil"); }
+            rt.wave2.text_cursor_drop_animators.insert(handle, TextCursorDropAnimatorState {
+                cursor_view, text_input, ..Default::default()
+            });
+            DispatchValue::Object(handle)
+        }
+        "cursorView" => DispatchValue::Object(state.cursor_view),
+        "textInput" => DispatchValue::Object(state.text_input),
+        "placeCursorAt:animated:" => {
+            let point = match args.first() {
+                Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => *p,
+                _ => return invalid("point must be finite"),
+            };
+            let animated = match bool_at(1, "animated") { Ok(v) => v, Err(e) => return e };
+            let mut fresh = state.clone();
+            fresh.last_x = point.x;
+            fresh.last_y = point.y;
+            fresh.placed_count += 1;
+            fresh.last_animated = animated;
+            rt.wave2.text_cursor_drop_animators.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setCursorVisible:animated:" => {
+            let visible = match bool_at(0, "visible") { Ok(v) => v, Err(e) => return e };
+            let animated = match bool_at(1, "animated") { Ok(v) => v, Err(e) => return e };
+            let mut fresh = state.clone();
+            fresh.cursor_visible = visible;
+            fresh.visible_set_count += 1;
+            fresh.last_animated = animated;
+            rt.wave2.text_cursor_drop_animators.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "animateAlongsideChanges:completion:" => {
+            for i in 0..2 {
+                match args.get(i) {
+                    Some(DispatchArg::Object(_)) | Some(DispatchArg::Guest(_)) | None => {}
+                    _ => return invalid("changes/completion must be blocks or nil"),
+                }
+            }
+            let mut fresh = state.clone();
+            fresh.animate_count += 1;
+            rt.wave2.text_cursor_drop_animators.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextCursorDropPositionAnimator: cursorView={} textInput={} placed={} visible={}>",
+            state.cursor_view, state.text_input, state.placed_count, state.cursor_visible
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -18439,6 +18689,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TargetedDragPreviewState::default);
     }
+    if rt.class_inherits(class_name, "UITextChecker") {
+        rt.wave2
+            .text_checkers
+            .entry(handle)
+            .or_insert_with(TextCheckerState::default);
+    }
+    if rt.class_inherits(class_name, "UITextCursorDropPositionAnimator") {
+        rt.wave2
+            .text_cursor_drop_animators
+            .entry(handle)
+            .or_insert_with(TextCursorDropAnimatorState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -18922,6 +19184,26 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             rt.wave2.targeted_previews.insert(handle, TargetedPreviewState { view: 0, parameters: 0, target });
             rt.wave2.targeted_drag_previews.insert(handle, TargetedDragPreviewState { url, url_text, title, title_text });
             DispatchValue::Object(handle)
+        }
+        ("UITextChecker", "learnWord:") | ("UITextChecker", "unlearnWord:")
+        | ("UITextChecker", "hasLearnedWord:") => {
+            let word = match text_checker_word(args, 0) {
+                Ok(w) => w,
+                Err(e) => return e,
+            };
+            match selector {
+                "learnWord:" => {
+                    if !rt.wave2.text_checker_learned.contains(&word) {
+                        rt.wave2.text_checker_learned.push(word);
+                    }
+                    DispatchValue::Void
+                }
+                "unlearnWord:" => {
+                    rt.wave2.text_checker_learned.retain(|w| w != &word);
+                    DispatchValue::Void
+                }
+                _ => dv_int(i64::from(rt.wave2.text_checker_learned.contains(&word))),
+            }
         }
         ("UIActivityItemsConfiguration", "activityItemsConfigurationWithItemProviders:") => {
             let Some(DispatchArg::Objects(providers)) = args.first() else {
@@ -20584,6 +20866,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.text_checkers.contains_key(&object) {
+        if let Some(result) = text_checker_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_cursor_drop_animators.contains_key(&object) {
+        if let Some(result) = text_cursor_drop_animator_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -21035,6 +21327,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.targeted_previews.contains_key(&object) {
         return targeted_preview_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_checkers.contains_key(&object) {
+        return text_checker_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_cursor_drop_animators.contains_key(&object) {
+        return text_cursor_drop_animator_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -24594,6 +24892,41 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("title", "@@:"),
             ("retargetedPreviewWith:", "@@:@"),
             ("retargetedPreviewWithTarget:", "@@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextChecker" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("availableLanguages", "@@:"),
+            ("ignoredWords", "@@:"),
+            ("setIgnoredWords:", "v@:@"),
+            ("ignoreWord:", "v@:@"),
+            ("learnWord:", "v@:@"),
+            ("unlearnWord:", "v@:@"),
+            ("hasLearnedWord:", "B@:@"),
+            ("rangeOfMisspelledWordInString:range:startingAt:wrap:language:", "{NSRange=QQ}@:@{NSRange=QQ}qB@"),
+            ("rangeOfMisspelledWordIn:range:startingAt:wrap:language:", "{NSRange=QQ}@:@{NSRange=QQ}qB@"),
+            ("guessesForWordRange:inString:language:", "@@:{NSRange=QQ}@@"),
+            ("guessesForWordRange:in:language:", "@@:{NSRange=QQ}@@"),
+            ("completionsForPartialWordRange:inString:language:", "@@:{NSRange=QQ}@@"),
+            ("completionsForPartialWordRange:in:language:", "@@:{NSRange=QQ}@@"),
+            ("ignoreGrammarRange:inSentence:", "v@:{NSRange=QQ}@"),
+            ("requestGrammarCheckingOf:range:waitForAllResults:completionHandler:", "v@:@{NSRange=QQ}B@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextCursorDropPositionAnimator" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTextCursorView:textInput:", "@@:@@"),
+            ("cursorView", "@@:"),
+            ("textInput", "@@:"),
+            ("placeCursorAt:animated:", "v@:{CGPoint=dd}B"),
+            ("setCursorVisible:animated:", "v@:BB"),
+            ("animateAlongsideChanges:completion:", "v@:@@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

@@ -7600,6 +7600,70 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITextChecker : NSObject {
+@public
+    NSMutableArray *_ignoredWords;
+    NSMutableArray *_grammarIgnored;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSArray *)availableLanguages;
+- (NSArray *)ignoredWords;
+- (void)setIgnoredWords:(NSArray *)words;
+- (void)ignoreWord:(NSString *)word;
+- (void)learnWord:(NSString *)word;
+- (void)unlearnWord:(NSString *)word;
+- (BOOL)hasLearnedWord:(NSString *)word;
++ (void)learnWord:(NSString *)word;
++ (void)unlearnWord:(NSString *)word;
++ (BOOL)hasLearnedWord:(NSString *)word;
+- (NSRange)rangeOfMisspelledWordInString:(NSString *)string
+    range:(NSRange)range startingAt:(NSInteger)startingAt
+    wrap:(BOOL)wrap language:(NSString *)language;
+- (NSRange)rangeOfMisspelledWordIn:(NSString *)string
+    range:(NSRange)range startingAt:(NSInteger)startingAt
+    wrap:(BOOL)wrap language:(NSString *)language;
+- (NSArray *)guessesForWordRange:(NSRange)range
+    inString:(NSString *)string language:(NSString *)language;
+- (NSArray *)guessesForWordRange:(NSRange)range
+    in:(NSString *)string language:(NSString *)language;
+- (NSArray *)completionsForPartialWordRange:(NSRange)range
+    inString:(NSString *)string language:(NSString *)language;
+- (NSArray *)completionsForPartialWordRange:(NSRange)range
+    in:(NSString *)string language:(NSString *)language;
+- (void)ignoreGrammarRange:(NSRange)range
+    inSentence:(NSString *)sentence;
+- (void)requestGrammarCheckingOf:(NSString *)string
+    range:(NSRange)range waitForAllResults:(BOOL)wait
+    completionHandler:(id)handler;
+- (NSString *)description;
+@end
+
+@interface UITextCursorDropPositionAnimator : NSObject {
+@public
+    id _cursorView;
+    id _textInput;
+    double _lastX;
+    double _lastY;
+    NSInteger _placedCount;
+    BOOL _lastAnimated;
+    BOOL _cursorVisible;
+    NSInteger _visibleSetCount;
+    NSInteger _animateCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTextCursorView:(id)cursorView
+    textInput:(id)textInput;
+- (id)cursorView;
+- (id)textInput;
+- (void)placeCursorAt:(CGPoint)point animated:(BOOL)animated;
+- (void)setCursorVisible:(BOOL)visible animated:(BOOL)animated;
+- (void)animateAlongsideChanges:(id)changes
+    completion:(id)completion;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
