@@ -23165,3 +23165,86 @@ viewControllerProvider:(id)provider {
         _smartReply];
 }
 @end
+
+@implementation UISnapBehavior
+- (id)init {
+    self = [super init];
+    if (self) {
+        _item = nil;
+        _snapX = 0;
+        _snapY = 0;
+        _damping = 0.5;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithItem:(id)item snapTo:(CGPoint)point {
+    if (item == nil) return nil;
+    self = [self init];
+    if (self) {
+        _item = item;
+        _snapX = point.x;
+        _snapY = point.y;
+    }
+    return self;
+}
+- (id)initWithItem:(id)item snapToPoint:(CGPoint)point {
+    return [self initWithItem:item snapTo:point];
+}
+- (id)item { return _item; }
+- (CGPoint)snapPoint { return CGPointMake(_snapX, _snapY); }
+- (void)setSnapPoint:(CGPoint)point {
+    _snapX = point.x;
+    _snapY = point.y;
+}
+- (double)damping { return _damping; }
+- (void)setDamping:(double)damping {
+    if (damping < 0 || damping > 1) return;
+    _damping = damping;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISnapBehavior: item=%@ snapPoint=(%g, %g) damping=%g>",
+        _item, _snapX, _snapY, _damping];
+}
+@end
+
+@implementation UISplitArrangement
+- (id)init {
+    self = [super init];
+    if (self) {
+        _axes = 3;
+        _minimum = nil;
+        _preferred = nil;
+        _maximum = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)axes { return _axes; }
+- (id)axes:(NSInteger)axes {
+    if (axes < 1 || axes > 3) return nil;
+    UISplitArrangement *copy =
+        [[UISplitArrangement alloc] init];
+    copy->_axes = axes;
+    copy->_minimum = _minimum;
+    copy->_preferred = _preferred;
+    copy->_maximum = _maximum;
+    return copy;
+}
+- (void)setAxes:(NSInteger)axes {
+    if (axes < 1 || axes > 3) return;
+    _axes = axes;
+}
+- (id)minimum { return _minimum; }
+- (void)setMinimum:(id)minimum { _minimum = minimum; }
+- (id)preferred { return _preferred; }
+- (void)setPreferred:(id)preferred { _preferred = preferred; }
+- (id)maximum { return _maximum; }
+- (void)setMaximum:(id)maximum { _maximum = maximum; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISplitArrangement: axes=%ld minimum=%@ preferred=%@ maximum=%@>",
+        (long)_axes, _minimum, _preferred, _maximum];
+}
+@end

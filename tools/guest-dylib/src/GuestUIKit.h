@@ -7107,6 +7107,47 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+
+@interface UISnapBehavior : NSObject {
+@public
+    id _item;
+    double _snapX;
+    double _snapY;
+    double _damping;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithItem:(id)item snapTo:(CGPoint)point;
+- (id)initWithItem:(id)item snapToPoint:(CGPoint)point;
+- (id)item;
+- (CGPoint)snapPoint;
+- (void)setSnapPoint:(CGPoint)point;
+- (double)damping;
+- (void)setDamping:(double)damping;
+- (NSString *)description;
+@end
+
+@interface UISplitArrangement : NSObject {
+@public
+    NSInteger _axes;
+    id _minimum;
+    id _preferred;
+    id _maximum;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)axes;
+- (id)axes:(NSInteger)axes;
+- (void)setAxes:(NSInteger)axes;
+- (id)minimum;
+- (void)setMinimum:(id)minimum;
+- (id)preferred;
+- (void)setPreferred:(id)preferred;
+- (id)maximum;
+- (void)setMaximum:(id)maximum;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

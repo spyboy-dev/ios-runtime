@@ -654,3 +654,5 @@ build_one shaperesolutioncontext GateShapeResolutionContextApp com.example.gate.
 build_one slidertick GateSliderTickApp com.example.gate.slidertick
 build_one slidertrackconfiguration GateSliderTrackConfigurationApp com.example.gate.slidertrackconfiguration
 build_one smartreplysuggestion GateSmartReplySuggestionApp com.example.gate.smartreplysuggestion
+build_one snapbehavior GateSnapBehaviorApp com.example.gate.snapbehavior
+build_one splitarrangement GateSplitArrangementApp com.example.gate.splitarrangement
