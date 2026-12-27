@@ -23173,6 +23173,154 @@ fn fsctl_quotactl_guest(
     }
 }
 
+/// APFS snapshots: fs_snapshot_create/delete/
+/// list/mount/rename/revert (sys/snapshot.h).
+/// Honest limit, stated plainly: the one guest
+/// volume is the host sandbox directory, not
+/// APFS, so no snapshot can exist on it and
+/// none is faked -- create never mints one,
+/// list never invents entries (not even a
+/// zero-entry success), mount/revert never
+/// pretend a volume changed. What is real is
+/// validation, in this order: flags first (no
+/// options are defined for create/delete/list/
+/// rename/revert, so a nonzero word is EINVAL;
+/// mount has SNAPSHOT_MNT_* options, so its
+/// word is accepted and the unsupported volume
+/// decides), then dirfd (unknown or closed is
+/// EBADF, an open non-directory is ENOTDIR, a
+/// directory that vanished answers its host
+/// errno), then the name/pointer arguments:
+/// a snapshot name is one path component
+/// (NULL or unmapped EFAULT, empty, "." ,
+/// ".." or a '/' inside EINVAL, over 255
+/// bytes ENAMETOOLONG); rename validates both
+/// names; mount's dir is a real guest path
+/// that must exist and be a directory
+/// (ENOENT/ENOTDIR as namei answers) beside a
+/// component snapshot name; list validates
+/// its attrlist as getattrlistbulk does
+/// (24 readable bytes, bitmapcount 5, reserved
+/// zero, ATTR_CMN_NAME|ATTR_CMN_RETURNED_ATTRS
+/// required, no volume attributes) and its
+/// buffer (NULL or unmapped EFAULT, zero size
+/// ERANGE, over 64 MiB ENOMEM) without writing
+/// it. A fully valid call on the guest volume
+/// is ENOTSUP, the man page's answer for a
+/// filesystem without snapshot support.
+fn fs_snapshot_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use darwin_kernel::setattrlist::AttrList;
+    use libsys_fn as f;
+    let flags = match index {
+        f::FS_SNAPSHOT_LIST => x[4],
+        f::FS_SNAPSHOT_MOUNT | f::FS_SNAPSHOT_RENAME => x[3],
+        _ => x[2],
+    } as u32;
+    if index != f::FS_SNAPSHOT_MOUNT && flags != 0 {
+        return Err(EINVAL);
+    }
+    state.libsys.ensure_files(core);
+    let dirfd = x[0] as i32;
+    if state.libsys.closed_fds.contains(&dirfd) {
+        return Err(EBADF);
+    }
+    match state.libsys.fds.get(&dirfd) {
+        Some(Fd::Dir(path)) => match std::fs::metadata(path) {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => return Err(ENOTDIR),
+            Err(e) => return Err(errno_of(&e)),
+        },
+        Some(Fd::File(file)) => match file.metadata() {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => return Err(ENOTDIR),
+            Err(e) => return Err(errno_of(&e)),
+        },
+        Some(_) => return Err(ENOTDIR),
+        None => return Err(EBADF),
+    }
+    let component = |core: &BridgeCore, addr: u64| -> Result<(), i32> {
+        if addr == 0 {
+            return Err(EFAULT);
+        }
+        let name = core.read_cstr(addr).map_err(|_| EFAULT)?;
+        if name.len() > 255 {
+            return Err(ENAMETOOLONG);
+        }
+        if name.is_empty()
+            || name == "."
+            || name == ".."
+            || name.contains('/')
+        {
+            return Err(EINVAL);
+        }
+        Ok(())
+    };
+    match index {
+        f::FS_SNAPSHOT_CREATE
+        | f::FS_SNAPSHOT_DELETE
+        | f::FS_SNAPSHOT_REVERT => component(core, x[1])?,
+        f::FS_SNAPSHOT_RENAME => {
+            component(core, x[1])?;
+            component(core, x[2])?;
+        }
+        f::FS_SNAPSHOT_MOUNT => {
+            if x[1] == 0 {
+                return Err(EFAULT);
+            }
+            let dir = core.read_cstr(x[1]).map_err(|_| EFAULT)?;
+            if dir.is_empty() {
+                return Err(ENOENT);
+            }
+            let (host, _) =
+                state.libsys.resolve_path_checked(&dir, true)?;
+            let meta =
+                std::fs::metadata(&host).map_err(|e| errno_of(&e))?;
+            if !meta.is_dir() {
+                return Err(ENOTDIR);
+            }
+            component(core, x[2])?;
+        }
+        f::FS_SNAPSHOT_LIST => {
+            // attrlist + attrbuf, the
+            // getattrlistbulk shape.
+            let alist = core
+                .read_bytes(x[1], AttrList::GUEST_SIZE)
+                .map_err(|_| EFAULT)?;
+            let reserved =
+                u16::from_le_bytes([alist[2], alist[3]]);
+            let al = AttrList::from_guest_bytes(&alist)
+                .ok_or(EFAULT)?;
+            const CMN_NAME: u32 = 0x0000_0001;
+            const CMN_RETURNED: u32 = 0x8000_0000;
+            if al.bitmapcount != 5
+                || reserved != 0
+                || al.volattr != 0
+                || al.commonattr & (CMN_NAME | CMN_RETURNED)
+                    != (CMN_NAME | CMN_RETURNED)
+            {
+                return Err(EINVAL);
+            }
+            if x[2] == 0 {
+                return Err(EFAULT);
+            }
+            if x[3] == 0 {
+                return Err(ERANGE);
+            }
+            if x[3] > 64 * 1024 * 1024 {
+                return Err(ENOMEM);
+            }
+            core.read_bytes(x[2], 1).map_err(|_| EFAULT)?;
+        }
+        _ => return Err(ENOSYS),
+    }
+    Err(ENOTSUP)
+}
+
 /// Mount table: getfsstat (18), getfsstat64 (347),
 /// and the libSystem getmntinfo family over the
 /// same single guest volume statfs/fstatfs already
@@ -39360,6 +39508,20 @@ fn call_libsys_fn_rest(
                           &exp.to_le_bytes());
             }
             ret_f64(gate, mantissa);
+        }
+        f::FS_SNAPSHOT_CREATE | f::FS_SNAPSHOT_DELETE
+        | f::FS_SNAPSHOT_LIST | f::FS_SNAPSHOT_MOUNT
+        | f::FS_SNAPSHOT_RENAME | f::FS_SNAPSHOT_REVERT => {
+            // APFS snapshot calls on a
+            // guest volume that is not
+            // APFS: validation is real,
+            // success is never faked
+            // (see fs_snapshot_guest).
+            let mut state = cell.borrow_mut();
+            match fs_snapshot_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
         }
         // --- strings ---
         f::STRCMP | f::STRNCMP => {
@@ -85460,4 +85622,323 @@ mod tests {
                    0.75);
         let _ = std::fs::remove_dir_all(&root);
     }
+    #[test]
+    fn fs_snapshot_create_delete_list_mount_rename_revert_guest_round_trip() {
+        // APFS snapshots cannot exist
+        // on the guest sandbox volume:
+        // every valid call is ENOTSUP
+        // and nothing is faked, while
+        // flags/dirfd/name/pointer
+        // validation stays real.
+        // _fsctl/_frexpl stay at their
+        // existing indices.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_fs_snapshot_create",
+             f::FS_SNAPSHOT_CREATE),
+            ("_fs_snapshot_delete",
+             f::FS_SNAPSHOT_DELETE),
+            ("_fs_snapshot_list",
+             f::FS_SNAPSHOT_LIST),
+            ("_fs_snapshot_mount",
+             f::FS_SNAPSHOT_MOUNT),
+            ("_fs_snapshot_rename",
+             f::FS_SNAPSHOT_RENAME),
+            ("_fs_snapshot_revert",
+             f::FS_SNAPSHOT_REVERT),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(libsys_fn_for_symbol("_fsctl"),
+                   Some(f::FSCTL));
+        assert_eq!(libsys_fn_for_symbol("_frexpl"),
+                   Some(f::FREXPL));
+        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        // Real guest sandbox tree with
+        // a subdirectory and a file.
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-fs-snapshot-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("mnt"))
+            .unwrap();
+        std::fs::write(root.join("file.txt"),
+                       b"data").unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let slash = write_cstr(&mut core, "/");
+        let dirfd = call(
+            &mut core, f::OPEN,
+            [slash, 0x100000, 0, 0, 0, 0,
+             0, 0, 0]);
+        assert!(dirfd > 2, "{dirfd}");
+        let file_path =
+            write_cstr(&mut core, "/file.txt");
+        let filefd = call(
+            &mut core, f::OPEN,
+            [file_path, 0, 0, 0, 0, 0, 0,
+             0, 0]);
+        assert!(filefd > 2, "{filefd}");
+        let name = write_cstr(&mut core, "snap1");
+        let name2 = write_cstr(&mut core, "snap2");
+        let mnt = write_cstr(&mut core, "/mnt");
+        // Valid calls: all six -1
+        // ENOTSUP, no snapshot minted,
+        // the tree untouched. Mount
+        // accepts its SNAPSHOT_MNT_*
+        // flag word and still refuses.
+        let alist = core.data_alloc(24, 8);
+        let mut al = vec![0u8; 24];
+        al[0..2].copy_from_slice(
+            &5u16.to_le_bytes());
+        al[4..8].copy_from_slice(
+            &0x8000_0001u32.to_le_bytes());
+        core.write_bytes(alist, &al).unwrap();
+        let attrbuf = core.data_alloc(4096, 8);
+        core.write_bytes(attrbuf, &[0xa5u8; 64])
+            .unwrap();
+        for (index, x) in [
+            (f::FS_SNAPSHOT_CREATE,
+             [dirfd as u64, name, 0, 0, 0,
+              0, 0, 0, 0]),
+            (f::FS_SNAPSHOT_DELETE,
+             [dirfd as u64, name, 0, 0, 0,
+              0, 0, 0, 0]),
+            (f::FS_SNAPSHOT_REVERT,
+             [dirfd as u64, name, 0, 0, 0,
+              0, 0, 0, 0]),
+            (f::FS_SNAPSHOT_RENAME,
+             [dirfd as u64, name, name2, 0,
+              0, 0, 0, 0, 0]),
+            (f::FS_SNAPSHOT_MOUNT,
+             [dirfd as u64, mnt, name, 0,
+              0, 0, 0, 0, 0]),
+            (f::FS_SNAPSHOT_MOUNT,
+             [dirfd as u64, mnt, name, 1,
+              0, 0, 0, 0, 0]),
+            (f::FS_SNAPSHOT_LIST,
+             [dirfd as u64, alist, attrbuf,
+              4096, 0, 0, 0, 0, 0]),
+        ] {
+            assert_eq!(call(&mut core, index, x),
+                       -1, "{index}");
+            assert_eq!(errno(&mut core),
+                       ENOTSUP, "{index}");
+        }
+        // List wrote nothing: the
+        // sentinel bytes survive, and
+        // no snapshot entry appeared
+        // in the tree.
+        assert_eq!(
+            guest_bytes(&core, attrbuf, 64),
+            vec![0xa5u8; 64]);
+        let mut entries: Vec<String> =
+            std::fs::read_dir(&root).unwrap()
+                .flatten()
+                .map(|e| e.file_name()
+                    .to_string_lossy()
+                    .into_owned())
+                .collect();
+        entries.sort();
+        assert_eq!(entries,
+                   ["file.txt", "mnt"]);
+        // Flags: no options are
+        // defined past mount, so a
+        // nonzero word is EINVAL,
+        // checked before the dirfd.
+        for (index, x) in [
+            (f::FS_SNAPSHOT_CREATE,
+             [999, name, 1, 0, 0, 0, 0,
+              0, 0]),
+            (f::FS_SNAPSHOT_DELETE,
+             [dirfd as u64, name, 1, 0, 0,
+              0, 0, 0, 0]),
+            (f::FS_SNAPSHOT_REVERT,
+             [dirfd as u64, name, 1, 0, 0,
+              0, 0, 0, 0]),
+            (f::FS_SNAPSHOT_RENAME,
+             [dirfd as u64, name, name2, 1,
+              0, 0, 0, 0, 0]),
+            (f::FS_SNAPSHOT_LIST,
+             [dirfd as u64, alist, attrbuf,
+              4096, 1, 0, 0, 0, 0]),
+        ] {
+            assert_eq!(call(&mut core, index, x),
+                       -1, "{index}");
+            assert_eq!(errno(&mut core),
+                       EINVAL, "{index}");
+        }
+        // dirfd: unknown and negative
+        // EBADF, a regular file and
+        // stdout ENOTDIR.
+        for (bad_fd, want) in [
+            (999u64, EBADF),
+            (u64::MAX, EBADF),
+            (filefd as u64, ENOTDIR),
+            (1, ENOTDIR),
+        ] {
+            assert_eq!(call(
+                &mut core, f::FS_SNAPSHOT_CREATE,
+                [bad_fd, name, 0, 0, 0, 0, 0,
+                 0, 0]), -1);
+            assert_eq!(errno(&mut core), want);
+        }
+        // Names: NULL and unmapped
+        // EFAULT; empty, ".", ".." and
+        // a slash EINVAL; 256 bytes
+        // ENAMETOOLONG. Rename checks
+        // the new name too.
+        for (bad, want) in [
+            (0u64, EFAULT),
+            (0xdead, EFAULT),
+        ] {
+            assert_eq!(call(
+                &mut core, f::FS_SNAPSHOT_CREATE,
+                [dirfd as u64, bad, 0, 0, 0,
+                 0, 0, 0, 0]), -1);
+            assert_eq!(errno(&mut core), want);
+        }
+        for bad in ["", ".", "..", "a/b"] {
+            let bad = write_cstr(&mut core, bad);
+            assert_eq!(call(
+                &mut core, f::FS_SNAPSHOT_DELETE,
+                [dirfd as u64, bad, 0, 0, 0,
+                 0, 0, 0, 0]), -1);
+            assert_eq!(errno(&mut core),
+                       EINVAL);
+            assert_eq!(call(
+                &mut core, f::FS_SNAPSHOT_RENAME,
+                [dirfd as u64, name, bad, 0,
+                 0, 0, 0, 0, 0]), -1);
+            assert_eq!(errno(&mut core),
+                       EINVAL);
+        }
+        let long = write_cstr(
+            &mut core, &"n".repeat(256));
+        assert_eq!(call(
+            &mut core, f::FS_SNAPSHOT_REVERT,
+            [dirfd as u64, long, 0, 0, 0,
+             0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core),
+                   ENAMETOOLONG);
+        // Mount dir: NULL EFAULT,
+        // empty and missing ENOENT, a
+        // file ENOTDIR; the snapshot
+        // name still validated after.
+        let empty = write_cstr(&mut core, "");
+        let missing =
+            write_cstr(&mut core, "/nope");
+        for (bad_dir, want) in [
+            (0u64, EFAULT),
+            (empty, ENOENT),
+            (missing, ENOENT),
+            (file_path, ENOTDIR),
+        ] {
+            assert_eq!(call(
+                &mut core, f::FS_SNAPSHOT_MOUNT,
+                [dirfd as u64, bad_dir, name,
+                 0, 0, 0, 0, 0, 0]), -1);
+            assert_eq!(errno(&mut core), want);
+        }
+        assert_eq!(call(
+            &mut core, f::FS_SNAPSHOT_MOUNT,
+            [dirfd as u64, mnt, 0, 0, 0, 0,
+             0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // List pointers: NULL/unmapped
+        // attrlist and buffer EFAULT,
+        // zero size ERANGE, oversize
+        // ENOMEM, a malformed attrlist
+        // (bitmapcount, missing
+        // NAME|RETURNED, volume attrs)
+        // EINVAL.
+        for (x, want) in [
+            ([dirfd as u64, 0, attrbuf,
+              4096, 0, 0, 0, 0, 0], EFAULT),
+            ([dirfd as u64, 0xdead, attrbuf,
+              4096, 0, 0, 0, 0, 0], EFAULT),
+            ([dirfd as u64, alist, 0,
+              4096, 0, 0, 0, 0, 0], EFAULT),
+            ([dirfd as u64, alist, 0xdead,
+              4096, 0, 0, 0, 0, 0], EFAULT),
+            ([dirfd as u64, alist, attrbuf,
+              0, 0, 0, 0, 0, 0], ERANGE),
+            ([dirfd as u64, alist, attrbuf,
+              64 * 1024 * 1024 + 1, 0, 0,
+              0, 0, 0], ENOMEM),
+        ] {
+            assert_eq!(call(
+                &mut core, f::FS_SNAPSHOT_LIST,
+                x), -1);
+            assert_eq!(errno(&mut core), want);
+        }
+        for (count, common, vol) in [
+            (4u16, 0x8000_0001u32, 0u32),
+            (5, 0x0000_0001, 0),
+            (5, 0x8000_0001, 1),
+        ] {
+            let bad = core.data_alloc(24, 8);
+            let mut b = vec![0u8; 24];
+            b[0..2].copy_from_slice(
+                &count.to_le_bytes());
+            b[4..8].copy_from_slice(
+                &common.to_le_bytes());
+            b[8..12].copy_from_slice(
+                &vol.to_le_bytes());
+            core.write_bytes(bad, &b).unwrap();
+            assert_eq!(call(
+                &mut core, f::FS_SNAPSHOT_LIST,
+                [dirfd as u64, bad, attrbuf,
+                 4096, 0, 0, 0, 0, 0]), -1);
+            assert_eq!(errno(&mut core),
+                       EINVAL);
+        }
+        // A closed dirfd is EBADF,
+        // and the volume is still
+        // snapshot-free afterwards.
+        assert_eq!(call(
+            &mut core, f::CLOSE,
+            [dirfd as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::FS_SNAPSHOT_CREATE,
+            [dirfd as u64, name, 0, 0, 0,
+             0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
 }
