@@ -15964,6 +15964,135 @@ fn table_view_row_action_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: 
     Some(Ok(result))
 }
 
+fn targeted_preview_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 338+339.
+    // UITargetedDragPreview is a
+    // UITargetedPreview subclass:
+    // inherited view/parameters/
+    // target held real, size from
+    // the held view's bounds when
+    // known, drag URL/item and
+    // title held real. Nil view/
+    // target/URL and wrong types
+    // raise NSInvalidArgument-
+    // Exception, old values stay.
+    // Readonly: no setters. No
+    // preview rendered or faked.
+    let is_drag = rt.wave2.targeted_drag_previews.contains_key(&handle);
+    let class = if is_drag { "UITargetedDragPreview" } else { "UITargetedPreview" };
+    let state = rt.wave2.targeted_previews.get(&handle).cloned().unwrap_or_default();
+    let drag = rt.wave2.targeted_drag_previews.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what}"
+        ))))
+    };
+    let obj_at = |i: usize, what: &str| -> Result<u64, Option<Result<DispatchValue, UIKitError>>> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Ok(*v),
+            Some(DispatchArg::Guest(v)) => Ok(*v),
+            None => Ok(0),
+            _ => Err(invalid(&format!("{what} must be an object"))),
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.targeted_previews.insert(handle, TargetedPreviewState::default());
+            if is_drag {
+                rt.wave2.targeted_drag_previews.insert(handle, TargetedDragPreviewState::default());
+            }
+            DispatchValue::Object(handle)
+        }
+        "initWithView:" | "initWithView:parameters:" | "initWithView:parameters:target:" => {
+            let view = match obj_at(0, "view") { Ok(v) => v, Err(e) => return e };
+            if view == 0 { return invalid("view must not be nil"); }
+            let parameters = if selector == "initWithView:" { 0 } else {
+                match obj_at(1, "parameters") { Ok(v) => v, Err(e) => return e }
+            };
+            let target = if selector == "initWithView:parameters:target:" {
+                match obj_at(2, "target") { Ok(v) => v, Err(e) => return e }
+            } else { 0 };
+            if selector == "initWithView:parameters:target:" && target == 0 {
+                return invalid("target must not be nil");
+            }
+            rt.wave2.targeted_previews.insert(handle, TargetedPreviewState { view, parameters, target });
+            if is_drag {
+                rt.wave2.targeted_drag_previews.insert(handle, TargetedDragPreviewState::default());
+            }
+            DispatchValue::Object(handle)
+        }
+        "initWithFor:target:" | "initWithForURL:target:"
+        | "initWithFor:title:target:" | "initWithForURL:title:target:" => {
+            if !is_drag { return None; }
+            let has_title = selector.contains(":title:");
+            let (url, url_text) = match widen_text_or_obj_arg(args, 0, class, "url") {
+                Ok(v) => v, Err(e) => return Some(Err(e)),
+            };
+            if url == 0 && url_text.is_empty() { return invalid("url must not be nil"); }
+            let (title, title_text) = if has_title {
+                match widen_text_or_obj_arg(args, 1, class, "title") {
+                    Ok(v) => v, Err(e) => return Some(Err(e)),
+                }
+            } else { (0, String::new()) };
+            let target = match obj_at(if has_title { 2 } else { 1 }, "target") {
+                Ok(v) => v, Err(e) => return e,
+            };
+            if target == 0 { return invalid("target must not be nil"); }
+            rt.wave2.targeted_previews.insert(handle, TargetedPreviewState { view: 0, parameters: 0, target });
+            rt.wave2.targeted_drag_previews.insert(handle, TargetedDragPreviewState { url, url_text, title, title_text });
+            DispatchValue::Object(handle)
+        }
+        "view" => DispatchValue::Object(state.view),
+        "parameters" => DispatchValue::Object(state.parameters),
+        "target" => DispatchValue::Object(state.target),
+        "size" => {
+            let size = if state.view != 0 && state.view <= u32::MAX as u64 {
+                rt.views.get(&ViewId(state.view as u32)).map(|v| v.bounds().size)
+            } else { None };
+            DispatchValue::Size(size.unwrap_or_else(|| CGSize::new(0.0, 0.0)))
+        }
+        "url" | "URL" => {
+            if !is_drag { return None; }
+            if !drag.url_text.is_empty() { DispatchValue::Text(drag.url_text.clone()) }
+            else { DispatchValue::Object(drag.url) }
+        }
+        "title" => {
+            if !is_drag { return None; }
+            if !drag.title_text.is_empty() { DispatchValue::Text(drag.title_text.clone()) }
+            else { DispatchValue::Object(drag.title) }
+        }
+        "retargetedPreviewWith:" | "retargetedPreviewWithTarget:" => {
+            let target = match obj_at(0, "target") { Ok(v) => v, Err(e) => return e };
+            if target == 0 { return invalid("target must not be nil"); }
+            let fresh = rt.alloc_aux(class);
+            let mut copied = state.clone();
+            copied.target = target;
+            rt.wave2.targeted_previews.insert(fresh, copied);
+            if is_drag {
+                rt.wave2.targeted_drag_previews.insert(fresh, drag.clone());
+            }
+            DispatchValue::Object(fresh)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => {
+            if is_drag {
+                DispatchValue::Text(format!(
+                    "<UITargetedDragPreview: view={} parameters={} target={} url={} title={}>",
+                    state.view, state.parameters, state.target, drag.url, drag.title
+                ))
+            } else {
+                DispatchValue::Text(format!(
+                    "<UITargetedPreview: view={} parameters={} target={}>",
+                    state.view, state.parameters, state.target
+                ))
+            }
+        }
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -18298,6 +18427,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TableViewRowActionState::default);
     }
+    if rt.class_inherits(class_name, "UITargetedPreview") {
+        rt.wave2
+            .targeted_previews
+            .entry(handle)
+            .or_insert_with(TargetedPreviewState::default);
+    }
+    if rt.class_inherits(class_name, "UITargetedDragPreview") {
+        rt.wave2
+            .targeted_drag_previews
+            .entry(handle)
+            .or_insert_with(TargetedDragPreviewState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -18754,6 +18895,32 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             let fresh = match drag_preview_state(selector, args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
             let handle = rt.alloc_aux("UIDragPreview");
             rt.wave2.drag_previews.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UITargetedDragPreview", "previewForURL:target:")
+        | ("UITargetedDragPreview", "previewForURL:title:target:") => {
+            let has_title = selector.contains(":title:");
+            let (url, url_text) = match widen_text_or_obj_arg(args, 0, "UITargetedDragPreview", "url") {
+                Ok(v) => v, Err(e) => return Some(Err(e)),
+            };
+            if url == 0 && url_text.is_empty() {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UITargetedDragPreview url must not be nil".into())));
+            }
+            let (title, title_text) = if has_title {
+                match widen_text_or_obj_arg(args, 1, "UITargetedDragPreview", "title") {
+                    Ok(v) => v, Err(e) => return Some(Err(e)),
+                }
+            } else { (0, String::new()) };
+            let target = match args.get(if has_title { 2 } else { 1 }) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UITargetedDragPreview target must be a non-nil object".into()))),
+            };
+            let handle = rt.alloc_aux("UITargetedDragPreview");
+            rt.wave2.targeted_previews.insert(handle, TargetedPreviewState { view: 0, parameters: 0, target });
+            rt.wave2.targeted_drag_previews.insert(handle, TargetedDragPreviewState { url, url_text, title, title_text });
             DispatchValue::Object(handle)
         }
         ("UIActivityItemsConfiguration", "activityItemsConfigurationWithItemProviders:") => {
@@ -20412,6 +20579,11 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.targeted_previews.contains_key(&object) {
+        if let Some(result) = targeted_preview_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -20860,6 +21032,9 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.table_view_row_actions.contains_key(&object) {
         return table_view_row_action_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.targeted_previews.contains_key(&object) {
+        return targeted_preview_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -24378,6 +24553,47 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setBackgroundColor:", "v@:@"),
             ("backgroundEffect", "@@:"),
             ("setBackgroundEffect:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITargetedPreview" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithView:", "@@:@"),
+            ("initWithView:parameters:", "@@:@@"),
+            ("initWithView:parameters:target:", "@@:@@@"),
+            ("view", "@@:"),
+            ("parameters", "@@:"),
+            ("target", "@@:"),
+            ("size", "{CGSize=dd}@:"),
+            ("retargetedPreviewWith:", "@@:@"),
+            ("retargetedPreviewWithTarget:", "@@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITargetedDragPreview" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithView:", "@@:@"),
+            ("initWithView:parameters:", "@@:@@"),
+            ("initWithView:parameters:target:", "@@:@@@"),
+            ("initWithFor:target:", "@@:@@"),
+            ("initWithFor:title:target:", "@@:@@@"),
+            ("initWithForURL:target:", "@@:@@"),
+            ("initWithForURL:title:target:", "@@:@@@"),
+            ("previewForURL:target:", "@@:@@"),
+            ("previewForURL:title:target:", "@@:@@@"),
+            ("view", "@@:"),
+            ("parameters", "@@:"),
+            ("target", "@@:"),
+            ("size", "{CGSize=dd}@:"),
+            ("url", "@@:"),
+            ("URL", "@@:"),
+            ("title", "@@:"),
+            ("retargetedPreviewWith:", "@@:@"),
+            ("retargetedPreviewWithTarget:", "@@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

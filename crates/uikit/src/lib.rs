@@ -3897,6 +3897,8 @@ impl UIKitRuntime {
             ("UITableViewFocusUpdateContext", Some("NSObject")),
             ("UITableViewPlaceholder", Some("NSObject")),
             ("UITableViewRowAction", Some("NSObject")),
+            ("UITargetedPreview", Some("NSObject")),
+            ("UITargetedDragPreview", Some("UITargetedPreview")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18981,6 +18983,126 @@ mod tests {
         assert_eq!(send(&mut rt, range, "isEqual:", w,
             &[DispatchArg::Object(0)]), DispatchValue::Int(0));
         assert_eq!(send(&mut rt, range, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn targeted_drag_preview_and_preview_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let tp = "UITargetedPreview";
+        let dp = "UITargetedDragPreview";
+
+        let w = rt.alloc_aux(tp);
+        rt.setup_aux_state(w, tp);
+        send(&mut rt, tp, "init", w, &[]);
+        assert_eq!(send(&mut rt, tp, "view", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tp, "parameters", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tp, "target", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tp, "size", w, &[]), DispatchValue::Size(CGSize::new(0.0, 0.0)));
+        send(&mut rt, tp, "initWithView:parameters:target:", w,
+            &[DispatchArg::Object(111), DispatchArg::Object(222), DispatchArg::Object(333)]);
+        assert_eq!(send(&mut rt, tp, "view", w, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, tp, "parameters", w, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, tp, "target", w, &[]), DispatchValue::Object(333));
+        match send(&mut rt, tp, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("view=111") && d.contains("target=333"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        // Retargeted copy: new identity, same view/parameters, new target.
+        let copy = match send(&mut rt, tp, "retargetedPreviewWithTarget:", w, &[DispatchArg::Object(444)]) {
+            DispatchValue::Object(v) => v,
+            other => panic!("retargeted {other:?}"),
+        };
+        assert_ne!(copy, w);
+        assert_eq!(send(&mut rt, tp, "view", copy, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, tp, "parameters", copy, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, tp, "target", copy, &[]), DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, tp, "target", w, &[]), DispatchValue::Object(333));
+        let err = rt.dispatch_value(tp, "initWithView:parameters:target:", w,
+            &[DispatchArg::Object(0), DispatchArg::Object(1), DispatchArg::Object(2)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(tp, "initWithView:parameters:target:", w,
+            &[DispatchArg::Object(9), DispatchArg::Object(1), DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(tp, "initWithView:", w, &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(tp, "initWithView:parameters:", w,
+            &[DispatchArg::Object(9), DispatchArg::Int(1)]).is_err());
+        assert!(rt.dispatch_value(tp, "initWithView:parameters:target:", w,
+            &[DispatchArg::Object(9), DispatchArg::Object(1), DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(tp, "retargetedPreviewWithTarget:", w, &[DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(tp, "retargetedPreviewWith:", w, &[DispatchArg::Int(1)]).is_err());
+        assert_eq!(send(&mut rt, tp, "view", w, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, tp, "target", w, &[]), DispatchValue::Object(333));
+        assert!(rt.dispatch_value(tp, "setView:", w, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(tp, "setParameters:", w, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(tp, "setTarget:", w, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(tp, "setSize:", w, &[DispatchArg::Size(CGSize::new(1.0, 1.0))]).is_err());
+        send(&mut rt, tp, "initWithView:", w, &[DispatchArg::Object(555)]);
+        assert_eq!(send(&mut rt, tp, "view", w, &[]), DispatchValue::Object(555));
+        assert_eq!(send(&mut rt, tp, "parameters", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tp, "target", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, tp, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tp, "view", w, &[]), DispatchValue::Object(0));
+
+        let c = rt.alloc_aux(dp);
+        rt.setup_aux_state(c, dp);
+        send(&mut rt, dp, "init", c, &[]);
+        assert_eq!(send(&mut rt, dp, "view", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, dp, "url", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, dp, "title", c, &[]), DispatchValue::Object(0));
+        send(&mut rt, dp, "initWithForURL:title:target:", c,
+            &[DispatchArg::Text("https://example.com".into()), DispatchArg::Text("Link".into()), DispatchArg::Object(777)]);
+        assert_eq!(send(&mut rt, dp, "url", c, &[]), DispatchValue::Text("https://example.com".into()));
+        assert_eq!(send(&mut rt, dp, "title", c, &[]), DispatchValue::Text("Link".into()));
+        assert_eq!(send(&mut rt, dp, "target", c, &[]), DispatchValue::Object(777));
+        match send(&mut rt, dp, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("UITargetedDragPreview") && d.contains("target=777"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        // Inherited surface and retargeted copy keep drag values.
+        send(&mut rt, dp, "initWithView:parameters:target:", c,
+            &[DispatchArg::Object(888), DispatchArg::Object(999), DispatchArg::Object(777)]);
+        assert_eq!(send(&mut rt, dp, "view", c, &[]), DispatchValue::Object(888));
+        assert_eq!(send(&mut rt, dp, "url", c, &[]), DispatchValue::Object(0));
+        let dcopy = match send(&mut rt, dp, "retargetedPreviewWith:", c, &[DispatchArg::Object(666)]) {
+            DispatchValue::Object(v) => v,
+            other => panic!("retargeted {other:?}"),
+        };
+        assert_ne!(dcopy, c);
+        assert_eq!(send(&mut rt, dp, "view", dcopy, &[]), DispatchValue::Object(888));
+        assert_eq!(send(&mut rt, dp, "target", dcopy, &[]), DispatchValue::Object(666));
+        assert_eq!(send(&mut rt, dp, "target", c, &[]), DispatchValue::Object(777));
+        let err = rt.dispatch_value(dp, "initWithForURL:target:", c,
+            &[DispatchArg::Object(0), DispatchArg::Object(1)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(dp, "initWithFor:target:", c,
+            &[DispatchArg::Object(9), DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(dp, "initWithFor:title:target:", c,
+            &[DispatchArg::Object(9), DispatchArg::Int(1), DispatchArg::Object(2)]).is_err());
+        assert!(rt.dispatch_value(dp, "initWithForURL:title:target:", c,
+            &[DispatchArg::Int(1), DispatchArg::Text("x".into()), DispatchArg::Object(2)]).is_err());
+        assert!(rt.dispatch_value(dp, "initWithView:", c, &[DispatchArg::Object(0)]).is_err());
+        assert_eq!(send(&mut rt, dp, "view", c, &[]), DispatchValue::Object(888));
+        assert_eq!(send(&mut rt, dp, "target", c, &[]), DispatchValue::Object(777));
+        assert!(rt.dispatch_value(dp, "setView:", c, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(dp, "setTarget:", c, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(dp, "setUrl:", c, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(dp, "setTitle:", c, &[DispatchArg::Text("x".into())]).is_err());
+        send(&mut rt, dp, "init", c, &[]);
+        assert_eq!(send(&mut rt, dp, "view", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, dp, "target", c, &[]), DispatchValue::Object(0));
+        // No selector leak: plain preview has no drag surface.
+        assert!(rt.dispatch_value(tp, "url", w, &[]).is_err());
+        assert!(rt.dispatch_value(tp, "title", w, &[]).is_err());
+        assert!(rt.dispatch_value(tp, "initWithForURL:target:", w,
+            &[DispatchArg::Object(9), DispatchArg::Object(2)]).is_err());
+        assert_eq!(send(&mut rt, tp, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tp, "isEqual:", w, &[DispatchArg::Object(c)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tp, "hash", w, &[]), DispatchValue::Int(w));
+        assert_eq!(send(&mut rt, dp, "isEqual:", c, &[DispatchArg::Object(c)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dp, "isEqual:", c, &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "hash", c, &[]), DispatchValue::Int(c));
     }
 
     #[test]

@@ -24134,3 +24134,158 @@ viewControllerProvider:(id)provider {
         _backgroundColor, _backgroundEffect];
 }
 @end
+
+
+@implementation UITargetedPreview
+- (BOOL)gu_targetedRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (void)gu_targetedReset {
+    _view = nil;
+    _parameters = nil;
+    _target = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_targetedReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithView:(id)view {
+    return [self initWithView:view parameters:nil];
+}
+- (id)initWithView:(id)view parameters:(id)parameters {
+    if (view == nil || [self gu_targetedRefused:view] ||
+        [self gu_targetedRefused:parameters]) return nil;
+    self = [self init];
+    if (self) {
+        _view = view;
+        _parameters = parameters;
+    }
+    return self;
+}
+- (id)initWithView:(id)view parameters:(id)parameters
+    target:(id)target {
+    if (view == nil || target == nil ||
+        [self gu_targetedRefused:view] ||
+        [self gu_targetedRefused:parameters] ||
+        [self gu_targetedRefused:target]) return nil;
+    self = [self init];
+    if (self) {
+        _view = view;
+        _parameters = parameters;
+        _target = target;
+    }
+    return self;
+}
+- (id)view { return _view; }
+- (id)parameters { return _parameters; }
+- (id)target { return _target; }
+- (CGSize)size {
+    if (_view != nil &&
+        [_view respondsToSelector:@selector(bounds)]) {
+        return [_view bounds].size;
+    }
+    return CGSizeMake(0, 0);
+}
+- (id)retargetedPreviewWith:(id)target {
+    return [self retargetedPreviewWithTarget:target];
+}
+- (id)retargetedPreviewWithTarget:(id)target {
+    if (target == nil ||
+        [self gu_targetedRefused:target]) return nil;
+    UITargetedPreview *copy = [[[self class] alloc] init];
+    if (copy) {
+        copy->_view = _view;
+        copy->_parameters = _parameters;
+        copy->_target = target;
+        if ([copy isKindOfClass:
+                [UITargetedDragPreview class]]) {
+            UITargetedDragPreview *dragCopy =
+                (UITargetedDragPreview *)copy;
+            UITargetedDragPreview *dragSelf =
+                (UITargetedDragPreview *)self;
+            dragCopy->_url = dragSelf->_url;
+            dragCopy->_title = dragSelf->_title;
+        }
+    }
+    return copy;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITargetedPreview: view=%@ parameters=%@ target=%@>",
+        _view, _parameters, _target];
+}
+@end
+
+@implementation UITargetedDragPreview
+- (BOOL)gu_dragRefused:(id)value {
+    return value != nil &&
+        [value isKindOfClass:[NSNumber class]];
+}
+- (void)gu_dragReset {
+    _url = nil;
+    _title = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_dragReset];
+    return self;
+}
+- (id)initWithView:(id)view parameters:(id)parameters {
+    id result = [super initWithView:view
+        parameters:parameters];
+    if (result) [self gu_dragReset];
+    return result;
+}
+- (id)initWithView:(id)view parameters:(id)parameters
+    target:(id)target {
+    id result = [super initWithView:view
+        parameters:parameters target:target];
+    if (result) [self gu_dragReset];
+    return result;
+}
+- (id)initWithForURL:(id)url title:(id)title
+    target:(id)target {
+    if (url == nil || target == nil ||
+        [self gu_dragRefused:url] ||
+        [self gu_dragRefused:title] ||
+        [self gu_targetedRefused:target]) return nil;
+    self = [self init];
+    if (self) {
+        _url = url;
+        _title = title;
+        _target = target;
+    }
+    return self;
+}
+- (id)initWithForURL:(id)url target:(id)target {
+    return [self initWithForURL:url title:nil target:target];
+}
+- (id)initWithFor:(id)url title:(id)title
+    target:(id)target {
+    return [self initWithForURL:url title:title target:target];
+}
+- (id)initWithFor:(id)url target:(id)target {
+    return [self initWithForURL:url title:nil target:target];
+}
++ (id)previewForURL:(id)url target:(id)target {
+    return [[UITargetedDragPreview alloc]
+        initWithForURL:url target:target];
+}
++ (id)previewForURL:(id)url title:(id)title
+    target:(id)target {
+    return [[UITargetedDragPreview alloc]
+        initWithForURL:url title:title target:target];
+}
+- (id)url { return _url; }
+- (id)URL { return _url; }
+- (id)title { return _title; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITargetedDragPreview: view=%@ parameters=%@ target=%@ url=%@ title=%@>",
+        _view, _parameters, _target, _url, _title];
+}
+@end

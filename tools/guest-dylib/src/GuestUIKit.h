@@ -7559,6 +7559,47 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITargetedPreview : NSObject {
+@public
+    id _view;
+    id _parameters;
+    id _target;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithView:(id)view;
+- (id)initWithView:(id)view parameters:(id)parameters;
+- (id)initWithView:(id)view parameters:(id)parameters
+    target:(id)target;
+- (id)view;
+- (id)parameters;
+- (id)target;
+- (CGSize)size;
+- (id)retargetedPreviewWith:(id)target;
+- (id)retargetedPreviewWithTarget:(id)target;
+- (NSString *)description;
+@end
+
+@interface UITargetedDragPreview : UITargetedPreview {
+@public
+    id _url;
+    id _title;
+}
++ (id)previewForURL:(id)url target:(id)target;
++ (id)previewForURL:(id)url title:(id)title
+    target:(id)target;
+- (id)initWithFor:(id)url target:(id)target;
+- (id)initWithFor:(id)url title:(id)title
+    target:(id)target;
+- (id)initWithForURL:(id)url target:(id)target;
+- (id)initWithForURL:(id)url title:(id)title
+    target:(id)target;
+- (id)url;
+- (id)URL;
+- (id)title;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

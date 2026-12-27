@@ -395,6 +395,8 @@ pub struct Wave2State {
     pub table_view_focus_update_contexts: HashMap<u64, TableViewFocusUpdateContextState>,
     pub table_view_placeholders: HashMap<u64, TableViewPlaceholderState>,
     pub table_view_row_actions: HashMap<u64, TableViewRowActionState>,
+    pub targeted_previews: HashMap<u64, TargetedPreviewState>,
+    pub targeted_drag_previews: HashMap<u64, TargetedDragPreviewState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4563,6 +4565,36 @@ pub struct TableViewRowActionState {
     pub handler: u64,
     pub background_color: u64,
     pub background_effect: u64,
+}
+
+/// A UITargetedPreview (gate
+/// widening 339). View,
+/// parameters and target held
+/// real; size from the held
+/// view's bounds when known.
+/// No preview is rendered,
+/// lifted or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TargetedPreviewState {
+    pub view: u64,
+    pub parameters: u64,
+    pub target: u64,
+}
+
+/// A UITargetedDragPreview
+/// (gate widening 338), a
+/// UITargetedPreview subclass.
+/// URL/item and title held
+/// real on top of the inherited
+/// view/parameters/target. No
+/// drag preview is rendered,
+/// lifted or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TargetedDragPreviewState {
+    pub url: u64,
+    pub url_text: String,
+    pub title: u64,
+    pub title_text: String,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10341,6 +10373,10 @@ impl UIKitRuntime {
             Some("UITableViewPlaceholder")
         } else if w.table_view_row_actions.contains_key(&handle) {
             Some("UITableViewRowAction")
+        } else if w.targeted_drag_previews.contains_key(&handle) {
+            Some("UITargetedDragPreview")
+        } else if w.targeted_previews.contains_key(&handle) {
+            Some("UITargetedPreview")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

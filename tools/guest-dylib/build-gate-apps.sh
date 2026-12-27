@@ -678,3 +678,5 @@ build_one tableviewdropproposal GateTableViewDropProposalApp com.example.gate.ta
 build_one tableviewfocusupdatecontext GateTableViewFocusUpdateContextApp com.example.gate.tableviewfocusupdatecontext
 build_one tableviewplaceholder GateTableViewPlaceholderApp com.example.gate.tableviewplaceholder
 build_one tableviewrowaction GateTableViewRowActionApp com.example.gate.tableviewrowaction
+build_one targeteddragpreview GateTargetedDragPreviewApp com.example.gate.targeteddragpreview
+build_one targetedpreview GateTargetedPreviewApp com.example.gate.targetedpreview
