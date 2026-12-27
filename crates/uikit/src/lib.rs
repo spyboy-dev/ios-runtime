@@ -3894,6 +3894,12 @@ impl UIKitRuntime {
             ("UITableViewFocusUpdateContext", Some("NSObject")),
             ("UITableViewPlaceholder", Some("NSObject")),
             ("UITableViewRowAction", Some("NSObject")),
+            ("UITargetedPreview", Some("NSObject")),
+            ("UITargetedDragPreview", Some("UITargetedPreview")),
+            ("UITextChecker", Some("NSObject")),
+            ("UITextCursorDropPositionAnimator", Some("NSObject")),
+            ("UITextCursorView", Some("NSObject")),
+            ("UITextDragPreviewRenderer", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18978,6 +18984,343 @@ mod tests {
         assert_eq!(send(&mut rt, range, "isEqual:", w,
             &[DispatchArg::Object(0)]), DispatchValue::Int(0));
         assert_eq!(send(&mut rt, range, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn targeted_drag_preview_and_preview_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let tp = "UITargetedPreview";
+        let dp = "UITargetedDragPreview";
+
+        let w = rt.alloc_aux(tp);
+        rt.setup_aux_state(w, tp);
+        send(&mut rt, tp, "init", w, &[]);
+        assert_eq!(send(&mut rt, tp, "view", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tp, "parameters", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tp, "target", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tp, "size", w, &[]), DispatchValue::Size(CGSize::new(0.0, 0.0)));
+        send(&mut rt, tp, "initWithView:parameters:target:", w,
+            &[DispatchArg::Object(111), DispatchArg::Object(222), DispatchArg::Object(333)]);
+        assert_eq!(send(&mut rt, tp, "view", w, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, tp, "parameters", w, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, tp, "target", w, &[]), DispatchValue::Object(333));
+        match send(&mut rt, tp, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("view=111") && d.contains("target=333"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        // Retargeted copy: new identity, same view/parameters, new target.
+        let copy = match send(&mut rt, tp, "retargetedPreviewWithTarget:", w, &[DispatchArg::Object(444)]) {
+            DispatchValue::Object(v) => v,
+            other => panic!("retargeted {other:?}"),
+        };
+        assert_ne!(copy, w);
+        assert_eq!(send(&mut rt, tp, "view", copy, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, tp, "parameters", copy, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, tp, "target", copy, &[]), DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, tp, "target", w, &[]), DispatchValue::Object(333));
+        let err = rt.dispatch_value(tp, "initWithView:parameters:target:", w,
+            &[DispatchArg::Object(0), DispatchArg::Object(1), DispatchArg::Object(2)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(tp, "initWithView:parameters:target:", w,
+            &[DispatchArg::Object(9), DispatchArg::Object(1), DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(tp, "initWithView:", w, &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(tp, "initWithView:parameters:", w,
+            &[DispatchArg::Object(9), DispatchArg::Int(1)]).is_err());
+        assert!(rt.dispatch_value(tp, "initWithView:parameters:target:", w,
+            &[DispatchArg::Object(9), DispatchArg::Object(1), DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(tp, "retargetedPreviewWithTarget:", w, &[DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(tp, "retargetedPreviewWith:", w, &[DispatchArg::Int(1)]).is_err());
+        assert_eq!(send(&mut rt, tp, "view", w, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, tp, "target", w, &[]), DispatchValue::Object(333));
+        assert!(rt.dispatch_value(tp, "setView:", w, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(tp, "setParameters:", w, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(tp, "setTarget:", w, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(tp, "setSize:", w, &[DispatchArg::Size(CGSize::new(1.0, 1.0))]).is_err());
+        send(&mut rt, tp, "initWithView:", w, &[DispatchArg::Object(555)]);
+        assert_eq!(send(&mut rt, tp, "view", w, &[]), DispatchValue::Object(555));
+        assert_eq!(send(&mut rt, tp, "parameters", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tp, "target", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, tp, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tp, "view", w, &[]), DispatchValue::Object(0));
+
+        let c = rt.alloc_aux(dp);
+        rt.setup_aux_state(c, dp);
+        send(&mut rt, dp, "init", c, &[]);
+        assert_eq!(send(&mut rt, dp, "view", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, dp, "url", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, dp, "title", c, &[]), DispatchValue::Object(0));
+        send(&mut rt, dp, "initWithForURL:title:target:", c,
+            &[DispatchArg::Text("https://example.com".into()), DispatchArg::Text("Link".into()), DispatchArg::Object(777)]);
+        assert_eq!(send(&mut rt, dp, "url", c, &[]), DispatchValue::Text("https://example.com".into()));
+        assert_eq!(send(&mut rt, dp, "title", c, &[]), DispatchValue::Text("Link".into()));
+        assert_eq!(send(&mut rt, dp, "target", c, &[]), DispatchValue::Object(777));
+        match send(&mut rt, dp, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("UITargetedDragPreview") && d.contains("target=777"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        // Inherited surface and retargeted copy keep drag values.
+        send(&mut rt, dp, "initWithView:parameters:target:", c,
+            &[DispatchArg::Object(888), DispatchArg::Object(999), DispatchArg::Object(777)]);
+        assert_eq!(send(&mut rt, dp, "view", c, &[]), DispatchValue::Object(888));
+        assert_eq!(send(&mut rt, dp, "url", c, &[]), DispatchValue::Object(0));
+        let dcopy = match send(&mut rt, dp, "retargetedPreviewWith:", c, &[DispatchArg::Object(666)]) {
+            DispatchValue::Object(v) => v,
+            other => panic!("retargeted {other:?}"),
+        };
+        assert_ne!(dcopy, c);
+        assert_eq!(send(&mut rt, dp, "view", dcopy, &[]), DispatchValue::Object(888));
+        assert_eq!(send(&mut rt, dp, "target", dcopy, &[]), DispatchValue::Object(666));
+        assert_eq!(send(&mut rt, dp, "target", c, &[]), DispatchValue::Object(777));
+        let err = rt.dispatch_value(dp, "initWithForURL:target:", c,
+            &[DispatchArg::Object(0), DispatchArg::Object(1)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(dp, "initWithFor:target:", c,
+            &[DispatchArg::Object(9), DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(dp, "initWithFor:title:target:", c,
+            &[DispatchArg::Object(9), DispatchArg::Int(1), DispatchArg::Object(2)]).is_err());
+        assert!(rt.dispatch_value(dp, "initWithForURL:title:target:", c,
+            &[DispatchArg::Int(1), DispatchArg::Text("x".into()), DispatchArg::Object(2)]).is_err());
+        assert!(rt.dispatch_value(dp, "initWithView:", c, &[DispatchArg::Object(0)]).is_err());
+        assert_eq!(send(&mut rt, dp, "view", c, &[]), DispatchValue::Object(888));
+        assert_eq!(send(&mut rt, dp, "target", c, &[]), DispatchValue::Object(777));
+        assert!(rt.dispatch_value(dp, "setView:", c, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(dp, "setTarget:", c, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(dp, "setUrl:", c, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(dp, "setTitle:", c, &[DispatchArg::Text("x".into())]).is_err());
+        send(&mut rt, dp, "init", c, &[]);
+        assert_eq!(send(&mut rt, dp, "view", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, dp, "target", c, &[]), DispatchValue::Object(0));
+        // No selector leak: plain preview has no drag surface.
+        assert!(rt.dispatch_value(tp, "url", w, &[]).is_err());
+        assert!(rt.dispatch_value(tp, "title", w, &[]).is_err());
+        assert!(rt.dispatch_value(tp, "initWithForURL:target:", w,
+            &[DispatchArg::Object(9), DispatchArg::Object(2)]).is_err());
+        assert_eq!(send(&mut rt, tp, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tp, "isEqual:", w, &[DispatchArg::Object(c)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tp, "hash", w, &[]), DispatchValue::Int(w));
+        assert_eq!(send(&mut rt, dp, "isEqual:", c, &[DispatchArg::Object(c)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dp, "isEqual:", c, &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "hash", c, &[]), DispatchValue::Int(c));
+    }
+
+    #[test]
+    fn text_checker_and_cursor_animator_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let tc = "UITextChecker";
+        let an = "UITextCursorDropPositionAnimator";
+
+        let w = rt.alloc_aux(tc);
+        rt.setup_aux_state(w, tc);
+        send(&mut rt, tc, "init", w, &[]);
+        assert_eq!(send(&mut rt, tc, "ignoredWords", w, &[]), DispatchValue::Texts(vec![]));
+        assert_eq!(send(&mut rt, tc, "availableLanguages", w, &[]), DispatchValue::Texts(vec![]));
+        send(&mut rt, tc, "setIgnoredWords:", w,
+            &[DispatchArg::Texts(vec!["spyboy".into(), "termx".into()])]);
+        send(&mut rt, tc, "ignoreWord:", w, &[DispatchArg::Text("spytube".into())]);
+        send(&mut rt, tc, "ignoreWord:", w, &[DispatchArg::Text("spytube".into())]);
+        assert_eq!(send(&mut rt, tc, "ignoredWords", w, &[]),
+            DispatchValue::Texts(vec!["spyboy".into(), "termx".into(), "spytube".into()]));
+        // Learned words shared instance <-> class.
+        send(&mut rt, tc, "learnWord:", w, &[DispatchArg::Text("kernarium".into())]);
+        assert_eq!(send(&mut rt, tc, "hasLearnedWord:", w, &[DispatchArg::Text("kernarium".into())]),
+            DispatchValue::Int(1));
+        assert_eq!(rt.dispatch_class(tc, "hasLearnedWord:", &[DispatchArg::Text("kernarium".into())]).unwrap(),
+            DispatchValue::Int(1));
+        rt.dispatch_class(tc, "unlearnWord:", &[DispatchArg::Text("kernarium".into())]).unwrap();
+        assert_eq!(send(&mut rt, tc, "hasLearnedWord:", w, &[DispatchArg::Text("kernarium".into())]),
+            DispatchValue::Int(0));
+        // No dictionary: nothing flagged, no guesses invented.
+        assert_eq!(send(&mut rt, tc, "rangeOfMisspelledWordInString:range:startingAt:wrap:language:", w,
+            &[DispatchArg::Text("helo wrld".into()), DispatchArg::Range(0, 9),
+              DispatchArg::Int(0), DispatchArg::Bool(true), DispatchArg::Text("en_US".into())]),
+            DispatchValue::Range(i64::MAX as u64, 0));
+        assert_eq!(send(&mut rt, tc, "guessesForWordRange:inString:language:", w,
+            &[DispatchArg::Range(0, 4), DispatchArg::Text("helo".into()), DispatchArg::Object(0)]),
+            DispatchValue::Texts(vec![]));
+        assert_eq!(send(&mut rt, tc, "completionsForPartialWordRange:inString:language:", w,
+            &[DispatchArg::Range(0, 2), DispatchArg::Text("he".into()), DispatchArg::Object(0)]),
+            DispatchValue::Texts(vec![]));
+        send(&mut rt, tc, "ignoreGrammarRange:inSentence:", w,
+            &[DispatchArg::Range(0, 4), DispatchArg::Text("helo wrld".into())]);
+        send(&mut rt, tc, "requestGrammarCheckingOf:range:waitForAllResults:completionHandler:", w,
+            &[DispatchArg::Text("helo".into()), DispatchArg::Range(0, 4),
+              DispatchArg::Bool(false), DispatchArg::Object(777)]);
+        match send(&mut rt, tc, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("ignored=3") && d.contains("grammarIgnored=1"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        // Invalid: wrong types, empty words, out-of-bounds; old stays.
+        let err = rt.dispatch_value(tc, "ignoreWord:", w, &[DispatchArg::Text(String::new())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(tc, "setIgnoredWords:", w, &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(tc, "setIgnoredWords:", w,
+            &[DispatchArg::Texts(vec![String::new()])]).is_err());
+        assert!(rt.dispatch_value(tc, "learnWord:", w, &[DispatchArg::Int(1)]).is_err());
+        assert!(rt.dispatch_value(tc, "rangeOfMisspelledWordInString:range:startingAt:wrap:language:", w,
+            &[DispatchArg::Text("hi".into()), DispatchArg::Range(0, 9),
+              DispatchArg::Int(0), DispatchArg::Bool(true), DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(tc, "rangeOfMisspelledWordInString:range:startingAt:wrap:language:", w,
+            &[DispatchArg::Text("hi".into()), DispatchArg::Range(0, 2),
+              DispatchArg::Int(9), DispatchArg::Bool(true), DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(tc, "guessesForWordRange:inString:language:", w,
+            &[DispatchArg::Range(3, 4), DispatchArg::Text("helo".into()), DispatchArg::Object(0)]).is_err());
+        assert_eq!(send(&mut rt, tc, "ignoredWords", w, &[]),
+            DispatchValue::Texts(vec!["spyboy".into(), "termx".into(), "spytube".into()]));
+        assert_eq!(send(&mut rt, tc, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tc, "isEqual:", w, &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tc, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, tc, "init", w, &[]);
+        assert_eq!(send(&mut rt, tc, "ignoredWords", w, &[]), DispatchValue::Texts(vec![]));
+        send(&mut rt, tc, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tc, "ignoredWords", w, &[]), DispatchValue::Texts(vec![]));
+
+        let a = rt.alloc_aux(an);
+        rt.setup_aux_state(a, an);
+        send(&mut rt, an, "init", a, &[]);
+        assert_eq!(send(&mut rt, an, "cursorView", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, an, "textInput", a, &[]), DispatchValue::Object(0));
+        send(&mut rt, an, "initWithTextCursorView:textInput:", a,
+            &[DispatchArg::Object(111), DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, an, "cursorView", a, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, an, "textInput", a, &[]), DispatchValue::Object(222));
+        send(&mut rt, an, "placeCursorAt:animated:", a,
+            &[DispatchArg::Point(CGPoint::new(12.5, 40.0)), DispatchArg::Bool(true)]);
+        send(&mut rt, an, "setCursorVisible:animated:", a,
+            &[DispatchArg::Bool(true), DispatchArg::Bool(false)]);
+        send(&mut rt, an, "animateAlongsideChanges:completion:", a,
+            &[DispatchArg::Object(333), DispatchArg::Object(444)]);
+        match send(&mut rt, an, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("cursorView=111") && d.contains("placed=1") && d.contains("visible=true"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(an, "initWithTextCursorView:textInput:", a,
+            &[DispatchArg::Object(0), DispatchArg::Object(222)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(an, "initWithTextCursorView:textInput:", a,
+            &[DispatchArg::Object(111), DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(an, "placeCursorAt:animated:", a,
+            &[DispatchArg::Point(CGPoint::new(f32::NAN, 0.0)), DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(an, "setCursorVisible:animated:", a,
+            &[DispatchArg::Text("x".into()), DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(an, "animateAlongsideChanges:completion:", a,
+            &[DispatchArg::Int(1), DispatchArg::Object(0)]).is_err());
+        assert_eq!(send(&mut rt, an, "cursorView", a, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, an, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, an, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, an, "init", a, &[]);
+        assert_eq!(send(&mut rt, an, "cursorView", a, &[]), DispatchValue::Object(0));
+        send(&mut rt, an, "initWithTextCursorView:textInput:", a,
+            &[DispatchArg::Object(111), DispatchArg::Object(222)]);
+        send(&mut rt, an, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, an, "textInput", a, &[]), DispatchValue::Object(0));
+    }
+
+
+    #[test]
+    fn text_cursor_view_and_drag_preview_renderer_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let cv = "UITextCursorView";
+        let dr = "UITextDragPreviewRenderer";
+
+        let w = rt.alloc_aux(cv);
+        rt.setup_aux_state(w, cv);
+        send(&mut rt, cv, "init", w, &[]);
+        assert_eq!(send(&mut rt, cv, "isBlinking", w, &[]), DispatchValue::Int(0));
+        send(&mut rt, cv, "setBlinking:", w, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, cv, "isBlinking", w, &[]), DispatchValue::Int(1));
+        send(&mut rt, cv, "resetBlinkAnimation", w, &[]);
+        send(&mut rt, cv, "resetBlinkAnimation", w, &[]);
+        match send(&mut rt, cv, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("blinking=true") && d.contains("resets=2"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(cv, "setBlinking:", w,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert_eq!(send(&mut rt, cv, "isBlinking", w, &[]), DispatchValue::Int(1));
+        assert!(rt.dispatch_value(cv, "setIsBlinking:", w,
+            &[DispatchArg::Bool(false)]).is_err());
+        assert_eq!(send(&mut rt, cv, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cv, "isEqual:", w, &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cv, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, cv, "init", w, &[]);
+        assert_eq!(send(&mut rt, cv, "isBlinking", w, &[]), DispatchValue::Int(0));
+        send(&mut rt, cv, "setBlinking:", w, &[DispatchArg::Bool(true)]);
+        send(&mut rt, cv, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, cv, "isBlinking", w, &[]), DispatchValue::Int(0));
+
+        let a = rt.alloc_aux(dr);
+        rt.setup_aux_state(a, dr);
+        send(&mut rt, dr, "init", a, &[]);
+        assert_eq!(send(&mut rt, dr, "layoutManager", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, dr, "image", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, dr, "firstLineRect", a, &[]),
+            DispatchValue::Rect(CGRect::new(0.0, 0.0, 0.0, 0.0)));
+        send(&mut rt, dr, "initWithLayoutManager:range:unifyRects:", a,
+            &[DispatchArg::Object(111), DispatchArg::Range(2, 5), DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, dr, "layoutManager", a, &[]), DispatchValue::Object(111));
+        send(&mut rt, dr, "adjustFirstLineRect:bodyRect:lastLineRect:textOrigin:", a,
+            &[DispatchArg::Rect(CGRect::new(1.0, 2.0, 30.0, 10.0)),
+              DispatchArg::Rect(CGRect::new(1.0, 2.0, 30.0, 40.0)),
+              DispatchArg::Rect(CGRect::new(1.0, 32.0, 20.0, 10.0)),
+              DispatchArg::Point(CGPoint::new(4.0, 6.0))]);
+        assert_eq!(send(&mut rt, dr, "firstLineRect", a, &[]),
+            DispatchValue::Rect(CGRect::new(1.0, 2.0, 30.0, 10.0)));
+        assert_eq!(send(&mut rt, dr, "bodyRect", a, &[]),
+            DispatchValue::Rect(CGRect::new(1.0, 2.0, 30.0, 40.0)));
+        assert_eq!(send(&mut rt, dr, "lastLineRect", a, &[]),
+            DispatchValue::Rect(CGRect::new(1.0, 32.0, 20.0, 10.0)));
+        // No preview rendered: image stays nil.
+        assert_eq!(send(&mut rt, dr, "image", a, &[]), DispatchValue::Object(0));
+        match send(&mut rt, dr, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("layoutManager=111") && d.contains("range=2,5")
+                    && d.contains("unifyRects=true"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(dr, "initWithLayoutManager:range:", a,
+            &[DispatchArg::Object(0), DispatchArg::Range(0, 1)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(dr, "initWithLayoutManager:range:", a,
+            &[DispatchArg::Text("x".into()), DispatchArg::Range(0, 1)]).is_err());
+        assert!(rt.dispatch_value(dr, "initWithLayoutManager:range:", a,
+            &[DispatchArg::Object(9), DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(dr, "initWithLayoutManager:range:unifyRects:", a,
+            &[DispatchArg::Object(9), DispatchArg::Range(0, 1),
+              DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(dr, "adjustFirstLineRect:bodyRect:lastLineRect:textOrigin:", a,
+            &[DispatchArg::Rect(CGRect::new(0.0, 0.0, -1.0, 10.0)),
+              DispatchArg::Rect(CGRect::new(0.0, 0.0, 1.0, 1.0)),
+              DispatchArg::Rect(CGRect::new(0.0, 0.0, 1.0, 1.0)),
+              DispatchArg::Point(CGPoint::new(0.0, 0.0))]).is_err());
+        assert!(rt.dispatch_value(dr, "adjustFirstLineRect:bodyRect:lastLineRect:textOrigin:", a,
+            &[DispatchArg::Rect(CGRect::new(0.0, 0.0, 1.0, 1.0)),
+              DispatchArg::Rect(CGRect::new(0.0, 0.0, 1.0, 1.0)),
+              DispatchArg::Rect(CGRect::new(0.0, 0.0, 1.0, 1.0)),
+              DispatchArg::Point(CGPoint::new(f32::NAN, 0.0))]).is_err());
+        assert_eq!(send(&mut rt, dr, "layoutManager", a, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, dr, "firstLineRect", a, &[]),
+            DispatchValue::Rect(CGRect::new(1.0, 2.0, 30.0, 10.0)));
+        assert_eq!(send(&mut rt, dr, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dr, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, dr, "init", a, &[]);
+        assert_eq!(send(&mut rt, dr, "layoutManager", a, &[]), DispatchValue::Object(0));
+        send(&mut rt, dr, "initWithLayoutManager:range:", a,
+            &[DispatchArg::Object(222), DispatchArg::Range(0, 3)]);
+        assert_eq!(send(&mut rt, dr, "layoutManager", a, &[]), DispatchValue::Object(222));
+        send(&mut rt, dr, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, dr, "layoutManager", a, &[]), DispatchValue::Object(0));
     }
 
     #[test]

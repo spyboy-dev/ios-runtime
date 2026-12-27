@@ -24240,3 +24240,475 @@ viewControllerProvider:(id)provider {
         _backgroundColor, _backgroundEffect];
 }
 @end
+
+
+@implementation UITargetedPreview
+- (BOOL)gu_targetedRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (void)gu_targetedReset {
+    _view = nil;
+    _parameters = nil;
+    _target = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_targetedReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithView:(id)view {
+    return [self initWithView:view parameters:nil];
+}
+- (id)initWithView:(id)view parameters:(id)parameters {
+    if (view == nil || [self gu_targetedRefused:view] ||
+        [self gu_targetedRefused:parameters]) return nil;
+    self = [self init];
+    if (self) {
+        _view = view;
+        _parameters = parameters;
+    }
+    return self;
+}
+- (id)initWithView:(id)view parameters:(id)parameters
+    target:(id)target {
+    if (view == nil || target == nil ||
+        [self gu_targetedRefused:view] ||
+        [self gu_targetedRefused:parameters] ||
+        [self gu_targetedRefused:target]) return nil;
+    self = [self init];
+    if (self) {
+        _view = view;
+        _parameters = parameters;
+        _target = target;
+    }
+    return self;
+}
+- (id)view { return _view; }
+- (id)parameters { return _parameters; }
+- (id)target { return _target; }
+- (CGSize)size {
+    if (_view != nil &&
+        [_view respondsToSelector:@selector(bounds)]) {
+        return [_view bounds].size;
+    }
+    return CGSizeMake(0, 0);
+}
+- (id)retargetedPreviewWith:(id)target {
+    return [self retargetedPreviewWithTarget:target];
+}
+- (id)retargetedPreviewWithTarget:(id)target {
+    if (target == nil ||
+        [self gu_targetedRefused:target]) return nil;
+    UITargetedPreview *copy = [[[self class] alloc] init];
+    if (copy) {
+        copy->_view = _view;
+        copy->_parameters = _parameters;
+        copy->_target = target;
+        if ([copy isKindOfClass:
+                [UITargetedDragPreview class]]) {
+            UITargetedDragPreview *dragCopy =
+                (UITargetedDragPreview *)copy;
+            UITargetedDragPreview *dragSelf =
+                (UITargetedDragPreview *)self;
+            dragCopy->_url = dragSelf->_url;
+            dragCopy->_title = dragSelf->_title;
+        }
+    }
+    return copy;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITargetedPreview: view=%@ parameters=%@ target=%@>",
+        _view, _parameters, _target];
+}
+@end
+
+@implementation UITargetedDragPreview
+- (BOOL)gu_dragRefused:(id)value {
+    return value != nil &&
+        [value isKindOfClass:[NSNumber class]];
+}
+- (void)gu_dragReset {
+    _url = nil;
+    _title = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_dragReset];
+    return self;
+}
+- (id)initWithView:(id)view parameters:(id)parameters {
+    id result = [super initWithView:view
+        parameters:parameters];
+    if (result) [self gu_dragReset];
+    return result;
+}
+- (id)initWithView:(id)view parameters:(id)parameters
+    target:(id)target {
+    id result = [super initWithView:view
+        parameters:parameters target:target];
+    if (result) [self gu_dragReset];
+    return result;
+}
+- (id)initWithForURL:(id)url title:(id)title
+    target:(id)target {
+    if (url == nil || target == nil ||
+        [self gu_dragRefused:url] ||
+        [self gu_dragRefused:title] ||
+        [self gu_targetedRefused:target]) return nil;
+    self = [self init];
+    if (self) {
+        _url = url;
+        _title = title;
+        _target = target;
+    }
+    return self;
+}
+- (id)initWithForURL:(id)url target:(id)target {
+    return [self initWithForURL:url title:nil target:target];
+}
+- (id)initWithFor:(id)url title:(id)title
+    target:(id)target {
+    return [self initWithForURL:url title:title target:target];
+}
+- (id)initWithFor:(id)url target:(id)target {
+    return [self initWithForURL:url title:nil target:target];
+}
++ (id)previewForURL:(id)url target:(id)target {
+    return [[UITargetedDragPreview alloc]
+        initWithForURL:url target:target];
+}
++ (id)previewForURL:(id)url title:(id)title
+    target:(id)target {
+    return [[UITargetedDragPreview alloc]
+        initWithForURL:url title:title target:target];
+}
+- (id)url { return _url; }
+- (id)URL { return _url; }
+- (id)title { return _title; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITargetedDragPreview: view=%@ parameters=%@ target=%@ url=%@ title=%@>",
+        _view, _parameters, _target, _url, _title];
+}
+@end
+
+
+static NSMutableArray *gu_learnedWords = nil;
+static NSMutableArray *gu_learned(void) {
+    if (gu_learnedWords == nil) {
+        gu_learnedWords = [[NSMutableArray alloc] init];
+    }
+    return gu_learnedWords;
+}
+static BOOL gu_wordOK(id word) {
+    return [word isKindOfClass:[NSString class]] &&
+        [(NSString *)word length] > 0;
+}
+static BOOL gu_rangeOK(NSRange range, NSString *string) {
+    if (![string isKindOfClass:[NSString class]]) return NO;
+    NSUInteger total = [string length];
+    return range.location <= total &&
+        range.length <= total - range.location;
+}
+
+@implementation UITextChecker
+- (void)gu_checkerReset {
+    _ignoredWords = [NSMutableArray array];
+    _grammarIgnored = [NSMutableArray array];
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_checkerReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+// No spelling/grammar dictionary here: no languages,
+// nothing flagged, no guess invented, handler not run.
+- (NSArray *)availableLanguages { return [NSArray array]; }
+- (NSArray *)ignoredWords {
+    return [NSArray arrayWithArray:_ignoredWords];
+}
+- (void)setIgnoredWords:(NSArray *)words {
+    if (words == nil) {
+        _ignoredWords = [NSMutableArray array];
+        return;
+    }
+    if (![words isKindOfClass:[NSArray class]]) return;
+    for (NSUInteger i = 0; i < [words count]; i++) {
+        if (!gu_wordOK([words objectAtIndex:i])) return;
+    }
+    _ignoredWords = [NSMutableArray arrayWithArray:words];
+}
+- (void)ignoreWord:(NSString *)word {
+    if (!gu_wordOK(word)) return;
+    if (![_ignoredWords containsObject:word]) {
+        [_ignoredWords addObject:word];
+    }
+}
+- (void)learnWord:(NSString *)word {
+    [UITextChecker learnWord:word];
+}
+- (void)unlearnWord:(NSString *)word {
+    [UITextChecker unlearnWord:word];
+}
+- (BOOL)hasLearnedWord:(NSString *)word {
+    return [UITextChecker hasLearnedWord:word];
+}
++ (void)learnWord:(NSString *)word {
+    if (!gu_wordOK(word)) return;
+    if (![gu_learned() containsObject:word]) {
+        [gu_learned() addObject:word];
+    }
+}
++ (void)unlearnWord:(NSString *)word {
+    if (!gu_wordOK(word)) return;
+    [gu_learned() removeObject:word];
+}
++ (BOOL)hasLearnedWord:(NSString *)word {
+    if (!gu_wordOK(word)) return NO;
+    return [gu_learned() containsObject:word];
+}
+- (NSRange)rangeOfMisspelledWordInString:(NSString *)string
+    range:(NSRange)range startingAt:(NSInteger)startingAt
+    wrap:(BOOL)wrap language:(NSString *)language {
+    if (!gu_rangeOK(range, string)) {
+        return NSMakeRange(NSNotFound, 0);
+    }
+    if (startingAt < 0 ||
+        (NSUInteger)startingAt > [string length]) {
+        return NSMakeRange(NSNotFound, 0);
+    }
+    if (language != nil &&
+        ![language isKindOfClass:[NSString class]]) {
+        return NSMakeRange(NSNotFound, 0);
+    }
+    return NSMakeRange(NSNotFound, 0);
+}
+- (NSRange)rangeOfMisspelledWordIn:(NSString *)string
+    range:(NSRange)range startingAt:(NSInteger)startingAt
+    wrap:(BOOL)wrap language:(NSString *)language {
+    return [self rangeOfMisspelledWordInString:string
+        range:range startingAt:startingAt wrap:wrap
+        language:language];
+}
+- (NSArray *)guessesForWordRange:(NSRange)range
+    inString:(NSString *)string language:(NSString *)language {
+    if (!gu_rangeOK(range, string)) return nil;
+    if (language != nil &&
+        ![language isKindOfClass:[NSString class]]) return nil;
+    return nil;
+}
+- (NSArray *)guessesForWordRange:(NSRange)range
+    in:(NSString *)string language:(NSString *)language {
+    return [self guessesForWordRange:range inString:string
+        language:language];
+}
+- (NSArray *)completionsForPartialWordRange:(NSRange)range
+    inString:(NSString *)string language:(NSString *)language {
+    if (!gu_rangeOK(range, string)) return nil;
+    if (language != nil &&
+        ![language isKindOfClass:[NSString class]]) return nil;
+    return nil;
+}
+- (NSArray *)completionsForPartialWordRange:(NSRange)range
+    in:(NSString *)string language:(NSString *)language {
+    return [self completionsForPartialWordRange:range
+        inString:string language:language];
+}
+- (void)ignoreGrammarRange:(NSRange)range
+    inSentence:(NSString *)sentence {
+    if (!gu_rangeOK(range, sentence)) return;
+    [_grammarIgnored addObject:
+        [NSString stringWithFormat:@"%lu:%lu:%@",
+            (unsigned long)range.location,
+            (unsigned long)range.length, sentence]];
+}
+- (void)requestGrammarCheckingOf:(NSString *)string
+    range:(NSRange)range waitForAllResults:(BOOL)wait
+    completionHandler:(id)handler {
+    if (!gu_rangeOK(range, string)) return;
+    if (handler != nil &&
+        ([handler isKindOfClass:[NSString class]] ||
+         [handler isKindOfClass:[NSNumber class]])) return;
+    // No grammar engine: handler never run or faked.
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextChecker: ignored=%lu learned=%lu grammarIgnored=%lu>",
+        (unsigned long)[_ignoredWords count],
+        (unsigned long)[gu_learned() count],
+        (unsigned long)[_grammarIgnored count]];
+}
+@end
+
+@implementation UITextCursorDropPositionAnimator
+- (BOOL)gu_animatorRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (void)gu_animatorReset {
+    _cursorView = nil;
+    _textInput = nil;
+    _lastX = 0;
+    _lastY = 0;
+    _placedCount = 0;
+    _lastAnimated = NO;
+    _cursorVisible = NO;
+    _visibleSetCount = 0;
+    _animateCount = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_animatorReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTextCursorView:(id)cursorView
+    textInput:(id)textInput {
+    if (cursorView == nil || textInput == nil ||
+        [self gu_animatorRefused:cursorView] ||
+        [self gu_animatorRefused:textInput]) return nil;
+    self = [self init];
+    if (self) {
+        _cursorView = cursorView;
+        _textInput = textInput;
+    }
+    return self;
+}
+- (id)cursorView { return _cursorView; }
+- (id)textInput { return _textInput; }
+// Point/visibility held real; no cursor moved or shown.
+- (void)placeCursorAt:(CGPoint)point animated:(BOOL)animated {
+    if (point.x != point.x || point.y != point.y) return;
+    if (point.x > 1e308 || point.x < -1e308) return;
+    if (point.y > 1e308 || point.y < -1e308) return;
+    _lastX = point.x;
+    _lastY = point.y;
+    _placedCount++;
+    _lastAnimated = animated;
+}
+- (void)setCursorVisible:(BOOL)visible animated:(BOOL)animated {
+    _cursorVisible = visible;
+    _visibleSetCount++;
+    _lastAnimated = animated;
+}
+- (void)animateAlongsideChanges:(id)changes
+    completion:(id)completion {
+    if ([self gu_animatorRefused:changes] ||
+        [self gu_animatorRefused:completion]) return;
+    _animateCount++;
+    // Blocks never run or faked.
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextCursorDropPositionAnimator: cursorView=%@ textInput=%@ placed=%ld visible=%d>",
+        _cursorView, _textInput, (long)_placedCount,
+        (int)_cursorVisible];
+}
+@end
+
+@implementation UITextCursorView
+- (id)init {
+    self = [super init];
+    if (self) {
+        _blinking = NO;
+        _blinkResets = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (BOOL)isBlinking { return _blinking; }
+- (void)setBlinking:(BOOL)blinking { _blinking = blinking; }
+// Reset count held real; no caret animation is run.
+- (void)resetBlinkAnimation { _blinkResets++; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextCursorView: blinking=%d resets=%ld>",
+        (int)_blinking, (long)_blinkResets];
+}
+@end
+
+@implementation UITextDragPreviewRenderer
+- (BOOL)gu_rendererRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (void)gu_rendererReset {
+    _layoutManager = nil;
+    _range = NSMakeRange(0, 0);
+    _unifyRects = NO;
+    _firstLineRect = CGRectMake(0, 0, 0, 0);
+    _bodyRect = CGRectMake(0, 0, 0, 0);
+    _lastLineRect = CGRectMake(0, 0, 0, 0);
+    _textOrigin = CGPointMake(0, 0);
+    _adjustCount = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_rendererReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithLayoutManager:(id)layoutManager
+    range:(NSRange)range {
+    return [self initWithLayoutManager:layoutManager
+        range:range unifyRects:NO];
+}
+- (id)initWithLayoutManager:(id)layoutManager
+    range:(NSRange)range unifyRects:(BOOL)unifyRects {
+    if (layoutManager == nil ||
+        [self gu_rendererRefused:layoutManager]) return nil;
+    self = [self init];
+    if (self) {
+        _layoutManager = layoutManager;
+        _range = range;
+        _unifyRects = unifyRects;
+    }
+    return self;
+}
+- (id)layoutManager { return _layoutManager; }
+- (CGRect)firstLineRect { return _firstLineRect; }
+- (CGRect)bodyRect { return _bodyRect; }
+- (CGRect)lastLineRect { return _lastLineRect; }
+// No preview rendered or faked; image stays nil.
+- (id)image { return nil; }
+- (BOOL)gu_rectOK:(CGRect)rect {
+    if (rect.origin.x != rect.origin.x) return NO;
+    if (rect.origin.y != rect.origin.y) return NO;
+    if (rect.size.width != rect.size.width) return NO;
+    if (rect.size.height != rect.size.height) return NO;
+    return rect.size.width >= 0 && rect.size.height >= 0;
+}
+// Rects/origin held real, written back unchanged;
+// no adjustment or rendering is faked.
+- (void)adjustFirstLineRect:(CGRect *)firstLineRect
+    bodyRect:(CGRect *)bodyRect
+    lastLineRect:(CGRect *)lastLineRect
+    textOrigin:(CGPoint *)textOrigin {
+    if (!firstLineRect || !bodyRect ||
+        !lastLineRect || !textOrigin) return;
+    if (![self gu_rectOK:*firstLineRect] ||
+        ![self gu_rectOK:*bodyRect] ||
+        ![self gu_rectOK:*lastLineRect]) return;
+    if (textOrigin->x != textOrigin->x ||
+        textOrigin->y != textOrigin->y) return;
+    _firstLineRect = *firstLineRect;
+    _bodyRect = *bodyRect;
+    _lastLineRect = *lastLineRect;
+    _textOrigin = *textOrigin;
+    _adjustCount++;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextDragPreviewRenderer: layoutManager=%@ range=%lu,%lu unifyRects=%d adjusts=%ld>",
+        _layoutManager, (unsigned long)_range.location,
+        (unsigned long)_range.length, (int)_unifyRects,
+        (long)_adjustCount];
+}
+@end
