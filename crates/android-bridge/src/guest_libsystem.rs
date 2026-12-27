@@ -5399,7 +5399,35 @@ pub mod libsys_fn {
     pub const FLAGS: u32 = 2101;
     pub const FMEMOPEN: u32 = 2102;
     pub const FMOUNT: u32 = 2103;
-    pub const LAST: u32 = 2103;
+    // Next named family in registry
+    // order past fmount, re-verified
+    // registry-only and unwired
+    // (fmtcheck/fmtmsg/fnmatch/fopen
+    // already wired; fork/forkpty
+    // stay deliberately unmapped
+    // ENOSYS, which is what makes
+    // wait ECHILD true; fparseln/
+    // fpathconf/fprintf/fputc/fputs
+    // already wired): fpurge
+    // discards a FILE's buffered
+    // data, fputwc/fputws write wide
+    // characters UTF-8 encoded like
+    // fgetwc reads, freadlink reads
+    // a symlink through its fd, and
+    // free_printf_comp/
+    // free_printf_domain free
+    // extensible-printf objects no
+    // guest can hold yet
+    // (new_printf_comp/
+    // new_printf_domain unwired).
+    // Nothing faked.
+    pub const FPURGE: u32 = 2104;
+    pub const FPUTWC: u32 = 2105;
+    pub const FPUTWS: u32 = 2106;
+    pub const FREADLINK: u32 = 2107;
+    pub const FREE_PRINTF_COMP: u32 = 2108;
+    pub const FREE_PRINTF_DOMAIN: u32 = 2109;
+    pub const LAST: u32 = 2109;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6767,6 +6795,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_flags" => f::FLAGS,
         "_fmemopen" => f::FMEMOPEN,
         "_fmount" => f::FMOUNT,
+        "_fpurge" => f::FPURGE,
+        "_fputwc" => f::FPUTWC,
+        "_fputws" => f::FPUTWS,
+        "_freadlink" => f::FREADLINK,
+        "_free_printf_comp" => f::FREE_PRINTF_COMP,
+        "_free_printf_domain" => f::FREE_PRINTF_DOMAIN,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -79905,7 +79939,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FMOUNT);
+        assert_eq!(f::LAST, f::FREE_PRINTF_DOMAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -80267,7 +80301,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FMOUNT);
+        assert_eq!(f::LAST, f::FREE_PRINTF_DOMAIN);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -80654,7 +80688,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FMOUNT);
+        assert_eq!(f::LAST, f::FREE_PRINTF_DOMAIN);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -81011,7 +81045,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FMOUNT);
+        assert_eq!(f::LAST, f::FREE_PRINTF_DOMAIN);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -81158,7 +81192,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FMOUNT);
+        assert_eq!(f::LAST, f::FREE_PRINTF_DOMAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -81366,7 +81400,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FMOUNT);
+                   f::FREE_PRINTF_DOMAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -81664,7 +81698,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FMOUNT);
+                   f::FREE_PRINTF_DOMAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -82076,7 +82110,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FMOUNT);
+                   f::FREE_PRINTF_DOMAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -82369,7 +82403,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FMOUNT);
+        assert_eq!(f::LAST, f::FREE_PRINTF_DOMAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -82613,7 +82647,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FMOUNT);
+                   f::FREE_PRINTF_DOMAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -82762,7 +82796,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FMOUNT);
+        assert_eq!(f::LAST, f::FREE_PRINTF_DOMAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -82983,7 +83017,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FMOUNT);
+                   f::FREE_PRINTF_DOMAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -83253,7 +83287,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FMOUNT);
+        assert_eq!(f::LAST, f::FREE_PRINTF_DOMAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -83526,7 +83560,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::FMOUNT);
+        assert_eq!(f::LAST, f::FREE_PRINTF_DOMAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -83803,7 +83837,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::FMOUNT);
+        assert_eq!(f::LAST, f::FREE_PRINTF_DOMAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
