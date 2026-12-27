@@ -5498,7 +5498,25 @@ pub mod libsys_fn {
     pub const FWPRINTF: u32 = 2130;
     pub const FWSCANF: u32 = 2131;
     pub const FXPRINTF: u32 = 2132;
-    pub const LAST: u32 = 2132;
+    // Next named family in registry
+    // order past fxprintf, re-verified
+    // registry-only and unwired
+    // (gai_strerror/gcvt/getaddrinfo/
+    // getattrlist*/getbsize/getc/
+    // getc_unlocked/getchar_unlocked/
+    // getcwd/getdate/getdelim already
+    // wired): fxprintf_exec, gamma,
+    // getchar, getcontext,
+    // getdirentries,
+    // getdirentriesattr. Handler
+    // follow next; nothing faked.
+    pub const FXPRINTF_EXEC: u32 = 2133;
+    pub const GAMMA: u32 = 2134;
+    pub const GETCHAR: u32 = 2135;
+    pub const GETCONTEXT: u32 = 2136;
+    pub const GETDIRENTRIES: u32 = 2137;
+    pub const GETDIRENTRIESATTR: u32 = 2138;
+    pub const LAST: u32 = 2138;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6895,6 +6913,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_fwprintf" => f::FWPRINTF,
         "_fwscanf" => f::FWSCANF,
         "_fxprintf" => f::FXPRINTF,
+        "_fxprintf_exec" => f::FXPRINTF_EXEC,
+        "_gamma" => f::GAMMA,
+        "_getchar" => f::GETCHAR,
+        "_getcontext" => f::GETCONTEXT,
+        "_getdirentries" => f::GETDIRENTRIES,
+        "_getdirentriesattr" =>
+            f::GETDIRENTRIESATTR,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
