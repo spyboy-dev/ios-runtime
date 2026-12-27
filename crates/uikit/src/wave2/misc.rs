@@ -16823,6 +16823,125 @@ fn text_formatting_change_value_dispatch(rt: &mut UIKitRuntime, handle: u64, sel
     Some(Ok(result))
 }
 
+
+fn text_formatting_descriptor_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 348.
+    // Attributes, string and
+    // range held real; nil or
+    // wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. Readonly
+    // derived values stay empty:
+    // no formatting derived or
+    // faked, no setter leak.
+    let state = rt.wave2.text_formatting_descriptors.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextFormattingViewControllerFormattingDescriptor {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_formatting_descriptors.insert(handle, TextFormattingDescriptorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithAttributes:" => {
+            let Some(v) = object(0).filter(|v| *v != 0) else {
+                return invalid("attributes must be a non-nil object")
+            };
+            rt.wave2.text_formatting_descriptors.insert(handle,
+                TextFormattingDescriptorState { attributes: v, ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        "initWithString:range:" => {
+            let Some(v) = object(0).filter(|v| *v != 0) else {
+                return invalid("string must be a non-nil object")
+            };
+            let loc = match args.get(1) {
+                Some(DispatchArg::Int(n)) if *n >= 0 => *n as u64,
+                Some(DispatchArg::Number(n)) if n.is_finite() && *n >= 0.0 => *n as u64,
+                None => 0,
+                _ => return invalid("range must be a non-negative location"),
+            };
+            rt.wave2.text_formatting_descriptors.insert(handle,
+                TextFormattingDescriptorState { string: v, range_location: loc, ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        "fonts" | "formattingStyleKey" | "highlights" | "textAlignments"
+        | "textColors" | "textLists" => DispatchValue::Object(0),
+        "lineHeight" => DispatchValue::Double(0.0),
+        "strikethroughPresent" | "underlinePresent" => DispatchValue::Int(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextFormattingViewControllerFormattingDescriptor: attributes={} string={} rangeLocation={}>",
+            state.attributes, state.string, state.range_location
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_formatting_style_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 349. Style
+    // key, title and attributes
+    // held real; nil or wrong
+    // types raise
+    // NSInvalidArgumentException,
+    // old values stay. Readonly:
+    // no setter leak. No style
+    // is applied or faked.
+    let state = rt.wave2.text_formatting_styles.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextFormattingViewControllerFormattingStyle {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_formatting_styles.insert(handle, TextFormattingStyleState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithStyleKey:title:attributes:" => {
+            let (Some(k), Some(t), Some(a)) = (
+                object(0).filter(|v| *v != 0),
+                object(1).filter(|v| *v != 0),
+                object(2).filter(|v| *v != 0),
+            ) else {
+                return invalid("styleKey, title and attributes must be non-nil objects")
+            };
+            rt.wave2.text_formatting_styles.insert(handle,
+                TextFormattingStyleState { style_key: k, title: t, attributes: a });
+            DispatchValue::Object(handle)
+        }
+        "styleKey" => DispatchValue::Object(state.style_key),
+        "title" => DispatchValue::Object(state.title),
+        "attributes" => DispatchValue::Object(state.attributes),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextFormattingViewControllerFormattingStyle: styleKey={} title={} attributes={}>",
+            state.style_key, state.title, state.attributes
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -19217,6 +19336,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TextFormattingChangeValueState::default);
     }
+    if rt.class_inherits(class_name, "UITextFormattingViewControllerFormattingDescriptor") {
+        rt.wave2
+            .text_formatting_descriptors
+            .entry(handle)
+            .or_insert_with(TextFormattingDescriptorState::default);
+    }
+    if rt.class_inherits(class_name, "UITextFormattingViewControllerFormattingStyle") {
+        rt.wave2
+            .text_formatting_styles
+            .entry(handle)
+            .or_insert_with(TextFormattingStyleState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -21422,6 +21553,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.text_formatting_descriptors.contains_key(&object) {
+        if let Some(result) = text_formatting_descriptor_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_formatting_styles.contains_key(&object) {
+        if let Some(result) = text_formatting_style_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -21897,6 +22038,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.text_formatting_change_values.contains_key(&object) {
         return text_formatting_change_value_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_formatting_descriptors.contains_key(&object) {
+        return text_formatting_descriptor_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_formatting_styles.contains_key(&object) {
+        return text_formatting_style_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -25581,6 +25728,35 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setTextAlignment:", "v@:q"),
             ("textList", "@@:"),
             ("setTextList:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextFormattingViewControllerFormattingDescriptor" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithAttributes:", "@@:@"),
+            ("initWithString:range:", "@@:@{_NSRange=QQ}"),
+            ("fonts", "@@:"),
+            ("formattingStyleKey", "@@:"),
+            ("highlights", "@@:"),
+            ("lineHeight", "d@:"),
+            ("strikethroughPresent", "B@:"),
+            ("textAlignments", "@@:"),
+            ("textColors", "@@:"),
+            ("textLists", "@@:"),
+            ("underlinePresent", "B@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextFormattingViewControllerFormattingStyle" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithStyleKey:title:attributes:", "@@:@@@"),
+            ("styleKey", "@@:"),
+            ("title", "@@:"),
+            ("attributes", "@@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

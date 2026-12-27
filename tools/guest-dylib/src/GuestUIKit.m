@@ -24802,3 +24802,91 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         (long)_textAlignment, _textList];
 }
 @end
+
+@implementation UITextFormattingViewControllerFormattingDescriptor
+- (BOOL)gu_descriptorRefused:(id)value {
+    return value == nil ||
+        [value isKindOfClass:[NSNumber class]];
+}
+- (void)gu_descriptorReset {
+    _attributes = nil;
+    _string = nil;
+    _range.location = 0;
+    _range.length = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_descriptorReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithAttributes:(id)attributes {
+    if ([self gu_descriptorRefused:attributes]) return nil;
+    self = [self init];
+    if (self) _attributes = attributes;
+    return self;
+}
+- (id)initWithString:(id)string range:(NSRange)range {
+    if ([self gu_descriptorRefused:string]) return nil;
+    self = [self init];
+    if (self) { _string = string; _range = range; }
+    return self;
+}
+// Derived values stay empty; no
+// formatting derived or faked.
+- (id)fonts { return nil; }
+- (id)formattingStyleKey { return nil; }
+- (id)highlights { return nil; }
+- (double)lineHeight { return 0; }
+- (BOOL)strikethroughPresent { return NO; }
+- (id)textAlignments { return nil; }
+- (id)textColors { return nil; }
+- (id)textLists { return nil; }
+- (BOOL)underlinePresent { return NO; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextFormattingViewControllerFormattingDescriptor: attributes=%@ string=%@ rangeLocation=%lu>",
+        _attributes, _string,
+        (unsigned long)_range.location];
+}
+@end
+
+@implementation UITextFormattingViewControllerFormattingStyle
+- (BOOL)gu_styleRefused:(id)value {
+    return value == nil ||
+        [value isKindOfClass:[NSNumber class]];
+}
+- (void)gu_styleReset {
+    _styleKey = nil;
+    _title = nil;
+    _attributes = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_styleReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithStyleKey:(id)styleKey title:(id)title
+    attributes:(id)attributes {
+    if ([self gu_styleRefused:styleKey] ||
+        [self gu_styleRefused:title] ||
+        [self gu_styleRefused:attributes]) return nil;
+    self = [self init];
+    if (self) {
+        _styleKey = styleKey;
+        _title = title;
+        _attributes = attributes;
+    }
+    return self;
+}
+- (id)styleKey { return _styleKey; }
+- (id)title { return _title; }
+- (id)attributes { return _attributes; }
+// No style applied or faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextFormattingViewControllerFormattingStyle: styleKey=%@ title=%@ attributes=%@>",
+        _styleKey, _title, _attributes];
+}
+@end

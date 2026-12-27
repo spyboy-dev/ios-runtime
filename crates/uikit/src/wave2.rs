@@ -406,6 +406,8 @@ pub struct Wave2State {
     pub text_formatting_coordinators: HashMap<u64, TextFormattingCoordinatorState>,
     pub text_formatting_view_controllers: HashMap<u64, TextFormattingViewControllerState>,
     pub text_formatting_change_values: HashMap<u64, TextFormattingChangeValueState>,
+    pub text_formatting_descriptors: HashMap<u64, TextFormattingDescriptorState>,
+    pub text_formatting_styles: HashMap<u64, TextFormattingStyleState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4736,6 +4738,33 @@ pub struct TextFormattingChangeValueState {
     pub number_value: f64,
     pub text_alignment: i64,
     pub text_list: u64,
+}
+
+/// A UITextFormattingViewController
+/// FormattingDescriptor (gate
+/// widening 348). Attributes,
+/// string and range held real;
+/// derived fonts/colors/lists/
+/// highlights/alignments stay
+/// empty, no formatting derived
+/// or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextFormattingDescriptorState {
+    pub attributes: u64,
+    pub string: u64,
+    pub range_location: u64,
+}
+
+/// A UITextFormattingViewController
+/// FormattingStyle (gate widening
+/// 349). Style key, title and
+/// attributes held real; no
+/// style is applied or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextFormattingStyleState {
+    pub style_key: u64,
+    pub title: u64,
+    pub attributes: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10534,6 +10563,10 @@ impl UIKitRuntime {
             Some("UITextFormattingViewController")
         } else if w.text_formatting_change_values.contains_key(&handle) {
             Some("UITextFormattingViewControllerChangeValue")
+        } else if w.text_formatting_descriptors.contains_key(&handle) {
+            Some("UITextFormattingViewControllerFormattingDescriptor")
+        } else if w.text_formatting_styles.contains_key(&handle) {
+            Some("UITextFormattingViewControllerFormattingStyle")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

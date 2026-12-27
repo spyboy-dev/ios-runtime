@@ -7799,6 +7799,46 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITextFormattingViewControllerFormattingDescriptor
+    : NSObject {
+@public
+    id _attributes;
+    id _string;
+    NSRange _range;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithAttributes:(id)attributes;
+- (id)initWithString:(id)string range:(NSRange)range;
+- (id)fonts;
+- (id)formattingStyleKey;
+- (id)highlights;
+- (double)lineHeight;
+- (BOOL)strikethroughPresent;
+- (id)textAlignments;
+- (id)textColors;
+- (id)textLists;
+- (BOOL)underlinePresent;
+- (NSString *)description;
+@end
+
+@interface UITextFormattingViewControllerFormattingStyle
+    : NSObject {
+@public
+    id _styleKey;
+    id _title;
+    id _attributes;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithStyleKey:(id)styleKey title:(id)title
+    attributes:(id)attributes;
+- (id)styleKey;
+- (id)title;
+- (id)attributes;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
