@@ -16492,6 +16492,805 @@ fn text_drag_preview_renderer_dispatch(rt: &mut UIKitRuntime, handle: u64, selec
     Some(Ok(result))
 }
 
+
+fn text_drop_proposal_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 344. Drop
+    // action/performer/progress
+    // mode/fast flag held real;
+    // out-of-range or wrong
+    // types raise
+    // NSInvalidArgumentException,
+    // old values stay. No drop
+    // is performed or faked.
+    let state = rt.wave2.text_drop_proposals.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextDropProposal {what}"
+        ))))
+    };
+    let enum_arg = |max: i64| -> Option<i64> {
+        match args.first() {
+            Some(DispatchArg::Int(v)) if (0..=max).contains(v) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_drop_proposals.insert(handle, TextDropProposalState::default());
+            DispatchValue::Object(handle)
+        }
+        "dropAction" => DispatchValue::Int(state.drop_action as u64),
+        "dropPerformer" => DispatchValue::Int(state.drop_performer as u64),
+        "dropProgressMode" => DispatchValue::Int(state.drop_progress_mode as u64),
+        "useFastSameViewOperations" => dv_int(i64::from(state.use_fast_same_view_operations)),
+        "setDropAction:" => {
+            let Some(v) = enum_arg(2) else { return invalid("dropAction out of range") };
+            let mut fresh = state.clone(); fresh.drop_action = v;
+            rt.wave2.text_drop_proposals.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setDropPerformer:" => {
+            let Some(v) = enum_arg(1) else { return invalid("dropPerformer out of range") };
+            let mut fresh = state.clone(); fresh.drop_performer = v;
+            rt.wave2.text_drop_proposals.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setDropProgressMode:" => {
+            let Some(v) = enum_arg(1) else { return invalid("dropProgressMode out of range") };
+            let mut fresh = state.clone(); fresh.drop_progress_mode = v;
+            rt.wave2.text_drop_proposals.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setUseFastSameViewOperations:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Bool(v)) => *v,
+                Some(DispatchArg::Int(0)) => false,
+                Some(DispatchArg::Int(1)) => true,
+                _ => return invalid("useFastSameViewOperations must be a bool"),
+            };
+            let mut fresh = state.clone(); fresh.use_fast_same_view_operations = v;
+            rt.wave2.text_drop_proposals.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextDropProposal: dropAction={} dropPerformer={} dropProgressMode={} useFastSameViewOperations={}>",
+            state.drop_action, state.drop_performer,
+            state.drop_progress_mode, state.use_fast_same_view_operations
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_formatting_coordinator_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 345. Window
+    // scene, delegate, selected
+    // attributes/isMultiple and
+    // toggle count held real.
+    // Nil scene/attributes or
+    // wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. Readonly
+    // isFontPanelVisible stays
+    // false: no font panel is
+    // shown or faked.
+    let state = rt.wave2.text_formatting_coordinators.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextFormattingCoordinator {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_formatting_coordinators.insert(handle, TextFormattingCoordinatorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithWindowScene:" => {
+            let Some(scene) = object(0).filter(|v| *v != 0) else {
+                return invalid("windowScene must be a non-nil object")
+            };
+            rt.wave2.text_formatting_coordinators.insert(handle,
+                TextFormattingCoordinatorState { window_scene: scene, ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        "windowScene" => DispatchValue::Object(state.window_scene),
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            let Some(v) = object(0) else { return invalid("delegate must be an object") };
+            let mut fresh = state.clone(); fresh.delegate = v;
+            rt.wave2.text_formatting_coordinators.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isFontPanelVisible" => dv_int(0),
+        "setSelectedAttributes:isMultiple:" => {
+            let Some(attrs) = object(0).filter(|v| *v != 0) else {
+                return invalid("selectedAttributes must be a non-nil object")
+            };
+            let multiple = match args.get(1) {
+                Some(DispatchArg::Bool(v)) => *v,
+                Some(DispatchArg::Int(0)) => false,
+                Some(DispatchArg::Int(1)) => true,
+                _ => return invalid("isMultiple must be a bool"),
+            };
+            let mut fresh = state.clone();
+            fresh.selected_attributes = attrs;
+            fresh.is_multiple = multiple;
+            rt.wave2.text_formatting_coordinators.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "toggleFontPanel:" => {
+            let mut fresh = state.clone();
+            fresh.toggle_count = fresh.toggle_count.saturating_add(1);
+            rt.wave2.text_formatting_coordinators.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextFormattingCoordinator: windowScene={} delegate={} selectedAttributes={} isMultiple={} toggles={}>",
+            state.window_scene, state.delegate,
+            state.selected_attributes, state.is_multiple, state.toggle_count
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+
+fn text_formatting_view_controller_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 346.
+    // Configuration, delegate and
+    // formatting descriptor held
+    // real; nil configuration or
+    // wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. Readonly
+    // configuration: no
+    // setConfiguration: leak. No
+    // formatting UI presented or
+    // faked, delegate not called.
+    let state = rt.wave2.text_formatting_view_controllers.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextFormattingViewController {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_formatting_view_controllers.insert(handle, TextFormattingViewControllerState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithConfiguration:" => {
+            let Some(config) = object(0).filter(|v| *v != 0) else {
+                return invalid("configuration must be a non-nil object")
+            };
+            rt.wave2.text_formatting_view_controllers.insert(handle,
+                TextFormattingViewControllerState { configuration: config, ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        "configuration" => DispatchValue::Object(state.configuration),
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            let Some(v) = object(0) else { return invalid("delegate must be an object") };
+            let mut fresh = state.clone(); fresh.delegate = v;
+            rt.wave2.text_formatting_view_controllers.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "formattingDescriptor" => DispatchValue::Object(state.formatting_descriptor),
+        "setFormattingDescriptor:" => {
+            let Some(v) = object(0) else { return invalid("formattingDescriptor must be an object") };
+            let mut fresh = state.clone(); fresh.formatting_descriptor = v;
+            rt.wave2.text_formatting_view_controllers.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextFormattingViewController: configuration={} delegate={} formattingDescriptor={}>",
+            state.configuration, state.delegate, state.formatting_descriptor
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_formatting_change_value_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 347. Change
+    // type, color, font, style
+    // key, highlight, number
+    // value, alignment and text
+    // list held real; negative
+    // type, non-finite number or
+    // wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. No change
+    // is applied or faked.
+    let state = rt.wave2.text_formatting_change_values.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextFormattingViewControllerChangeValue {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let int_value = |i: usize| -> Option<i64> {
+        match args.get(i) {
+            Some(DispatchArg::Int(v)) => Some(*v as i64),
+            Some(DispatchArg::Number(v)) if v.is_finite() => Some(*v as i64),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_formatting_change_values.insert(handle, TextFormattingChangeValueState::default());
+            DispatchValue::Object(handle)
+        }
+        "changeType" => DispatchValue::Int(state.change_type as u64),
+        "setChangeType:" => {
+            let Some(v) = int_value(0).filter(|v| *v >= 0) else {
+                return invalid("changeType must be a non-negative integer")
+            };
+            let mut fresh = state.clone(); fresh.change_type = v;
+            rt.wave2.text_formatting_change_values.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "color" => DispatchValue::Object(state.color),
+        "setColor:" => {
+            let Some(v) = object(0) else { return invalid("color must be an object") };
+            let mut fresh = state.clone(); fresh.color = v;
+            rt.wave2.text_formatting_change_values.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "font" => DispatchValue::Object(state.font),
+        "setFont:" => {
+            let Some(v) = object(0) else { return invalid("font must be an object") };
+            let mut fresh = state.clone(); fresh.font = v;
+            rt.wave2.text_formatting_change_values.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "formattingStyleKey" => DispatchValue::Object(state.formatting_style_key),
+        "setFormattingStyleKey:" => {
+            let Some(v) = object(0) else { return invalid("formattingStyleKey must be an object") };
+            let mut fresh = state.clone(); fresh.formatting_style_key = v;
+            rt.wave2.text_formatting_change_values.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "highlight" => DispatchValue::Object(state.highlight),
+        "setHighlight:" => {
+            let Some(v) = object(0) else { return invalid("highlight must be an object") };
+            let mut fresh = state.clone(); fresh.highlight = v;
+            rt.wave2.text_formatting_change_values.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "numberValue" => DispatchValue::Double(state.number_value),
+        "setNumberValue:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Number(v)) if v.is_finite() => *v,
+                Some(DispatchArg::Int(v)) => *v as f64,
+                _ => return invalid("numberValue must be a finite number"),
+            };
+            let mut fresh = state.clone(); fresh.number_value = v;
+            rt.wave2.text_formatting_change_values.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "textAlignment" => DispatchValue::Int(state.text_alignment as u64),
+        "setTextAlignment:" => {
+            let Some(v) = int_value(0) else {
+                return invalid("textAlignment must be an integer")
+            };
+            let mut fresh = state.clone(); fresh.text_alignment = v;
+            rt.wave2.text_formatting_change_values.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "textList" => DispatchValue::Object(state.text_list),
+        "setTextList:" => {
+            let Some(v) = object(0) else { return invalid("textList must be an object") };
+            let mut fresh = state.clone(); fresh.text_list = v;
+            rt.wave2.text_formatting_change_values.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextFormattingViewControllerChangeValue: changeType={} color={} font={} formattingStyleKey={} highlight={} numberValue={} textAlignment={} textList={}>",
+            state.change_type, state.color, state.font,
+            state.formatting_style_key, state.highlight,
+            state.number_value, state.text_alignment, state.text_list
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+
+fn text_formatting_descriptor_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 348.
+    // Attributes, string and
+    // range held real; nil or
+    // wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. Readonly
+    // derived values stay empty:
+    // no formatting derived or
+    // faked, no setter leak.
+    let state = rt.wave2.text_formatting_descriptors.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextFormattingViewControllerFormattingDescriptor {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_formatting_descriptors.insert(handle, TextFormattingDescriptorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithAttributes:" => {
+            let Some(v) = object(0).filter(|v| *v != 0) else {
+                return invalid("attributes must be a non-nil object")
+            };
+            rt.wave2.text_formatting_descriptors.insert(handle,
+                TextFormattingDescriptorState { attributes: v, ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        "initWithString:range:" => {
+            let Some(v) = object(0).filter(|v| *v != 0) else {
+                return invalid("string must be a non-nil object")
+            };
+            let loc = match args.get(1) {
+                Some(DispatchArg::Int(n)) if *n >= 0 => *n as u64,
+                Some(DispatchArg::Number(n)) if n.is_finite() && *n >= 0.0 => *n as u64,
+                None => 0,
+                _ => return invalid("range must be a non-negative location"),
+            };
+            rt.wave2.text_formatting_descriptors.insert(handle,
+                TextFormattingDescriptorState { string: v, range_location: loc, ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        "fonts" | "formattingStyleKey" | "highlights" | "textAlignments"
+        | "textColors" | "textLists" => DispatchValue::Object(0),
+        "lineHeight" => DispatchValue::Double(0.0),
+        "strikethroughPresent" | "underlinePresent" => DispatchValue::Int(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextFormattingViewControllerFormattingDescriptor: attributes={} string={} rangeLocation={}>",
+            state.attributes, state.string, state.range_location
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_formatting_style_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 349. Style
+    // key, title and attributes
+    // held real; nil or wrong
+    // types raise
+    // NSInvalidArgumentException,
+    // old values stay. Readonly:
+    // no setter leak. No style
+    // is applied or faked.
+    let state = rt.wave2.text_formatting_styles.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextFormattingViewControllerFormattingStyle {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_formatting_styles.insert(handle, TextFormattingStyleState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithStyleKey:title:attributes:" => {
+            let (Some(k), Some(t), Some(a)) = (
+                object(0).filter(|v| *v != 0),
+                object(1).filter(|v| *v != 0),
+                object(2).filter(|v| *v != 0),
+            ) else {
+                return invalid("styleKey, title and attributes must be non-nil objects")
+            };
+            rt.wave2.text_formatting_styles.insert(handle,
+                TextFormattingStyleState { style_key: k, title: t, attributes: a });
+            DispatchValue::Object(handle)
+        }
+        "styleKey" => DispatchValue::Object(state.style_key),
+        "title" => DispatchValue::Object(state.title),
+        "attributes" => DispatchValue::Object(state.attributes),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextFormattingViewControllerFormattingStyle: styleKey={} title={} attributes={}>",
+            state.style_key, state.title, state.attributes
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+
+fn text_input_assistant_item_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 350.
+    // Allows-hiding flag and bar
+    // button groups held real;
+    // wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. Keyboard
+    // action readonly empty, no
+    // shortcut bar shown/faked.
+    let state = rt.wave2.text_input_assistant_items.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextInputAssistantItem {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let boolean = |i: usize| -> Option<bool> {
+        match args.get(i) {
+            Some(DispatchArg::Bool(b)) => Some(*b),
+            Some(DispatchArg::Int(0)) => Some(false),
+            Some(DispatchArg::Int(1)) => Some(true),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_input_assistant_items.insert(handle, TextInputAssistantItemState::default());
+            DispatchValue::Object(handle)
+        }
+        "allowsHidingShortcuts" => dv_int(i64::from(state.allows_hiding_shortcuts)),
+        "setAllowsHidingShortcuts:" => {
+            let Some(v) = boolean(0) else {
+                return invalid("allowsHidingShortcuts must be a boolean")
+            };
+            let mut fresh = state.clone(); fresh.allows_hiding_shortcuts = v;
+            rt.wave2.text_input_assistant_items.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "leadingBarButtonGroups" => DispatchValue::Object(state.leading_groups),
+        "setLeadingBarButtonGroups:" => {
+            let Some(v) = object(0) else {
+                return invalid("leadingBarButtonGroups must be an object")
+            };
+            let mut fresh = state.clone(); fresh.leading_groups = v;
+            rt.wave2.text_input_assistant_items.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "trailingBarButtonGroups" => DispatchValue::Object(state.trailing_groups),
+        "setTrailingBarButtonGroups:" => {
+            let Some(v) = object(0) else {
+                return invalid("trailingBarButtonGroups must be an object")
+            };
+            let mut fresh = state.clone(); fresh.trailing_groups = v;
+            rt.wave2.text_input_assistant_items.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "keyboardAction" => DispatchValue::Object(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextInputAssistantItem: allowsHidingShortcuts={} leading={} trailing={}>",
+            state.allows_hiding_shortcuts, state.leading_groups, state.trailing_groups
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_input_context_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 351.
+    // Dictation, hardware
+    // keyboard and pencil
+    // expectation flags held
+    // real; wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. No input
+    // source claimed or faked.
+    let state = rt.wave2.text_input_contexts.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextInputContext {what}"
+        ))))
+    };
+    let boolean = |i: usize| -> Option<bool> {
+        match args.get(i) {
+            Some(DispatchArg::Bool(b)) => Some(*b),
+            Some(DispatchArg::Int(0)) => Some(false),
+            Some(DispatchArg::Int(1)) => Some(true),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_input_contexts.insert(handle, TextInputContextState::default());
+            DispatchValue::Object(handle)
+        }
+        "current" => DispatchValue::Object(handle),
+        "isDictationInputExpected" | "dictationInputExpected" =>
+            dv_int(i64::from(state.dictation_expected)),
+        "setDictationInputExpected:" => {
+            let Some(v) = boolean(0) else {
+                return invalid("dictationInputExpected must be a boolean")
+            };
+            let mut fresh = state.clone(); fresh.dictation_expected = v;
+            rt.wave2.text_input_contexts.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isHardwareKeyboardInputExpected" | "hardwareKeyboardInputExpected" =>
+            dv_int(i64::from(state.hardware_keyboard_expected)),
+        "setHardwareKeyboardInputExpected:" => {
+            let Some(v) = boolean(0) else {
+                return invalid("hardwareKeyboardInputExpected must be a boolean")
+            };
+            let mut fresh = state.clone(); fresh.hardware_keyboard_expected = v;
+            rt.wave2.text_input_contexts.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isPencilInputExpected" | "pencilInputExpected" =>
+            dv_int(i64::from(state.pencil_expected)),
+        "setPencilInputExpected:" => {
+            let Some(v) = boolean(0) else {
+                return invalid("pencilInputExpected must be a boolean")
+            };
+            let mut fresh = state.clone(); fresh.pencil_expected = v;
+            rt.wave2.text_input_contexts.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextInputContext: dictation={} hardwareKeyboard={} pencil={}>",
+            state.dictation_expected, state.hardware_keyboard_expected, state.pencil_expected
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_input_mode_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 352.
+    // Primary language held
+    // empty; active/current
+    // modes empty, no keyboard
+    // claimed or faked.
+    let state = rt.wave2.text_input_modes.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_input_modes.insert(handle, TextInputModeState::default());
+            DispatchValue::Object(handle)
+        }
+        "primaryLanguage" => DispatchValue::Object(state.primary_language),
+        "activeInputModes" => DispatchValue::Object(0),
+        "currentInputMode" => DispatchValue::Object(0),
+        "currentInputModeDidChangeNotification" => DispatchValue::Text(
+            "UITextInputCurrentInputModeDidChangeNotification".into()),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextInputMode: primaryLanguage={}>", state.primary_language)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_input_password_rules_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 353.
+    // Descriptor held real as
+    // given; wrong types raise
+    // NSInvalidArgumentException,
+    // old value stays. No
+    // password checked/faked.
+    let state = rt.wave2.text_input_password_rules.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextInputPasswordRules {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" | "new" => {
+            rt.wave2.text_input_password_rules.insert(handle, TextInputPasswordRulesState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithDescriptor:" | "passwordRulesWithDescriptor:" => {
+            let fresh = match args.get(0) {
+                Some(DispatchArg::Text(t)) => TextInputPasswordRulesState {
+                    descriptor: t.clone(), descriptor_object: 0 },
+                Some(DispatchArg::Object(v)) => TextInputPasswordRulesState {
+                    descriptor: String::new(), descriptor_object: *v },
+                Some(DispatchArg::Guest(v)) => TextInputPasswordRulesState {
+                    descriptor: String::new(), descriptor_object: *v },
+                _ => return invalid("descriptor must be a string"),
+            };
+            rt.wave2.text_input_password_rules.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "passwordRulesDescriptor" => {
+            if state.descriptor_object != 0 {
+                DispatchValue::Object(state.descriptor_object)
+            } else {
+                DispatchValue::Text(state.descriptor.clone())
+            }
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextInputPasswordRules: descriptor={} object={}>",
+            state.descriptor, state.descriptor_object)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 354.
+    // Delegate, text input and
+    // mode held real; wrong
+    // types raise
+    // NSInvalidArgumentException,
+    // old values stay. No
+    // gestures/selection faked.
+    let state = rt.wave2.text_interactions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextInteraction {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let mode = |i: usize| -> Option<i64> {
+        match args.get(i) {
+            Some(DispatchArg::Int(v)) if (0..=1).contains(v) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_interactions.insert(handle, TextInteractionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithFor:" => {
+            let Some(v) = object(0) else {
+                return invalid("textInput must be an object")
+            };
+            rt.wave2.text_interactions.insert(handle, TextInteractionState {
+                delegate: 0, text_input: v, mode: 0 });
+            DispatchValue::Object(handle)
+        }
+        "initWithForMode:" => {
+            let (Some(v), Some(m)) = (object(0), mode(1)) else {
+                return invalid("textInput/mode invalid")
+            };
+            rt.wave2.text_interactions.insert(handle, TextInteractionState {
+                delegate: 0, text_input: v, mode: m });
+            DispatchValue::Object(handle)
+        }
+        "textInteractionForMode:" => {
+            let Some(m) = mode(0) else {
+                return invalid("mode invalid")
+            };
+            let mut fresh = state.clone(); fresh.mode = m;
+            rt.wave2.text_interactions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            let Some(v) = object(0) else {
+                return invalid("delegate must be an object")
+            };
+            let mut fresh = state.clone(); fresh.delegate = v;
+            rt.wave2.text_interactions.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "textInput" => DispatchValue::Object(state.text_input),
+        "setTextInput:" => {
+            let Some(v) = object(0) else {
+                return invalid("textInput must be an object")
+            };
+            let mut fresh = state.clone(); fresh.text_input = v;
+            rt.wave2.text_interactions.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "textInteractionMode" => dv_int(state.mode),
+        "gesturesForFailureRequirements" => DispatchValue::Object(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextInteraction: delegate={} textInput={} mode={}>",
+            state.delegate, state.text_input, state.mode)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_item_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 355.
+    // Preview and menu held
+    // real; wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. Content
+    // stays empty, not faked.
+    let state = rt.wave2.text_items.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextItem {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_items.insert(handle, TextItemState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithPreview:menu:" => {
+            let (Some(p), Some(m)) = (object(0), object(1)) else {
+                return invalid("preview/menu must be objects")
+            };
+            rt.wave2.text_items.insert(handle, TextItemState { preview: p, menu: m });
+            DispatchValue::Object(handle)
+        }
+        "content" | "link" | "range" | "tagIdentifier" | "textAttachment" =>
+            DispatchValue::Object(0),
+        "contentType" => DispatchValue::Int(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextItem: preview={} menu={}>", state.preview, state.menu)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -18882,6 +19681,78 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TextDragPreviewRendererState::default);
     }
+    if rt.class_inherits(class_name, "UITextDropProposal") {
+        rt.wave2
+            .text_drop_proposals
+            .entry(handle)
+            .or_insert_with(TextDropProposalState::default);
+    }
+    if rt.class_inherits(class_name, "UITextFormattingCoordinator") {
+        rt.wave2
+            .text_formatting_coordinators
+            .entry(handle)
+            .or_insert_with(TextFormattingCoordinatorState::default);
+    }
+    if rt.class_inherits(class_name, "UITextFormattingViewController") {
+        rt.wave2
+            .text_formatting_view_controllers
+            .entry(handle)
+            .or_insert_with(TextFormattingViewControllerState::default);
+    }
+    if rt.class_inherits(class_name, "UITextFormattingViewControllerChangeValue") {
+        rt.wave2
+            .text_formatting_change_values
+            .entry(handle)
+            .or_insert_with(TextFormattingChangeValueState::default);
+    }
+    if rt.class_inherits(class_name, "UITextFormattingViewControllerFormattingDescriptor") {
+        rt.wave2
+            .text_formatting_descriptors
+            .entry(handle)
+            .or_insert_with(TextFormattingDescriptorState::default);
+    }
+    if rt.class_inherits(class_name, "UITextFormattingViewControllerFormattingStyle") {
+        rt.wave2
+            .text_formatting_styles
+            .entry(handle)
+            .or_insert_with(TextFormattingStyleState::default);
+    }
+    if rt.class_inherits(class_name, "UITextInputAssistantItem") {
+        rt.wave2
+            .text_input_assistant_items
+            .entry(handle)
+            .or_insert_with(TextInputAssistantItemState::default);
+    }
+    if rt.class_inherits(class_name, "UITextInputContext") {
+        rt.wave2
+            .text_input_contexts
+            .entry(handle)
+            .or_insert_with(TextInputContextState::default);
+    }
+    if rt.class_inherits(class_name, "UITextInputMode") {
+        rt.wave2
+            .text_input_modes
+            .entry(handle)
+            .or_insert_with(TextInputModeState::default);
+    }
+    if rt.class_inherits(class_name, "UITextInputPasswordRules") {
+        rt.wave2
+            .text_input_password_rules
+            .entry(handle)
+            .or_insert_with(TextInputPasswordRulesState::default);
+    }
+    if rt.class_inherits(class_name, "UITextInteraction") {
+        rt.wave2
+            .text_interactions
+            .entry(handle)
+            .or_insert_with(TextInteractionState::default);
+    }
+    if rt.class_inherits(class_name, "UITextItem") {
+        rt.wave2
+            .text_items
+            .entry(handle)
+            .or_insert_with(TextItemState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -21067,6 +21938,66 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.text_drop_proposals.contains_key(&object) {
+        if let Some(result) = text_drop_proposal_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_formatting_coordinators.contains_key(&object) {
+        if let Some(result) = text_formatting_coordinator_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_formatting_view_controllers.contains_key(&object) {
+        if let Some(result) = text_formatting_view_controller_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_formatting_change_values.contains_key(&object) {
+        if let Some(result) = text_formatting_change_value_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_formatting_descriptors.contains_key(&object) {
+        if let Some(result) = text_formatting_descriptor_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_formatting_styles.contains_key(&object) {
+        if let Some(result) = text_formatting_style_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_input_assistant_items.contains_key(&object) {
+        if let Some(result) = text_input_assistant_item_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_input_contexts.contains_key(&object) {
+        if let Some(result) = text_input_context_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_input_modes.contains_key(&object) {
+        if let Some(result) = text_input_mode_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_input_password_rules.contains_key(&object) {
+        if let Some(result) = text_input_password_rules_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_interactions.contains_key(&object) {
+        if let Some(result) = text_interaction_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_items.contains_key(&object) {
+        if let Some(result) = text_item_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -21530,6 +22461,42 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.text_drag_preview_renderers.contains_key(&object) {
         return text_drag_preview_renderer_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_drop_proposals.contains_key(&object) {
+        return text_drop_proposal_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_formatting_coordinators.contains_key(&object) {
+        return text_formatting_coordinator_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_formatting_view_controllers.contains_key(&object) {
+        return text_formatting_view_controller_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_formatting_change_values.contains_key(&object) {
+        return text_formatting_change_value_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_formatting_descriptors.contains_key(&object) {
+        return text_formatting_descriptor_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_formatting_styles.contains_key(&object) {
+        return text_formatting_style_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_input_assistant_items.contains_key(&object) {
+        return text_input_assistant_item_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_input_contexts.contains_key(&object) {
+        return text_input_context_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_input_modes.contains_key(&object) {
+        return text_input_mode_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_input_password_rules.contains_key(&object) {
+        return text_input_password_rules_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_interactions.contains_key(&object) {
+        return text_interaction_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_items.contains_key(&object) {
+        return text_item_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -25149,6 +26116,183 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("lastLineRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
             ("image", "@@:"),
             ("adjustFirstLineRect:bodyRect:lastLineRect:textOrigin:", "v@:{CGRect={CGPoint=dd}{CGSize=dd}}{CGRect={CGPoint=dd}{CGSize=dd}}{CGRect={CGPoint=dd}{CGSize=dd}}{CGPoint=dd}"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextDropProposal" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("dropAction", "q@:"),
+            ("setDropAction:", "v@:q"),
+            ("dropPerformer", "q@:"),
+            ("setDropPerformer:", "v@:q"),
+            ("dropProgressMode", "q@:"),
+            ("setDropProgressMode:", "v@:q"),
+            ("useFastSameViewOperations", "B@:"),
+            ("setUseFastSameViewOperations:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextFormattingCoordinator" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithWindowScene:", "@@:@"),
+            ("windowScene", "@@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("isFontPanelVisible", "B@:"),
+            ("setSelectedAttributes:isMultiple:", "v@:@B"),
+            ("toggleFontPanel:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextFormattingViewController" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithConfiguration:", "@@:@"),
+            ("configuration", "@@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("formattingDescriptor", "@@:"),
+            ("setFormattingDescriptor:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextFormattingViewControllerChangeValue" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("changeType", "q@:"),
+            ("setChangeType:", "v@:q"),
+            ("color", "@@:"),
+            ("setColor:", "v@:@"),
+            ("font", "@@:"),
+            ("setFont:", "v@:@"),
+            ("formattingStyleKey", "@@:"),
+            ("setFormattingStyleKey:", "v@:@"),
+            ("highlight", "@@:"),
+            ("setHighlight:", "v@:@"),
+            ("numberValue", "d@:"),
+            ("setNumberValue:", "v@:d"),
+            ("textAlignment", "q@:"),
+            ("setTextAlignment:", "v@:q"),
+            ("textList", "@@:"),
+            ("setTextList:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextFormattingViewControllerFormattingDescriptor" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithAttributes:", "@@:@"),
+            ("initWithString:range:", "@@:@{_NSRange=QQ}"),
+            ("fonts", "@@:"),
+            ("formattingStyleKey", "@@:"),
+            ("highlights", "@@:"),
+            ("lineHeight", "d@:"),
+            ("strikethroughPresent", "B@:"),
+            ("textAlignments", "@@:"),
+            ("textColors", "@@:"),
+            ("textLists", "@@:"),
+            ("underlinePresent", "B@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextFormattingViewControllerFormattingStyle" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithStyleKey:title:attributes:", "@@:@@@"),
+            ("styleKey", "@@:"),
+            ("title", "@@:"),
+            ("attributes", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextInputAssistantItem" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("allowsHidingShortcuts", "B@:"),
+            ("setAllowsHidingShortcuts:", "v@:B"),
+            ("leadingBarButtonGroups", "@@:"),
+            ("setLeadingBarButtonGroups:", "v@:@"),
+            ("trailingBarButtonGroups", "@@:"),
+            ("setTrailingBarButtonGroups:", "v@:@"),
+            ("keyboardAction", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextInputContext" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("current", "@@:"),
+            ("isDictationInputExpected", "B@:"),
+            ("dictationInputExpected", "B@:"),
+            ("setDictationInputExpected:", "v@:B"),
+            ("isHardwareKeyboardInputExpected", "B@:"),
+            ("hardwareKeyboardInputExpected", "B@:"),
+            ("setHardwareKeyboardInputExpected:", "v@:B"),
+            ("isPencilInputExpected", "B@:"),
+            ("pencilInputExpected", "B@:"),
+            ("setPencilInputExpected:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextInputMode" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("primaryLanguage", "@@:"),
+            ("activeInputModes", "@@:"),
+            ("currentInputMode", "@@:"),
+            ("currentInputModeDidChangeNotification", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextInputPasswordRules" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithDescriptor:", "@@:@"),
+            ("passwordRulesWithDescriptor:", "@@:@"),
+            ("new", "@@:"),
+            ("passwordRulesDescriptor", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithFor:", "@@:@"),
+            ("initWithForMode:", "@@:@q"),
+            ("textInteractionForMode:", "@@:q"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("textInput", "@@:"),
+            ("setTextInput:", "v@:@"),
+            ("textInteractionMode", "q@:"),
+            ("gesturesForFailureRequirements", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextItem" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithPreview:menu:", "@@:@@"),
+            ("content", "@@:"),
+            ("contentType", "q@:"),
+            ("link", "@@:"),
+            ("range", "@@:"),
+            ("tagIdentifier", "@@:"),
+            ("textAttachment", "@@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

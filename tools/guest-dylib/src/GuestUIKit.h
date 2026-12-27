@@ -7743,6 +7743,243 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITextDropProposal : NSObject {
+@public
+    NSInteger _dropAction;
+    NSInteger _dropPerformer;
+    NSInteger _dropProgressMode;
+    BOOL _useFastSameViewOperations;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)dropAction;
+- (void)setDropAction:(NSInteger)dropAction;
+- (NSInteger)dropPerformer;
+- (void)setDropPerformer:(NSInteger)dropPerformer;
+- (NSInteger)dropProgressMode;
+- (void)setDropProgressMode:(NSInteger)dropProgressMode;
+- (BOOL)useFastSameViewOperations;
+- (void)setUseFastSameViewOperations:(BOOL)useFast;
+- (NSString *)description;
+@end
+
+@interface UITextFormattingCoordinator : NSObject {
+@public
+    id _windowScene;
+    id _delegate;
+    id _selectedAttributes;
+    BOOL _isMultiple;
+    NSInteger _toggleCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithWindowScene:(id)windowScene;
++ (id)textFormattingCoordinatorForWindowScene:(id)windowScene;
+- (id)windowScene;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (BOOL)isFontPanelVisible;
+- (void)setSelectedAttributes:(id)attributes
+    isMultiple:(BOOL)isMultiple;
+- (void)toggleFontPanel:(id)sender;
+- (NSString *)description;
+@end
+
+@interface UITextFormattingViewController
+    : UIViewController {
+@public
+    id _configuration;
+    id _delegate;
+    id _formattingDescriptor;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithConfiguration:(id)configuration;
+- (id)configuration;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (id)formattingDescriptor;
+- (void)setFormattingDescriptor:(id)descriptor;
+- (NSString *)description;
+@end
+
+@interface UITextFormattingViewControllerChangeValue
+    : NSObject {
+@public
+    NSInteger _changeType;
+    id _color;
+    id _font;
+    id _formattingStyleKey;
+    id _highlight;
+    double _numberValue;
+    NSInteger _textAlignment;
+    id _textList;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)changeType;
+- (void)setChangeType:(NSInteger)changeType;
+- (id)color;
+- (void)setColor:(id)color;
+- (id)font;
+- (void)setFont:(id)font;
+- (id)formattingStyleKey;
+- (void)setFormattingStyleKey:(id)key;
+- (id)highlight;
+- (void)setHighlight:(id)highlight;
+- (double)numberValue;
+- (void)setNumberValue:(double)numberValue;
+- (NSInteger)textAlignment;
+- (void)setTextAlignment:(NSInteger)alignment;
+- (id)textList;
+- (void)setTextList:(id)textList;
+- (NSString *)description;
+@end
+
+@interface UITextFormattingViewControllerFormattingDescriptor
+    : NSObject {
+@public
+    id _attributes;
+    id _string;
+    NSRange _range;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithAttributes:(id)attributes;
+- (id)initWithString:(id)string range:(NSRange)range;
+- (id)fonts;
+- (id)formattingStyleKey;
+- (id)highlights;
+- (double)lineHeight;
+- (BOOL)strikethroughPresent;
+- (id)textAlignments;
+- (id)textColors;
+- (id)textLists;
+- (BOOL)underlinePresent;
+- (NSString *)description;
+@end
+
+@interface UITextFormattingViewControllerFormattingStyle
+    : NSObject {
+@public
+    id _styleKey;
+    id _title;
+    id _attributes;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithStyleKey:(id)styleKey title:(id)title
+    attributes:(id)attributes;
+- (id)styleKey;
+- (id)title;
+- (id)attributes;
+- (NSString *)description;
+@end
+
+@interface UITextInputAssistantItem : NSObject {
+@public
+    BOOL _allowsHidingShortcuts;
+    id _leadingBarButtonGroups;
+    id _trailingBarButtonGroups;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)allowsHidingShortcuts;
+- (void)setAllowsHidingShortcuts:(BOOL)allows;
+- (id)leadingBarButtonGroups;
+- (void)setLeadingBarButtonGroups:(id)groups;
+- (id)trailingBarButtonGroups;
+- (void)setTrailingBarButtonGroups:(id)groups;
+- (id)keyboardAction;
+- (NSString *)description;
+@end
+
+@interface UITextInputContext : NSObject {
+@public
+    BOOL _dictationInputExpected;
+    BOOL _hardwareKeyboardInputExpected;
+    BOOL _pencilInputExpected;
+}
++ (id)current;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isDictationInputExpected;
+- (BOOL)dictationInputExpected;
+- (void)setDictationInputExpected:(BOOL)expected;
+- (BOOL)isHardwareKeyboardInputExpected;
+- (BOOL)hardwareKeyboardInputExpected;
+- (void)setHardwareKeyboardInputExpected:(BOOL)expected;
+- (BOOL)isPencilInputExpected;
+- (BOOL)pencilInputExpected;
+- (void)setPencilInputExpected:(BOOL)expected;
+- (NSString *)description;
+@end
+
+@interface UITextInputMode : NSObject {
+@public
+    id _primaryLanguage;
+}
++ (id)activeInputModes;
++ (id)currentInputMode;
++ (id)currentInputModeDidChangeNotification;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)primaryLanguage;
+- (id)activeInputModes;
+- (id)currentInputMode;
+- (id)currentInputModeDidChangeNotification;
+- (NSString *)description;
+@end
+
+@interface UITextInputPasswordRules : NSObject {
+@public
+    id _passwordRulesDescriptor;
+}
++ (id)passwordRulesWithDescriptor:(id)descriptor;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithDescriptor:(id)descriptor;
+- (id)passwordRulesDescriptor;
+- (NSString *)description;
+@end
+
+@interface UITextInteraction : NSObject {
+@public
+    id _delegate;
+    id _textInput;
+    NSInteger _textInteractionMode;
+}
++ (id)textInteractionForMode:(NSInteger)mode;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithFor:(id)textInput;
+- (id)initWithForMode:(id)textInput mode:(NSInteger)mode;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (id)textInput;
+- (void)setTextInput:(id)textInput;
+- (NSInteger)textInteractionMode;
+- (id)gesturesForFailureRequirements;
+- (NSString *)description;
+@end
+
+@interface UITextItem : NSObject {
+@public
+    id _preview;
+    id _menu;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithPreview:(id)preview menu:(id)menu;
+- (id)content;
+- (NSInteger)contentType;
+- (id)link;
+- (id)range;
+- (id)tagIdentifier;
+- (id)textAttachment;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

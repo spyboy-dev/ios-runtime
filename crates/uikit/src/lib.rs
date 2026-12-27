@@ -3900,6 +3900,18 @@ impl UIKitRuntime {
             ("UITextCursorDropPositionAnimator", Some("NSObject")),
             ("UITextCursorView", Some("NSObject")),
             ("UITextDragPreviewRenderer", Some("NSObject")),
+            ("UITextDropProposal", Some("NSObject")),
+            ("UITextFormattingCoordinator", Some("NSObject")),
+            ("UITextFormattingViewController", Some("UIViewController")),
+            ("UITextFormattingViewControllerChangeValue", Some("NSObject")),
+            ("UITextFormattingViewControllerFormattingDescriptor", Some("NSObject")),
+            ("UITextFormattingViewControllerFormattingStyle", Some("NSObject")),
+            ("UITextInputAssistantItem", Some("NSObject")),
+            ("UITextInputContext", Some("NSObject")),
+            ("UITextInputMode", Some("NSObject")),
+            ("UITextInputPasswordRules", Some("NSObject")),
+            ("UITextInteraction", Some("NSObject")),
+            ("UITextItem", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19222,6 +19234,520 @@ mod tests {
         assert_eq!(send(&mut rt, an, "textInput", a, &[]), DispatchValue::Object(0));
     }
 
+
+
+
+
+
+
+
+    #[test]
+    fn text_interaction_and_item_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ti = "UITextInteraction";
+        let it = "UITextItem";
+
+        let w = rt.alloc_aux(ti);
+        rt.setup_aux_state(w, ti);
+        send(&mut rt, ti, "init", w, &[]);
+        assert_eq!(send(&mut rt, ti, "delegate", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ti, "textInput", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ti, "textInteractionMode", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ti, "gesturesForFailureRequirements", w, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, ti, "initWithForMode:", w,
+            &[DispatchArg::Object(111), DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, ti, "textInput", w, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, ti, "textInteractionMode", w, &[]), DispatchValue::Int(1));
+        send(&mut rt, ti, "setDelegate:", w, &[DispatchArg::Object(222)]);
+        send(&mut rt, ti, "setTextInput:", w, &[DispatchArg::Object(333)]);
+        assert_eq!(send(&mut rt, ti, "delegate", w, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, ti, "textInput", w, &[]), DispatchValue::Object(333));
+        match send(&mut rt, ti, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("delegate=222") && d.contains("textInput=333")
+                    && d.contains("mode=1"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(ti, "initWithForMode:", w,
+            &[DispatchArg::Object(1), DispatchArg::Int(9)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(ti, "setDelegate:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(ti, "setTextInteractionMode:", w,
+            &[DispatchArg::Int(0)]).is_err());
+        assert_eq!(send(&mut rt, ti, "delegate", w, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, ti, "textInteractionMode", w, &[]), DispatchValue::Int(1));
+        send(&mut rt, ti, "textInteractionForMode:", w, &[DispatchArg::Int(0)]);
+        assert_eq!(send(&mut rt, ti, "textInteractionMode", w, &[]), DispatchValue::Int(0));
+        send(&mut rt, ti, "initWithFor:", w, &[DispatchArg::Object(444)]);
+        assert_eq!(send(&mut rt, ti, "textInput", w, &[]), DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, ti, "delegate", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ti, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ti, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, ti, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ti, "textInput", w, &[]), DispatchValue::Object(0));
+
+        let a = rt.alloc_aux(it);
+        rt.setup_aux_state(a, it);
+        send(&mut rt, it, "init", a, &[]);
+        assert_eq!(send(&mut rt, it, "content", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, it, "contentType", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, it, "link", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, it, "range", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, it, "tagIdentifier", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, it, "textAttachment", a, &[]), DispatchValue::Object(0));
+        send(&mut rt, it, "initWithPreview:menu:", a,
+            &[DispatchArg::Object(555), DispatchArg::Object(666)]);
+        match send(&mut rt, it, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("preview=555") && d.contains("menu=666"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(it, "initWithPreview:menu:", a,
+            &[DispatchArg::Text("x".into()), DispatchArg::Object(1)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(it, "setContent:", a,
+            &[DispatchArg::Object(9)]).is_err());
+        match send(&mut rt, it, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("preview=555"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert_eq!(send(&mut rt, it, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, it, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, it, "init", a, &[]);
+        match send(&mut rt, it, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("preview=0"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        send(&mut rt, it, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, it, "content", a, &[]), DispatchValue::Object(0));
+    }
+
+    #[test]
+    fn text_input_mode_and_password_rules_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let md = "UITextInputMode";
+        let pr = "UITextInputPasswordRules";
+
+        let w = rt.alloc_aux(md);
+        rt.setup_aux_state(w, md);
+        send(&mut rt, md, "init", w, &[]);
+        assert_eq!(send(&mut rt, md, "primaryLanguage", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, md, "activeInputModes", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, md, "currentInputMode", w, &[]), DispatchValue::Object(0));
+        match send(&mut rt, md, "currentInputModeDidChangeNotification", w, &[]) {
+            DispatchValue::Text(d) => assert_eq!(
+                d, "UITextInputCurrentInputModeDidChangeNotification"),
+            other => panic!("notification {other:?}"),
+        }
+        match send(&mut rt, md, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("primaryLanguage="), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert!(rt.dispatch_value(md, "setPrimaryLanguage:", w,
+            &[DispatchArg::Text("en".into())]).is_err());
+        assert_eq!(send(&mut rt, md, "primaryLanguage", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, md, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, md, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, md, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, md, "currentInputMode", w, &[]), DispatchValue::Object(0));
+
+        let a = rt.alloc_aux(pr);
+        rt.setup_aux_state(a, pr);
+        send(&mut rt, pr, "init", a, &[]);
+        assert_eq!(send(&mut rt, pr, "passwordRulesDescriptor", a, &[]),
+            DispatchValue::Text(String::new()));
+        send(&mut rt, pr, "initWithDescriptor:", a,
+            &[DispatchArg::Text("required: upper; minlength: 8;".into())]);
+        assert_eq!(send(&mut rt, pr, "passwordRulesDescriptor", a, &[]),
+            DispatchValue::Text("required: upper; minlength: 8;".into()));
+        match send(&mut rt, pr, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("minlength: 8"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(pr, "initWithDescriptor:", a,
+            &[DispatchArg::Int(3)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert_eq!(send(&mut rt, pr, "passwordRulesDescriptor", a, &[]),
+            DispatchValue::Text("required: upper; minlength: 8;".into()));
+        send(&mut rt, pr, "passwordRulesWithDescriptor:", a,
+            &[DispatchArg::Text("required: digit;".into())]);
+        assert_eq!(send(&mut rt, pr, "passwordRulesDescriptor", a, &[]),
+            DispatchValue::Text("required: digit;".into()));
+        assert!(rt.dispatch_value(pr, "setPasswordRulesDescriptor:", a,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert_eq!(send(&mut rt, pr, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pr, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, pr, "init", a, &[]);
+        assert_eq!(send(&mut rt, pr, "passwordRulesDescriptor", a, &[]),
+            DispatchValue::Text(String::new()));
+        send(&mut rt, pr, "initWithDescriptor:", a,
+            &[DispatchArg::Text("required: lower;".into())]);
+        send(&mut rt, pr, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pr, "passwordRulesDescriptor", a, &[]),
+            DispatchValue::Text(String::new()));
+        send(&mut rt, pr, "new", a, &[]);
+        assert_eq!(send(&mut rt, pr, "passwordRulesDescriptor", a, &[]),
+            DispatchValue::Text(String::new()));
+    }
+
+    #[test]
+    fn text_input_assistant_item_and_context_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ai = "UITextInputAssistantItem";
+        let cx = "UITextInputContext";
+
+        let w = rt.alloc_aux(ai);
+        rt.setup_aux_state(w, ai);
+        send(&mut rt, ai, "init", w, &[]);
+        assert_eq!(send(&mut rt, ai, "allowsHidingShortcuts", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ai, "leadingBarButtonGroups", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ai, "trailingBarButtonGroups", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ai, "keyboardAction", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, ai, "setAllowsHidingShortcuts:", w, &[DispatchArg::Bool(true)]);
+        send(&mut rt, ai, "setLeadingBarButtonGroups:", w, &[DispatchArg::Object(111)]);
+        send(&mut rt, ai, "setTrailingBarButtonGroups:", w, &[DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, ai, "allowsHidingShortcuts", w, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ai, "leadingBarButtonGroups", w, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, ai, "trailingBarButtonGroups", w, &[]), DispatchValue::Object(222));
+        match send(&mut rt, ai, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("allowsHidingShortcuts=true") && d.contains("leading=111")
+                    && d.contains("trailing=222"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(ai, "setAllowsHidingShortcuts:", w,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(ai, "setLeadingBarButtonGroups:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(ai, "setKeyboardAction:", w,
+            &[DispatchArg::Object(9)]).is_err());
+        assert_eq!(send(&mut rt, ai, "leadingBarButtonGroups", w, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, ai, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ai, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, ai, "init", w, &[]);
+        assert_eq!(send(&mut rt, ai, "allowsHidingShortcuts", w, &[]), DispatchValue::Int(0));
+        send(&mut rt, ai, "setAllowsHidingShortcuts:", w, &[DispatchArg::Bool(true)]);
+        send(&mut rt, ai, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ai, "allowsHidingShortcuts", w, &[]), DispatchValue::Int(0));
+
+        let a = rt.alloc_aux(cx);
+        rt.setup_aux_state(a, cx);
+        send(&mut rt, cx, "init", a, &[]);
+        assert_eq!(send(&mut rt, cx, "isDictationInputExpected", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cx, "isHardwareKeyboardInputExpected", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cx, "isPencilInputExpected", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cx, "current", a, &[]), DispatchValue::Object(a));
+        send(&mut rt, cx, "setDictationInputExpected:", a, &[DispatchArg::Bool(true)]);
+        send(&mut rt, cx, "setHardwareKeyboardInputExpected:", a, &[DispatchArg::Bool(true)]);
+        send(&mut rt, cx, "setPencilInputExpected:", a, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, cx, "dictationInputExpected", a, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cx, "hardwareKeyboardInputExpected", a, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cx, "pencilInputExpected", a, &[]), DispatchValue::Int(1));
+        match send(&mut rt, cx, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("dictation=true") && d.contains("hardwareKeyboard=true")
+                    && d.contains("pencil=true"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert!(rt.dispatch_value(cx, "setDictationInputExpected:", a,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(cx, "setPencilInputExpected:", a,
+            &[DispatchArg::Int(2)]).is_err());
+        assert_eq!(send(&mut rt, cx, "isDictationInputExpected", a, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cx, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cx, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, cx, "init", a, &[]);
+        assert_eq!(send(&mut rt, cx, "isDictationInputExpected", a, &[]), DispatchValue::Int(0));
+        send(&mut rt, cx, "setPencilInputExpected:", a, &[DispatchArg::Bool(true)]);
+        send(&mut rt, cx, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, cx, "isPencilInputExpected", a, &[]), DispatchValue::Int(0));
+    }
+
+    #[test]
+    fn text_formatting_descriptor_and_style_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let fd = "UITextFormattingViewControllerFormattingDescriptor";
+        let fs = "UITextFormattingViewControllerFormattingStyle";
+
+        let w = rt.alloc_aux(fd);
+        rt.setup_aux_state(w, fd);
+        send(&mut rt, fd, "init", w, &[]);
+        assert_eq!(send(&mut rt, fd, "fonts", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, fd, "formattingStyleKey", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, fd, "highlights", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, fd, "lineHeight", w, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, fd, "strikethroughPresent", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, fd, "textAlignments", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, fd, "textColors", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, fd, "textLists", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, fd, "underlinePresent", w, &[]), DispatchValue::Int(0));
+        send(&mut rt, fd, "initWithAttributes:", w, &[DispatchArg::Object(111)]);
+        match send(&mut rt, fd, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("attributes=111"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        send(&mut rt, fd, "initWithString:range:", w,
+            &[DispatchArg::Object(222), DispatchArg::Int(3)]);
+        match send(&mut rt, fd, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("string=222") && d.contains("rangeLocation=3"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert_eq!(send(&mut rt, fd, "fonts", w, &[]), DispatchValue::Object(0));
+        let err = rt.dispatch_value(fd, "initWithAttributes:", w,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(fd, "initWithString:range:", w,
+            &[DispatchArg::Object(0), DispatchArg::Int(0)]).is_err());
+        assert!(rt.dispatch_value(fd, "setFonts:", w,
+            &[DispatchArg::Object(9)]).is_err());
+        assert_eq!(send(&mut rt, fd, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, fd, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, fd, "init", w, &[]);
+        match send(&mut rt, fd, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("attributes=0"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        send(&mut rt, fd, "initWithAttributes:", w, &[DispatchArg::Object(333)]);
+        send(&mut rt, fd, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        match send(&mut rt, fd, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("attributes=0"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+
+        let a = rt.alloc_aux(fs);
+        rt.setup_aux_state(a, fs);
+        send(&mut rt, fs, "init", a, &[]);
+        assert_eq!(send(&mut rt, fs, "styleKey", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, fs, "title", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, fs, "attributes", a, &[]), DispatchValue::Object(0));
+        send(&mut rt, fs, "initWithStyleKey:title:attributes:", a,
+            &[DispatchArg::Object(11), DispatchArg::Object(22), DispatchArg::Object(33)]);
+        assert_eq!(send(&mut rt, fs, "styleKey", a, &[]), DispatchValue::Object(11));
+        assert_eq!(send(&mut rt, fs, "title", a, &[]), DispatchValue::Object(22));
+        assert_eq!(send(&mut rt, fs, "attributes", a, &[]), DispatchValue::Object(33));
+        match send(&mut rt, fs, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("styleKey=11") && d.contains("title=22")
+                    && d.contains("attributes=33"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert!(rt.dispatch_value(fs, "initWithStyleKey:title:attributes:", a,
+            &[DispatchArg::Object(0), DispatchArg::Object(22), DispatchArg::Object(33)]).is_err());
+        assert!(rt.dispatch_value(fs, "initWithStyleKey:title:attributes:", a,
+            &[DispatchArg::Object(11), DispatchArg::Text("x".into()), DispatchArg::Object(33)]).is_err());
+        assert!(rt.dispatch_value(fs, "setTitle:", a,
+            &[DispatchArg::Object(9)]).is_err());
+        assert_eq!(send(&mut rt, fs, "styleKey", a, &[]), DispatchValue::Object(11));
+        assert_eq!(send(&mut rt, fs, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, fs, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, fs, "init", a, &[]);
+        assert_eq!(send(&mut rt, fs, "styleKey", a, &[]), DispatchValue::Object(0));
+        send(&mut rt, fs, "initWithStyleKey:title:attributes:", a,
+            &[DispatchArg::Object(44), DispatchArg::Object(55), DispatchArg::Object(66)]);
+        send(&mut rt, fs, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, fs, "styleKey", a, &[]), DispatchValue::Object(0));
+    }
+
+    #[test]
+    fn text_formatting_view_controller_and_change_value_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let vc = "UITextFormattingViewController";
+        let cv = "UITextFormattingViewControllerChangeValue";
+
+        let w = rt.alloc_aux(vc);
+        rt.setup_aux_state(w, vc);
+        send(&mut rt, vc, "init", w, &[]);
+        assert_eq!(send(&mut rt, vc, "configuration", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, vc, "delegate", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, vc, "formattingDescriptor", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, vc, "initWithConfiguration:", w, &[DispatchArg::Object(111)]);
+        assert_eq!(send(&mut rt, vc, "configuration", w, &[]), DispatchValue::Object(111));
+        send(&mut rt, vc, "setDelegate:", w, &[DispatchArg::Object(222)]);
+        send(&mut rt, vc, "setFormattingDescriptor:", w, &[DispatchArg::Object(333)]);
+        assert_eq!(send(&mut rt, vc, "delegate", w, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, vc, "formattingDescriptor", w, &[]), DispatchValue::Object(333));
+        match send(&mut rt, vc, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("configuration=111") && d.contains("delegate=222")
+                    && d.contains("formattingDescriptor=333"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(vc, "initWithConfiguration:", w,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(vc, "setDelegate:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(vc, "setFormattingDescriptor:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(vc, "setConfiguration:", w,
+            &[DispatchArg::Object(9)]).is_err());
+        assert_eq!(send(&mut rt, vc, "configuration", w, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, vc, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, vc, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, vc, "init", w, &[]);
+        assert_eq!(send(&mut rt, vc, "configuration", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, vc, "initWithConfiguration:", w, &[DispatchArg::Object(444)]);
+        send(&mut rt, vc, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, vc, "configuration", w, &[]), DispatchValue::Object(0));
+
+        let a = rt.alloc_aux(cv);
+        rt.setup_aux_state(a, cv);
+        send(&mut rt, cv, "init", a, &[]);
+        assert_eq!(send(&mut rt, cv, "changeType", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cv, "color", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cv, "numberValue", a, &[]), DispatchValue::Double(0.0));
+        send(&mut rt, cv, "setChangeType:", a, &[DispatchArg::Int(3)]);
+        send(&mut rt, cv, "setColor:", a, &[DispatchArg::Object(11)]);
+        send(&mut rt, cv, "setFont:", a, &[DispatchArg::Object(22)]);
+        send(&mut rt, cv, "setFormattingStyleKey:", a, &[DispatchArg::Object(33)]);
+        send(&mut rt, cv, "setHighlight:", a, &[DispatchArg::Object(44)]);
+        send(&mut rt, cv, "setNumberValue:", a, &[DispatchArg::Number(12.5)]);
+        send(&mut rt, cv, "setTextAlignment:", a, &[DispatchArg::Int(2)]);
+        send(&mut rt, cv, "setTextList:", a, &[DispatchArg::Object(55)]);
+        assert_eq!(send(&mut rt, cv, "changeType", a, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, cv, "color", a, &[]), DispatchValue::Object(11));
+        assert_eq!(send(&mut rt, cv, "font", a, &[]), DispatchValue::Object(22));
+        assert_eq!(send(&mut rt, cv, "formattingStyleKey", a, &[]), DispatchValue::Object(33));
+        assert_eq!(send(&mut rt, cv, "highlight", a, &[]), DispatchValue::Object(44));
+        assert_eq!(send(&mut rt, cv, "numberValue", a, &[]), DispatchValue::Double(12.5));
+        assert_eq!(send(&mut rt, cv, "textAlignment", a, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, cv, "textList", a, &[]), DispatchValue::Object(55));
+        match send(&mut rt, cv, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("changeType=3") && d.contains("numberValue=12.5")
+                    && d.contains("textAlignment=2"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert!(rt.dispatch_value(cv, "setChangeType:", a,
+            &[DispatchArg::Int(-1)]).is_err());
+        assert!(rt.dispatch_value(cv, "setTextAlignment:", a,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(cv, "setNumberValue:", a,
+            &[DispatchArg::Number(f64::NAN)]).is_err());
+        assert!(rt.dispatch_value(cv, "setColor:", a,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert_eq!(send(&mut rt, cv, "changeType", a, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, cv, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cv, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, cv, "init", a, &[]);
+        assert_eq!(send(&mut rt, cv, "changeType", a, &[]), DispatchValue::Int(0));
+        send(&mut rt, cv, "setChangeType:", a, &[DispatchArg::Int(1)]);
+        send(&mut rt, cv, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, cv, "changeType", a, &[]), DispatchValue::Int(0));
+    }
+
+    #[test]
+    fn text_drop_proposal_and_formatting_coordinator_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let dp = "UITextDropProposal";
+        let fc = "UITextFormattingCoordinator";
+
+        let w = rt.alloc_aux(dp);
+        rt.setup_aux_state(w, dp);
+        send(&mut rt, dp, "init", w, &[]);
+        assert_eq!(send(&mut rt, dp, "dropAction", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "dropPerformer", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "dropProgressMode", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "useFastSameViewOperations", w, &[]), DispatchValue::Int(0));
+        send(&mut rt, dp, "setDropAction:", w, &[DispatchArg::Int(2)]);
+        send(&mut rt, dp, "setDropPerformer:", w, &[DispatchArg::Int(1)]);
+        send(&mut rt, dp, "setDropProgressMode:", w, &[DispatchArg::Int(1)]);
+        send(&mut rt, dp, "setUseFastSameViewOperations:", w, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, dp, "dropAction", w, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, dp, "dropPerformer", w, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dp, "dropProgressMode", w, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dp, "useFastSameViewOperations", w, &[]), DispatchValue::Int(1));
+        match send(&mut rt, dp, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("dropAction=2") && d.contains("dropPerformer=1")
+                    && d.contains("dropProgressMode=1")
+                    && d.contains("useFastSameViewOperations=true"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        for (sel, arg) in [("setDropAction:", DispatchArg::Int(3)),
+            ("setDropAction:", DispatchArg::Int(-1)),
+            ("setDropPerformer:", DispatchArg::Int(2)),
+            ("setDropProgressMode:", DispatchArg::Int(2)),
+            ("setUseFastSameViewOperations:", DispatchArg::Text("x".into()))] {
+            let err = rt.dispatch_value(dp, sel, w, &[arg]).unwrap_err();
+            assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        }
+        assert_eq!(send(&mut rt, dp, "dropAction", w, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, dp, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dp, "isEqual:", w, &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, dp, "init", w, &[]);
+        assert_eq!(send(&mut rt, dp, "dropAction", w, &[]), DispatchValue::Int(0));
+        send(&mut rt, dp, "setDropAction:", w, &[DispatchArg::Int(1)]);
+        send(&mut rt, dp, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, dp, "dropAction", w, &[]), DispatchValue::Int(0));
+
+        let a = rt.alloc_aux(fc);
+        rt.setup_aux_state(a, fc);
+        send(&mut rt, fc, "init", a, &[]);
+        assert_eq!(send(&mut rt, fc, "delegate", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, fc, "windowScene", a, &[]), DispatchValue::Object(0));
+        // No font panel is shown or faked.
+        assert_eq!(send(&mut rt, fc, "isFontPanelVisible", a, &[]), DispatchValue::Int(0));
+        send(&mut rt, fc, "initWithWindowScene:", a, &[DispatchArg::Object(111)]);
+        assert_eq!(send(&mut rt, fc, "windowScene", a, &[]), DispatchValue::Object(111));
+        send(&mut rt, fc, "setDelegate:", a, &[DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, fc, "delegate", a, &[]), DispatchValue::Object(222));
+        send(&mut rt, fc, "setSelectedAttributes:isMultiple:", a,
+            &[DispatchArg::Object(333), DispatchArg::Bool(true)]);
+        send(&mut rt, fc, "toggleFontPanel:", a, &[DispatchArg::Object(0)]);
+        send(&mut rt, fc, "toggleFontPanel:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, fc, "isFontPanelVisible", a, &[]), DispatchValue::Int(0));
+        match send(&mut rt, fc, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("windowScene=111") && d.contains("delegate=222")
+                    && d.contains("selectedAttributes=333")
+                    && d.contains("isMultiple=true") && d.contains("toggles=2"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(fc, "initWithWindowScene:", a,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(fc, "setDelegate:", a,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(fc, "setSelectedAttributes:isMultiple:", a,
+            &[DispatchArg::Object(0), DispatchArg::Bool(false)]).is_err());
+        assert!(rt.dispatch_value(fc, "setSelectedAttributes:isMultiple:", a,
+            &[DispatchArg::Object(9), DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(fc, "setIsFontPanelVisible:", a,
+            &[DispatchArg::Bool(true)]).is_err());
+        assert_eq!(send(&mut rt, fc, "windowScene", a, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, fc, "delegate", a, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, fc, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, fc, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, fc, "init", a, &[]);
+        assert_eq!(send(&mut rt, fc, "windowScene", a, &[]), DispatchValue::Object(0));
+        send(&mut rt, fc, "initWithWindowScene:", a, &[DispatchArg::Object(444)]);
+        send(&mut rt, fc, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, fc, "windowScene", a, &[]), DispatchValue::Object(0));
+    }
 
     #[test]
     fn text_cursor_view_and_drag_preview_renderer_hold_real_values() {

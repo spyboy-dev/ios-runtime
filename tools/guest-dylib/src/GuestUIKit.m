@@ -24712,3 +24712,518 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         (long)_adjustCount];
 }
 @end
+
+@implementation UITextDropProposal
+- (id)init {
+    self = [super init];
+    if (self) {
+        _dropAction = 0;
+        _dropPerformer = 0;
+        _dropProgressMode = 0;
+        _useFastSameViewOperations = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)dropAction { return _dropAction; }
+// Out-of-range values refused, old value stays;
+// no drop is performed or faked.
+- (void)setDropAction:(NSInteger)dropAction {
+    if (dropAction < 0 || dropAction > 2) return;
+    _dropAction = dropAction;
+}
+- (NSInteger)dropPerformer { return _dropPerformer; }
+- (void)setDropPerformer:(NSInteger)dropPerformer {
+    if (dropPerformer < 0 || dropPerformer > 1) return;
+    _dropPerformer = dropPerformer;
+}
+- (NSInteger)dropProgressMode { return _dropProgressMode; }
+- (void)setDropProgressMode:(NSInteger)dropProgressMode {
+    if (dropProgressMode < 0 || dropProgressMode > 1) return;
+    _dropProgressMode = dropProgressMode;
+}
+- (BOOL)useFastSameViewOperations {
+    return _useFastSameViewOperations;
+}
+- (void)setUseFastSameViewOperations:(BOOL)useFast {
+    _useFastSameViewOperations = useFast;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextDropProposal: dropAction=%ld dropPerformer=%ld dropProgressMode=%ld useFastSameViewOperations=%d>",
+        (long)_dropAction, (long)_dropPerformer,
+        (long)_dropProgressMode,
+        (int)_useFastSameViewOperations];
+}
+@end
+
+@implementation UITextFormattingCoordinator
+- (BOOL)gu_coordinatorRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (void)gu_coordinatorReset {
+    _windowScene = nil;
+    _delegate = nil;
+    _selectedAttributes = nil;
+    _isMultiple = NO;
+    _toggleCount = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_coordinatorReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithWindowScene:(id)windowScene {
+    if (windowScene == nil ||
+        [self gu_coordinatorRefused:windowScene]) return nil;
+    self = [self init];
+    if (self) _windowScene = windowScene;
+    return self;
+}
++ (id)textFormattingCoordinatorForWindowScene:(id)windowScene {
+    return [[self alloc] initWithWindowScene:windowScene];
+}
+- (id)windowScene { return _windowScene; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate {
+    if ([self gu_coordinatorRefused:delegate]) return;
+    _delegate = delegate;
+}
+// No font panel shown or faked; stays NO.
+- (BOOL)isFontPanelVisible { return NO; }
+- (void)setSelectedAttributes:(id)attributes
+    isMultiple:(BOOL)isMultiple {
+    if (attributes == nil ||
+        ![attributes isKindOfClass:[NSDictionary class]]) return;
+    _selectedAttributes = attributes;
+    _isMultiple = isMultiple;
+}
+// Toggle request counted real; no panel faked.
+- (void)toggleFontPanel:(id)sender { _toggleCount++; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextFormattingCoordinator: windowScene=%@ delegate=%@ selectedAttributes=%@ isMultiple=%d toggles=%ld>",
+        _windowScene, _delegate, _selectedAttributes,
+        (int)_isMultiple, (long)_toggleCount];
+}
+@end
+
+@implementation UITextFormattingViewController
+- (BOOL)gu_formattingVCRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (void)gu_formattingVCReset {
+    _configuration = nil;
+    _delegate = nil;
+    _formattingDescriptor = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_formattingVCReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithConfiguration:(id)configuration {
+    if (configuration == nil ||
+        [self gu_formattingVCRefused:configuration]) return nil;
+    self = [self init];
+    if (self) _configuration = configuration;
+    return self;
+}
+- (id)configuration { return _configuration; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate {
+    if ([self gu_formattingVCRefused:delegate]) return;
+    _delegate = delegate;
+}
+- (id)formattingDescriptor { return _formattingDescriptor; }
+- (void)setFormattingDescriptor:(id)descriptor {
+    if ([self gu_formattingVCRefused:descriptor]) return;
+    _formattingDescriptor = descriptor;
+}
+// No formatting UI presented or faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextFormattingViewController: configuration=%@ delegate=%@ formattingDescriptor=%@>",
+        _configuration, _delegate, _formattingDescriptor];
+}
+@end
+
+@implementation UITextFormattingViewControllerChangeValue
+- (void)gu_changeValueReset {
+    _changeType = 0;
+    _color = nil;
+    _font = nil;
+    _formattingStyleKey = nil;
+    _highlight = nil;
+    _numberValue = 0;
+    _textAlignment = 0;
+    _textList = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_changeValueReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)changeType { return _changeType; }
+// Negative type refused, old value stays;
+// no change is applied or faked.
+- (void)setChangeType:(NSInteger)changeType {
+    if (changeType < 0) return;
+    _changeType = changeType;
+}
+- (id)color { return _color; }
+- (void)setColor:(id)color { _color = color; }
+- (id)font { return _font; }
+- (void)setFont:(id)font { _font = font; }
+- (id)formattingStyleKey { return _formattingStyleKey; }
+- (void)setFormattingStyleKey:(id)key {
+    _formattingStyleKey = key;
+}
+- (id)highlight { return _highlight; }
+- (void)setHighlight:(id)highlight { _highlight = highlight; }
+- (double)numberValue { return _numberValue; }
+- (void)setNumberValue:(double)numberValue {
+    if (numberValue != numberValue) return;
+    if (numberValue > 1e308 || numberValue < -1e308) return;
+    _numberValue = numberValue;
+}
+- (NSInteger)textAlignment { return _textAlignment; }
+- (void)setTextAlignment:(NSInteger)alignment {
+    _textAlignment = alignment;
+}
+- (id)textList { return _textList; }
+- (void)setTextList:(id)textList { _textList = textList; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextFormattingViewControllerChangeValue: changeType=%ld color=%@ font=%@ formattingStyleKey=%@ highlight=%@ numberValue=%f textAlignment=%ld textList=%@>",
+        (long)_changeType, _color, _font,
+        _formattingStyleKey, _highlight, _numberValue,
+        (long)_textAlignment, _textList];
+}
+@end
+
+@implementation UITextFormattingViewControllerFormattingDescriptor
+- (BOOL)gu_descriptorRefused:(id)value {
+    return value == nil ||
+        [value isKindOfClass:[NSNumber class]];
+}
+- (void)gu_descriptorReset {
+    _attributes = nil;
+    _string = nil;
+    _range.location = 0;
+    _range.length = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_descriptorReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithAttributes:(id)attributes {
+    if ([self gu_descriptorRefused:attributes]) return nil;
+    self = [self init];
+    if (self) _attributes = attributes;
+    return self;
+}
+- (id)initWithString:(id)string range:(NSRange)range {
+    if ([self gu_descriptorRefused:string]) return nil;
+    self = [self init];
+    if (self) { _string = string; _range = range; }
+    return self;
+}
+// Derived values stay empty; no
+// formatting derived or faked.
+- (id)fonts { return nil; }
+- (id)formattingStyleKey { return nil; }
+- (id)highlights { return nil; }
+- (double)lineHeight { return 0; }
+- (BOOL)strikethroughPresent { return NO; }
+- (id)textAlignments { return nil; }
+- (id)textColors { return nil; }
+- (id)textLists { return nil; }
+- (BOOL)underlinePresent { return NO; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextFormattingViewControllerFormattingDescriptor: attributes=%@ string=%@ rangeLocation=%lu>",
+        _attributes, _string,
+        (unsigned long)_range.location];
+}
+@end
+
+@implementation UITextFormattingViewControllerFormattingStyle
+- (BOOL)gu_styleRefused:(id)value {
+    return value == nil ||
+        [value isKindOfClass:[NSNumber class]];
+}
+- (void)gu_styleReset {
+    _styleKey = nil;
+    _title = nil;
+    _attributes = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_styleReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithStyleKey:(id)styleKey title:(id)title
+    attributes:(id)attributes {
+    if ([self gu_styleRefused:styleKey] ||
+        [self gu_styleRefused:title] ||
+        [self gu_styleRefused:attributes]) return nil;
+    self = [self init];
+    if (self) {
+        _styleKey = styleKey;
+        _title = title;
+        _attributes = attributes;
+    }
+    return self;
+}
+- (id)styleKey { return _styleKey; }
+- (id)title { return _title; }
+- (id)attributes { return _attributes; }
+// No style applied or faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextFormattingViewControllerFormattingStyle: styleKey=%@ title=%@ attributes=%@>",
+        _styleKey, _title, _attributes];
+}
+@end
+
+@implementation UITextInputAssistantItem
+- (void)gu_assistantReset {
+    _allowsHidingShortcuts = NO;
+    _leadingBarButtonGroups = nil;
+    _trailingBarButtonGroups = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_assistantReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (BOOL)allowsHidingShortcuts {
+    return _allowsHidingShortcuts;
+}
+- (void)setAllowsHidingShortcuts:(BOOL)allows {
+    _allowsHidingShortcuts = allows;
+}
+- (id)leadingBarButtonGroups {
+    return _leadingBarButtonGroups;
+}
+- (void)setLeadingBarButtonGroups:(id)groups {
+    _leadingBarButtonGroups = groups;
+}
+- (id)trailingBarButtonGroups {
+    return _trailingBarButtonGroups;
+}
+- (void)setTrailingBarButtonGroups:(id)groups {
+    _trailingBarButtonGroups = groups;
+}
+// No shortcut bar shown or faked.
+- (id)keyboardAction { return nil; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextInputAssistantItem: allowsHidingShortcuts=%d leading=%@ trailing=%@>",
+        (int)_allowsHidingShortcuts,
+        _leadingBarButtonGroups,
+        _trailingBarButtonGroups];
+}
+@end
+
+@implementation UITextInputContext
++ (id)current {
+    static id shared = nil;
+    if (shared == nil)
+        shared = [[UITextInputContext alloc] init];
+    return shared;
+}
+- (void)gu_contextReset {
+    _dictationInputExpected = NO;
+    _hardwareKeyboardInputExpected = NO;
+    _pencilInputExpected = NO;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_contextReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (BOOL)isDictationInputExpected {
+    return _dictationInputExpected;
+}
+- (BOOL)dictationInputExpected {
+    return _dictationInputExpected;
+}
+- (void)setDictationInputExpected:(BOOL)expected {
+    _dictationInputExpected = expected;
+}
+- (BOOL)isHardwareKeyboardInputExpected {
+    return _hardwareKeyboardInputExpected;
+}
+- (BOOL)hardwareKeyboardInputExpected {
+    return _hardwareKeyboardInputExpected;
+}
+- (void)setHardwareKeyboardInputExpected:(BOOL)expected {
+    _hardwareKeyboardInputExpected = expected;
+}
+- (BOOL)isPencilInputExpected {
+    return _pencilInputExpected;
+}
+- (BOOL)pencilInputExpected {
+    return _pencilInputExpected;
+}
+- (void)setPencilInputExpected:(BOOL)expected {
+    _pencilInputExpected = expected;
+}
+// No input source claimed/faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextInputContext: dictation=%d hardwareKeyboard=%d pencil=%d>",
+        (int)_dictationInputExpected,
+        (int)_hardwareKeyboardInputExpected,
+        (int)_pencilInputExpected];
+}
+@end
+
+@implementation UITextInputMode
++ (id)activeInputModes { return [NSArray array]; }
++ (id)currentInputMode { return nil; }
++ (id)currentInputModeDidChangeNotification {
+    return @"UITextInputCurrentInputModeDidChangeNotification";
+}
+- (id)init {
+    self = [super init];
+    if (self) _primaryLanguage = nil;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+// No keyboard claimed/faked.
+- (id)primaryLanguage { return _primaryLanguage; }
+- (id)activeInputModes { return [NSArray array]; }
+- (id)currentInputMode { return nil; }
+- (id)currentInputModeDidChangeNotification {
+    return @"UITextInputCurrentInputModeDidChangeNotification";
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextInputMode: primaryLanguage=%@>",
+        _primaryLanguage];
+}
+@end
+
+@implementation UITextInputPasswordRules
++ (id)passwordRulesWithDescriptor:(id)descriptor {
+    return [[UITextInputPasswordRules alloc]
+        initWithDescriptor:descriptor];
+}
+- (id)init {
+    self = [super init];
+    if (self) _passwordRulesDescriptor = nil;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithDescriptor:(id)descriptor {
+    self = [super init];
+    if (self) _passwordRulesDescriptor = descriptor;
+    return self;
+}
+// Descriptor held; no check faked.
+- (id)passwordRulesDescriptor {
+    return _passwordRulesDescriptor;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextInputPasswordRules: descriptor=%@>",
+        _passwordRulesDescriptor];
+}
+@end
+
+@implementation UITextInteraction
++ (id)textInteractionForMode:(NSInteger)mode {
+    UITextInteraction *item =
+        [[UITextInteraction alloc] init];
+    item->_textInteractionMode = mode;
+    return item;
+}
+- (void)gu_interactionReset {
+    _delegate = nil;
+    _textInput = nil;
+    _textInteractionMode = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_interactionReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithFor:(id)textInput {
+    self = [self init];
+    if (self) _textInput = textInput;
+    return self;
+}
+- (id)initWithForMode:(id)textInput mode:(NSInteger)mode {
+    self = [self init];
+    if (self) {
+        _textInput = textInput;
+        _textInteractionMode = mode;
+    }
+    return self;
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate { _delegate = delegate; }
+- (id)textInput { return _textInput; }
+- (void)setTextInput:(id)textInput { _textInput = textInput; }
+- (NSInteger)textInteractionMode {
+    return _textInteractionMode;
+}
+// No gestures installed/faked.
+- (id)gesturesForFailureRequirements {
+    return [NSArray array];
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextInteraction: delegate=%@ textInput=%@ mode=%ld>",
+        _delegate, _textInput, (long)_textInteractionMode];
+}
+@end
+
+@implementation UITextItem
+- (void)gu_itemReset {
+    _preview = nil;
+    _menu = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_itemReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithPreview:(id)preview menu:(id)menu {
+    self = [self init];
+    if (self) {
+        _preview = preview;
+        _menu = menu;
+    }
+    return self;
+}
+// Content stays empty, not faked.
+- (id)content { return nil; }
+- (NSInteger)contentType { return 0; }
+- (id)link { return nil; }
+- (id)range { return nil; }
+- (id)tagIdentifier { return nil; }
+- (id)textAttachment { return nil; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextItem: preview=%@ menu=%@>",
+        _preview, _menu];
+}
+@end

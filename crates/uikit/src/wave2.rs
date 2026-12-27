@@ -402,6 +402,18 @@ pub struct Wave2State {
     pub text_cursor_drop_animators: HashMap<u64, TextCursorDropAnimatorState>,
     pub text_cursor_views: HashMap<u64, TextCursorViewState>,
     pub text_drag_preview_renderers: HashMap<u64, TextDragPreviewRendererState>,
+    pub text_drop_proposals: HashMap<u64, TextDropProposalState>,
+    pub text_formatting_coordinators: HashMap<u64, TextFormattingCoordinatorState>,
+    pub text_formatting_view_controllers: HashMap<u64, TextFormattingViewControllerState>,
+    pub text_formatting_change_values: HashMap<u64, TextFormattingChangeValueState>,
+    pub text_formatting_descriptors: HashMap<u64, TextFormattingDescriptorState>,
+    pub text_formatting_styles: HashMap<u64, TextFormattingStyleState>,
+    pub text_input_assistant_items: HashMap<u64, TextInputAssistantItemState>,
+    pub text_input_contexts: HashMap<u64, TextInputContextState>,
+    pub text_input_modes: HashMap<u64, TextInputModeState>,
+    pub text_input_password_rules: HashMap<u64, TextInputPasswordRulesState>,
+    pub text_interactions: HashMap<u64, TextInteractionState>,
+    pub text_items: HashMap<u64, TextItemState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4668,6 +4680,168 @@ pub struct TextDragPreviewRendererState {
     pub text_origin_x: f32,
     pub text_origin_y: f32,
     pub adjust_count: u64,
+}
+
+/// A UITextDropProposal (gate
+/// widening 344). Drop action,
+/// performer, progress mode
+/// and fast same-view flag
+/// held real; no drop is
+/// performed or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextDropProposalState {
+    pub drop_action: i64,
+    pub drop_performer: i64,
+    pub drop_progress_mode: i64,
+    pub use_fast_same_view_operations: bool,
+}
+
+/// A UITextFormattingCoordinator
+/// (gate widening 345). Window
+/// scene, delegate, selected
+/// attributes, isMultiple and
+/// toggle count held real. No
+/// font panel is shown or
+/// faked; isFontPanelVisible
+/// stays false.
+#[derive(Debug, Clone, Default)]
+pub struct TextFormattingCoordinatorState {
+    pub window_scene: u64,
+    pub delegate: u64,
+    pub selected_attributes: u64,
+    pub is_multiple: bool,
+    pub toggle_count: u64,
+}
+
+/// A UITextFormattingViewController
+/// (gate widening 346).
+/// Configuration, delegate and
+/// formatting descriptor held
+/// real; no formatting UI is
+/// presented or faked and the
+/// delegate is never called.
+#[derive(Debug, Clone, Default)]
+pub struct TextFormattingViewControllerState {
+    pub configuration: u64,
+    pub delegate: u64,
+    pub formatting_descriptor: u64,
+}
+
+/// A UITextFormattingViewController
+/// ChangeValue (gate widening
+/// 347). Change type, color,
+/// font, style key, highlight,
+/// number value, alignment and
+/// text list held real; no
+/// change is applied or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextFormattingChangeValueState {
+    pub change_type: i64,
+    pub color: u64,
+    pub font: u64,
+    pub formatting_style_key: u64,
+    pub highlight: u64,
+    pub number_value: f64,
+    pub text_alignment: i64,
+    pub text_list: u64,
+}
+
+/// A UITextFormattingViewController
+/// FormattingDescriptor (gate
+/// widening 348). Attributes,
+/// string and range held real;
+/// derived fonts/colors/lists/
+/// highlights/alignments stay
+/// empty, no formatting derived
+/// or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextFormattingDescriptorState {
+    pub attributes: u64,
+    pub string: u64,
+    pub range_location: u64,
+}
+
+/// A UITextFormattingViewController
+/// FormattingStyle (gate widening
+/// 349). Style key, title and
+/// attributes held real; no
+/// style is applied or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextFormattingStyleState {
+    pub style_key: u64,
+    pub title: u64,
+    pub attributes: u64,
+}
+
+/// A UITextInputAssistantItem
+/// (gate widening 350).
+/// Allows-hiding flag and
+/// leading/trailing bar button
+/// groups held real; keyboard
+/// action stays empty, no
+/// shortcut bar shown or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextInputAssistantItemState {
+    pub allows_hiding_shortcuts: bool,
+    pub leading_groups: u64,
+    pub trailing_groups: u64,
+}
+
+/// A UITextInputContext (gate
+/// widening 351). Dictation,
+/// hardware keyboard and pencil
+/// expectation flags held real;
+/// no input source is claimed
+/// or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextInputContextState {
+    pub dictation_expected: bool,
+    pub hardware_keyboard_expected: bool,
+    pub pencil_expected: bool,
+}
+
+/// A UITextInputMode (gate
+/// widening 352). Primary
+/// language held empty; no
+/// keyboard or input mode is
+/// claimed or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextInputModeState {
+    pub primary_language: u64,
+}
+
+/// A UITextInputPasswordRules
+/// (gate widening 353).
+/// Descriptor held real as
+/// given; no password is
+/// checked or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextInputPasswordRulesState {
+    pub descriptor: String,
+    pub descriptor_object: u64,
+}
+
+/// A UITextInteraction (gate
+/// widening 354). Delegate,
+/// text input and mode held
+/// real; no gestures installed
+/// or selection faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextInteractionState {
+    pub delegate: u64,
+    pub text_input: u64,
+    pub mode: i64,
+}
+
+/// A UITextItem (gate widening
+/// 355). Preview and menu held
+/// real; content/link/range/
+/// attachment stay empty, no
+/// item content faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextItemState {
+    pub preview: u64,
+    pub menu: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10464,6 +10638,30 @@ impl UIKitRuntime {
             Some("UITextCursorView")
         } else if w.text_drag_preview_renderers.contains_key(&handle) {
             Some("UITextDragPreviewRenderer")
+        } else if w.text_drop_proposals.contains_key(&handle) {
+            Some("UITextDropProposal")
+        } else if w.text_formatting_coordinators.contains_key(&handle) {
+            Some("UITextFormattingCoordinator")
+        } else if w.text_formatting_view_controllers.contains_key(&handle) {
+            Some("UITextFormattingViewController")
+        } else if w.text_formatting_change_values.contains_key(&handle) {
+            Some("UITextFormattingViewControllerChangeValue")
+        } else if w.text_formatting_descriptors.contains_key(&handle) {
+            Some("UITextFormattingViewControllerFormattingDescriptor")
+        } else if w.text_formatting_styles.contains_key(&handle) {
+            Some("UITextFormattingViewControllerFormattingStyle")
+        } else if w.text_input_assistant_items.contains_key(&handle) {
+            Some("UITextInputAssistantItem")
+        } else if w.text_input_contexts.contains_key(&handle) {
+            Some("UITextInputContext")
+        } else if w.text_input_modes.contains_key(&handle) {
+            Some("UITextInputMode")
+        } else if w.text_input_password_rules.contains_key(&handle) {
+            Some("UITextInputPasswordRules")
+        } else if w.text_interactions.contains_key(&handle) {
+            Some("UITextInteraction")
+        } else if w.text_items.contains_key(&handle) {
+            Some("UITextItem")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
