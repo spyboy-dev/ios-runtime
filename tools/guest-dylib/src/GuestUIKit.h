@@ -7263,6 +7263,135 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UIStandardTextCursorView : UIView {
+@public
+    BOOL _blinking;
+    NSInteger _blinkResets;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithFrame:(CGRect)frame;
+- (void)setFrame:(CGRect)frame;
+- (BOOL)isBlinking;
+- (void)setBlinking:(BOOL)blinking;
+- (void)resetBlinkAnimation;
+- (NSString *)description;
+@end
+
+@interface UIStatusBarManager : NSObject {
+@public
+    CGRect _statusBarFrame;
+    NSInteger _statusBarStyle;
+    BOOL _statusBarHidden;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (CGRect)statusBarFrame;
+- (NSInteger)statusBarStyle;
+- (BOOL)isStatusBarHidden;
+- (BOOL)statusBarHidden;
+- (NSString *)description;
+@end
+
+@interface UIStoryboardPopoverSegue : UIStoryboardSegue {
+@public
+    id _popoverController;
+    NSInteger _performCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithIdentifier:(NSString *)identifier
+                  source:(UIViewController *)source
+             destination:(UIViewController *)destination;
+- (UIViewController *)source;
+- (UIViewController *)destination;
+- (id)popoverController;
+- (void)perform;
+- (NSString *)description;
+@end
+
+@interface UIStoryboardUnwindSegueSource : NSObject {
+@public
+    id _source;
+    id _sender;
+    SEL _unwindAction;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithSource:(id)source sender:(id)sender
+        unwindAction:(SEL)action;
+- (id)source;
+- (id)sourceViewController;
+- (id)sender;
+- (SEL)unwindAction;
+- (NSString *)description;
+@end
+
+@interface UISwipeActionsConfiguration : NSObject {
+@public
+    NSArray *_actions;
+    BOOL _performsFirstActionWithFullSwipe;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithActions:(NSArray *)actions;
++ (id)configurationWithActions:(NSArray *)actions;
+- (NSArray *)actions;
+- (BOOL)performsFirstActionWithFullSwipe;
+- (void)setPerformsFirstActionWithFullSwipe:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface UISymbolContentTransition : NSObject {
+@public
+    id _contentTransition;
+    id _options;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithContentTransition:(id)contentTransition;
+- (id)initWithContentTransition:(id)contentTransition
+                        options:(id)options;
++ (id)transitionWithContentTransition:(id)contentTransition;
++ (id)transitionWithContentTransition:(id)contentTransition
+                              options:(id)options;
+- (id)contentTransition;
+- (id)options;
+- (NSString *)description;
+@end
+
+@interface UISymbolEffectCompletionContext : NSObject {
+@public
+    id _effect;
+    id _sender;
+    BOOL _isFinished;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithEffect:(id)effect sender:(id)sender
+          isFinished:(BOOL)isFinished;
++ (id)contextWithEffect:(id)effect sender:(id)sender
+             isFinished:(BOOL)isFinished;
+- (id)effect;
+- (id)sender;
+- (BOOL)isFinished;
+- (NSString *)description;
+@end
+
+@interface UITabAccessory : NSObject {
+@public
+    id _contentView;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithContentView:(id)contentView;
++ (id)accessoryWithContentView:(id)contentView;
+- (id)contentView;
++ (NSInteger)unspecified;
+- (NSInteger)unspecified;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
