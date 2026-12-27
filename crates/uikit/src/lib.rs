@@ -3925,6 +3925,8 @@ impl UIKitRuntime {
             ("UIToolTipConfiguration", Some("NSObject")),
             ("UIToolTipInteraction", Some("NSObject")),
             ("UITrackingLayoutGuide", Some("UILayoutGuide")),
+            ("UIUpdateActionPhase", Some("NSObject")),
+            ("UIUpdateInfo", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19256,6 +19258,81 @@ mod tests {
 
 
 
+
+    #[test]
+    fn update_action_phase_and_update_info_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let phase = "UIUpdateActionPhase";
+        let info = "UIUpdateInfo";
+
+        let after = obj(rt.dispatch_class(phase, "afterEventDispatch", &[]).unwrap());
+        let after2 = obj(rt.dispatch_class(phase, "afterEventDispatch", &[]).unwrap());
+        let before = obj(rt.dispatch_class(phase, "beforeEventDispatch", &[]).unwrap());
+        let complete = obj(rt.dispatch_class(phase, "afterUpdateComplete", &[]).unwrap());
+        assert_ne!(after, before);
+        assert_eq!(send(&mut rt, phase, "isEqual:", after,
+            &[DispatchArg::Object(after2)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, phase, "isEqual:", after,
+            &[DispatchArg::Object(before)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, phase, "isEqual:", after,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, phase, "hash", after, &[]),
+            send(&mut rt, phase, "hash", after2, &[]));
+        assert_ne!(send(&mut rt, phase, "hash", after, &[]),
+            send(&mut rt, phase, "hash", before, &[]));
+        match send(&mut rt, phase, "description", complete, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIUpdateActionPhase")
+                && d.contains("afterUpdateComplete"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let pcopy = obj(send(&mut rt, phase, "copy", after, &[]));
+        assert_ne!(pcopy, after);
+        assert_eq!(send(&mut rt, phase, "isEqual:", pcopy,
+            &[DispatchArg::Object(after)]), DispatchValue::Int(1));
+        send(&mut rt, phase, "init", pcopy, &[]);
+        assert_eq!(send(&mut rt, phase, "isEqual:", pcopy,
+            &[DispatchArg::Object(after)]), DispatchValue::Int(0));
+
+        assert_eq!(rt.dispatch_class(info, "currentFor:",
+            &[DispatchArg::Object(0)]).unwrap(), DispatchValue::Object(0));
+        let a = rt.alloc_aux(info);
+        rt.setup_aux_state(a, info);
+        send(&mut rt, info, "init", a, &[]);
+        assert_eq!(send(&mut rt, info, "modelTime", a, &[]),
+            DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, info, "estimatedPresentationTime", a, &[]),
+            DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, info, "completionDeadlineTime", a, &[]),
+            DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, info, "isImmediatePresentationExpected", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, info, "isLowLatencyEventDispatchConfirmed", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, info, "isPerformingLowLatencyPhases", a, &[]),
+            DispatchValue::Int(0));
+        match send(&mut rt, info, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("UIUpdateInfo"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let icopy = obj(send(&mut rt, info, "copy", a, &[]));
+        assert_ne!(icopy, a);
+        assert_eq!(send(&mut rt, info, "modelTime", icopy, &[]),
+            DispatchValue::Double(0.0));
+        assert!(rt.dispatch_value(phase, "modelTime", after, &[]).is_err());
+        assert!(rt.dispatch_value(info, "afterEventDispatch", a, &[]).is_err());
+        assert_eq!(send(&mut rt, info, "isEqual:", a,
+            &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, info, "hash", a, &[]),
+            DispatchValue::Int(a));
+    }
 
     #[test]
     fn tooltip_interaction_and_tracking_layout_guide_hold_real_values() {

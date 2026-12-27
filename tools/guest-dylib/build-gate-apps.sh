@@ -706,3 +706,5 @@ build_one titlebar GateTitlebarApp com.example.gate.titlebar
 build_one tooltipconfiguration GateToolTipConfigurationApp com.example.gate.tooltipconfiguration
 build_one tooltipinteraction GateToolTipInteractionApp com.example.gate.tooltipinteraction
 build_one trackinglayoutguide GateTrackingLayoutGuideApp com.example.gate.trackinglayoutguide
+build_one updateactionphase GateUpdateActionPhaseApp com.example.gate.updateactionphase
+build_one updateinfo GateUpdateInfoApp com.example.gate.updateinfo

@@ -424,6 +424,8 @@ pub struct Wave2State {
     pub tooltip_configurations: HashMap<u64, ToolTipConfigurationState>,
     pub tooltip_interactions: HashMap<u64, ToolTipInteractionState>,
     pub tracking_layout_guides: HashMap<u64, TrackingLayoutGuideState>,
+    pub update_action_phases: HashMap<u64, UpdateActionPhaseState>,
+    pub update_infos: HashMap<u64, UpdateInfoState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4975,6 +4977,31 @@ pub struct TrackingLayoutGuideState {
     pub near_edge: Vec<(i64, Vec<u64>)>,
     pub away_edge: Vec<(i64, Vec<u64>)>,
     pub away_view: Vec<(u64, Vec<u64>)>,
+}
+
+/// A UIUpdateActionPhase
+/// (gate widening 366).
+/// Phase kind held real;
+/// no update scheduling faked.
+#[derive(Debug, Clone, Default)]
+pub struct UpdateActionPhaseState {
+    pub kind: i64,
+}
+
+/// A UIUpdateInfo
+/// (gate widening 367).
+/// Model/presentation/deadline
+/// times and flags held real
+/// at zero/false; no current
+/// update or timing faked.
+#[derive(Debug, Clone, Default)]
+pub struct UpdateInfoState {
+    pub model_time: f64,
+    pub estimated_presentation_time: f64,
+    pub completion_deadline_time: f64,
+    pub immediate_presentation_expected: bool,
+    pub low_latency_event_dispatch_confirmed: bool,
+    pub performing_low_latency_phases: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10809,6 +10836,10 @@ impl UIKitRuntime {
             Some("UIToolTipInteraction")
         } else if w.tracking_layout_guides.contains_key(&handle) {
             Some("UITrackingLayoutGuide")
+        } else if w.update_action_phases.contains_key(&handle) {
+            Some("UIUpdateActionPhase")
+        } else if w.update_infos.contains_key(&handle) {
+            Some("UIUpdateInfo")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

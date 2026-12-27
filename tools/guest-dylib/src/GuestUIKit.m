@@ -25501,3 +25501,134 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         (unsigned long)tracked];
 }
 @end
+
+@implementation UIUpdateActionPhase
++ (id)phaseWithKind:(NSInteger)kind {
+    static id phases[13];
+    if (!phases[kind]) {
+        UIUpdateActionPhase *phase =
+            [[UIUpdateActionPhase alloc] init];
+        phase->_kind = kind;
+        phases[kind] = phase;
+    }
+    return phases[kind];
+}
++ (id)beforeEventDispatch {
+    return [self phaseWithKind:1];
+}
++ (id)afterEventDispatch {
+    return [self phaseWithKind:2];
+}
++ (id)beforeCADisplayLinkDispatch {
+    return [self phaseWithKind:3];
+}
++ (id)afterCADisplayLinkDispatch {
+    return [self phaseWithKind:4];
+}
++ (id)beforeCATransactionCommit {
+    return [self phaseWithKind:5];
+}
++ (id)afterCATransactionCommit {
+    return [self phaseWithKind:6];
+}
++ (id)afterUpdateScheduled {
+    return [self phaseWithKind:7];
+}
++ (id)afterUpdateComplete {
+    return [self phaseWithKind:8];
+}
++ (id)beforeLowLatencyEventDispatch {
+    return [self phaseWithKind:9];
+}
++ (id)afterLowLatencyEventDispatch {
+    return [self phaseWithKind:10];
+}
++ (id)beforeLowLatencyCATransactionCommit {
+    return [self phaseWithKind:11];
+}
++ (id)afterLowLatencyCATransactionCommit {
+    return [self phaseWithKind:12];
+}
+- (id)init {
+    self = [super init];
+    if (self) _kind = 0;
+    return self;
+}
+- (BOOL)isEqual:(id)other {
+    return [other isKindOfClass:
+        [UIUpdateActionPhase class]] &&
+        ((UIUpdateActionPhase *)other)->_kind == _kind;
+}
+- (NSUInteger)hash {
+    return (NSUInteger)_kind;
+}
+// Phase identity held real; no
+// update scheduling faked.
+- (NSString *)description {
+    static NSString *names[13] = {
+        @"unspecified",
+        @"beforeEventDispatch",
+        @"afterEventDispatch",
+        @"beforeCADisplayLinkDispatch",
+        @"afterCADisplayLinkDispatch",
+        @"beforeCATransactionCommit",
+        @"afterCATransactionCommit",
+        @"afterUpdateScheduled",
+        @"afterUpdateComplete",
+        @"beforeLowLatencyEventDispatch",
+        @"afterLowLatencyEventDispatch",
+        @"beforeLowLatencyCATransactionCommit",
+        @"afterLowLatencyCATransactionCommit",
+    };
+    NSInteger kind = _kind;
+    if (kind < 0 || kind > 12) kind = 0;
+    return [NSString stringWithFormat:
+        @"<UIUpdateActionPhase: %@>", names[kind]];
+}
+@end
+
+@implementation UIUpdateInfo
+// No update is running in the
+// guest, so there is no current
+// info; no timing faked.
++ (id)currentFor:(id)view {
+    (void)view;
+    return nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _modelTime = 0;
+        _estimatedPresentationTime = 0;
+        _completionDeadlineTime = 0;
+        _immediatePresentationExpected = NO;
+        _lowLatencyEventDispatchConfirmed = NO;
+        _performingLowLatencyPhases = NO;
+    }
+    return self;
+}
+- (double)modelTime { return _modelTime; }
+- (double)estimatedPresentationTime {
+    return _estimatedPresentationTime;
+}
+- (double)completionDeadlineTime {
+    return _completionDeadlineTime;
+}
+- (BOOL)isImmediatePresentationExpected {
+    return _immediatePresentationExpected;
+}
+- (BOOL)isLowLatencyEventDispatchConfirmed {
+    return _lowLatencyEventDispatchConfirmed;
+}
+- (BOOL)isPerformingLowLatencyPhases {
+    return _performingLowLatencyPhases;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIUpdateInfo: modelTime=%f "
+        @"estimatedPresentationTime=%f "
+        @"completionDeadlineTime=%f>",
+        _modelTime, _estimatedPresentationTime,
+        _completionDeadlineTime];
+}
+@end

@@ -17924,6 +17924,99 @@ fn tracking_layout_guide_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: 
     Some(Ok(result))
 }
 
+fn update_action_phase_name(kind: i64) -> &'static str {
+    match kind {
+        1 => "beforeEventDispatch",
+        2 => "afterEventDispatch",
+        3 => "beforeCADisplayLinkDispatch",
+        4 => "afterCADisplayLinkDispatch",
+        5 => "beforeCATransactionCommit",
+        6 => "afterCATransactionCommit",
+        7 => "afterUpdateScheduled",
+        8 => "afterUpdateComplete",
+        9 => "beforeLowLatencyEventDispatch",
+        10 => "afterLowLatencyEventDispatch",
+        11 => "beforeLowLatencyCATransactionCommit",
+        12 => "afterLowLatencyCATransactionCommit",
+        _ => "unspecified",
+    }
+}
+
+fn update_action_phase_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 366.
+    // Phase kind held real with
+    // kind equality and hash;
+    // no update scheduling faked.
+    let state = rt.wave2.update_action_phases.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" => {
+            rt.wave2.update_action_phases.insert(handle, UpdateActionPhaseState::default());
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIUpdateActionPhase");
+            rt.wave2.update_action_phases.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "isEqual:" => {
+            let other = object_arg(args, 0);
+            let equal = other == handle
+                || rt.wave2.update_action_phases.get(&other)
+                    .map(|s| s.kind == state.kind).unwrap_or(false);
+            dv_int(i64::from(equal))
+        }
+        "hash" => DispatchValue::Int(state.kind.max(0) as u64),
+        "description" => DispatchValue::Text(format!(
+            "<UIUpdateActionPhase: {}>",
+            update_action_phase_name(state.kind))),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn update_info_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 367.
+    // Times and flags held real
+    // at zero/false; no current
+    // update or timing faked.
+    let state = rt.wave2.update_infos.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" => {
+            rt.wave2.update_infos.insert(handle, UpdateInfoState::default());
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIUpdateInfo");
+            rt.wave2.update_infos.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "modelTime" => DispatchValue::Double(state.model_time),
+        "estimatedPresentationTime" => {
+            DispatchValue::Double(state.estimated_presentation_time)
+        }
+        "completionDeadlineTime" => {
+            DispatchValue::Double(state.completion_deadline_time)
+        }
+        "isImmediatePresentationExpected" => {
+            dv_int(i64::from(state.immediate_presentation_expected))
+        }
+        "isLowLatencyEventDispatchConfirmed" => {
+            dv_int(i64::from(state.low_latency_event_dispatch_confirmed))
+        }
+        "isPerformingLowLatencyPhases" => {
+            dv_int(i64::from(state.performing_low_latency_phases))
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIUpdateInfo: modelTime={} estimatedPresentationTime={} completionDeadlineTime={}>",
+            state.model_time, state.estimated_presentation_time,
+            state.completion_deadline_time)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -20426,6 +20519,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TrackingLayoutGuideState::default);
     }
+    if rt.class_inherits(class_name, "UIUpdateActionPhase") {
+        rt.wave2
+            .update_action_phases
+            .entry(handle)
+            .or_insert_with(UpdateActionPhaseState::default);
+    }
+    if rt.class_inherits(class_name, "UIUpdateInfo") {
+        rt.wave2
+            .update_infos
+            .entry(handle)
+            .or_insert_with(UpdateInfoState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -20732,6 +20837,44 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             rt.wave2.scene_destruction_conditions.insert(handle,
                 SceneDestructionConditionState { kind });
             DispatchValue::Object(handle)
+        }
+        ("UIUpdateActionPhase", "beforeEventDispatch")
+        | ("UIUpdateActionPhase", "afterEventDispatch")
+        | ("UIUpdateActionPhase", "beforeCADisplayLinkDispatch")
+        | ("UIUpdateActionPhase", "afterCADisplayLinkDispatch")
+        | ("UIUpdateActionPhase", "beforeCATransactionCommit")
+        | ("UIUpdateActionPhase", "afterCATransactionCommit")
+        | ("UIUpdateActionPhase", "afterUpdateScheduled")
+        | ("UIUpdateActionPhase", "afterUpdateComplete")
+        | ("UIUpdateActionPhase", "beforeLowLatencyEventDispatch")
+        | ("UIUpdateActionPhase", "afterLowLatencyEventDispatch")
+        | ("UIUpdateActionPhase", "beforeLowLatencyCATransactionCommit")
+        | ("UIUpdateActionPhase", "afterLowLatencyCATransactionCommit") => {
+            let handle = rt.alloc_aux("UIUpdateActionPhase");
+            let kind = match selector {
+                "beforeEventDispatch" => 1,
+                "afterEventDispatch" => 2,
+                "beforeCADisplayLinkDispatch" => 3,
+                "afterCADisplayLinkDispatch" => 4,
+                "beforeCATransactionCommit" => 5,
+                "afterCATransactionCommit" => 6,
+                "afterUpdateScheduled" => 7,
+                "afterUpdateComplete" => 8,
+                "beforeLowLatencyEventDispatch" => 9,
+                "afterLowLatencyEventDispatch" => 10,
+                "beforeLowLatencyCATransactionCommit" => 11,
+                "afterLowLatencyCATransactionCommit" => 12,
+                _ => 0,
+            };
+            rt.wave2.update_action_phases.insert(handle,
+                UpdateActionPhaseState { kind });
+            DispatchValue::Object(handle)
+        }
+        ("UIUpdateInfo", "currentFor:") => {
+            // No update is running, so
+            // there is no current info;
+            // no timing faked.
+            DispatchValue::Object(0)
         }
         ("UIContextMenuSystem", "shared") => {
             if rt.wave2.context_menu_system_shared == 0 {
@@ -22721,6 +22864,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.update_action_phases.contains_key(&object) {
+        if let Some(result) = update_action_phase_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.update_infos.contains_key(&object) {
+        if let Some(result) = update_info_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -23250,6 +23403,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.tracking_layout_guides.contains_key(&object) {
         return tracking_layout_guide_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.update_action_phases.contains_key(&object) {
+        return update_action_phase_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.update_infos.contains_key(&object) {
+        return update_info_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -27177,6 +27336,39 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setConstraints:activeWhenAwayFrom:", "v@:@@"),
             ("setConstraints:activeWhenAwayFromEdge:", "v@:@q"),
             ("setConstraints:activeWhenNearEdge:", "v@:@q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIUpdateActionPhase" => vec![
+            ("beforeEventDispatch", "@@:"),
+            ("afterEventDispatch", "@@:"),
+            ("beforeCADisplayLinkDispatch", "@@:"),
+            ("afterCADisplayLinkDispatch", "@@:"),
+            ("beforeCATransactionCommit", "@@:"),
+            ("afterCATransactionCommit", "@@:"),
+            ("afterUpdateScheduled", "@@:"),
+            ("afterUpdateComplete", "@@:"),
+            ("beforeLowLatencyEventDispatch", "@@:"),
+            ("afterLowLatencyEventDispatch", "@@:"),
+            ("beforeLowLatencyCATransactionCommit", "@@:"),
+            ("afterLowLatencyCATransactionCommit", "@@:"),
+            ("init", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIUpdateInfo" => vec![
+            ("currentFor:", "@@:@"),
+            ("init", "@@:"),
+            ("copy", "@@:"),
+            ("modelTime", "d@:"),
+            ("estimatedPresentationTime", "d@:"),
+            ("completionDeadlineTime", "d@:"),
+            ("isImmediatePresentationExpected", "B@:"),
+            ("isLowLatencyEventDispatchConfirmed", "B@:"),
+            ("isPerformingLowLatencyPhases", "B@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

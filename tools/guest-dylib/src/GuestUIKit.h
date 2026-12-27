@@ -8119,6 +8119,48 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UIUpdateActionPhase : NSObject {
+@public
+    NSInteger _kind;
+}
++ (id)beforeEventDispatch;
++ (id)afterEventDispatch;
++ (id)beforeCADisplayLinkDispatch;
++ (id)afterCADisplayLinkDispatch;
++ (id)beforeCATransactionCommit;
++ (id)afterCATransactionCommit;
++ (id)afterUpdateScheduled;
++ (id)afterUpdateComplete;
++ (id)beforeLowLatencyEventDispatch;
++ (id)afterLowLatencyEventDispatch;
++ (id)beforeLowLatencyCATransactionCommit;
++ (id)afterLowLatencyCATransactionCommit;
+- (id)init;
+- (BOOL)isEqual:(id)other;
+- (NSUInteger)hash;
+- (NSString *)description;
+@end
+
+@interface UIUpdateInfo : NSObject {
+@public
+    double _modelTime;
+    double _estimatedPresentationTime;
+    double _completionDeadlineTime;
+    BOOL _immediatePresentationExpected;
+    BOOL _lowLatencyEventDispatchConfirmed;
+    BOOL _performingLowLatencyPhases;
+}
++ (id)currentFor:(id)view;
+- (id)init;
+- (double)modelTime;
+- (double)estimatedPresentationTime;
+- (double)completionDeadlineTime;
+- (BOOL)isImmediatePresentationExpected;
+- (BOOL)isLowLatencyEventDispatchConfirmed;
+- (BOOL)isPerformingLowLatencyPhases;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
