@@ -8516,6 +8516,15 @@ pub struct LibSysState {
     fgetln_buffers: HashMap<u64, (u64, u64)>,
     file_pushback: HashMap<u64, Vec<u8>>,
     file_eof: HashSet<u64>,
+    /// Stream orientation per guest FILE
+    /// address (fwide): 1 wide, -1 byte,
+    /// absent unset. Set by fwide and by
+    /// the first fprintf/fscanf (byte) or
+    /// fwprintf/fwscanf (wide); once set
+    /// it cannot change, and the opposite
+    /// family's formatted I/O fails
+    /// EINVAL. Cleared by fclose/freopen.
+    file_orientation: HashMap<u64, i32>,
     stdout_file: u64,
     stderr_file: u64,
     stdin_file: u64,
@@ -9092,6 +9101,7 @@ impl LibSysState {
             fgetln_buffers: HashMap::new(),
             file_pushback: HashMap::new(),
             file_eof: HashSet::new(),
+            file_orientation: HashMap::new(),
             stdout_file: 0,
             stderr_file: 0,
             stdin_file: 0,
@@ -37055,6 +37065,11 @@ fn pad_field(body: String, width: usize, left: bool, zero: bool, sign_prefix: us
 /// C printf engine over a Darwin stack va_list.
 fn format_c(core: &mut BridgeCore, fmt_addr: u64, va_addr: u64) -> String {
     let fmt = read_cstr_lossy(core, fmt_addr);
+    format_c_str(core, &fmt, va_addr)
+}
+
+fn format_c_str(core: &mut BridgeCore, fmt: &str, va_addr: u64) -> String {
+    let fmt = fmt.to_string();
     let bytes = fmt.as_bytes();
     let mut va = VaCursor { addr: va_addr, index: 0 };
     let mut out = String::new();
@@ -37235,14 +37250,32 @@ fn format_c(core: &mut BridgeCore, fmt_addr: u64, va_addr: u64) -> String {
                 out.push_str(&pad_field(body, width_usize, left, zero, prefix.len()));
             }
             b'c' => {
-                let value = va.next_u64(core) as u8;
-                let body = (value as char).to_string();
+                let raw = va.next_u64(core);
+                let body = if long >= 1 {
+                    // %lc: a wint_t wide
+                    // character, UTF-8 out.
+                    // fwprintf validates the
+                    // scalar first (EILSEQ);
+                    // a bare %lc here falls
+                    // back to U+FFFD.
+                    char::from_u32(raw as u32)
+                        .unwrap_or('\u{fffd}')
+                        .to_string()
+                } else {
+                    (raw as u8 as char).to_string()
+                };
                 out.push_str(&pad_field(body, width_usize, left, false, 0));
             }
             b's' => {
                 let addr = va.next_u64(core);
                 let mut text = if addr == 0 {
                     "(null)".to_string()
+                } else if long >= 1 {
+                    // %ls: a wchar_t string.
+                    read_wide_cstr(core, addr)
+                        .unwrap_or_else(|| {
+                            "(null)".to_string()
+                        })
                 } else {
                     read_cstr_lossy(core, addr)
                 };
@@ -37665,6 +37698,151 @@ fn parse_float_prefix(text: &str) -> (f64, usize) {
     (value, i)
 }
 
+/// A NUL-terminated wchar_t string
+/// (4-byte units) as text; None on an
+/// unmapped unit, a unit that is not a
+/// Unicode scalar, or no terminator
+/// within 1M units.
+fn read_wide_cstr(
+    core: &BridgeCore,
+    addr: u64,
+) -> Option<String> {
+    let mut out = String::new();
+    for i in 0..(1u64 << 20) {
+        let raw = core
+            .read_bytes(addr + i * 4, 4)
+            .ok()?;
+        let wc = u32::from_le_bytes(
+            raw.try_into().unwrap(),
+        );
+        if wc == 0 {
+            return Some(out);
+        }
+        out.push(char::from_u32(wc)?);
+    }
+    None
+}
+
+/// fwprintf format preparation: in a
+/// wide format %s/%c take wide
+/// arguments, so rewrite them to the
+/// %ls/%lc the printf engine reads,
+/// validating each wide argument on
+/// the way (an invalid %lc scalar or
+/// an unmapped/invalid %ls string is
+/// EILSEQ before anything is
+/// written; a NULL %ls prints
+/// (null), as %s does). Star width/
+/// precision slots are counted so
+/// the right va slot is checked.
+fn prepare_fwprintf(
+    core: &BridgeCore,
+    format: &str,
+    sp: u64,
+) -> Result<String, i32> {
+    let bytes = format.as_bytes();
+    let mut out = String::new();
+    let mut slot = 0u64;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] != b'%' {
+            let ch_len = utf8_len(bytes[i]);
+            let end = (i + ch_len).min(bytes.len());
+            out.push_str(
+                &String::from_utf8_lossy(
+                    &bytes[i..end],
+                ),
+            );
+            i = end;
+            continue;
+        }
+        let start = i;
+        i += 1;
+        if i >= bytes.len() {
+            out.push('%');
+            break;
+        }
+        if bytes[i] == b'%' {
+            out.push_str("%%");
+            i += 1;
+            continue;
+        }
+        while i < bytes.len()
+            && matches!(bytes[i],
+                b'-' | b'+' | b' ' | b'#'
+                | b'0' | b'\'')
+        {
+            i += 1;
+        }
+        if i < bytes.len() && bytes[i] == b'*' {
+            slot += 1;
+            i += 1;
+        } else {
+            while i < bytes.len()
+                && bytes[i].is_ascii_digit()
+            {
+                i += 1;
+            }
+        }
+        if i < bytes.len() && bytes[i] == b'.' {
+            i += 1;
+            if i < bytes.len() && bytes[i] == b'*' {
+                slot += 1;
+                i += 1;
+            } else {
+                while i < bytes.len()
+                    && bytes[i].is_ascii_digit()
+                {
+                    i += 1;
+                }
+            }
+        }
+        let mut wide = false;
+        while i < bytes.len()
+            && matches!(bytes[i],
+                b'l' | b'h' | b'z' | b't'
+                | b'j' | b'q' | b'L')
+        {
+            if bytes[i] == b'l' {
+                wide = true;
+            }
+            i += 1;
+        }
+        if i >= bytes.len() {
+            out.push_str(&format[start..]);
+            break;
+        }
+        let conv = bytes[i];
+        i += 1;
+        if matches!(conv, b's' | b'c') {
+            let arg = core
+                .read_u64(sp + slot * 8)
+                .unwrap_or(0);
+            if conv == b'c' {
+                if char::from_u32(arg as u32)
+                    .is_none()
+                {
+                    return Err(EILSEQ);
+                }
+            } else if arg != 0
+                && read_wide_cstr(core, arg)
+                    .is_none()
+            {
+                return Err(EILSEQ);
+            }
+            out.push_str(&format[start..i - 1]);
+            if !wide {
+                out.push('l');
+            }
+            out.push(conv as char);
+        } else {
+            out.push_str(&format[start..i]);
+        }
+        slot += 1;
+    }
+    Ok(out)
+}
+
 /// fseeko/fsetpos seek core: the
 /// 64-bit fseek with real errno
 /// (the legacy fseek arm clamps a
@@ -37767,11 +37945,9 @@ fn fscanf_guest(
     core: &mut BridgeCore,
     sp: u64,
     x: &[u64],
+    format: &str,
+    wide: bool,
 ) -> Result<i64, i32> {
-    if x[1] == 0 {
-        return Err(EFAULT);
-    }
-    let format = core.read_cstr(x[1]).map_err(|_| EFAULT)?;
     if file_fd(state, x[0]).is_none() {
         return Err(EBADF);
     }
@@ -37797,7 +37973,7 @@ fn fscanf_guest(
     let input = String::from_utf8_lossy(&buf).into_owned();
     let mut va = VaCursor { addr: sp, index: 0 };
     let (assigned, consumed) =
-        sscanf_into(core, &input, &format, &mut va);
+        sscanf_into(core, &input, format, &mut va, wide);
     let consumed = consumed.min(buf.len());
     let tail = buf[consumed..].to_vec();
     if tail.is_empty() {
@@ -37956,6 +38132,8 @@ fn call_libsys_fn_rest(
             match state.libsys.files.remove(&x[0]) {
                 Some(fd) => {
                     state.libsys.file_lock_counts.remove(&x[0]);
+                    state.libsys.file_orientation
+                        .remove(&x[0]);
                     if let Some((buf, _)) =
                         state.libsys.fgetln_buffers.remove(&x[0])
                     {
@@ -38151,6 +38329,22 @@ fn call_libsys_fn_rest(
             ret_i64(gate, if n < 0 { -1 } else { text.len() as i64 });
         }
         f::FPRINTF => {
+            let mut state = cell.borrow_mut();
+            // Byte formatted output: a
+            // wide-oriented stream (fwide)
+            // refuses EINVAL; an unset
+            // stream becomes byte-oriented.
+            if state.libsys.file_orientation
+                .get(&x[0]) == Some(&1)
+            {
+                fail(core, &mut state, gate, EINVAL);
+                return Ok(());
+            }
+            if file_fd(&state, x[0]).is_some() {
+                state.libsys.file_orientation
+                    .entry(x[0]).or_insert(-1);
+            }
+            drop(state);
             let text = format_c(core, x[1], gate.sp);
             let mut state = cell.borrow_mut();
             let n = write_file_bytes(&mut state, x[0], text.as_bytes());
@@ -39662,6 +39856,8 @@ fn call_libsys_fn_rest(
             // guest fd number.
             state.libsys.files.remove(&x[2]);
             state.libsys.file_lock_counts.remove(&x[2]);
+            state.libsys.file_orientation
+                .remove(&x[2]);
             state.libsys.file_pushback.remove(&x[2]);
             state.libsys.file_eof.remove(&x[2]);
             if let Some((buf, _)) =
@@ -39743,11 +39939,49 @@ fn call_libsys_fn_rest(
             // fscanf: sscanf conversions
             // fed from the FILE, tail
             // pushed back (see
-            // fscanf_guest).
+            // fscanf_guest). Byte
+            // formatted input: a
+            // wide-oriented stream refuses
+            // EOF/EINVAL, an unset stream
+            // becomes byte-oriented.
             let mut state = cell.borrow_mut();
-            match fscanf_guest(&mut state, core, gate.sp, &x) {
-                Ok(value) => ret_i64(gate, value),
-                Err(e) => fail(core, &mut state, gate, e),
+            let format = if x[1] == 0 {
+                Err(EFAULT)
+            } else {
+                core.read_cstr(x[1])
+                    .map_err(|_| EFAULT)
+            };
+            match format {
+                Err(e) => {
+                    fail(core, &mut state, gate, e)
+                }
+                Ok(_) if state.libsys
+                    .file_orientation.get(&x[0])
+                    == Some(&1) =>
+                {
+                    fail(core, &mut state, gate,
+                         EINVAL)
+                }
+                Ok(format) => {
+                    if file_fd(&state, x[0])
+                        .is_some()
+                    {
+                        state.libsys
+                            .file_orientation
+                            .entry(x[0])
+                            .or_insert(-1);
+                    }
+                    match fscanf_guest(
+                        &mut state, core, gate.sp,
+                        &x, &format, false,
+                    ) {
+                        Ok(value) => {
+                            ret_i64(gate, value)
+                        }
+                        Err(e) => fail(
+                            core, &mut state, gate, e),
+                    }
+                }
             }
         }
         f::FSEEKO => {
@@ -39887,6 +40121,273 @@ fn call_libsys_fn_rest(
                 );
                 put_bytes(core, x[0], &b);
                 ret_i64(gate, 0);
+            }
+        }
+        f::FTOK => {
+            // ftok(path, id): the SysV IPC
+            // key for a real guest file,
+            // Darwin's packing of the low
+            // byte of id, the low byte of
+            // st_dev and the low 16 bits
+            // of st_ino of the file stat
+            // reports. A zero low byte of
+            // id is EINVAL, a NULL or
+            // unmapped path EFAULT, a
+            // missing file the resolver's
+            // errno (ENOENT/ENOTDIR).
+            let mut state = cell.borrow_mut();
+            if x[1] & 0xff == 0 {
+                fail(core, &mut state, gate, EINVAL);
+                return Ok(());
+            }
+            let path = if x[0] == 0 {
+                Err(EFAULT)
+            } else {
+                core.read_cstr(x[0])
+                    .map_err(|_| EFAULT)
+            };
+            let result = path.and_then(|path| {
+                let (host, _) = state.libsys
+                    .resolve_path_checked(&path, true)?;
+                let meta = std::fs::metadata(&host)
+                    .map_err(|e| errno_of(&e))?;
+                use std::os::unix::fs::MetadataExt;
+                let key = ((x[1] & 0xff) << 24)
+                    | ((meta.dev() & 0xff) << 16)
+                    | (meta.ino() & 0xffff);
+                Ok(key as u32 as i32)
+            });
+            match result {
+                Ok(key) => ret_i64(gate, key as i64),
+                Err(e) => {
+                    fail(core, &mut state, gate, e)
+                }
+            }
+        }
+        f::FUNOPEN => {
+            // funopen(cookie, readfn,
+            // writefn, seekfn, closefn):
+            // a FILE driven by guest
+            // callbacks. The fd read/write
+            // paths run under the state
+            // borrow and cannot call back
+            // into the guest mid-transfer,
+            // so no callback stream can be
+            // driven honestly yet: both
+            // readfn and writefn NULL is
+            // EINVAL (no direction to
+            // open), any real callback set
+            // is ENOTSUP with no stream
+            // minted and closefn not run.
+            let mut state = cell.borrow_mut();
+            if x[1] == 0 && x[2] == 0 {
+                state.libsys.set_errno(core, EINVAL);
+            } else {
+                state.libsys.set_errno(core, ENOTSUP);
+            }
+            ret(gate, 0);
+        }
+        f::FWIDE => {
+            // fwide(stream, mode): query
+            // or set stream orientation.
+            // mode > 0 asks wide, < 0
+            // byte, 0 only queries; the
+            // return is the orientation
+            // after the call (positive
+            // wide, negative byte, 0
+            // unset). Once oriented, a
+            // stream cannot change, so
+            // the opposite ask returns the
+            // standing orientation. An
+            // unknown FILE is 0/EBADF.
+            let mut state = cell.borrow_mut();
+            if file_fd(&state, x[0]).is_none() {
+                state.libsys.set_errno(core, EBADF);
+                ret_i64(gate, 0);
+                return Ok(());
+            }
+            let mode = x[1] as i32;
+            if mode != 0 {
+                state.libsys.file_orientation
+                    .entry(x[0])
+                    .or_insert(mode.signum());
+            }
+            let orient = state.libsys
+                .file_orientation.get(&x[0])
+                .copied().unwrap_or(0);
+            ret_i64(gate, orient as i64);
+        }
+        f::FWPRINTF => {
+            // fwprintf(stream, format, ...):
+            // wide formatted output. The
+            // wchar format's %s/%c take
+            // wide arguments (see
+            // prepare_fwprintf); output is
+            // UTF-8, the guest locale
+            // fputwc writes, and the
+            // return counts wide
+            // characters, not bytes. A
+            // byte-oriented stream refuses
+            // -1/EINVAL, an unset stream
+            // becomes wide-oriented, an
+            // unknown FILE is -1/EBADF, a
+            // NULL/unmapped format
+            // -1/EFAULT, an invalid wide
+            // character in the format or a
+            // %ls/%lc argument -1/EILSEQ
+            // with nothing written.
+            let mut state = cell.borrow_mut();
+            let format = if x[1] == 0 {
+                Err(EFAULT)
+            } else {
+                read_wide_cstr(core, x[1])
+                    .ok_or(EILSEQ)
+            };
+            let prepared = format.and_then(|fmt| {
+                prepare_fwprintf(core, &fmt, gate.sp)
+            });
+            match prepared {
+                Err(e) => {
+                    fail(core, &mut state, gate, e)
+                }
+                Ok(_) if file_fd(&state, x[0])
+                    .is_none() =>
+                {
+                    fail(core, &mut state, gate, EBADF)
+                }
+                Ok(_) if state.libsys
+                    .file_orientation.get(&x[0])
+                    == Some(&-1) =>
+                {
+                    fail(core, &mut state, gate,
+                         EINVAL)
+                }
+                Ok(fmt) => {
+                    state.libsys.file_orientation
+                        .entry(x[0]).or_insert(1);
+                    drop(state);
+                    let text = format_c_str(
+                        core, &fmt, gate.sp);
+                    let chars =
+                        text.chars().count() as i64;
+                    let mut state = cell.borrow_mut();
+                    match write_file_bytes_errno(
+                        &mut state, x[0],
+                        text.as_bytes(),
+                    ) {
+                        Ok(n)
+                            if n == text.len() =>
+                        {
+                            ret_i64(gate, chars)
+                        }
+                        Ok(_) => fail(
+                            core, &mut state, gate,
+                            EIO),
+                        Err(e) => fail(
+                            core, &mut state, gate, e),
+                    }
+                }
+            }
+        }
+        f::FWSCANF => {
+            // fwscanf(stream, format, ...):
+            // wide formatted input, the
+            // fscanf core with a wchar
+            // format and %s/%c storing
+            // wchar units (width counts
+            // wide characters). A
+            // byte-oriented stream refuses
+            // EOF/EINVAL, an unset stream
+            // becomes wide-oriented, an
+            // unknown FILE is EOF/EBADF, a
+            // NULL format EOF/EFAULT, an
+            // invalid wide format
+            // EOF/EILSEQ.
+            let mut state = cell.borrow_mut();
+            let format = if x[1] == 0 {
+                Err(EFAULT)
+            } else {
+                read_wide_cstr(core, x[1])
+                    .ok_or(EILSEQ)
+            };
+            match format {
+                Err(e) => {
+                    fail(core, &mut state, gate, e)
+                }
+                Ok(_) if state.libsys
+                    .file_orientation.get(&x[0])
+                    == Some(&-1) =>
+                {
+                    fail(core, &mut state, gate,
+                         EINVAL)
+                }
+                Ok(format) => {
+                    if file_fd(&state, x[0])
+                        .is_some()
+                    {
+                        state.libsys
+                            .file_orientation
+                            .entry(x[0])
+                            .or_insert(1);
+                    }
+                    match fscanf_guest(
+                        &mut state, core, gate.sp,
+                        &x, &format, true,
+                    ) {
+                        Ok(value) => {
+                            ret_i64(gate, value)
+                        }
+                        Err(e) => fail(
+                            core, &mut state, gate, e),
+                    }
+                }
+            }
+        }
+        f::FXPRINTF => {
+            // fxprintf(stream, domain, loc,
+            // format, ...): extensible
+            // printf to a FILE, dxprintf's
+            // stream form. No
+            // new_printf_domain is wired,
+            // so a NULL domain runs the
+            // standard conversions through
+            // format_c and a non-NULL one
+            // fails ENOTSUP rather than
+            // dropping its registered
+            // conversions; loc must be
+            // NULL, LC_GLOBAL_LOCALE, or a
+            // C locale from newlocale,
+            // else EINVAL; a NULL or
+            // unmapped format is EFAULT,
+            // an unknown FILE EBADF. The
+            // return is bytes written.
+            let mut state = cell.borrow_mut();
+            if x[1] != 0 {
+                fail(core, &mut state, gate, ENOTSUP);
+            } else if x[2] != 0
+                && x[2] != u64::MAX
+                && guest_bytes(core, x[2], 8)
+                    != b"ioslocC\0"
+            {
+                fail(core, &mut state, gate, EINVAL);
+            } else if x[3] == 0
+                || core.read_bytes(x[3], 1).is_err()
+            {
+                fail(core, &mut state, gate, EFAULT);
+            } else if file_fd(&state, x[0]).is_none() {
+                fail(core, &mut state, gate, EBADF);
+            } else {
+                drop(state);
+                let text = format_c(core, x[3], gate.sp);
+                let mut state = cell.borrow_mut();
+                match write_file_bytes_errno(
+                    &mut state, x[0], text.as_bytes(),
+                ) {
+                    Ok(n) => ret_i64(gate, n as i64),
+                    Err(e) => {
+                        fail(core, &mut state, gate, e)
+                    }
+                }
             }
         }
         // --- strings ---
@@ -51469,8 +51970,8 @@ fn call_libsys_fn_census(
             let input = read_cstr_lossy(core, x[0]);
             let format = read_cstr_lossy(core, x[1]);
             let mut va = VaCursor { addr: gate.sp, index: 0 };
-            let (assigned, _) =
-                sscanf_into(core, &input, &format, &mut va);
+            let (assigned, _) = sscanf_into(
+                core, &input, &format, &mut va, false);
             ret_i64(gate, assigned);
         }
         f::GETLINE => {
@@ -53695,7 +54196,14 @@ fn sscanf_into(
     input: &str,
     format: &str,
     va: &mut VaCursor,
+    wide: bool,
 ) -> (i64, usize) {
+    // wide (fwscanf): %s/%c store
+    // wchar_t units and their width
+    // counts wide characters; every
+    // other conversion is fscanf's.
+    // Input stays the UTF-8 byte
+    // stream, so consumed is bytes.
     let input_bytes = input.as_bytes();
     let mut pos = 0usize;
     let mut assigned = 0i64;
@@ -53770,22 +54278,55 @@ fn sscanf_into(
                 if pos >= input_bytes.len() {
                     break;
                 }
-                let take = n.min(input_bytes.len() - pos);
-                if !suppress {
-                    let addr = va.next_u64(core);
-                    put_bytes(core, addr, &input_bytes[pos..pos + take]);
-                    assigned += 1;
+                if wide {
+                    let text = &input[pos..];
+                    let mut take = 0usize;
+                    let mut units: Vec<u8> =
+                        Vec::new();
+                    for ch in text.chars().take(n) {
+                        take += ch.len_utf8();
+                        units.extend_from_slice(
+                            &(ch as u32)
+                                .to_le_bytes(),
+                        );
+                    }
+                    if !suppress {
+                        let addr = va.next_u64(core);
+                        put_bytes(core, addr, &units);
+                        assigned += 1;
+                    }
+                    pos += take;
+                } else {
+                    let take = n.min(input_bytes.len() - pos);
+                    if !suppress {
+                        let addr = va.next_u64(core);
+                        put_bytes(core, addr, &input_bytes[pos..pos + take]);
+                        assigned += 1;
+                    }
+                    pos += take;
                 }
-                pos += take;
             }
             's' => {
                 skip_ws(&mut pos);
                 let start = pos;
-                while pos < input_bytes.len()
-                    && !(input_bytes[pos] as char).is_whitespace()
-                    && pos - start < width
-                {
-                    pos += 1;
+                if wide {
+                    let mut count = 0usize;
+                    for ch in input[start..].chars() {
+                        if ch.is_whitespace()
+                            || count >= width
+                        {
+                            break;
+                        }
+                        pos += ch.len_utf8();
+                        count += 1;
+                    }
+                } else {
+                    while pos < input_bytes.len()
+                        && !(input_bytes[pos] as char).is_whitespace()
+                        && pos - start < width
+                    {
+                        pos += 1;
+                    }
                 }
                 if pos == start {
                     break;
@@ -53793,7 +54334,21 @@ fn sscanf_into(
                 if !suppress {
                     let addr = va.next_u64(core);
                     let text = String::from_utf8_lossy(&input_bytes[start..pos]).to_string();
-                    write_cstr(core, addr, &text, text.len() + 1);
+                    if wide {
+                        let mut units: Vec<u8> =
+                            text.chars()
+                                .flat_map(|ch| {
+                                    (ch as u32)
+                                        .to_le_bytes()
+                                })
+                                .collect();
+                        units.extend_from_slice(
+                            &0u32.to_le_bytes(),
+                        );
+                        put_bytes(core, addr, &units);
+                    } else {
+                        write_cstr(core, addr, &text, text.len() + 1);
+                    }
                     assigned += 1;
                 }
             }
@@ -81054,7 +81609,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FTIME);
+        assert_eq!(f::LAST, f::FXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -81416,7 +81971,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FTIME);
+        assert_eq!(f::LAST, f::FXPRINTF);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -81803,7 +82358,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FTIME);
+        assert_eq!(f::LAST, f::FXPRINTF);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -82160,7 +82715,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FTIME);
+        assert_eq!(f::LAST, f::FXPRINTF);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -82307,7 +82862,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FTIME);
+        assert_eq!(f::LAST, f::FXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -82515,7 +83070,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FTIME);
+                   f::FXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -82813,7 +83368,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FTIME);
+                   f::FXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -83225,7 +83780,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FTIME);
+                   f::FXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -83518,7 +84073,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FTIME);
+        assert_eq!(f::LAST, f::FXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -83762,7 +84317,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FTIME);
+                   f::FXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -83911,7 +84466,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FTIME);
+        assert_eq!(f::LAST, f::FXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -84132,7 +84687,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FTIME);
+                   f::FXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -84402,7 +84957,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FTIME);
+        assert_eq!(f::LAST, f::FXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -84675,7 +85230,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::FTIME);
+        assert_eq!(f::LAST, f::FXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -84952,7 +85507,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::FTIME);
+        assert_eq!(f::LAST, f::FXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -85240,7 +85795,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::FTIME);
+        assert_eq!(f::LAST, f::FXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -85591,7 +86146,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::FTIME);
+        assert_eq!(f::LAST, f::FXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86029,7 +86584,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::FTIME);
+        assert_eq!(f::LAST, f::FXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86347,7 +86902,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::FTIME);
+        assert_eq!(f::LAST, f::FXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86590,6 +87145,310 @@ mod tests {
         assert_eq!(call(
             &mut core, f::FCLOSE,
             [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ftok_funopen_fwide_fwprintf_fwscanf_fxprintf_guest_round_trip() {
+        // ftok packs id/dev/ino of a
+        // real guest file, funopen
+        // refuses callback streams
+        // honestly, fwide orients a
+        // stream once, fwprintf/
+        // fwscanf move wide text, and
+        // fxprintf is dxprintf's stream
+        // form. _fprintf stays 571.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_ftok", f::FTOK),
+            ("_funopen", f::FUNOPEN),
+            ("_fwide", f::FWIDE),
+            ("_fwprintf", f::FWPRINTF),
+            ("_fwscanf", f::FWSCANF),
+            ("_fxprintf", f::FXPRINTF),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(libsys_fn_for_symbol("_fprintf"),
+                   Some(f::FPRINTF));
+        assert_eq!(f::FPRINTF, 571);
+        assert_eq!(f::LAST, f::FXPRINTF);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call_sp = |core: &mut BridgeCore,
+                       index: u32,
+                       x: [u64; 9],
+                       sp: u64|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 { call_sp(core, index, x, 0) };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let wide = |core: &mut BridgeCore,
+                    text: &str|
+         -> u64 {
+            let addr = core.data_alloc(
+                (text.chars().count() + 1) * 4,
+                8);
+            let mut units: Vec<u8> = text
+                .chars()
+                .flat_map(|ch| {
+                    (ch as u32).to_le_bytes()
+                })
+                .collect();
+            units.extend_from_slice(
+                &0u32.to_le_bytes());
+            core.write_bytes(addr, &units).unwrap();
+            addr
+        };
+        // Real guest sandbox file.
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-ftok-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("key.txt"), b"k")
+            .unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        // ftok: Darwin packing of the
+        // host file's dev/ino, stable
+        // per id, id in the top byte.
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(
+            root.join("key.txt")).unwrap();
+        let expect = (((0x41u64) << 24)
+            | ((meta.dev() & 0xff) << 16)
+            | (meta.ino() & 0xffff)) as u32 as i32;
+        let path = write_cstr(&mut core, "/key.txt");
+        assert_eq!(call(
+            &mut core, f::FTOK,
+            [path, 0x41, 0, 0, 0, 0, 0, 0, 0]),
+            expect as i64);
+        assert_eq!(call(
+            &mut core, f::FTOK,
+            [path, 0x141, 0, 0, 0, 0, 0, 0, 0]),
+            expect as i64);
+        let missing =
+            write_cstr(&mut core, "/nope.txt");
+        assert_eq!(call(
+            &mut core, f::FTOK,
+            [missing, 0x41, 0, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), ENOENT);
+        assert_eq!(call(
+            &mut core, f::FTOK,
+            [0, 0x41, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call(
+            &mut core, f::FTOK,
+            [path, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // funopen: no direction EINVAL,
+        // a real callback set ENOTSUP,
+        // no stream either way.
+        assert_eq!(call(
+            &mut core, f::FUNOPEN,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(
+            &mut core, f::FUNOPEN,
+            [0x1234, 0x5000, 0, 0, 0x6000,
+             0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        // fwide/fwprintf over an
+        // fmemopen stream.
+        let buf = core.data_alloc(128, 8);
+        let mode_w = write_cstr(&mut core, "w+");
+        let stream = call(
+            &mut core, f::FMEMOPEN,
+            [buf, 128, mode_w, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(stream, 0);
+        let stream = stream as u64;
+        assert_eq!(call(
+            &mut core, f::FWIDE,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let wfmt = wide(&mut core, "hi %s %d %c\n");
+        let wstr = wide(&mut core, "wide");
+        let va = core.data_alloc(24, 8);
+        core.write_u64(va, wstr);
+        core.write_u64(va + 8, 42);
+        core.write_u64(va + 16, '!' as u64);
+        assert_eq!(call_sp(
+            &mut core, f::FWPRINTF,
+            [stream, wfmt, 0, 0, 0, 0, 0, 0, 0],
+            va), 13);
+        assert_eq!(call(
+            &mut core, f::FWIDE,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        // Orientation cannot flip.
+        assert_eq!(call(
+            &mut core, f::FWIDE,
+            [stream, (-1i64) as u64, 0, 0, 0,
+             0, 0, 0, 0]), 1);
+        // Byte formatted output on a
+        // wide stream refuses.
+        let nfmt = write_cstr(&mut core, "no\n");
+        assert_eq!(call_sp(
+            &mut core, f::FPRINTF,
+            [stream, nfmt, 0, 0, 0, 0, 0, 0, 0],
+            va), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // The bytes really landed.
+        assert_eq!(call(
+            &mut core, f::FFLUSH,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(
+            &core.read_bytes(buf, 13).unwrap(),
+            b"hi wide 42 !\n");
+        // fwprintf errors: unknown
+        // FILE EBADF, NULL format
+        // EFAULT, invalid %lc EILSEQ.
+        assert_eq!(call_sp(
+            &mut core, f::FWPRINTF,
+            [0xdead, wfmt, 0, 0, 0, 0, 0, 0, 0],
+            va), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        assert_eq!(call_sp(
+            &mut core, f::FWPRINTF,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0],
+            va), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        let cfmt = wide(&mut core, "%c");
+        core.write_u64(va, 0xd800);
+        assert_eq!(call_sp(
+            &mut core, f::FWPRINTF,
+            [stream, cfmt, 0, 0, 0, 0, 0, 0, 0],
+            va), -1);
+        assert_eq!(errno(&mut core), EILSEQ);
+        assert_eq!(call(
+            &mut core, f::FWIDE,
+            [0xdead, 1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EBADF);
+        assert_eq!(call(
+            &mut core, f::FCLOSE,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // fwscanf: %d and %s into wide
+        // storage, tail pushed back.
+        let inbuf = core.data_alloc(64, 8);
+        core.write_bytes(inbuf, b"42 hello rest\0")
+            .unwrap();
+        let mode_r = write_cstr(&mut core, "r");
+        let rstream = call(
+            &mut core, f::FMEMOPEN,
+            [inbuf, 64, mode_r, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(rstream, 0);
+        let rstream = rstream as u64;
+        let sfmt = wide(&mut core, "%d %s");
+        let intp = core.data_alloc(8, 8);
+        let wbuf = core.data_alloc(64, 8);
+        core.write_u64(va, intp);
+        core.write_u64(va + 8, wbuf);
+        assert_eq!(call_sp(
+            &mut core, f::FWSCANF,
+            [rstream, sfmt, 0, 0, 0, 0, 0, 0, 0],
+            va), 2);
+        assert_eq!(core.read_u64(intp).unwrap()
+                   & 0xffff_ffff, 42);
+        assert_eq!(read_wide_cstr(&core, wbuf)
+                   .as_deref(), Some("hello"));
+        assert_eq!(call(
+            &mut core, f::FWIDE,
+            [rstream, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(
+            &mut core, f::FCLOSE,
+            [rstream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Byte-oriented stream refuses
+        // the wide family.
+        let bbuf = core.data_alloc(64, 8);
+        let bstream = call(
+            &mut core, f::FMEMOPEN,
+            [bbuf, 64, mode_w, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(bstream, 0);
+        let bstream = bstream as u64;
+        assert_eq!(call(
+            &mut core, f::FWIDE,
+            [bstream, (-1i64) as u64, 0, 0, 0,
+             0, 0, 0, 0]), -1);
+        assert_eq!(call_sp(
+            &mut core, f::FWPRINTF,
+            [bstream, wfmt, 0, 0, 0, 0, 0, 0, 0],
+            va), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call_sp(
+            &mut core, f::FWSCANF,
+            [bstream, sfmt, 0, 0, 0, 0, 0, 0, 0],
+            va), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // fxprintf: NULL domain runs
+        // standard conversions, a
+        // domain ENOTSUP, a bad loc
+        // EINVAL, NULL format EFAULT,
+        // unknown FILE EBADF.
+        let xfmt = write_cstr(&mut core, "%s=%d");
+        let xstr = write_cstr(&mut core, "n");
+        core.write_u64(va, xstr);
+        core.write_u64(va + 8, 7);
+        assert_eq!(call_sp(
+            &mut core, f::FXPRINTF,
+            [bstream, 0, 0, xfmt, 0, 0, 0, 0, 0],
+            va), 3);
+        assert_eq!(call(
+            &mut core, f::FFLUSH,
+            [bstream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(
+            &core.read_bytes(bbuf, 3).unwrap(),
+            b"n=7");
+        assert_eq!(call_sp(
+            &mut core, f::FXPRINTF,
+            [bstream, 0x9999, 0, xfmt, 0, 0, 0,
+             0, 0], va), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert_eq!(call_sp(
+            &mut core, f::FXPRINTF,
+            [bstream, 0, 0x9999, xfmt, 0, 0, 0,
+             0, 0], va), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call_sp(
+            &mut core, f::FXPRINTF,
+            [bstream, 0, 0, 0, 0, 0, 0, 0, 0],
+            va), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call_sp(
+            &mut core, f::FXPRINTF,
+            [0xdead, 0, 0, xfmt, 0, 0, 0, 0, 0],
+            va), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        assert_eq!(call(
+            &mut core, f::FCLOSE,
+            [bstream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
