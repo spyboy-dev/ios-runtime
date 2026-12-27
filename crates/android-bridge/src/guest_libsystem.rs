@@ -5112,7 +5112,34 @@ pub mod libsys_fn {
     pub const ACL_SET_FD_NP: u32 = 2025;
     pub const ACL_SET_FILE: u32 = 2026;
     pub const ACL_SET_LINK_NP: u32 = 2027;
-    pub const LAST: u32 = 2027;
+    // DBM family past acl_set_link_np so
+    // no existing index moves: all eleven
+    // were registry symbols only, no alias
+    // or handler anywhere in the bridge.
+    // Handler slice: bridge-held DBM*
+    // handles over an in-memory key/value
+    // map per open database (datum copies
+    // in and out, firstkey/nextkey walk a
+    // snapshot order), persisted only as a
+    // bridge-format file under the guest
+    // path on store/close if the slice
+    // chooses; no host dbm/ndbm library
+    // and no Berkeley DB file format is
+    // claimed. dbm_dirfno answers the
+    // bridge fd only if one is really
+    // held, else -1/EBADF honestly.
+    pub const DBM_CLEARERR: u32 = 2028;
+    pub const DBM_CLOSE: u32 = 2029;
+    pub const DBM_DELETE: u32 = 2030;
+    pub const DBM_DIRFNO: u32 = 2031;
+    pub const DBM_ERROR: u32 = 2032;
+    pub const DBM_FETCH: u32 = 2033;
+    pub const DBM_FIRSTKEY: u32 = 2034;
+    pub const DBM_FORDER: u32 = 2035;
+    pub const DBM_NEXTKEY: u32 = 2036;
+    pub const DBM_OPEN: u32 = 2037;
+    pub const DBM_STORE: u32 = 2038;
+    pub const LAST: u32 = 2038;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6387,6 +6414,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_acl_set_file" => f::ACL_SET_FILE,
         "_acl_set_link_np" =>
             f::ACL_SET_LINK_NP,
+        "_dbm_clearerr" => f::DBM_CLEARERR,
+        "_dbm_close" => f::DBM_CLOSE,
+        "_dbm_delete" => f::DBM_DELETE,
+        "_dbm_dirfno" => f::DBM_DIRFNO,
+        "_dbm_error" => f::DBM_ERROR,
+        "_dbm_fetch" => f::DBM_FETCH,
+        "_dbm_firstkey" => f::DBM_FIRSTKEY,
+        "_dbm_forder" => f::DBM_FORDER,
+        "_dbm_nextkey" => f::DBM_NEXTKEY,
+        "_dbm_open" => f::DBM_OPEN,
+        "_dbm_store" => f::DBM_STORE,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
