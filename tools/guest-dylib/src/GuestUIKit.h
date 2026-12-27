@@ -7467,6 +7467,54 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITableViewDropProposal : NSObject {
+@public
+    NSInteger _operation;
+    NSInteger _intent;
+    BOOL _precise;
+    BOOL _prefersFullSizePreview;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithOperation:(NSInteger)operation;
+- (id)initWithDropOperation:(NSInteger)operation;
+- (id)initWithOperation:(NSInteger)operation
+    intent:(NSInteger)intent;
+- (id)initWithDropOperation:(NSInteger)operation
+    intent:(NSInteger)intent;
+- (NSInteger)operation;
+- (NSInteger)intent;
+- (BOOL)isPrecise;
+- (BOOL)precise;
+- (void)setPrecise:(BOOL)precise;
+- (BOOL)prefersFullSizePreview;
+- (void)setPrefersFullSizePreview:(BOOL)prefers;
+- (NSString *)description;
+@end
+
+@interface UITableViewFocusUpdateContext : NSObject {
+@public
+    id _previouslyFocusedIndexPath;
+    id _nextFocusedIndexPath;
+    id _previouslyFocusedView;
+    id _nextFocusedView;
+    NSInteger _focusHeading;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)previouslyFocusedIndexPath;
+- (void)setPreviouslyFocusedIndexPath:(id)path;
+- (id)nextFocusedIndexPath;
+- (void)setNextFocusedIndexPath:(id)path;
+- (id)previouslyFocusedView;
+- (void)setPreviouslyFocusedView:(id)view;
+- (id)nextFocusedView;
+- (void)setNextFocusedView:(id)view;
+- (NSInteger)focusHeading;
+- (void)setFocusHeading:(NSInteger)heading;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

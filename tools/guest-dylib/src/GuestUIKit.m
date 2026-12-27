@@ -23941,3 +23941,101 @@ viewControllerProvider:(id)provider {
         _previewParametersProvider];
 }
 @end
+
+@implementation UITableViewDropProposal
+- (id)init {
+    self = [super init];
+    if (self) {
+        _operation = 0;
+        _intent = 0;
+        _precise = NO;
+        _prefersFullSizePreview = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithOperation:(NSInteger)operation {
+    return [self initWithOperation:operation intent:0];
+}
+- (id)initWithDropOperation:(NSInteger)operation {
+    return [self initWithOperation:operation intent:0];
+}
+- (id)initWithOperation:(NSInteger)operation
+    intent:(NSInteger)intent {
+    if (operation < 0 || operation > 3) return nil;
+    if (intent < 0 || intent > 2) return nil;
+    self = [super init];
+    if (self) {
+        _operation = operation;
+        _intent = intent;
+        _precise = NO;
+        _prefersFullSizePreview = NO;
+    }
+    return self;
+}
+- (id)initWithDropOperation:(NSInteger)operation
+    intent:(NSInteger)intent {
+    return [self initWithOperation:operation intent:intent];
+}
+- (NSInteger)operation { return _operation; }
+- (NSInteger)intent { return _intent; }
+- (BOOL)isPrecise { return _precise; }
+- (BOOL)precise { return _precise; }
+- (void)setPrecise:(BOOL)precise { _precise = precise; }
+- (BOOL)prefersFullSizePreview {
+    return _prefersFullSizePreview;
+}
+- (void)setPrefersFullSizePreview:(BOOL)prefers {
+    _prefersFullSizePreview = prefers;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITableViewDropProposal: operation=%ld intent=%ld precise=%d prefersFullSizePreview=%d>",
+        (long)_operation, (long)_intent, _precise,
+        _prefersFullSizePreview];
+}
+@end
+
+@implementation UITableViewFocusUpdateContext
+- (id)init {
+    self = [super init];
+    if (self) {
+        _previouslyFocusedIndexPath = nil;
+        _nextFocusedIndexPath = nil;
+        _previouslyFocusedView = nil;
+        _nextFocusedView = nil;
+        _focusHeading = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)previouslyFocusedIndexPath {
+    return _previouslyFocusedIndexPath;
+}
+- (void)setPreviouslyFocusedIndexPath:(id)path {
+    _previouslyFocusedIndexPath = path;
+}
+- (id)nextFocusedIndexPath { return _nextFocusedIndexPath; }
+- (void)setNextFocusedIndexPath:(id)path {
+    _nextFocusedIndexPath = path;
+}
+- (id)previouslyFocusedView { return _previouslyFocusedView; }
+- (void)setPreviouslyFocusedView:(id)view {
+    _previouslyFocusedView = view;
+}
+- (id)nextFocusedView { return _nextFocusedView; }
+- (void)setNextFocusedView:(id)view {
+    _nextFocusedView = view;
+}
+- (NSInteger)focusHeading { return _focusHeading; }
+- (void)setFocusHeading:(NSInteger)heading {
+    if (heading < 0 || heading > 6) return;
+    _focusHeading = heading;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITableViewFocusUpdateContext: previouslyFocusedIndexPath=%@ nextFocusedIndexPath=%@ focusHeading=%ld>",
+        _previouslyFocusedIndexPath, _nextFocusedIndexPath,
+        (long)_focusHeading];
+}
+@end
