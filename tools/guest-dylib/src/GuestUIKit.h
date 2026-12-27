@@ -6963,6 +6963,75 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UIShadowProperties : NSObject {
+@public
+    id _color;
+    CGSize _offset;
+    double _opacity;
+    double _radius;
+    id _path;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)color;
+- (void)setColor:(id)color;
+- (CGSize)offset;
+- (void)setOffset:(CGSize)offset;
+- (double)opacity;
+- (void)setOpacity:(double)opacity;
+- (double)radius;
+- (void)setRadius:(double)radius;
+- (id)path;
+- (void)setPath:(id)path;
+- (NSString *)description;
+@end
+
+@interface UIShape : NSObject {
+@public
+    NSString *_kind;
+    double _cornerRadius;
+    NSInteger _cornerCurve;
+    NSInteger _maskedCorners;
+    CGRect _fixedRect;
+    double _inset;
+    UIEdgeInsets _insets;
+    id _bezierPath;
+    id _provider;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
++ (id)capsuleShape;
++ (id)circleShape;
++ (id)rectShape;
++ (id)rectShapeWithCornerRadius:(double)cornerRadius;
++ (id)rectShapeWithCornerRadius:(double)cornerRadius
+                    cornerCurve:(NSInteger)cornerCurve;
++ (id)rectShapeWithCornerRadius:(double)cornerRadius
+                    cornerCurve:(NSInteger)cornerCurve
+                  maskedCorners:(NSInteger)maskedCorners;
++ (id)fixedRectShapeWithRect:(CGRect)rect;
++ (id)fixedRectShapeWithRect:(CGRect)rect
+                cornerRadius:(double)cornerRadius;
++ (id)fixedRectShapeWithRect:(CGRect)rect
+                cornerRadius:(double)cornerRadius
+                 cornerCurve:(NSInteger)cornerCurve
+               maskedCorners:(NSInteger)maskedCorners;
++ (id)shapeWithBezierPath:(id)bezierPath;
++ (id)shapeWithProvider:(id)provider;
+- (id)shapeByApplyingInset:(double)inset;
+- (id)shapeByApplyingInsets:(UIEdgeInsets)insets;
+- (id)resolvedShapeInContext:(id)context;
+- (NSString *)kind;
+- (double)cornerRadius;
+- (NSInteger)cornerCurve;
+- (NSInteger)maskedCorners;
+- (CGRect)fixedRect;
+- (double)inset;
+- (id)bezierPath;
+- (id)provider;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

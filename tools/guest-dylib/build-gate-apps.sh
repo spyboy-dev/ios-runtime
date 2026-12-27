@@ -648,3 +648,5 @@ build_one searchsuggestionitem GateSearchSuggestionItemApp com.example.gate.sear
 build_one searchtab GateSearchTabApp com.example.gate.searchtab
 build_one searchtextfield GateSearchTextFieldApp com.example.gate.searchtextfield
 build_one searchtoken GateSearchTokenApp com.example.gate.searchtoken
+build_one shadowproperties GateShadowPropertiesApp com.example.gate.shadowproperties
+build_one shape GateShapeApp com.example.gate.shape

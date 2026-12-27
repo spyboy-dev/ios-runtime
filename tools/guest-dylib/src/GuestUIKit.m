@@ -22814,3 +22814,187 @@ viewControllerProvider:(id)provider {
         _text, _icon, _representedObject];
 }
 @end
+
+@implementation UIShadowProperties
+- (id)init {
+    self = [super init];
+    if (self) {
+        _color = nil;
+        _offset = CGSizeMake(0, 0);
+        _opacity = 0;
+        _radius = 0;
+        _path = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)color { return _color; }
+- (void)setColor:(id)color { _color = color; }
+- (CGSize)offset { return _offset; }
+- (void)setOffset:(CGSize)offset { _offset = offset; }
+- (double)opacity { return _opacity; }
+- (void)setOpacity:(double)opacity {
+    if (opacity < 0 || opacity > 1) return;
+    _opacity = opacity;
+}
+- (double)radius { return _radius; }
+- (void)setRadius:(double)radius {
+    if (radius < 0) return;
+    _radius = radius;
+}
+- (id)path { return _path; }
+- (void)setPath:(id)path { _path = path; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIShadowProperties: color=%@ offset=%gx%g opacity=%g radius=%g path=%@>",
+        _color, _offset.width, _offset.height,
+        _opacity, _radius, _path];
+}
+@end
+
+@implementation UIShape
+- (id)init {
+    self = [super init];
+    if (self) {
+        _kind = @"rect";
+        _cornerRadius = 0;
+        _cornerCurve = 0;
+        _maskedCorners = 15;
+        _fixedRect = CGRectMake(0, 0, 0, 0);
+        _inset = 0;
+        _insets = UIEdgeInsetsMake(0, 0, 0, 0);
+        _bezierPath = nil;
+        _provider = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
++ (id)capsuleShape {
+    UIShape *shape = [[self alloc] init];
+    shape->_kind = @"capsule";
+    return shape;
+}
++ (id)circleShape {
+    UIShape *shape = [[self alloc] init];
+    shape->_kind = @"circle";
+    return shape;
+}
++ (id)rectShape { return [[self alloc] init]; }
++ (id)rectShapeWithCornerRadius:(double)cornerRadius {
+    return [self rectShapeWithCornerRadius:cornerRadius
+                               cornerCurve:0 maskedCorners:15];
+}
++ (id)rectShapeWithCornerRadius:(double)cornerRadius
+                    cornerCurve:(NSInteger)cornerCurve {
+    return [self rectShapeWithCornerRadius:cornerRadius
+                               cornerCurve:cornerCurve maskedCorners:15];
+}
++ (id)rectShapeWithCornerRadius:(double)cornerRadius
+                    cornerCurve:(NSInteger)cornerCurve
+                  maskedCorners:(NSInteger)maskedCorners {
+    if (cornerRadius < 0 ||
+        (cornerCurve != 0 && cornerCurve != 1) ||
+        maskedCorners < 0 || maskedCorners > 15) {
+        return nil;
+    }
+    UIShape *shape = [[self alloc] init];
+    shape->_cornerRadius = cornerRadius;
+    shape->_cornerCurve = cornerCurve;
+    shape->_maskedCorners = maskedCorners;
+    return shape;
+}
++ (id)fixedRectShapeWithRect:(CGRect)rect {
+    return [self fixedRectShapeWithRect:rect cornerRadius:0
+                            cornerCurve:0 maskedCorners:15];
+}
++ (id)fixedRectShapeWithRect:(CGRect)rect
+                cornerRadius:(double)cornerRadius {
+    return [self fixedRectShapeWithRect:rect
+                           cornerRadius:cornerRadius
+                            cornerCurve:0 maskedCorners:15];
+}
++ (id)fixedRectShapeWithRect:(CGRect)rect
+                cornerRadius:(double)cornerRadius
+                 cornerCurve:(NSInteger)cornerCurve
+               maskedCorners:(NSInteger)maskedCorners {
+    if (cornerRadius < 0 ||
+        (cornerCurve != 0 && cornerCurve != 1) ||
+        maskedCorners < 0 || maskedCorners > 15) {
+        return nil;
+    }
+    UIShape *shape = [[self alloc] init];
+    shape->_kind = @"fixedRect";
+    shape->_fixedRect = rect;
+    shape->_cornerRadius = cornerRadius;
+    shape->_cornerCurve = cornerCurve;
+    shape->_maskedCorners = maskedCorners;
+    return shape;
+}
++ (id)shapeWithBezierPath:(id)bezierPath {
+    if (bezierPath == nil) return nil;
+    UIShape *shape = [[self alloc] init];
+    shape->_kind = @"bezierPath";
+    shape->_bezierPath = bezierPath;
+    return shape;
+}
++ (id)shapeWithProvider:(id)provider {
+    if (provider == nil) return nil;
+    UIShape *shape = [[self alloc] init];
+    shape->_kind = @"provider";
+    shape->_provider = provider;
+    return shape;
+}
+- (id)copyShape {
+    UIShape *shape = [[UIShape alloc] init];
+    shape->_kind = _kind;
+    shape->_cornerRadius = _cornerRadius;
+    shape->_cornerCurve = _cornerCurve;
+    shape->_maskedCorners = _maskedCorners;
+    shape->_fixedRect = _fixedRect;
+    shape->_inset = _inset;
+    shape->_insets = _insets;
+    shape->_bezierPath = _bezierPath;
+    shape->_provider = _provider;
+    return shape;
+}
+- (id)shapeByApplyingInset:(double)inset {
+    UIShape *shape = [self copyShape];
+    shape->_inset += inset;
+    shape->_insets.top += inset;
+    shape->_insets.left += inset;
+    shape->_insets.bottom += inset;
+    shape->_insets.right += inset;
+    return shape;
+}
+- (id)shapeByApplyingInsets:(UIEdgeInsets)insets {
+    UIShape *shape = [self copyShape];
+    shape->_insets.top += insets.top;
+    shape->_insets.left += insets.left;
+    shape->_insets.bottom += insets.bottom;
+    shape->_insets.right += insets.right;
+    return shape;
+}
+- (id)resolvedShapeInContext:(id)context {
+    // No layout context exists, so
+    // the stored shape is copied,
+    // not a faked resolved path.
+    return [self copyShape];
+}
+- (NSString *)kind { return _kind; }
+- (double)cornerRadius { return _cornerRadius; }
+- (NSInteger)cornerCurve { return _cornerCurve; }
+- (NSInteger)maskedCorners { return _maskedCorners; }
+- (CGRect)fixedRect { return _fixedRect; }
+- (double)inset { return _inset; }
+- (id)bezierPath { return _bezierPath; }
+- (id)provider { return _provider; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIShape: kind=%@ cornerRadius=%g cornerCurve=%ld maskedCorners=%ld rect=%g,%g,%gx%g inset=%g bezierPath=%@ provider=%@>",
+        _kind, _cornerRadius, (long)_cornerCurve,
+        (long)_maskedCorners, _fixedRect.origin.x,
+        _fixedRect.origin.y, _fixedRect.size.width,
+        _fixedRect.size.height, _inset,
+        _bezierPath, _provider];
+}
+@end
