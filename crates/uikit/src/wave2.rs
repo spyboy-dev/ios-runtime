@@ -361,6 +361,8 @@ pub struct Wave2State {
     pub scroll_edge_element_container_interactions: HashMap<u64, ScrollEdgeElementContainerInteractionState>,
     pub search_container_view_controllers: HashMap<u64, SearchContainerViewControllerState>,
     pub search_display_controllers: HashMap<u64, SearchDisplayControllerState>,
+    pub search_suggestion_items: HashMap<u64, SearchSuggestionItemState>,
+    pub search_tabs: HashMap<u64, SearchTabState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3969,6 +3971,51 @@ pub struct SearchDisplayControllerState {
     pub search_results_title: String,
     pub is_active: bool,
     pub displays_search_bar_in_navigation_bar: bool,
+}
+
+/// A UISearchSuggestionItem
+/// (gate widening 304).
+/// Suggestion, attributed
+/// suggestion, description,
+/// icon image and represented
+/// object held real; no search
+/// suggestion UI is presented.
+#[derive(Debug, Clone, Default)]
+pub struct SearchSuggestionItemState {
+    pub localized_suggestion: String,
+    pub localized_attributed_suggestion: Option<Vec<AttrRun>>,
+    pub localized_description: String,
+    pub icon_image: u64,
+    pub represented_object: u64,
+}
+
+/// A UISearchTab
+/// (gate widening 305).
+/// Identifier, title, image,
+/// view-controller provider
+/// and automatically-activates-
+/// search held real (default
+/// true); no tab bar or search
+/// UI is presented or faked.
+#[derive(Debug, Clone)]
+pub struct SearchTabState {
+    pub identifier: String,
+    pub title: String,
+    pub image: u64,
+    pub view_controller_provider: u64,
+    pub automatically_activates_search: bool,
+}
+
+impl Default for SearchTabState {
+    fn default() -> Self {
+        Self {
+            identifier: String::new(),
+            title: String::new(),
+            image: 0,
+            view_controller_provider: 0,
+            automatically_activates_search: true,
+        }
+    }
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9679,6 +9726,10 @@ impl UIKitRuntime {
             Some("UISearchContainerViewController")
         } else if w.search_display_controllers.contains_key(&handle) {
             Some("UISearchDisplayController")
+        } else if w.search_suggestion_items.contains_key(&handle) {
+            Some("UISearchSuggestionItem")
+        } else if w.search_tabs.contains_key(&handle) {
+            Some("UISearchTab")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
