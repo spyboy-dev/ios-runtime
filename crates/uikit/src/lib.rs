@@ -3921,6 +3921,8 @@ impl UIKitRuntime {
             ("UITextSearchOptions", Some("NSObject")),
             ("UITextSearchingFindSession", Some("NSObject")),
             ("UITextSelectionDisplayInteraction", Some("NSObject")),
+            ("UITitlebar", Some("NSObject")),
+            ("UIToolTipConfiguration", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19251,6 +19253,77 @@ mod tests {
 
 
 
+
+    #[test]
+    fn titlebar_and_tooltip_configuration_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let tb = "UITitlebar";
+        let tc = "UIToolTipConfiguration";
+
+        let w = rt.alloc_aux(tb);
+        rt.setup_aux_state(w, tb);
+        send(&mut rt, tb, "init", w, &[]);
+        assert_eq!(send(&mut rt, tb, "autoHidesToolbarInFullScreen", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tb, "representedURL", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tb, "separatorStyle", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tb, "titleVisibility", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tb, "toolbar", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tb, "toolbarStyle", w, &[]), DispatchValue::Int(0));
+        send(&mut rt, tb, "setAutoHidesToolbarInFullScreen:", w, &[DispatchArg::Int(1)]);
+        send(&mut rt, tb, "setRepresentedURL:", w, &[DispatchArg::Object(111)]);
+        send(&mut rt, tb, "setSeparatorStyle:", w, &[DispatchArg::Int(2)]);
+        send(&mut rt, tb, "setTitleVisibility:", w, &[DispatchArg::Int(1)]);
+        send(&mut rt, tb, "setToolbar:", w, &[DispatchArg::Object(222)]);
+        send(&mut rt, tb, "setToolbarStyle:", w, &[DispatchArg::Int(3)]);
+        assert_eq!(send(&mut rt, tb, "autoHidesToolbarInFullScreen", w, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tb, "representedURL", w, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, tb, "separatorStyle", w, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, tb, "titleVisibility", w, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tb, "toolbar", w, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, tb, "toolbarStyle", w, &[]), DispatchValue::Int(3));
+        match send(&mut rt, tb, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("toolbar=222"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(tb, "setToolbar:", w,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert_eq!(send(&mut rt, tb, "toolbar", w, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, tb, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tb, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, tb, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tb, "toolbar", w, &[]), DispatchValue::Object(0));
+
+        let a = rt.alloc_aux(tc);
+        rt.setup_aux_state(a, tc);
+        send(&mut rt, tc, "init", a, &[]);
+        assert_eq!(send(&mut rt, tc, "toolTip", a, &[]), DispatchValue::Object(0));
+        send(&mut rt, tc, "initWithToolTip:inRect:", a,
+            &[DispatchArg::Object(333),
+              DispatchArg::Rect(CGRect::new(1.0, 2.0, 30.0, 40.0))]);
+        assert_eq!(send(&mut rt, tc, "toolTip", a, &[]), DispatchValue::Object(333));
+        assert_eq!(send(&mut rt, tc, "sourceRect", a, &[]),
+            DispatchValue::Rect(CGRect::new(1.0, 2.0, 30.0, 40.0)));
+        match send(&mut rt, tc, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("toolTip=333"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(tc, "initWithToolTip:", a,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(tc, "setToolTip:", a,
+            &[DispatchArg::Object(9)]).is_err());
+        assert_eq!(send(&mut rt, tc, "toolTip", a, &[]), DispatchValue::Object(333));
+        send(&mut rt, tc, "configurationWithToolTip:", a, &[DispatchArg::Object(444)]);
+        assert_eq!(send(&mut rt, tc, "toolTip", a, &[]), DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, tc, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tc, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, tc, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tc, "toolTip", a, &[]), DispatchValue::Object(0));
+    }
 
     #[test]
     fn text_searching_find_session_and_selection_display_interaction_hold_real_values() {

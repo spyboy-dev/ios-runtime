@@ -25312,3 +25312,92 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         _textInput, _delegate, (int)_activated];
 }
 @end
+
+@implementation UITitlebar
+- (id)init {
+    self = [super init];
+    if (self) {
+        _autoHidesToolbarInFullScreen = NO;
+        _representedURL = nil;
+        _separatorStyle = 0;
+        _titleVisibility = 0;
+        _toolbar = nil;
+        _toolbarStyle = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (BOOL)autoHidesToolbarInFullScreen {
+    return _autoHidesToolbarInFullScreen;
+}
+- (void)setAutoHidesToolbarInFullScreen:(BOOL)value {
+    _autoHidesToolbarInFullScreen = value;
+}
+- (id)representedURL { return _representedURL; }
+- (void)setRepresentedURL:(id)value { _representedURL = value; }
+- (NSInteger)separatorStyle { return _separatorStyle; }
+- (void)setSeparatorStyle:(NSInteger)value {
+    _separatorStyle = value;
+}
+- (NSInteger)titleVisibility { return _titleVisibility; }
+- (void)setTitleVisibility:(NSInteger)value {
+    _titleVisibility = value;
+}
+- (id)toolbar { return _toolbar; }
+- (void)setToolbar:(id)value { _toolbar = value; }
+- (NSInteger)toolbarStyle { return _toolbarStyle; }
+- (void)setToolbarStyle:(NSInteger)value {
+    _toolbarStyle = value;
+}
+// No titlebar shown/faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITitlebar: autoHides=%d representedURL=%@ separatorStyle=%ld titleVisibility=%ld toolbar=%@ toolbarStyle=%ld>",
+        (int)_autoHidesToolbarInFullScreen, _representedURL,
+        (long)_separatorStyle, (long)_titleVisibility,
+        _toolbar, (long)_toolbarStyle];
+}
+@end
+
+@implementation UIToolTipConfiguration
++ (id)configurationWithToolTip:(id)toolTip {
+    return [[UIToolTipConfiguration alloc]
+        initWithToolTip:toolTip];
+}
++ (id)configurationWithToolTip:(id)toolTip
+        inRect:(CGRect)rect {
+    return [[UIToolTipConfiguration alloc]
+        initWithToolTip:toolTip inRect:rect];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _toolTip = nil;
+        _sourceRect = CGRectMake(0, 0, 0, 0);
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithToolTip:(id)toolTip {
+    self = [self init];
+    if (self) _toolTip = toolTip;
+    return self;
+}
+- (id)initWithToolTip:(id)toolTip in:(id)view {
+    return [self initWithToolTip:toolTip];
+}
+- (id)initWithToolTip:(id)toolTip inRect:(CGRect)rect {
+    self = [self initWithToolTip:toolTip];
+    if (self) _sourceRect = rect;
+    return self;
+}
+- (id)toolTip { return _toolTip; }
+- (CGRect)sourceRect { return _sourceRect; }
+// No tool tip shown/faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIToolTipConfiguration: toolTip=%@ sourceRect=%g,%g,%g,%g>",
+        _toolTip, _sourceRect.origin.x, _sourceRect.origin.y,
+        _sourceRect.size.width, _sourceRect.size.height];
+}
+@end

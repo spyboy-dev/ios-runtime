@@ -8037,6 +8037,49 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITitlebar : NSObject {
+@public
+    BOOL _autoHidesToolbarInFullScreen;
+    id _representedURL;
+    NSInteger _separatorStyle;
+    NSInteger _titleVisibility;
+    id _toolbar;
+    NSInteger _toolbarStyle;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)autoHidesToolbarInFullScreen;
+- (void)setAutoHidesToolbarInFullScreen:(BOOL)value;
+- (id)representedURL;
+- (void)setRepresentedURL:(id)value;
+- (NSInteger)separatorStyle;
+- (void)setSeparatorStyle:(NSInteger)value;
+- (NSInteger)titleVisibility;
+- (void)setTitleVisibility:(NSInteger)value;
+- (id)toolbar;
+- (void)setToolbar:(id)value;
+- (NSInteger)toolbarStyle;
+- (void)setToolbarStyle:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface UIToolTipConfiguration : NSObject {
+@public
+    id _toolTip;
+    CGRect _sourceRect;
+}
++ (id)configurationWithToolTip:(id)toolTip;
++ (id)configurationWithToolTip:(id)toolTip inRect:(CGRect)rect;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithToolTip:(id)toolTip;
+- (id)initWithToolTip:(id)toolTip in:(id)view;
+- (id)initWithToolTip:(id)toolTip inRect:(CGRect)rect;
+- (id)toolTip;
+- (CGRect)sourceRect;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

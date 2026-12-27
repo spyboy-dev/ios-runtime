@@ -17606,6 +17606,154 @@ fn text_selection_display_interaction_dispatch(rt: &mut UIKitRuntime, handle: u6
     Some(Ok(result))
 }
 
+fn titlebar_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 362.
+    // Auto-hide, URL, styles,
+    // visibility and toolbar
+    // held real; wrong types
+    // raise
+    // NSInvalidArgumentException,
+    // old values stay. No
+    // titlebar shown faked.
+    let state = rt.wave2.titlebars.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITitlebar {what}"
+        ))))
+    };
+    let int_arg = |i: usize| match args.get(i) {
+        Some(DispatchArg::Int(v)) => Some(*v),
+        _ => None,
+    };
+    let obj_arg = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.titlebars.insert(handle, TitlebarState::default());
+            DispatchValue::Object(handle)
+        }
+        "setAutoHidesToolbarInFullScreen:" => {
+            let Some(v) = int_arg(0) else { return invalid("autoHidesToolbarInFullScreen must be a boolean") };
+            let mut fresh = state.clone(); fresh.auto_hides_toolbar = v != 0;
+            rt.wave2.titlebars.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setRepresentedURL:" => {
+            let Some(v) = obj_arg(0) else { return invalid("representedURL must be an object") };
+            let mut fresh = state.clone(); fresh.represented_url = v;
+            rt.wave2.titlebars.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setSeparatorStyle:" => {
+            let Some(v) = int_arg(0) else { return invalid("separatorStyle must be an integer") };
+            let mut fresh = state.clone(); fresh.separator_style = v;
+            rt.wave2.titlebars.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setTitleVisibility:" => {
+            let Some(v) = int_arg(0) else { return invalid("titleVisibility must be an integer") };
+            let mut fresh = state.clone(); fresh.title_visibility = v;
+            rt.wave2.titlebars.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setToolbar:" => {
+            let Some(v) = obj_arg(0) else { return invalid("toolbar must be an object") };
+            let mut fresh = state.clone(); fresh.toolbar = v;
+            rt.wave2.titlebars.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setToolbarStyle:" => {
+            let Some(v) = int_arg(0) else { return invalid("toolbarStyle must be an integer") };
+            let mut fresh = state.clone(); fresh.toolbar_style = v;
+            rt.wave2.titlebars.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "autoHidesToolbarInFullScreen" => dv_int(i64::from(state.auto_hides_toolbar)),
+        "representedURL" => DispatchValue::Object(state.represented_url),
+        "separatorStyle" => dv_int(state.separator_style),
+        "titleVisibility" => dv_int(state.title_visibility),
+        "toolbar" => DispatchValue::Object(state.toolbar),
+        "toolbarStyle" => dv_int(state.toolbar_style),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITitlebar: autoHides={} representedURL={} separatorStyle={} titleVisibility={} toolbar={} toolbarStyle={}>",
+            i64::from(state.auto_hides_toolbar), state.represented_url,
+            state.separator_style, state.title_visibility,
+            state.toolbar, state.toolbar_style)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn tooltip_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 363.
+    // Tool tip and source rect
+    // held real; wrong types
+    // raise
+    // NSInvalidArgumentException,
+    // old values stay. No tool
+    // tip shown faked.
+    let state = rt.wave2.tooltip_configurations.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIToolTipConfiguration {what}"
+        ))))
+    };
+    let obj_arg = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.tooltip_configurations.insert(handle, ToolTipConfigurationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithToolTip:" | "configurationWithToolTip:" => {
+            let Some(v) = obj_arg(0) else { return invalid("toolTip must be an object") };
+            rt.wave2.tooltip_configurations.insert(handle,
+                ToolTipConfigurationState { tool_tip: v, source_rect: [0.0; 4] });
+            DispatchValue::Object(handle)
+        }
+        "initWithToolTip:in:" => {
+            let (Some(v), Some(_)) = (obj_arg(0), obj_arg(1)) else {
+                return invalid("toolTip and view must be objects")
+            };
+            rt.wave2.tooltip_configurations.insert(handle,
+                ToolTipConfigurationState { tool_tip: v, source_rect: [0.0; 4] });
+            DispatchValue::Object(handle)
+        }
+        "initWithToolTip:inRect:" | "configurationWithToolTip:inRect:" => {
+            let rect = match args.get(1) {
+                Some(DispatchArg::Rect(r)) => Some([r.origin.x, r.origin.y, r.size.width, r.size.height]),
+                _ => None,
+            };
+            let (Some(v), Some(source_rect)) = (obj_arg(0), rect) else {
+                return invalid("toolTip must be an object and rect a rect")
+            };
+            rt.wave2.tooltip_configurations.insert(handle,
+                ToolTipConfigurationState { tool_tip: v, source_rect });
+            DispatchValue::Object(handle)
+        }
+        "toolTip" => DispatchValue::Object(state.tool_tip),
+        "sourceRect" => DispatchValue::Rect(CGRect::new(
+            state.source_rect[0], state.source_rect[1],
+            state.source_rect[2], state.source_rect[3])),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIToolTipConfiguration: toolTip={} sourceRect={},{},{},{}>",
+            state.tool_tip, state.source_rect[0], state.source_rect[1],
+            state.source_rect[2], state.source_rect[3])),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -20084,6 +20232,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TextSelectionDisplayInteractionState::default);
     }
+    if rt.class_inherits(class_name, "UITitlebar") {
+        rt.wave2
+            .titlebars
+            .entry(handle)
+            .or_insert_with(TitlebarState::default);
+    }
+    if rt.class_inherits(class_name, "UIToolTipConfiguration") {
+        rt.wave2
+            .tooltip_configurations
+            .entry(handle)
+            .or_insert_with(ToolTipConfigurationState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -22359,6 +22519,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.titlebars.contains_key(&object) {
+        if let Some(result) = titlebar_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.tooltip_configurations.contains_key(&object) {
+        if let Some(result) = tooltip_configuration_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -22876,6 +23046,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.text_selection_display_interactions.contains_key(&object) {
         return text_selection_display_interaction_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.titlebars.contains_key(&object) {
+        return titlebar_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.tooltip_configurations.contains_key(&object) {
+        return tooltip_configuration_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -26742,6 +26918,39 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("isActivated", "B@:"),
             ("layoutManagedSubviews", "v@:"),
             ("setNeedsSelectionUpdate", "v@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITitlebar" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("autoHidesToolbarInFullScreen", "B@:"),
+            ("setAutoHidesToolbarInFullScreen:", "v@:B"),
+            ("representedURL", "@@:"),
+            ("setRepresentedURL:", "v@:@"),
+            ("separatorStyle", "q@:"),
+            ("setSeparatorStyle:", "v@:q"),
+            ("titleVisibility", "q@:"),
+            ("setTitleVisibility:", "v@:q"),
+            ("toolbar", "@@:"),
+            ("setToolbar:", "v@:@"),
+            ("toolbarStyle", "q@:"),
+            ("setToolbarStyle:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIToolTipConfiguration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithToolTip:", "@@:@"),
+            ("initWithToolTip:in:", "@@:@@"),
+            ("initWithToolTip:inRect:", "@@:@{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("configurationWithToolTip:", "@@:@"),
+            ("configurationWithToolTip:inRect:", "@@:@{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("toolTip", "@@:"),
+            ("sourceRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

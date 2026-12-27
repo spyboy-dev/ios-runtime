@@ -420,6 +420,8 @@ pub struct Wave2State {
     pub text_search_options: HashMap<u64, TextSearchOptionsState>,
     pub text_searching_find_sessions: HashMap<u64, TextSearchingFindSessionState>,
     pub text_selection_display_interactions: HashMap<u64, TextSelectionDisplayInteractionState>,
+    pub titlebars: HashMap<u64, TitlebarState>,
+    pub tooltip_configurations: HashMap<u64, ToolTipConfigurationState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4917,6 +4919,34 @@ pub struct TextSelectionDisplayInteractionState {
     pub text_input: u64,
     pub delegate: u64,
     pub activated: bool,
+}
+
+/// A UITitlebar (gate
+/// widening 362). Auto-hide,
+/// represented URL, separator
+/// style, title visibility,
+/// toolbar and toolbar style
+/// held real; no titlebar
+/// shown faked.
+#[derive(Debug, Clone, Default)]
+pub struct TitlebarState {
+    pub auto_hides_toolbar: bool,
+    pub represented_url: u64,
+    pub separator_style: i64,
+    pub title_visibility: i64,
+    pub toolbar: u64,
+    pub toolbar_style: i64,
+}
+
+/// A UIToolTipConfiguration
+/// (gate widening 363).
+/// Tool tip and source rect
+/// held real; no tool tip
+/// shown faked.
+#[derive(Debug, Clone, Default)]
+pub struct ToolTipConfigurationState {
+    pub tool_tip: u64,
+    pub source_rect: [f32; 4],
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10743,6 +10773,10 @@ impl UIKitRuntime {
             Some("UITextSearchingFindSession")
         } else if w.text_selection_display_interactions.contains_key(&handle) {
             Some("UITextSelectionDisplayInteraction")
+        } else if w.titlebars.contains_key(&handle) {
+            Some("UITitlebar")
+        } else if w.tooltip_configurations.contains_key(&handle) {
+            Some("UIToolTipConfiguration")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
