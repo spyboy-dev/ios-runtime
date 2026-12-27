@@ -16492,6 +16492,159 @@ fn text_drag_preview_renderer_dispatch(rt: &mut UIKitRuntime, handle: u64, selec
     Some(Ok(result))
 }
 
+
+fn text_drop_proposal_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 344. Drop
+    // action/performer/progress
+    // mode/fast flag held real;
+    // out-of-range or wrong
+    // types raise
+    // NSInvalidArgumentException,
+    // old values stay. No drop
+    // is performed or faked.
+    let state = rt.wave2.text_drop_proposals.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextDropProposal {what}"
+        ))))
+    };
+    let enum_arg = |max: i64| -> Option<i64> {
+        match args.first() {
+            Some(DispatchArg::Int(v)) if (0..=max).contains(v) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_drop_proposals.insert(handle, TextDropProposalState::default());
+            DispatchValue::Object(handle)
+        }
+        "dropAction" => DispatchValue::Int(state.drop_action as u64),
+        "dropPerformer" => DispatchValue::Int(state.drop_performer as u64),
+        "dropProgressMode" => DispatchValue::Int(state.drop_progress_mode as u64),
+        "useFastSameViewOperations" => dv_int(i64::from(state.use_fast_same_view_operations)),
+        "setDropAction:" => {
+            let Some(v) = enum_arg(2) else { return invalid("dropAction out of range") };
+            let mut fresh = state.clone(); fresh.drop_action = v;
+            rt.wave2.text_drop_proposals.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setDropPerformer:" => {
+            let Some(v) = enum_arg(1) else { return invalid("dropPerformer out of range") };
+            let mut fresh = state.clone(); fresh.drop_performer = v;
+            rt.wave2.text_drop_proposals.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setDropProgressMode:" => {
+            let Some(v) = enum_arg(1) else { return invalid("dropProgressMode out of range") };
+            let mut fresh = state.clone(); fresh.drop_progress_mode = v;
+            rt.wave2.text_drop_proposals.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setUseFastSameViewOperations:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Bool(v)) => *v,
+                Some(DispatchArg::Int(0)) => false,
+                Some(DispatchArg::Int(1)) => true,
+                _ => return invalid("useFastSameViewOperations must be a bool"),
+            };
+            let mut fresh = state.clone(); fresh.use_fast_same_view_operations = v;
+            rt.wave2.text_drop_proposals.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextDropProposal: dropAction={} dropPerformer={} dropProgressMode={} useFastSameViewOperations={}>",
+            state.drop_action, state.drop_performer,
+            state.drop_progress_mode, state.use_fast_same_view_operations
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_formatting_coordinator_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 345. Window
+    // scene, delegate, selected
+    // attributes/isMultiple and
+    // toggle count held real.
+    // Nil scene/attributes or
+    // wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. Readonly
+    // isFontPanelVisible stays
+    // false: no font panel is
+    // shown or faked.
+    let state = rt.wave2.text_formatting_coordinators.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextFormattingCoordinator {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_formatting_coordinators.insert(handle, TextFormattingCoordinatorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithWindowScene:" => {
+            let Some(scene) = object(0).filter(|v| *v != 0) else {
+                return invalid("windowScene must be a non-nil object")
+            };
+            rt.wave2.text_formatting_coordinators.insert(handle,
+                TextFormattingCoordinatorState { window_scene: scene, ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        "windowScene" => DispatchValue::Object(state.window_scene),
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            let Some(v) = object(0) else { return invalid("delegate must be an object") };
+            let mut fresh = state.clone(); fresh.delegate = v;
+            rt.wave2.text_formatting_coordinators.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isFontPanelVisible" => dv_int(0),
+        "setSelectedAttributes:isMultiple:" => {
+            let Some(attrs) = object(0).filter(|v| *v != 0) else {
+                return invalid("selectedAttributes must be a non-nil object")
+            };
+            let multiple = match args.get(1) {
+                Some(DispatchArg::Bool(v)) => *v,
+                Some(DispatchArg::Int(0)) => false,
+                Some(DispatchArg::Int(1)) => true,
+                _ => return invalid("isMultiple must be a bool"),
+            };
+            let mut fresh = state.clone();
+            fresh.selected_attributes = attrs;
+            fresh.is_multiple = multiple;
+            rt.wave2.text_formatting_coordinators.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "toggleFontPanel:" => {
+            let mut fresh = state.clone();
+            fresh.toggle_count = fresh.toggle_count.saturating_add(1);
+            rt.wave2.text_formatting_coordinators.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextFormattingCoordinator: windowScene={} delegate={} selectedAttributes={} isMultiple={} toggles={}>",
+            state.window_scene, state.delegate,
+            state.selected_attributes, state.is_multiple, state.toggle_count
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -18862,6 +19015,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TextDragPreviewRendererState::default);
     }
+    if rt.class_inherits(class_name, "UITextDropProposal") {
+        rt.wave2
+            .text_drop_proposals
+            .entry(handle)
+            .or_insert_with(TextDropProposalState::default);
+    }
+    if rt.class_inherits(class_name, "UITextFormattingCoordinator") {
+        rt.wave2
+            .text_formatting_coordinators
+            .entry(handle)
+            .or_insert_with(TextFormattingCoordinatorState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -21047,6 +21212,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.text_drop_proposals.contains_key(&object) {
+        if let Some(result) = text_drop_proposal_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_formatting_coordinators.contains_key(&object) {
+        if let Some(result) = text_formatting_coordinator_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -21510,6 +21685,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.text_drag_preview_renderers.contains_key(&object) {
         return text_drag_preview_renderer_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_drop_proposals.contains_key(&object) {
+        return text_drop_proposal_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_formatting_coordinators.contains_key(&object) {
+        return text_formatting_coordinator_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -25129,6 +25310,35 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("lastLineRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
             ("image", "@@:"),
             ("adjustFirstLineRect:bodyRect:lastLineRect:textOrigin:", "v@:{CGRect={CGPoint=dd}{CGSize=dd}}{CGRect={CGPoint=dd}{CGSize=dd}}{CGRect={CGPoint=dd}{CGSize=dd}}{CGPoint=dd}"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextDropProposal" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("dropAction", "q@:"),
+            ("setDropAction:", "v@:q"),
+            ("dropPerformer", "q@:"),
+            ("setDropPerformer:", "v@:q"),
+            ("dropProgressMode", "q@:"),
+            ("setDropProgressMode:", "v@:q"),
+            ("useFastSameViewOperations", "B@:"),
+            ("setUseFastSameViewOperations:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextFormattingCoordinator" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithWindowScene:", "@@:@"),
+            ("windowScene", "@@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("isFontPanelVisible", "B@:"),
+            ("setSelectedAttributes:isMultiple:", "v@:@B"),
+            ("toggleFontPanel:", "v@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

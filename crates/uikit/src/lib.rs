@@ -3903,6 +3903,8 @@ impl UIKitRuntime {
             ("UITextCursorDropPositionAnimator", Some("NSObject")),
             ("UITextCursorView", Some("NSObject")),
             ("UITextDragPreviewRenderer", Some("NSObject")),
+            ("UITextDropProposal", Some("NSObject")),
+            ("UITextFormattingCoordinator", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19225,6 +19227,101 @@ mod tests {
         assert_eq!(send(&mut rt, an, "textInput", a, &[]), DispatchValue::Object(0));
     }
 
+
+
+    #[test]
+    fn text_drop_proposal_and_formatting_coordinator_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let dp = "UITextDropProposal";
+        let fc = "UITextFormattingCoordinator";
+
+        let w = rt.alloc_aux(dp);
+        rt.setup_aux_state(w, dp);
+        send(&mut rt, dp, "init", w, &[]);
+        assert_eq!(send(&mut rt, dp, "dropAction", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "dropPerformer", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "dropProgressMode", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "useFastSameViewOperations", w, &[]), DispatchValue::Int(0));
+        send(&mut rt, dp, "setDropAction:", w, &[DispatchArg::Int(2)]);
+        send(&mut rt, dp, "setDropPerformer:", w, &[DispatchArg::Int(1)]);
+        send(&mut rt, dp, "setDropProgressMode:", w, &[DispatchArg::Int(1)]);
+        send(&mut rt, dp, "setUseFastSameViewOperations:", w, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, dp, "dropAction", w, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, dp, "dropPerformer", w, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dp, "dropProgressMode", w, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dp, "useFastSameViewOperations", w, &[]), DispatchValue::Int(1));
+        match send(&mut rt, dp, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("dropAction=2") && d.contains("dropPerformer=1")
+                    && d.contains("dropProgressMode=1")
+                    && d.contains("useFastSameViewOperations=true"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        for (sel, arg) in [("setDropAction:", DispatchArg::Int(3)),
+            ("setDropAction:", DispatchArg::Int(-1)),
+            ("setDropPerformer:", DispatchArg::Int(2)),
+            ("setDropProgressMode:", DispatchArg::Int(2)),
+            ("setUseFastSameViewOperations:", DispatchArg::Text("x".into()))] {
+            let err = rt.dispatch_value(dp, sel, w, &[arg]).unwrap_err();
+            assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        }
+        assert_eq!(send(&mut rt, dp, "dropAction", w, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, dp, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dp, "isEqual:", w, &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, dp, "init", w, &[]);
+        assert_eq!(send(&mut rt, dp, "dropAction", w, &[]), DispatchValue::Int(0));
+        send(&mut rt, dp, "setDropAction:", w, &[DispatchArg::Int(1)]);
+        send(&mut rt, dp, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, dp, "dropAction", w, &[]), DispatchValue::Int(0));
+
+        let a = rt.alloc_aux(fc);
+        rt.setup_aux_state(a, fc);
+        send(&mut rt, fc, "init", a, &[]);
+        assert_eq!(send(&mut rt, fc, "delegate", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, fc, "windowScene", a, &[]), DispatchValue::Object(0));
+        // No font panel is shown or faked.
+        assert_eq!(send(&mut rt, fc, "isFontPanelVisible", a, &[]), DispatchValue::Int(0));
+        send(&mut rt, fc, "initWithWindowScene:", a, &[DispatchArg::Object(111)]);
+        assert_eq!(send(&mut rt, fc, "windowScene", a, &[]), DispatchValue::Object(111));
+        send(&mut rt, fc, "setDelegate:", a, &[DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, fc, "delegate", a, &[]), DispatchValue::Object(222));
+        send(&mut rt, fc, "setSelectedAttributes:isMultiple:", a,
+            &[DispatchArg::Object(333), DispatchArg::Bool(true)]);
+        send(&mut rt, fc, "toggleFontPanel:", a, &[DispatchArg::Object(0)]);
+        send(&mut rt, fc, "toggleFontPanel:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, fc, "isFontPanelVisible", a, &[]), DispatchValue::Int(0));
+        match send(&mut rt, fc, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("windowScene=111") && d.contains("delegate=222")
+                    && d.contains("selectedAttributes=333")
+                    && d.contains("isMultiple=true") && d.contains("toggles=2"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(fc, "initWithWindowScene:", a,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(fc, "setDelegate:", a,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(fc, "setSelectedAttributes:isMultiple:", a,
+            &[DispatchArg::Object(0), DispatchArg::Bool(false)]).is_err());
+        assert!(rt.dispatch_value(fc, "setSelectedAttributes:isMultiple:", a,
+            &[DispatchArg::Object(9), DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(fc, "setIsFontPanelVisible:", a,
+            &[DispatchArg::Bool(true)]).is_err());
+        assert_eq!(send(&mut rt, fc, "windowScene", a, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, fc, "delegate", a, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, fc, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, fc, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, fc, "init", a, &[]);
+        assert_eq!(send(&mut rt, fc, "windowScene", a, &[]), DispatchValue::Object(0));
+        send(&mut rt, fc, "initWithWindowScene:", a, &[DispatchArg::Object(444)]);
+        send(&mut rt, fc, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, fc, "windowScene", a, &[]), DispatchValue::Object(0));
+    }
 
     #[test]
     fn text_cursor_view_and_drag_preview_renderer_hold_real_values() {

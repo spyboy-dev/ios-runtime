@@ -7706,6 +7706,48 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITextDropProposal : NSObject {
+@public
+    NSInteger _dropAction;
+    NSInteger _dropPerformer;
+    NSInteger _dropProgressMode;
+    BOOL _useFastSameViewOperations;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)dropAction;
+- (void)setDropAction:(NSInteger)dropAction;
+- (NSInteger)dropPerformer;
+- (void)setDropPerformer:(NSInteger)dropPerformer;
+- (NSInteger)dropProgressMode;
+- (void)setDropProgressMode:(NSInteger)dropProgressMode;
+- (BOOL)useFastSameViewOperations;
+- (void)setUseFastSameViewOperations:(BOOL)useFast;
+- (NSString *)description;
+@end
+
+@interface UITextFormattingCoordinator : NSObject {
+@public
+    id _windowScene;
+    id _delegate;
+    id _selectedAttributes;
+    BOOL _isMultiple;
+    NSInteger _toggleCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithWindowScene:(id)windowScene;
++ (id)textFormattingCoordinatorForWindowScene:(id)windowScene;
+- (id)windowScene;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (BOOL)isFontPanelVisible;
+- (void)setSelectedAttributes:(id)attributes
+    isMultiple:(BOOL)isMultiple;
+- (void)toggleFontPanel:(id)sender;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

@@ -402,6 +402,8 @@ pub struct Wave2State {
     pub text_cursor_drop_animators: HashMap<u64, TextCursorDropAnimatorState>,
     pub text_cursor_views: HashMap<u64, TextCursorViewState>,
     pub text_drag_preview_renderers: HashMap<u64, TextDragPreviewRendererState>,
+    pub text_drop_proposals: HashMap<u64, TextDropProposalState>,
+    pub text_formatting_coordinators: HashMap<u64, TextFormattingCoordinatorState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4668,6 +4670,37 @@ pub struct TextDragPreviewRendererState {
     pub text_origin_x: f32,
     pub text_origin_y: f32,
     pub adjust_count: u64,
+}
+
+/// A UITextDropProposal (gate
+/// widening 344). Drop action,
+/// performer, progress mode
+/// and fast same-view flag
+/// held real; no drop is
+/// performed or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextDropProposalState {
+    pub drop_action: i64,
+    pub drop_performer: i64,
+    pub drop_progress_mode: i64,
+    pub use_fast_same_view_operations: bool,
+}
+
+/// A UITextFormattingCoordinator
+/// (gate widening 345). Window
+/// scene, delegate, selected
+/// attributes, isMultiple and
+/// toggle count held real. No
+/// font panel is shown or
+/// faked; isFontPanelVisible
+/// stays false.
+#[derive(Debug, Clone, Default)]
+pub struct TextFormattingCoordinatorState {
+    pub window_scene: u64,
+    pub delegate: u64,
+    pub selected_attributes: u64,
+    pub is_multiple: bool,
+    pub toggle_count: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10458,6 +10491,10 @@ impl UIKitRuntime {
             Some("UITextCursorView")
         } else if w.text_drag_preview_renderers.contains_key(&handle) {
             Some("UITextDragPreviewRenderer")
+        } else if w.text_drop_proposals.contains_key(&handle) {
+            Some("UITextDropProposal")
+        } else if w.text_formatting_coordinators.contains_key(&handle) {
+            Some("UITextFormattingCoordinator")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

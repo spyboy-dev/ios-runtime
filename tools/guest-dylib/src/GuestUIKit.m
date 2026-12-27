@@ -24606,3 +24606,101 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         (long)_adjustCount];
 }
 @end
+
+@implementation UITextDropProposal
+- (id)init {
+    self = [super init];
+    if (self) {
+        _dropAction = 0;
+        _dropPerformer = 0;
+        _dropProgressMode = 0;
+        _useFastSameViewOperations = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)dropAction { return _dropAction; }
+// Out-of-range values refused, old value stays;
+// no drop is performed or faked.
+- (void)setDropAction:(NSInteger)dropAction {
+    if (dropAction < 0 || dropAction > 2) return;
+    _dropAction = dropAction;
+}
+- (NSInteger)dropPerformer { return _dropPerformer; }
+- (void)setDropPerformer:(NSInteger)dropPerformer {
+    if (dropPerformer < 0 || dropPerformer > 1) return;
+    _dropPerformer = dropPerformer;
+}
+- (NSInteger)dropProgressMode { return _dropProgressMode; }
+- (void)setDropProgressMode:(NSInteger)dropProgressMode {
+    if (dropProgressMode < 0 || dropProgressMode > 1) return;
+    _dropProgressMode = dropProgressMode;
+}
+- (BOOL)useFastSameViewOperations {
+    return _useFastSameViewOperations;
+}
+- (void)setUseFastSameViewOperations:(BOOL)useFast {
+    _useFastSameViewOperations = useFast;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextDropProposal: dropAction=%ld dropPerformer=%ld dropProgressMode=%ld useFastSameViewOperations=%d>",
+        (long)_dropAction, (long)_dropPerformer,
+        (long)_dropProgressMode,
+        (int)_useFastSameViewOperations];
+}
+@end
+
+@implementation UITextFormattingCoordinator
+- (BOOL)gu_coordinatorRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (void)gu_coordinatorReset {
+    _windowScene = nil;
+    _delegate = nil;
+    _selectedAttributes = nil;
+    _isMultiple = NO;
+    _toggleCount = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_coordinatorReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithWindowScene:(id)windowScene {
+    if (windowScene == nil ||
+        [self gu_coordinatorRefused:windowScene]) return nil;
+    self = [self init];
+    if (self) _windowScene = windowScene;
+    return self;
+}
++ (id)textFormattingCoordinatorForWindowScene:(id)windowScene {
+    return [[self alloc] initWithWindowScene:windowScene];
+}
+- (id)windowScene { return _windowScene; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate {
+    if ([self gu_coordinatorRefused:delegate]) return;
+    _delegate = delegate;
+}
+// No font panel shown or faked; stays NO.
+- (BOOL)isFontPanelVisible { return NO; }
+- (void)setSelectedAttributes:(id)attributes
+    isMultiple:(BOOL)isMultiple {
+    if (attributes == nil ||
+        ![attributes isKindOfClass:[NSDictionary class]]) return;
+    _selectedAttributes = attributes;
+    _isMultiple = isMultiple;
+}
+// Toggle request counted real; no panel faked.
+- (void)toggleFontPanel:(id)sender { _toggleCount++; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextFormattingCoordinator: windowScene=%@ delegate=%@ selectedAttributes=%@ isMultiple=%d toggles=%ld>",
+        _windowScene, _delegate, _selectedAttributes,
+        (int)_isMultiple, (long)_toggleCount];
+}
+@end
