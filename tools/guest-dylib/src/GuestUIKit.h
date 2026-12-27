@@ -7067,6 +7067,46 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+
+@interface UISliderTrackConfiguration : NSObject {
+@public
+    NSArray *_ticks;
+    BOOL _allowsTickValuesOnly;
+    double _minimumEnabledValue;
+    double _maximumEnabledValue;
+    double _neutralValue;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTicks:(NSArray *)ticks;
++ (id)configurationWithTicks:(NSArray *)ticks;
++ (id)configurationWithNumberOfTicks:(NSInteger)numberOfTicks;
+- (NSArray *)ticks;
+- (void)setTicks:(NSArray *)ticks;
+- (BOOL)allowsTickValuesOnly;
+- (void)setAllowsTickValuesOnly:(BOOL)value;
+- (double)minimumEnabledValue;
+- (void)setMinimumEnabledValue:(double)value;
+- (double)maximumEnabledValue;
+- (void)setMaximumEnabledValue:(double)value;
+- (double)neutralValue;
+- (void)setNeutralValue:(double)value;
+- (NSString *)description;
+@end
+
+@interface UISmartReplySuggestion : NSObject {
+@public
+    NSString *_smartReply;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithSmartReply:(NSString *)smartReply;
++ (id)suggestionWithSmartReply:(NSString *)smartReply;
+- (NSString *)smartReply;
+- (void)setSmartReply:(NSString *)smartReply;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

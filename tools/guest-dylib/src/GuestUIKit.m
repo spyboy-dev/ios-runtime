@@ -23071,3 +23071,97 @@ viewControllerProvider:(id)provider {
         _position, _title, _image];
 }
 @end
+
+@implementation UISliderTrackConfiguration
+- (id)init {
+    self = [super init];
+    if (self) {
+        _ticks = [NSArray array];
+        _allowsTickValuesOnly = YES;
+        _minimumEnabledValue = 0;
+        _maximumEnabledValue = 1;
+        _neutralValue = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTicks:(NSArray *)ticks {
+    if (ticks == nil) return nil;
+    self = [self init];
+    if (self) {
+        _ticks = ticks;
+    }
+    return self;
+}
++ (id)configurationWithTicks:(NSArray *)ticks {
+    return [[self alloc] initWithTicks:ticks];
+}
++ (id)configurationWithNumberOfTicks:(NSInteger)numberOfTicks {
+    if (numberOfTicks < 0) return nil;
+    NSMutableArray *ticks = [NSMutableArray array];
+    for (NSInteger i = 0; i < numberOfTicks; i++) {
+        double position = numberOfTicks <= 1
+            ? 0 : (double)i / (double)(numberOfTicks - 1);
+        [ticks addObject:[UISliderTick
+            tickWithPosition:position title:nil image:nil]];
+    }
+    return [[self alloc] initWithTicks:ticks];
+}
+- (NSArray *)ticks { return _ticks; }
+- (void)setTicks:(NSArray *)ticks {
+    if (ticks == nil) return;
+    _ticks = ticks;
+}
+- (BOOL)allowsTickValuesOnly { return _allowsTickValuesOnly; }
+- (void)setAllowsTickValuesOnly:(BOOL)value {
+    _allowsTickValuesOnly = value;
+}
+- (double)minimumEnabledValue { return _minimumEnabledValue; }
+- (void)setMinimumEnabledValue:(double)value {
+    if (value > _maximumEnabledValue) return;
+    _minimumEnabledValue = value;
+}
+- (double)maximumEnabledValue { return _maximumEnabledValue; }
+- (void)setMaximumEnabledValue:(double)value {
+    if (value < _minimumEnabledValue) return;
+    _maximumEnabledValue = value;
+}
+- (double)neutralValue { return _neutralValue; }
+- (void)setNeutralValue:(double)value { _neutralValue = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISliderTrackConfiguration: ticks=%lu allowsTickValuesOnly=%d minimumEnabledValue=%g maximumEnabledValue=%g neutralValue=%g>",
+        (unsigned long)[_ticks count], _allowsTickValuesOnly,
+        _minimumEnabledValue, _maximumEnabledValue, _neutralValue];
+}
+@end
+
+@implementation UISmartReplySuggestion
+- (id)init {
+    self = [super init];
+    if (self) {
+        _smartReply = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithSmartReply:(NSString *)smartReply {
+    self = [self init];
+    if (self) {
+        _smartReply = smartReply;
+    }
+    return self;
+}
++ (id)suggestionWithSmartReply:(NSString *)smartReply {
+    return [[self alloc] initWithSmartReply:smartReply];
+}
+- (NSString *)smartReply { return _smartReply; }
+- (void)setSmartReply:(NSString *)smartReply {
+    _smartReply = smartReply;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISmartReplySuggestion: smartReply=%@>",
+        _smartReply];
+}
+@end

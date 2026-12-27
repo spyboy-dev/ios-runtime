@@ -652,3 +652,5 @@ build_one shadowproperties GateShadowPropertiesApp com.example.gate.shadowproper
 build_one shape GateShapeApp com.example.gate.shape
 build_one shaperesolutioncontext GateShapeResolutionContextApp com.example.gate.shaperesolutioncontext
 build_one slidertick GateSliderTickApp com.example.gate.slidertick
+build_one slidertrackconfiguration GateSliderTrackConfigurationApp com.example.gate.slidertrackconfiguration
+build_one smartreplysuggestion GateSmartReplySuggestionApp com.example.gate.smartreplysuggestion
