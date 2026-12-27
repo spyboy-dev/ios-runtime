@@ -5139,7 +5139,21 @@ pub mod libsys_fn {
     pub const DBM_NEXTKEY: u32 = 2036;
     pub const DBM_OPEN: u32 = 2037;
     pub const DBM_STORE: u32 = 2038;
-    pub const LAST: u32 = 2038;
+    // devname pair past dbm_store so no
+    // existing index moves: both were
+    // registry symbols only, no alias or
+    // handler anywhere in the bridge.
+    // Handler slice: devname(dev, type)
+    // and devname_r(dev, type, buf, len)
+    // answer the guest /dev name for a
+    // character/block device only when
+    // the bridge really knows one (its
+    // own tty/console nodes); unknown
+    // devices are NULL/ENOENT honestly,
+    // no host /dev scan claimed.
+    pub const DEVNAME: u32 = 2039;
+    pub const DEVNAME_R: u32 = 2040;
+    pub const LAST: u32 = 2040;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6425,6 +6439,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_dbm_nextkey" => f::DBM_NEXTKEY,
         "_dbm_open" => f::DBM_OPEN,
         "_dbm_store" => f::DBM_STORE,
+        "_devname" => f::DEVNAME,
+        "_devname_r" => f::DEVNAME_R,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
