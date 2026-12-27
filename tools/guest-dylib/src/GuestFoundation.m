@@ -2472,6 +2472,10 @@ static void gs_dict_set(id self, id object, id key) {
     gs_dict_set(self, (id)0, key);
 }
 
+- (void)removeAllObjects {
+    *(NSUInteger *)((char *)self + gs_off_dict_count) = 0;
+}
+
 - (void)setObject:(id)object forKeyedSubscript:(id)key {
     gs_dict_set(self, object, key);
 }

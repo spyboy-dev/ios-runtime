@@ -226,6 +226,7 @@ static inline NSRange NSMakeRange(NSUInteger location, NSUInteger length) {
 + (NSMutableDictionary *)dictionaryWithCapacity:(NSUInteger)capacity;
 - (void)setObject:(id)object forKey:(id)key;
 - (void)removeObjectForKey:(id)key;
+- (void)removeAllObjects;
 - (void)setObject:(id)object forKeyedSubscript:(id)key;
 - (void)addEntriesFromDictionary:(NSDictionary *)dictionary;
 @end
