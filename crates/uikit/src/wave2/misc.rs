@@ -14729,6 +14729,141 @@ fn split_arrangement_dimension_range_dispatch(rt: &mut UIKitRuntime, handle: u64
     Some(Ok(result))
 }
 
+fn split_arrangement_view_properties_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 318.
+    // Range objects and priority
+    // held real; nil, wrong types
+    // and out-of-range priority
+    // raise, old values stay.
+    let state = rt.wave2.split_arrangement_view_properties.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISplitArrangementViewProperties {what}"
+        ))))
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) if *v != 0 => Some(*v),
+        Some(DispatchArg::Guest(v)) if *v != 0 => Some(*v),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.split_arrangement_view_properties.insert(handle, SplitArrangementViewPropertiesState::default());
+            DispatchValue::Object(handle)
+        }
+        "width" => DispatchValue::Object(state.width),
+        "setWidth:" => {
+            let Some(v) = object(0) else {
+                return invalid("width must be a non-nil object");
+            };
+            let mut fresh = state.clone(); fresh.width = v;
+            rt.wave2.split_arrangement_view_properties.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "height" => DispatchValue::Object(state.height),
+        "setHeight:" => {
+            let Some(v) = object(0) else {
+                return invalid("height must be a non-nil object");
+            };
+            let mut fresh = state.clone(); fresh.height = v;
+            rt.wave2.split_arrangement_view_properties.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "layoutPriority" => DispatchValue::Double(state.layout_priority),
+        "setLayoutPriority:" => {
+            let v = match args.get(0) {
+                Some(DispatchArg::Number(v)) if v.is_finite() => *v,
+                Some(DispatchArg::Int(v)) => *v as f64,
+                _ => return invalid("layoutPriority must be a number"),
+            };
+            if !(0.0..=1000.0).contains(&v) {
+                return invalid("layoutPriority must be within 0 to 1000");
+            }
+            let mut fresh = state.clone(); fresh.layout_priority = v;
+            rt.wave2.split_arrangement_view_properties.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copy" | "copyWithZone:" => {
+            let item = rt.alloc_aux("UISplitArrangementViewProperties");
+            rt.wave2.split_arrangement_view_properties.insert(item, state.clone());
+            DispatchValue::Object(item)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISplitArrangementViewProperties: width={} height={} layoutPriority={}>",
+            state.width, state.height, state.layout_priority
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn spring_loaded_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 319.
+    // Behavior, effect, handler
+    // and view held real; nil and
+    // wrong types raise, old
+    // values stay. No spring load.
+    let state = rt.wave2.spring_loaded_interactions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISpringLoadedInteraction {what}"
+        ))))
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) if *v != 0 => Some(*v),
+        Some(DispatchArg::Guest(v)) if *v != 0 => Some(*v),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.spring_loaded_interactions.insert(handle, SpringLoadedInteractionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithActivationHandler:" => {
+            let Some(handler) = object(0) else {
+                return invalid("activation handler must be a non-nil object");
+            };
+            rt.wave2.spring_loaded_interactions.insert(handle,
+                SpringLoadedInteractionState { handler, ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        "initWithInteractionBehavior:interactionEffect:activationHandler:" => {
+            let (Some(behavior), Some(effect), Some(handler)) =
+                (object(0), object(1), object(2)) else {
+                return invalid("behavior, effect and activation handler must be non-nil objects");
+            };
+            rt.wave2.spring_loaded_interactions.insert(handle,
+                SpringLoadedInteractionState { behavior, effect, handler, view: 0 });
+            DispatchValue::Object(handle)
+        }
+        "interactionBehavior" => DispatchValue::Object(state.behavior),
+        "interactionEffect" => DispatchValue::Object(state.effect),
+        "activationHandler" => DispatchValue::Object(state.handler),
+        "view" => DispatchValue::Object(state.view),
+        "willMoveToView:" => {
+            let view = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                _ => return invalid("view must be an object or nil"),
+            };
+            let mut fresh = state.clone(); fresh.view = view;
+            rt.wave2.spring_loaded_interactions.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "didMoveToView" => DispatchValue::Object(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISpringLoadedInteraction: behavior={} effect={} handler={} view={}>",
+            state.behavior, state.effect, state.handler, state.view
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -16943,6 +17078,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(SplitArrangementDimensionRangeState::default);
     }
+    if rt.class_inherits(class_name, "UISplitArrangementViewProperties") {
+        rt.wave2
+            .split_arrangement_view_properties
+            .entry(handle)
+            .or_insert_with(SplitArrangementViewPropertiesState::default);
+    }
+    if rt.class_inherits(class_name, "UISpringLoadedInteraction") {
+        rt.wave2
+            .spring_loaded_interactions
+            .entry(handle)
+            .or_insert_with(SpringLoadedInteractionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -18957,6 +19104,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.split_arrangement_view_properties.contains_key(&object) {
+        if let Some(result) = split_arrangement_view_properties_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.spring_loaded_interactions.contains_key(&object) {
+        if let Some(result) = spring_loaded_interaction_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -19345,6 +19502,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.split_arrangement_dimension_ranges.contains_key(&object) {
         return split_arrangement_dimension_range_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.split_arrangement_view_properties.contains_key(&object) {
+        return split_arrangement_view_properties_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.spring_loaded_interactions.contains_key(&object) {
+        return spring_loaded_interaction_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -22596,6 +22759,36 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setMaximum:", "v@:@"),
             ("copy", "@@:"),
             ("copyWithZone:", "@@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISplitArrangementViewProperties" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("width", "@@:"),
+            ("setWidth:", "v@:@"),
+            ("height", "@@:"),
+            ("setHeight:", "v@:@"),
+            ("layoutPriority", "d@:"),
+            ("setLayoutPriority:", "v@:d"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISpringLoadedInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithActivationHandler:", "@@:@"),
+            ("initWithInteractionBehavior:interactionEffect:activationHandler:", "@@:@@@"),
+            ("interactionBehavior", "@@:"),
+            ("interactionEffect", "@@:"),
+            ("activationHandler", "@@:"),
+            ("view", "@@:"),
+            ("willMoveToView:", "v@:@"),
+            ("didMoveToView", "v@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

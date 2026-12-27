@@ -375,6 +375,8 @@ pub struct Wave2State {
     pub split_arrangements: HashMap<u64, SplitArrangementState>,
     pub split_arrangement_dimensions: HashMap<u64, SplitArrangementDimensionState>,
     pub split_arrangement_dimension_ranges: HashMap<u64, SplitArrangementDimensionRangeState>,
+    pub split_arrangement_view_properties: HashMap<u64, SplitArrangementViewPropertiesState>,
+    pub spring_loaded_interactions: HashMap<u64, SpringLoadedInteractionState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4259,6 +4261,31 @@ pub struct SplitArrangementDimensionRangeState {
     pub minimum: u64,
     pub preferred: u64,
     pub maximum: u64,
+}
+
+/// A UISplitArrangementViewProperties
+/// (gate widening 318).
+/// Width/height range objects and
+/// layout priority held real; no
+/// split layout is performed.
+#[derive(Debug, Clone, Default)]
+pub struct SplitArrangementViewPropertiesState {
+    pub width: u64,
+    pub height: u64,
+    pub layout_priority: f64,
+}
+
+/// A UISpringLoadedInteraction
+/// (gate widening 319).
+/// Behavior, effect, handler and
+/// view held real; no spring
+/// loading is performed or faked.
+#[derive(Debug, Clone, Default)]
+pub struct SpringLoadedInteractionState {
+    pub behavior: u64,
+    pub effect: u64,
+    pub handler: u64,
+    pub view: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9997,6 +10024,10 @@ impl UIKitRuntime {
             Some("UISplitArrangementDimension")
         } else if w.split_arrangement_dimension_ranges.contains_key(&handle) {
             Some("UISplitArrangementDimensionRange")
+        } else if w.split_arrangement_view_properties.contains_key(&handle) {
+            Some("UISplitArrangementViewProperties")
+        } else if w.spring_loaded_interactions.contains_key(&handle) {
+            Some("UISpringLoadedInteraction")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

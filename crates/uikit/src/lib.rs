@@ -3877,6 +3877,8 @@ impl UIKitRuntime {
             ("UISplitArrangement", Some("UIArrangement")),
             ("UISplitArrangementDimension", Some("NSObject")),
             ("UISplitArrangementDimensionRange", Some("NSObject")),
+            ("UISplitArrangementViewProperties", Some("NSObject")),
+            ("UISpringLoadedInteraction", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18961,6 +18963,147 @@ mod tests {
         assert_eq!(send(&mut rt, range, "isEqual:", w,
             &[DispatchArg::Object(0)]), DispatchValue::Int(0));
         assert_eq!(send(&mut rt, range, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn split_view_properties_and_spring_loaded_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let props = "UISplitArrangementViewProperties";
+        let spring = "UISpringLoadedInteraction";
+
+        let c = rt.alloc_aux(props);
+        rt.setup_aux_state(c, props);
+        send(&mut rt, props, "init", c, &[]);
+        assert_eq!(send(&mut rt, props, "width", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, props, "height", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, props, "layoutPriority", c, &[]),
+            DispatchValue::Double(0.0));
+        let width = rt.alloc_aux("NSObject");
+        let height = rt.alloc_aux("NSObject");
+        send(&mut rt, props, "setWidth:", c, &[DispatchArg::Object(width)]);
+        send(&mut rt, props, "setHeight:", c, &[DispatchArg::Object(height)]);
+        send(&mut rt, props, "setLayoutPriority:", c,
+            &[DispatchArg::Number(750.0)]);
+        assert_eq!(send(&mut rt, props, "width", c, &[]),
+            DispatchValue::Object(width));
+        assert_eq!(send(&mut rt, props, "height", c, &[]),
+            DispatchValue::Object(height));
+        assert_eq!(send(&mut rt, props, "layoutPriority", c, &[]),
+            DispatchValue::Double(750.0));
+        match send(&mut rt, props, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("layoutPriority=750"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(props, "setWidth:", c,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(props, "setHeight:", c,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(props, "setLayoutPriority:", c,
+            &[DispatchArg::Number(1001.0)]).is_err());
+        assert!(rt.dispatch_value(props, "setLayoutPriority:", c,
+            &[DispatchArg::Number(-1.0)]).is_err());
+        assert!(rt.dispatch_value(props, "setLayoutPriority:", c,
+            &[DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(props, "setLayoutPriority:", c,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert_eq!(send(&mut rt, props, "width", c, &[]),
+            DispatchValue::Object(width));
+        assert_eq!(send(&mut rt, props, "layoutPriority", c, &[]),
+            DispatchValue::Double(750.0));
+        let copied = match send(&mut rt, props, "copy", c, &[]) {
+            DispatchValue::Object(v) => v,
+            other => panic!("copy {other:?}"),
+        };
+        assert!(copied != 0 && copied != c);
+        assert_eq!(send(&mut rt, props, "width", copied, &[]),
+            DispatchValue::Object(width));
+        send(&mut rt, props, "init", c, &[]);
+        assert_eq!(send(&mut rt, props, "width", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, props, "layoutPriority", c, &[]),
+            DispatchValue::Double(0.0));
+        send(&mut rt, props, "initWithCoder:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, props, "height", c, &[]), DispatchValue::Object(0));
+
+        let w = rt.alloc_aux(spring);
+        rt.setup_aux_state(w, spring);
+        send(&mut rt, spring, "init", w, &[]);
+        assert_eq!(send(&mut rt, spring, "interactionBehavior", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, spring, "interactionEffect", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, spring, "activationHandler", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, spring, "view", w, &[]), DispatchValue::Object(0));
+        let handler = rt.alloc_aux("NSObject");
+        send(&mut rt, spring, "initWithActivationHandler:", w,
+            &[DispatchArg::Object(handler)]);
+        assert_eq!(send(&mut rt, spring, "activationHandler", w, &[]),
+            DispatchValue::Object(handler));
+        let behavior = rt.alloc_aux("NSObject");
+        let effect = rt.alloc_aux("NSObject");
+        send(&mut rt, spring,
+            "initWithInteractionBehavior:interactionEffect:activationHandler:", w,
+            &[DispatchArg::Object(behavior), DispatchArg::Object(effect),
+              DispatchArg::Object(handler)]);
+        assert_eq!(send(&mut rt, spring, "interactionBehavior", w, &[]),
+            DispatchValue::Object(behavior));
+        assert_eq!(send(&mut rt, spring, "interactionEffect", w, &[]),
+            DispatchValue::Object(effect));
+        let view = rt.alloc_aux("NSObject");
+        send(&mut rt, spring, "willMoveToView:", w, &[DispatchArg::Object(view)]);
+        send(&mut rt, spring, "didMoveToView", w, &[]);
+        assert_eq!(send(&mut rt, spring, "view", w, &[]),
+            DispatchValue::Object(view));
+        match send(&mut rt, spring, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains(&format!("handler={handler}")), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(spring, "initWithActivationHandler:", w,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(spring,
+            "initWithInteractionBehavior:interactionEffect:activationHandler:", w,
+            &[DispatchArg::Object(behavior), DispatchArg::Object(0),
+              DispatchArg::Object(handler)]).is_err());
+        assert!(rt.dispatch_value(spring,
+            "initWithInteractionBehavior:interactionEffect:activationHandler:", w,
+            &[DispatchArg::Int(1), DispatchArg::Object(effect),
+              DispatchArg::Object(handler)]).is_err());
+        assert!(rt.dispatch_value(spring, "willMoveToView:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert_eq!(send(&mut rt, spring, "interactionBehavior", w, &[]),
+            DispatchValue::Object(behavior));
+        assert_eq!(send(&mut rt, spring, "view", w, &[]),
+            DispatchValue::Object(view));
+        send(&mut rt, spring, "willMoveToView:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, spring, "view", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, spring, "init", w, &[]);
+        assert_eq!(send(&mut rt, spring, "activationHandler", w, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, spring, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, spring, "interactionEffect", w, &[]),
+            DispatchValue::Object(0));
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(props, "interactionBehavior", c, &[]).is_err());
+        assert!(rt.dispatch_value(props, "initWithActivationHandler:", c,
+            &[DispatchArg::Object(handler)]).is_err());
+        assert!(rt.dispatch_value(spring, "width", w, &[]).is_err());
+        assert!(rt.dispatch_value(spring, "setLayoutPriority:", w,
+            &[DispatchArg::Number(1.0)]).is_err());
+        assert_eq!(send(&mut rt, props, "isEqual:", c,
+            &[DispatchArg::Object(c)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, props, "isEqual:", c,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, props, "hash", c, &[]), DispatchValue::Int(c));
+        assert_eq!(send(&mut rt, spring, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, spring, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, spring, "hash", w, &[]), DispatchValue::Int(w));
     }
 
     #[test]
