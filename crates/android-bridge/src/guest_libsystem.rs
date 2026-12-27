@@ -8288,6 +8288,19 @@ pub struct LibSysState {
     /// Open dns_handle_t handles by guest
     /// address; see DNS_OPEN.
     dns_handles: HashMap<u64, DnsHandle>,
+    /// Live dns_parse_question results
+    /// and dns_parse_resource_record
+    /// results (including reply
+    /// children) by guest address; the
+    /// dns_free_* calls drop them. See
+    /// DNS_PARSE_PACKET.
+    dns_questions: HashSet<u64>,
+    dns_rrs: HashSet<u64>,
+    /// Live dns_parse_packet replies by
+    /// guest address, with their child
+    /// question/resource-record
+    /// addresses for dns_free_reply.
+    dns_replies: HashMap<u64, Vec<u64>>,
     /// cache_t objects by guest handle and
     /// the seven callback struct data
     /// symbol addresses; see CACHE_CREATE.
@@ -8742,6 +8755,9 @@ impl LibSysState {
             acl_fd_store: HashMap::new(),
             dbms: HashMap::new(),
             dns_handles: HashMap::new(),
+            dns_questions: HashSet::new(),
+            dns_rrs: HashSet::new(),
+            dns_replies: HashMap::new(),
             caches: HashMap::new(),
             cache_cb_addrs: [0; 7],
             fsent_entries: None,
@@ -21015,6 +21031,477 @@ const DNS_DEFAULT_BUFFER_SIZE: u32 = 1024;
 /// domains (the res_state dnsrch size).
 const DNS_MAX_SEARCH_DOMAINS: usize = 6;
 
+
+/// Parsed dns_question_t contents:
+/// dotted name (no trailing dot, root
+/// is "."), class and type in host
+/// order. See DNS_PARSE_PACKET.
+struct DnsParsedQuestion {
+    name: Vec<u8>,
+    dnsclass: u16,
+    dnstype: u16,
+}
+
+/// Type-specific dns_resource_record_t
+/// data, mirroring the dns_util.h
+/// record structs: A/AAAA address
+/// bytes, NS/CNAME/PTR domain name,
+/// MX preference+name, SOA names and
+/// timers, TXT strings, SRV fields and
+/// target; every other type (LOC/WKS
+/// included) keeps its raw rdata.
+enum DnsRData {
+    Raw(Vec<u8>),
+    Addr(Vec<u8>),
+    Name(Vec<u8>),
+    Mx(u16, Vec<u8>),
+    Soa {
+        mname: Vec<u8>,
+        rname: Vec<u8>,
+        timers: [u32; 5],
+    },
+    Txt(Vec<Vec<u8>>),
+    Srv(u16, u16, u16, Vec<u8>),
+}
+
+struct DnsParsedRr {
+    name: Vec<u8>,
+    dnsclass: u16,
+    dnstype: u16,
+    ttl: u32,
+    data_length: u16,
+    data: DnsRData,
+}
+
+struct DnsParsedReply {
+    header: [u16; 6],
+    questions: Vec<DnsParsedQuestion>,
+    answers: Vec<DnsParsedRr>,
+    authority: Vec<DnsParsedRr>,
+    additional: Vec<DnsParsedRr>,
+}
+
+fn dns_u16(buf: &[u8], at: usize) -> Option<u16> {
+    buf.get(at..at + 2)
+        .map(|b| u16::from_be_bytes([b[0], b[1]]))
+}
+
+fn dns_u32(buf: &[u8], at: usize) -> Option<u32> {
+    buf.get(at..at + 4).map(|b| {
+        u32::from_be_bytes([b[0], b[1], b[2], b[3]])
+    })
+}
+
+/// Decode a wire-format domain name at
+/// `at`, following compression
+/// pointers. Returns the dotted name
+/// and the offset just past the name
+/// in the original stream. Pointer
+/// loops, reserved label types,
+/// over-long names and any read past
+/// the buffer are malformed (None).
+fn dns_parse_name(
+    buf: &[u8], at: usize,
+) -> Option<(Vec<u8>, usize)> {
+    let mut name: Vec<u8> = Vec::new();
+    let mut pos = at;
+    let mut next: Option<usize> = None;
+    let mut jumps = 0usize;
+    loop {
+        let len = *buf.get(pos)? as usize;
+        if len == 0 {
+            if name.is_empty() {
+                name.push(b'.');
+            }
+            return Some((
+                name,
+                next.unwrap_or(pos + 1),
+            ));
+        }
+        if len & 0xc0 == 0xc0 {
+            let target = ((len & 0x3f) << 8)
+                | *buf.get(pos + 1)? as usize;
+            if next.is_none() {
+                next = Some(pos + 2);
+            }
+            jumps += 1;
+            if jumps > 128 || target >= buf.len() {
+                return None;
+            }
+            pos = target;
+            continue;
+        }
+        if len & 0xc0 != 0 || len > 63 {
+            return None;
+        }
+        let label = buf.get(pos + 1..pos + 1 + len)?;
+        if label.contains(&0) {
+            return None;
+        }
+        if !name.is_empty() {
+            name.push(b'.');
+        }
+        name.extend_from_slice(label);
+        if name.len() > 253 {
+            return None;
+        }
+        pos += 1 + len;
+    }
+}
+
+fn dns_parse_question_at(
+    buf: &[u8], at: usize,
+) -> Option<(DnsParsedQuestion, usize)> {
+    let (name, pos) = dns_parse_name(buf, at)?;
+    let dnstype = dns_u16(buf, pos)?;
+    let dnsclass = dns_u16(buf, pos + 2)?;
+    Some((
+        DnsParsedQuestion {
+            name,
+            dnsclass,
+            dnstype,
+        },
+        pos + 4,
+    ))
+}
+
+/// Parse one resource record at `at`.
+/// Typed rdata must consume exactly
+/// rdlen wire bytes (compressed names
+/// inside rdata count their in-place
+/// bytes); a short or over-long typed
+/// body is malformed, as is any read
+/// past the buffer.
+fn dns_parse_rr_at(
+    buf: &[u8], at: usize,
+) -> Option<(DnsParsedRr, usize)> {
+    let (name, pos) = dns_parse_name(buf, at)?;
+    let dnstype = dns_u16(buf, pos)?;
+    let dnsclass = dns_u16(buf, pos + 2)?;
+    let ttl = dns_u32(buf, pos + 4)?;
+    let rdlen = dns_u16(buf, pos + 8)? as usize;
+    let start = pos + 10;
+    let end = start.checked_add(rdlen)?;
+    let rdata = buf.get(start..end)?;
+    // Name inside rdata: must end at or
+    // before the rdata end in place.
+    let rname = |off: usize| {
+        let (n, used) =
+            dns_parse_name(buf, start + off)?;
+        (used <= end).then_some((n, used - start))
+    };
+    let data = match dnstype {
+        1 if rdlen == 4 => {
+            DnsRData::Addr(rdata.to_vec())
+        }
+        28 if rdlen == 16 => {
+            DnsRData::Addr(rdata.to_vec())
+        }
+        2 | 5 | 12 => {
+            let (n, used) = rname(0)?;
+            if used != rdlen {
+                return None;
+            }
+            DnsRData::Name(n)
+        }
+        15 => {
+            let pref = dns_u16(buf, start)?;
+            let (n, used) = rname(2)?;
+            if used != rdlen {
+                return None;
+            }
+            DnsRData::Mx(pref, n)
+        }
+        6 => {
+            let (mname, used) = rname(0)?;
+            let (rname_v, used2) = rname(used)?;
+            if used2 + 20 != rdlen {
+                return None;
+            }
+            let mut timers = [0u32; 5];
+            for (i, t) in timers.iter_mut().enumerate()
+            {
+                *t = dns_u32(
+                    buf,
+                    start + used2 + i * 4,
+                )?;
+            }
+            DnsRData::Soa {
+                mname,
+                rname: rname_v,
+                timers,
+            }
+        }
+        16 => {
+            let mut strings = Vec::new();
+            let mut off = 0usize;
+            while off < rdlen {
+                let len = rdata[off] as usize;
+                let text =
+                    rdata.get(off + 1..off + 1 + len)?;
+                strings.push(text.to_vec());
+                off += 1 + len;
+            }
+            DnsRData::Txt(strings)
+        }
+        33 => {
+            let priority = dns_u16(buf, start)?;
+            let weight = dns_u16(buf, start + 2)?;
+            let port = dns_u16(buf, start + 4)?;
+            let (n, used) = rname(6)?;
+            if used != rdlen {
+                return None;
+            }
+            DnsRData::Srv(priority, weight, port, n)
+        }
+        // A/AAAA with a wrong rdlen are
+        // malformed, not raw records.
+        1 | 28 => return None,
+        _ => DnsRData::Raw(rdata.to_vec()),
+    };
+    Some((
+        DnsParsedRr {
+            name,
+            dnsclass,
+            dnstype,
+            ttl,
+            data_length: rdlen as u16,
+            data,
+        },
+        end,
+    ))
+}
+
+/// Parse a whole packet: 12-byte header
+/// then the four counted sections. Any
+/// malformed or truncated section
+/// fails the whole packet, matching
+/// dns_parse_packet returning NULL.
+fn dns_parse_packet_bytes(
+    buf: &[u8],
+) -> Option<DnsParsedReply> {
+    let mut header = [0u16; 6];
+    for (i, h) in header.iter_mut().enumerate() {
+        *h = dns_u16(buf, i * 2)?;
+    }
+    let mut pos = 12usize;
+    let mut questions = Vec::new();
+    for _ in 0..header[2] {
+        let (q, next) =
+            dns_parse_question_at(buf, pos)?;
+        questions.push(q);
+        pos = next;
+    }
+    let mut sections: [Vec<DnsParsedRr>; 3] =
+        [Vec::new(), Vec::new(), Vec::new()];
+    for (i, section) in sections.iter_mut().enumerate()
+    {
+        for _ in 0..header[3 + i] {
+            let (rr, next) =
+                dns_parse_rr_at(buf, pos)?;
+            section.push(rr);
+            pos = next;
+        }
+    }
+    let [answers, authority, additional] = sections;
+    Some(DnsParsedReply {
+        header,
+        questions,
+        answers,
+        authority,
+        additional,
+    })
+}
+
+fn dns_write_name(
+    core: &mut BridgeCore, name: &[u8],
+) -> u64 {
+    let addr = core.data_alloc(name.len() + 1, 1);
+    let _ = core.write_bytes(addr, name);
+    let _ = core.write_bytes(
+        addr + name.len() as u64,
+        &[0],
+    );
+    addr
+}
+
+/// Materialise a dns_question_t:
+/// {char *name; uint16_t dnstype;
+/// uint16_t dnsclass} (16 bytes).
+fn dns_write_question(
+    core: &mut BridgeCore, q: &DnsParsedQuestion,
+) -> u64 {
+    let name = dns_write_name(core, &q.name);
+    let addr = core.data_alloc(16, 8);
+    let _ = core.write_bytes(addr, &name.to_le_bytes());
+    let _ = core.write_bytes(
+        addr + 8,
+        &q.dnstype.to_le_bytes(),
+    );
+    let _ = core.write_bytes(
+        addr + 10,
+        &q.dnsclass.to_le_bytes(),
+    );
+    addr
+}
+
+/// Materialise a dns_resource_record_t:
+/// {char *name; uint16_t dnstype;
+/// uint16_t dnsclass; uint32_t ttl;
+/// uint16_t data_length; void *data}
+/// (32 bytes), data pointing at the
+/// type-specific dns_util.h struct.
+fn dns_write_rr(
+    core: &mut BridgeCore, rr: &DnsParsedRr,
+) -> u64 {
+    let data = match &rr.data {
+        DnsRData::Raw(bytes)
+        | DnsRData::Addr(bytes) => {
+            if matches!(rr.data, DnsRData::Raw(_)) {
+                // dns_raw_resource_record_t:
+                // {uint16_t data_length;
+                // char *data}.
+                let body = core.data_alloc(
+                    bytes.len().max(1),
+                    1,
+                );
+                let _ =
+                    core.write_bytes(body, bytes);
+                let addr = core.data_alloc(16, 8);
+                let _ = core.write_bytes(
+                    addr,
+                    &rr.data_length.to_le_bytes(),
+                );
+                let _ = core.write_bytes(
+                    addr + 8,
+                    &body.to_le_bytes(),
+                );
+                addr
+            } else {
+                let addr = core
+                    .data_alloc(bytes.len(), 4);
+                let _ =
+                    core.write_bytes(addr, bytes);
+                addr
+            }
+        }
+        DnsRData::Name(name) => {
+            let name = dns_write_name(core, name);
+            let addr = core.data_alloc(8, 8);
+            let _ = core.write_bytes(
+                addr,
+                &name.to_le_bytes(),
+            );
+            addr
+        }
+        DnsRData::Mx(pref, name) => {
+            let name = dns_write_name(core, name);
+            let addr = core.data_alloc(16, 8);
+            let _ = core.write_bytes(
+                addr,
+                &pref.to_le_bytes(),
+            );
+            let _ = core.write_bytes(
+                addr + 8,
+                &name.to_le_bytes(),
+            );
+            addr
+        }
+        DnsRData::Soa {
+            mname,
+            rname,
+            timers,
+        } => {
+            let mname = dns_write_name(core, mname);
+            let rname = dns_write_name(core, rname);
+            let addr = core.data_alloc(40, 8);
+            let _ = core.write_bytes(
+                addr,
+                &mname.to_le_bytes(),
+            );
+            let _ = core.write_bytes(
+                addr + 8,
+                &rname.to_le_bytes(),
+            );
+            for (i, t) in timers.iter().enumerate() {
+                let _ = core.write_bytes(
+                    addr + 16 + (i * 4) as u64,
+                    &t.to_le_bytes(),
+                );
+            }
+            addr
+        }
+        DnsRData::Txt(strings) => {
+            let mut addrs = Vec::new();
+            for text in strings {
+                addrs.push(dns_write_name(core, text));
+            }
+            let array = core.data_alloc(
+                (addrs.len() * 8).max(8),
+                8,
+            );
+            for (i, a) in addrs.iter().enumerate() {
+                let _ = core.write_bytes(
+                    array + (i * 8) as u64,
+                    &a.to_le_bytes(),
+                );
+            }
+            let addr = core.data_alloc(16, 8);
+            let _ = core.write_bytes(
+                addr,
+                &(strings.len() as u16)
+                    .to_le_bytes(),
+            );
+            let _ = core.write_bytes(
+                addr + 8,
+                &array.to_le_bytes(),
+            );
+            addr
+        }
+        DnsRData::Srv(priority, weight, port, target) => {
+            let target = dns_write_name(core, target);
+            let addr = core.data_alloc(16, 8);
+            for (i, v) in
+                [priority, weight, port].iter().enumerate()
+            {
+                let _ = core.write_bytes(
+                    addr + (i * 2) as u64,
+                    &v.to_le_bytes(),
+                );
+            }
+            let _ = core.write_bytes(
+                addr + 8,
+                &target.to_le_bytes(),
+            );
+            addr
+        }
+    };
+    let name = dns_write_name(core, &rr.name);
+    let addr = core.data_alloc(32, 8);
+    let _ = core.write_bytes(addr, &name.to_le_bytes());
+    let _ = core.write_bytes(
+        addr + 8,
+        &rr.dnstype.to_le_bytes(),
+    );
+    let _ = core.write_bytes(
+        addr + 10,
+        &rr.dnsclass.to_le_bytes(),
+    );
+    let _ = core.write_bytes(
+        addr + 12,
+        &rr.ttl.to_le_bytes(),
+    );
+    let _ = core.write_bytes(
+        addr + 16,
+        &rr.data_length.to_le_bytes(),
+    );
+    let _ = core.write_bytes(
+        addr + 24,
+        &data.to_le_bytes(),
+    );
+    addr
+}
+
 fn dns_valid_domain(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 253
@@ -31765,6 +32252,329 @@ pub fn call_libsys_fn(
                                 domain.len() + 1,
                             );
                             ret(gate, buf);
+                        }
+                    }
+                }
+            }
+        }
+        f::DNS_PARSE_PACKET
+        | f::DNS_PARSE_QUESTION
+        | f::DNS_PARSE_RESOURCE_RECORD
+        | f::DNS_FREE_QUESTION
+        | f::DNS_FREE_REPLY
+        | f::DNS_FREE_RESOURCE_RECORD => {
+            // dns parse/free packet family:
+            // pure wire-format parsing of a
+            // guest buffer (dns_util.h
+            // dns_parse_packet/question/
+            // resource_record, each
+            // (buf, len)) into guest
+            // dns_reply_t/dns_question_t/
+            // dns_resource_record_t objects
+            // tracked bridge-side so the
+            // dns_free_* calls drop exactly
+            // what parsing handed out; no
+            // resolver or network claimed.
+            // NULL/unreadable buf is
+            // NULL/EFAULT, a malformed or
+            // truncated packet NULL/EINVAL
+            // (the C API only promises
+            // NULL). Frees are void and
+            // no-op on NULL, unknown and
+            // already-freed pointers;
+            // freeing a reply also drops
+            // its remaining children, and
+            // freeing a child first takes
+            // it out of its reply.
+            if index == f::DNS_FREE_QUESTION
+                || index == f::DNS_FREE_REPLY
+                || index
+                    == f::DNS_FREE_RESOURCE_RECORD
+            {
+                let mut state = cell.borrow_mut();
+                let libsys = &mut state.libsys;
+                match index {
+                    f::DNS_FREE_QUESTION => {
+                        libsys
+                            .dns_questions
+                            .remove(&x[0]);
+                        for children in
+                            libsys.dns_replies.values_mut()
+                        {
+                            children.retain(|c| *c != x[0]);
+                        }
+                    }
+                    f::DNS_FREE_RESOURCE_RECORD => {
+                        libsys.dns_rrs.remove(&x[0]);
+                        for children in
+                            libsys.dns_replies.values_mut()
+                        {
+                            children.retain(|c| *c != x[0]);
+                        }
+                    }
+                    _ => {
+                        if let Some(children) = libsys
+                            .dns_replies
+                            .remove(&x[0])
+                        {
+                            for child in children {
+                                libsys
+                                    .dns_questions
+                                    .remove(&child);
+                                libsys
+                                    .dns_rrs
+                                    .remove(&child);
+                            }
+                        }
+                    }
+                }
+                ret(gate, 0);
+                return Ok(());
+            }
+            let len = x[1] as u32 as usize;
+            // A DNS packet is at most
+            // 65535 bytes on the wire;
+            // refuse absurd lengths rather
+            // than allocating for them.
+            if len > 65535 {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, EINVAL);
+                ret(gate, 0);
+                return Ok(());
+            }
+            let buf = if x[0] == 0 {
+                Err(())
+            } else {
+                core.read_bytes(x[0], len)
+                    .map_err(|_| ())
+            };
+            let Ok(buf) = buf else {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, EFAULT);
+                ret(gate, 0);
+                return Ok(());
+            };
+            // Parse fully before handing
+            // out any guest object, so a
+            // malformed packet leaves no
+            // partial reply behind.
+            match index {
+                f::DNS_PARSE_QUESTION => {
+                    let parsed =
+                        dns_parse_question_at(&buf, 0)
+                            .map(|(q, _)| q);
+                    match parsed {
+                        None => {
+                            let mut state =
+                                cell.borrow_mut();
+                            state
+                                .libsys
+                                .set_errno(core, EINVAL);
+                            ret(gate, 0);
+                        }
+                        Some(q) => {
+                            let addr =
+                                dns_write_question(
+                                    core, &q,
+                                );
+                            cell.borrow_mut()
+                                .libsys
+                                .dns_questions
+                                .insert(addr);
+                            ret(gate, addr);
+                        }
+                    }
+                }
+                f::DNS_PARSE_RESOURCE_RECORD => {
+                    let parsed =
+                        dns_parse_rr_at(&buf, 0)
+                            .map(|(rr, _)| rr);
+                    match parsed {
+                        None => {
+                            let mut state =
+                                cell.borrow_mut();
+                            state
+                                .libsys
+                                .set_errno(core, EINVAL);
+                            ret(gate, 0);
+                        }
+                        Some(rr) => {
+                            let addr =
+                                dns_write_rr(core, &rr);
+                            cell.borrow_mut()
+                                .libsys
+                                .dns_rrs
+                                .insert(addr);
+                            ret(gate, addr);
+                        }
+                    }
+                }
+                _ => {
+                    // DNS_PARSE_PACKET.
+                    match dns_parse_packet_bytes(&buf) {
+                        None => {
+                            let mut state =
+                                cell.borrow_mut();
+                            state
+                                .libsys
+                                .set_errno(core, EINVAL);
+                            ret(gate, 0);
+                        }
+                        Some(reply) => {
+                            let mut children =
+                                Vec::new();
+                            let mut questions =
+                                Vec::new();
+                            for q in &reply.questions {
+                                let addr =
+                                    dns_write_question(
+                                        core, q,
+                                    );
+                                questions.push(addr);
+                                children.push(addr);
+                            }
+                            let mut sections:
+                                [Vec<u64>; 3] = [
+                                Vec::new(),
+                                Vec::new(),
+                                Vec::new(),
+                            ];
+                            for (i, section) in [
+                                &reply.answers,
+                                &reply.authority,
+                                &reply.additional,
+                            ]
+                            .iter()
+                            .enumerate()
+                            {
+                                for rr in section.iter()
+                                {
+                                    let addr =
+                                        dns_write_rr(
+                                            core, rr,
+                                        );
+                                    sections[i]
+                                        .push(addr);
+                                    children.push(addr);
+                                }
+                            }
+                            // dns_header_t: six
+                            // host-order uint16.
+                            let header =
+                                core.data_alloc(12, 2);
+                            for (i, h) in reply
+                                .header
+                                .iter()
+                                .enumerate()
+                            {
+                                let _ = core
+                                    .write_bytes(
+                                        header
+                                            + (i * 2)
+                                                as u64,
+                                        &h.to_le_bytes(),
+                                    );
+                            }
+                            let array = |core: &mut BridgeCore,
+                                         addrs: &[u64]|
+                             -> u64 {
+                                if addrs.is_empty() {
+                                    return 0;
+                                }
+                                let base = core
+                                    .data_alloc(
+                                        addrs.len() * 8,
+                                        8,
+                                    );
+                                for (i, a) in addrs
+                                    .iter()
+                                    .enumerate()
+                                {
+                                    let _ = core
+                                        .write_bytes(
+                                            base
+                                                + (i * 8)
+                                                    as u64,
+                                            &a.to_le_bytes(
+                                            ),
+                                        );
+                                }
+                                base
+                            };
+                            let q_array =
+                                array(core, &questions);
+                            let a_array =
+                                array(core, &sections[0]);
+                            let ns_array =
+                                array(core, &sections[1]);
+                            let ar_array =
+                                array(core, &sections[2]);
+                            // dns_reply_t:
+                            // header, then per
+                            // section a uint16
+                            // count and a pointer
+                            // array (NULL when
+                            // empty); trailing
+                            // server pointer stays
+                            // NULL, no server is
+                            // claimed for a parsed
+                            // buffer.
+                            let addr =
+                                core.data_alloc(80, 8);
+                            let _ = core.write_bytes(
+                                addr,
+                                &header.to_le_bytes(),
+                            );
+                            let counts = [
+                                reply.questions.len(),
+                                reply.answers.len(),
+                                reply.authority.len(),
+                                reply.additional.len(),
+                            ];
+                            let arrays = [
+                                q_array, a_array,
+                                ns_array, ar_array,
+                            ];
+                            for i in 0..4 {
+                                let _ = core
+                                    .write_bytes(
+                                        addr + 8
+                                            + (i * 16)
+                                                as u64,
+                                        &(counts[i]
+                                            as u16)
+                                            .to_le_bytes(),
+                                    );
+                                let _ = core
+                                    .write_bytes(
+                                        addr + 16
+                                            + (i * 16)
+                                                as u64,
+                                        &arrays[i]
+                                            .to_le_bytes(),
+                                    );
+                            }
+                            let mut state =
+                                cell.borrow_mut();
+                            for q in &questions {
+                                state
+                                    .libsys
+                                    .dns_questions
+                                    .insert(*q);
+                            }
+                            for section in &sections {
+                                for rr in section {
+                                    state
+                                        .libsys
+                                        .dns_rrs
+                                        .insert(*rr);
+                                }
+                            }
+                            state
+                                .libsys
+                                .dns_replies
+                                .insert(addr, children);
+                            ret(gate, addr);
                         }
                     }
                 }
@@ -78644,5 +79454,417 @@ mod tests {
                   0, 0]);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dns_parse_free_packet_guest_round_trip() {
+        // Pure wire-format parsing into
+        // guest dns_reply_t/question/rr
+        // objects the free calls drop; no
+        // resolver or network claimed.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_dns_parse_packet",
+             f::DNS_PARSE_PACKET),
+            ("_dns_parse_question",
+             f::DNS_PARSE_QUESTION),
+            ("_dns_parse_resource_record",
+             f::DNS_PARSE_RESOURCE_RECORD),
+            ("_dns_free_question",
+             f::DNS_FREE_QUESTION),
+            ("_dns_free_reply", f::DNS_FREE_REPLY),
+            ("_dns_free_resource_record",
+             f::DNS_FREE_RESOURCE_RECORD),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::DNS_FREE_RESOURCE_RECORD);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let mut call = |core: &mut BridgeCore,
+                        index: u32, x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index,
+                           &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno_cell = cell.clone();
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            errno_cell
+                .borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let put = |core: &mut BridgeCore,
+                   bytes: &[u8]|
+         -> u64 {
+            let addr =
+                core.data_alloc(bytes.len(), 1);
+            core.write_bytes(addr, bytes).unwrap();
+            addr
+        };
+        let rd16 = |core: &BridgeCore, at: u64| {
+            let b = core.read_bytes(at, 2).unwrap();
+            u16::from_le_bytes([b[0], b[1]])
+        };
+        let rd32 = |core: &BridgeCore, at: u64| {
+            let b = core.read_bytes(at, 4).unwrap();
+            u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+        };
+        let rd64 = |core: &BridgeCore, at: u64| {
+            core.read_u64(at).unwrap()
+        };
+        // Packet: xid 0x1234, flags 0x8180,
+        // 1 question example.com A IN,
+        // answers A 192.0.2.1 + TXT
+        // hello/world, authority NS
+        // ns1.com (compressed suffix),
+        // additional AAAA for
+        // ns1.example.com (compressed).
+        let mut pkt: Vec<u8> = vec![
+            0x12, 0x34, 0x81, 0x80, 0, 1, 0, 2,
+            0, 1, 0, 1,
+        ];
+        pkt.extend_from_slice(
+            b"\x07example\x03com\x00",
+        );
+        pkt.extend_from_slice(&[0, 1, 0, 1]);
+        // Answer A via pointer to 12.
+        pkt.extend_from_slice(&[0xc0, 0x0c, 0, 1, 0, 1]);
+        pkt.extend_from_slice(&300u32.to_be_bytes());
+        pkt.extend_from_slice(&[0, 4, 192, 0, 2, 1]);
+        // Answer TXT.
+        pkt.extend_from_slice(
+            &[0xc0, 0x0c, 0, 16, 0, 1],
+        );
+        pkt.extend_from_slice(&60u32.to_be_bytes());
+        pkt.extend_from_slice(&[0, 12, 5]);
+        pkt.extend_from_slice(b"hello");
+        pkt.push(5);
+        pkt.extend_from_slice(b"world");
+        // Authority NS ns1 + ptr to com (20).
+        pkt.extend_from_slice(&[0xc0, 0x0c, 0, 2, 0, 1]);
+        pkt.extend_from_slice(&3600u32.to_be_bytes());
+        pkt.extend_from_slice(
+            &[0, 6, 3, b'n', b's', b'1', 0xc0, 0x14],
+        );
+        // Additional AAAA ns1 + ptr to 12.
+        pkt.extend_from_slice(&[3, b'n', b's', b'1', 0xc0, 0x0c]);
+        pkt.extend_from_slice(&[0, 28, 0, 1]);
+        pkt.extend_from_slice(&3600u32.to_be_bytes());
+        pkt.extend_from_slice(&[0, 16, 0x20, 0x01, 0x0d, 0xb8]);
+        pkt.extend_from_slice(&[0; 11]);
+        pkt.push(1);
+        let pkt_addr = put(&mut core, &pkt);
+        let reply = call(
+            &mut core, f::DNS_PARSE_PACKET,
+            [pkt_addr, pkt.len() as u64, 0, 0, 0,
+             0, 0, 0, 0],
+        ) as u64;
+        assert!(reply > 0);
+        let header = rd64(&core, reply);
+        assert_eq!(rd16(&core, header), 0x1234);
+        assert_eq!(rd16(&core, header + 2), 0x8180);
+        assert_eq!(rd16(&core, header + 4), 1);
+        assert_eq!(rd16(&core, header + 6), 2);
+        assert_eq!(rd16(&core, header + 8), 1);
+        assert_eq!(rd16(&core, header + 10), 1);
+        assert_eq!(rd16(&core, reply + 8), 1);
+        assert_eq!(rd16(&core, reply + 24), 2);
+        assert_eq!(rd16(&core, reply + 40), 1);
+        assert_eq!(rd16(&core, reply + 56), 1);
+        assert_eq!(rd64(&core, reply + 72), 0);
+        let question =
+            rd64(&core, rd64(&core, reply + 16));
+        assert_eq!(
+            core.read_cstr(rd64(&core, question))
+                .unwrap(),
+            "example.com",
+        );
+        assert_eq!(rd16(&core, question + 8), 1);
+        assert_eq!(rd16(&core, question + 10), 1);
+        let answers = rd64(&core, reply + 32);
+        let a_rr = rd64(&core, answers);
+        assert_eq!(
+            core.read_cstr(rd64(&core, a_rr)).unwrap(),
+            "example.com",
+        );
+        assert_eq!(rd16(&core, a_rr + 8), 1);
+        assert_eq!(rd32(&core, a_rr + 12), 300);
+        assert_eq!(rd16(&core, a_rr + 16), 4);
+        assert_eq!(
+            core.read_bytes(rd64(&core, a_rr + 24), 4)
+                .unwrap(),
+            vec![192, 0, 2, 1],
+        );
+        let txt_rr = rd64(&core, answers + 8);
+        assert_eq!(rd16(&core, txt_rr + 8), 16);
+        let txt = rd64(&core, txt_rr + 24);
+        assert_eq!(rd16(&core, txt), 2);
+        let strings = rd64(&core, txt + 8);
+        assert_eq!(
+            core.read_cstr(rd64(&core, strings))
+                .unwrap(),
+            "hello",
+        );
+        assert_eq!(
+            core.read_cstr(rd64(&core, strings + 8))
+                .unwrap(),
+            "world",
+        );
+        let ns_rr =
+            rd64(&core, rd64(&core, reply + 48));
+        assert_eq!(rd16(&core, ns_rr + 8), 2);
+        assert_eq!(
+            core.read_cstr(
+                rd64(&core, rd64(&core, ns_rr + 24)),
+            )
+            .unwrap(),
+            "ns1.com",
+        );
+        let aaaa_rr =
+            rd64(&core, rd64(&core, reply + 64));
+        assert_eq!(
+            core.read_cstr(rd64(&core, aaaa_rr))
+                .unwrap(),
+            "ns1.example.com",
+        );
+        assert_eq!(rd16(&core, aaaa_rr + 8), 28);
+        let aaaa = core
+            .read_bytes(rd64(&core, aaaa_rr + 24), 16)
+            .unwrap();
+        assert_eq!(&aaaa[..4], &[0x20, 0x01, 0x0d, 0xb8]);
+        assert_eq!(aaaa[15], 1);
+        // Freeing one child first takes it
+        // out of the reply; freeing the
+        // reply drops the rest; second
+        // and unknown frees are no-ops.
+        call(&mut core, f::DNS_FREE_QUESTION,
+             [question, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(cell
+            .borrow()
+            .libsys
+            .dns_questions
+            .is_empty());
+        call(&mut core, f::DNS_FREE_REPLY,
+             [reply, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(cell.borrow().libsys.dns_rrs.is_empty());
+        assert!(cell
+            .borrow()
+            .libsys
+            .dns_replies
+            .is_empty());
+        for (index, ptr) in [
+            (f::DNS_FREE_REPLY, reply),
+            (f::DNS_FREE_REPLY, 0),
+            (f::DNS_FREE_QUESTION, 0xdead_0000),
+            (f::DNS_FREE_RESOURCE_RECORD, a_rr),
+        ] {
+            call(&mut core, index,
+                 [ptr, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        // Standalone question and MX/SRV/
+        // SOA/raw resource records.
+        let mut q: Vec<u8> =
+            b"\x04mail\x07example\x03com\x00".to_vec();
+        q.extend_from_slice(&[0, 15, 0, 1]);
+        let q_addr = put(&mut core, &q);
+        let question = call(
+            &mut core, f::DNS_PARSE_QUESTION,
+            [q_addr, q.len() as u64, 0, 0, 0, 0,
+             0, 0, 0],
+        ) as u64;
+        assert!(question > 0);
+        assert_eq!(
+            core.read_cstr(rd64(&core, question))
+                .unwrap(),
+            "mail.example.com",
+        );
+        assert_eq!(rd16(&core, question + 8), 15);
+        call(&mut core, f::DNS_FREE_QUESTION,
+             [question, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(cell
+            .borrow()
+            .libsys
+            .dns_questions
+            .is_empty());
+        let rr_bytes = |dnstype: u16,
+                        rdata: &[u8]|
+         -> Vec<u8> {
+            let mut v: Vec<u8> =
+                b"\x07example\x03com\x00".to_vec();
+            v.extend_from_slice(
+                &dnstype.to_be_bytes(),
+            );
+            v.extend_from_slice(&[0, 1]);
+            v.extend_from_slice(&42u32.to_be_bytes());
+            v.extend_from_slice(
+                &(rdata.len() as u16).to_be_bytes(),
+            );
+            v.extend_from_slice(rdata);
+            v
+        };
+        let mut mx: Vec<u8> =
+            10u16.to_be_bytes().to_vec();
+        mx.extend_from_slice(
+            b"\x04mail\x07example\x03com\x00",
+        );
+        let mut srv: Vec<u8> = Vec::new();
+        for v in [1u16, 2, 5060] {
+            srv.extend_from_slice(&v.to_be_bytes());
+        }
+        srv.extend_from_slice(b"\x03sip\x00");
+        let mut soa: Vec<u8> =
+            b"\x02ns\x00\x05admin\x00".to_vec();
+        for v in [7u32, 7200, 3600, 1209600, 300] {
+            soa.extend_from_slice(&v.to_be_bytes());
+        }
+        for (dnstype, rdata) in [
+            (15u16, mx),
+            (33, srv),
+            (6, soa),
+            (99, vec![9, 8, 7]),
+        ] {
+            let bytes = rr_bytes(dnstype, &rdata);
+            let addr = put(&mut core, &bytes);
+            let rr = call(
+                &mut core,
+                f::DNS_PARSE_RESOURCE_RECORD,
+                [addr, bytes.len() as u64, 0, 0, 0,
+                 0, 0, 0, 0],
+            ) as u64;
+            assert!(rr > 0, "{dnstype}");
+            assert_eq!(rd16(&core, rr + 8), dnstype);
+            assert_eq!(rd32(&core, rr + 12), 42);
+            let data = rd64(&core, rr + 24);
+            match dnstype {
+                15 => {
+                    assert_eq!(rd16(&core, data), 10);
+                    assert_eq!(
+                        core.read_cstr(
+                            rd64(&core, data + 8),
+                        )
+                        .unwrap(),
+                        "mail.example.com",
+                    );
+                }
+                33 => {
+                    assert_eq!(rd16(&core, data), 1);
+                    assert_eq!(rd16(&core, data + 2), 2);
+                    assert_eq!(
+                        rd16(&core, data + 4),
+                        5060,
+                    );
+                    assert_eq!(
+                        core.read_cstr(
+                            rd64(&core, data + 8),
+                        )
+                        .unwrap(),
+                        "sip",
+                    );
+                }
+                6 => {
+                    assert_eq!(
+                        core.read_cstr(rd64(&core, data))
+                            .unwrap(),
+                        "ns",
+                    );
+                    assert_eq!(rd32(&core, data + 16), 7);
+                    assert_eq!(
+                        rd32(&core, data + 32),
+                        300,
+                    );
+                }
+                _ => {
+                    assert_eq!(rd16(&core, data), 3);
+                    assert_eq!(
+                        core.read_bytes(
+                            rd64(&core, data + 8),
+                            3,
+                        )
+                        .unwrap(),
+                        vec![9, 8, 7],
+                    );
+                }
+            }
+            call(&mut core,
+                 f::DNS_FREE_RESOURCE_RECORD,
+                 [rr, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        assert!(cell.borrow().libsys.dns_rrs.is_empty());
+        // Malformed/truncated input is
+        // NULL/EINVAL, NULL/unreadable
+        // buf NULL/EFAULT, and no partial
+        // objects are left tracked.
+        let truncated = &pkt[..20];
+        let t_addr = put(&mut core, truncated);
+        assert_eq!(call(&mut core,
+                        f::DNS_PARSE_PACKET,
+                        [t_addr, 20, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(errno(&mut core), EINVAL);
+        // Compression pointer loop.
+        let loop_addr = put(&mut core, &[0xc0, 0x00, 0, 1, 0, 1]);
+        assert_eq!(call(&mut core,
+                        f::DNS_PARSE_QUESTION,
+                        [loop_addr, 6, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(errno(&mut core), EINVAL);
+        // A record with rdlen 3.
+        let bad = rr_bytes(1, &[1, 2, 3]);
+        let bad_addr = put(&mut core, &bad);
+        assert_eq!(call(&mut core,
+                        f::DNS_PARSE_RESOURCE_RECORD,
+                        [bad_addr, bad.len() as u64,
+                         0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(errno(&mut core), EINVAL);
+        for (index, buf, len) in [
+            (f::DNS_PARSE_PACKET, 0, 12),
+            (f::DNS_PARSE_PACKET, 0xdead_0000, 12),
+            (f::DNS_PARSE_QUESTION, 0, 4),
+            (f::DNS_PARSE_RESOURCE_RECORD, 0, 4),
+        ] {
+            assert_eq!(call(&mut core, index,
+                            [buf, len, 0, 0, 0, 0,
+                             0, 0, 0]),
+                       0, "{index}");
+            assert_eq!(errno(&mut core), EFAULT,
+                       "{index}");
+        }
+        assert_eq!(call(&mut core,
+                        f::DNS_PARSE_PACKET,
+                        [pkt_addr, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert!(cell
+            .borrow()
+            .libsys
+            .dns_replies
+            .is_empty());
+        assert!(cell
+            .borrow()
+            .libsys
+            .dns_questions
+            .is_empty());
+        assert!(cell.borrow().libsys.dns_rrs.is_empty());
     }
 }
