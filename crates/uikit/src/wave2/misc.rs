@@ -17087,6 +17087,80 @@ fn text_input_context_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &st
     Some(Ok(result))
 }
 
+fn text_input_mode_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 352.
+    // Primary language held
+    // empty; active/current
+    // modes empty, no keyboard
+    // claimed or faked.
+    let state = rt.wave2.text_input_modes.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_input_modes.insert(handle, TextInputModeState::default());
+            DispatchValue::Object(handle)
+        }
+        "primaryLanguage" => DispatchValue::Object(state.primary_language),
+        "activeInputModes" => DispatchValue::Object(0),
+        "currentInputMode" => DispatchValue::Object(0),
+        "currentInputModeDidChangeNotification" => DispatchValue::Text(
+            "UITextInputCurrentInputModeDidChangeNotification".into()),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextInputMode: primaryLanguage={}>", state.primary_language)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_input_password_rules_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 353.
+    // Descriptor held real as
+    // given; wrong types raise
+    // NSInvalidArgumentException,
+    // old value stays. No
+    // password checked/faked.
+    let state = rt.wave2.text_input_password_rules.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextInputPasswordRules {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" | "new" => {
+            rt.wave2.text_input_password_rules.insert(handle, TextInputPasswordRulesState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithDescriptor:" | "passwordRulesWithDescriptor:" => {
+            let fresh = match args.get(0) {
+                Some(DispatchArg::Text(t)) => TextInputPasswordRulesState {
+                    descriptor: t.clone(), descriptor_object: 0 },
+                Some(DispatchArg::Object(v)) => TextInputPasswordRulesState {
+                    descriptor: String::new(), descriptor_object: *v },
+                Some(DispatchArg::Guest(v)) => TextInputPasswordRulesState {
+                    descriptor: String::new(), descriptor_object: *v },
+                _ => return invalid("descriptor must be a string"),
+            };
+            rt.wave2.text_input_password_rules.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "passwordRulesDescriptor" => {
+            if state.descriptor_object != 0 {
+                DispatchValue::Object(state.descriptor_object)
+            } else {
+                DispatchValue::Text(state.descriptor.clone())
+            }
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextInputPasswordRules: descriptor={} object={}>",
+            state.descriptor, state.descriptor_object)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -19505,6 +19579,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TextInputContextState::default);
     }
+    if rt.class_inherits(class_name, "UITextInputMode") {
+        rt.wave2
+            .text_input_modes
+            .entry(handle)
+            .or_insert_with(TextInputModeState::default);
+    }
+    if rt.class_inherits(class_name, "UITextInputPasswordRules") {
+        rt.wave2
+            .text_input_password_rules
+            .entry(handle)
+            .or_insert_with(TextInputPasswordRulesState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -21730,6 +21816,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.text_input_modes.contains_key(&object) {
+        if let Some(result) = text_input_mode_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_input_password_rules.contains_key(&object) {
+        if let Some(result) = text_input_password_rules_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -22217,6 +22313,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.text_input_contexts.contains_key(&object) {
         return text_input_context_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_input_modes.contains_key(&object) {
+        return text_input_mode_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_input_password_rules.contains_key(&object) {
+        return text_input_password_rules_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -25961,6 +26063,28 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("isPencilInputExpected", "B@:"),
             ("pencilInputExpected", "B@:"),
             ("setPencilInputExpected:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextInputMode" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("primaryLanguage", "@@:"),
+            ("activeInputModes", "@@:"),
+            ("currentInputMode", "@@:"),
+            ("currentInputModeDidChangeNotification", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextInputPasswordRules" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithDescriptor:", "@@:@"),
+            ("passwordRulesWithDescriptor:", "@@:@"),
+            ("new", "@@:"),
+            ("passwordRulesDescriptor", "@@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

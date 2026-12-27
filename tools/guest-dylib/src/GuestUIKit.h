@@ -7878,6 +7878,34 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITextInputMode : NSObject {
+@public
+    id _primaryLanguage;
+}
++ (id)activeInputModes;
++ (id)currentInputMode;
++ (id)currentInputModeDidChangeNotification;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)primaryLanguage;
+- (id)activeInputModes;
+- (id)currentInputMode;
+- (id)currentInputModeDidChangeNotification;
+- (NSString *)description;
+@end
+
+@interface UITextInputPasswordRules : NSObject {
+@public
+    id _passwordRulesDescriptor;
+}
++ (id)passwordRulesWithDescriptor:(id)descriptor;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithDescriptor:(id)descriptor;
+- (id)passwordRulesDescriptor;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

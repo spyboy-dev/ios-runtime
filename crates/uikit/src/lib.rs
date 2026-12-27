@@ -3911,6 +3911,8 @@ impl UIKitRuntime {
             ("UITextFormattingViewControllerFormattingStyle", Some("NSObject")),
             ("UITextInputAssistantItem", Some("NSObject")),
             ("UITextInputContext", Some("NSObject")),
+            ("UITextInputMode", Some("NSObject")),
+            ("UITextInputPasswordRules", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19237,6 +19239,78 @@ mod tests {
 
 
 
+
+
+    #[test]
+    fn text_input_mode_and_password_rules_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let md = "UITextInputMode";
+        let pr = "UITextInputPasswordRules";
+
+        let w = rt.alloc_aux(md);
+        rt.setup_aux_state(w, md);
+        send(&mut rt, md, "init", w, &[]);
+        assert_eq!(send(&mut rt, md, "primaryLanguage", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, md, "activeInputModes", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, md, "currentInputMode", w, &[]), DispatchValue::Object(0));
+        match send(&mut rt, md, "currentInputModeDidChangeNotification", w, &[]) {
+            DispatchValue::Text(d) => assert_eq!(
+                d, "UITextInputCurrentInputModeDidChangeNotification"),
+            other => panic!("notification {other:?}"),
+        }
+        match send(&mut rt, md, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("primaryLanguage="), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert!(rt.dispatch_value(md, "setPrimaryLanguage:", w,
+            &[DispatchArg::Text("en".into())]).is_err());
+        assert_eq!(send(&mut rt, md, "primaryLanguage", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, md, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, md, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, md, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, md, "currentInputMode", w, &[]), DispatchValue::Object(0));
+
+        let a = rt.alloc_aux(pr);
+        rt.setup_aux_state(a, pr);
+        send(&mut rt, pr, "init", a, &[]);
+        assert_eq!(send(&mut rt, pr, "passwordRulesDescriptor", a, &[]),
+            DispatchValue::Text(String::new()));
+        send(&mut rt, pr, "initWithDescriptor:", a,
+            &[DispatchArg::Text("required: upper; minlength: 8;".into())]);
+        assert_eq!(send(&mut rt, pr, "passwordRulesDescriptor", a, &[]),
+            DispatchValue::Text("required: upper; minlength: 8;".into()));
+        match send(&mut rt, pr, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("minlength: 8"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(pr, "initWithDescriptor:", a,
+            &[DispatchArg::Int(3)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert_eq!(send(&mut rt, pr, "passwordRulesDescriptor", a, &[]),
+            DispatchValue::Text("required: upper; minlength: 8;".into()));
+        send(&mut rt, pr, "passwordRulesWithDescriptor:", a,
+            &[DispatchArg::Text("required: digit;".into())]);
+        assert_eq!(send(&mut rt, pr, "passwordRulesDescriptor", a, &[]),
+            DispatchValue::Text("required: digit;".into()));
+        assert!(rt.dispatch_value(pr, "setPasswordRulesDescriptor:", a,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert_eq!(send(&mut rt, pr, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pr, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, pr, "init", a, &[]);
+        assert_eq!(send(&mut rt, pr, "passwordRulesDescriptor", a, &[]),
+            DispatchValue::Text(String::new()));
+        send(&mut rt, pr, "initWithDescriptor:", a,
+            &[DispatchArg::Text("required: lower;".into())]);
+        send(&mut rt, pr, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pr, "passwordRulesDescriptor", a, &[]),
+            DispatchValue::Text(String::new()));
+        send(&mut rt, pr, "new", a, &[]);
+        assert_eq!(send(&mut rt, pr, "passwordRulesDescriptor", a, &[]),
+            DispatchValue::Text(String::new()));
+    }
 
     #[test]
     fn text_input_assistant_item_and_context_hold_real_values() {

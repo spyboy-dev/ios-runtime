@@ -410,6 +410,8 @@ pub struct Wave2State {
     pub text_formatting_styles: HashMap<u64, TextFormattingStyleState>,
     pub text_input_assistant_items: HashMap<u64, TextInputAssistantItemState>,
     pub text_input_contexts: HashMap<u64, TextInputContextState>,
+    pub text_input_modes: HashMap<u64, TextInputModeState>,
+    pub text_input_password_rules: HashMap<u64, TextInputPasswordRulesState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4794,6 +4796,27 @@ pub struct TextInputContextState {
     pub dictation_expected: bool,
     pub hardware_keyboard_expected: bool,
     pub pencil_expected: bool,
+}
+
+/// A UITextInputMode (gate
+/// widening 352). Primary
+/// language held empty; no
+/// keyboard or input mode is
+/// claimed or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextInputModeState {
+    pub primary_language: u64,
+}
+
+/// A UITextInputPasswordRules
+/// (gate widening 353).
+/// Descriptor held real as
+/// given; no password is
+/// checked or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextInputPasswordRulesState {
+    pub descriptor: String,
+    pub descriptor_object: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10600,6 +10623,10 @@ impl UIKitRuntime {
             Some("UITextInputAssistantItem")
         } else if w.text_input_contexts.contains_key(&handle) {
             Some("UITextInputContext")
+        } else if w.text_input_modes.contains_key(&handle) {
+            Some("UITextInputMode")
+        } else if w.text_input_password_rules.contains_key(&handle) {
+            Some("UITextInputPasswordRules")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

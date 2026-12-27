@@ -24986,3 +24986,56 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         (int)_pencilInputExpected];
 }
 @end
+
+@implementation UITextInputMode
++ (id)activeInputModes { return [NSArray array]; }
++ (id)currentInputMode { return nil; }
++ (id)currentInputModeDidChangeNotification {
+    return @"UITextInputCurrentInputModeDidChangeNotification";
+}
+- (id)init {
+    self = [super init];
+    if (self) _primaryLanguage = nil;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+// No keyboard claimed/faked.
+- (id)primaryLanguage { return _primaryLanguage; }
+- (id)activeInputModes { return [NSArray array]; }
+- (id)currentInputMode { return nil; }
+- (id)currentInputModeDidChangeNotification {
+    return @"UITextInputCurrentInputModeDidChangeNotification";
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextInputMode: primaryLanguage=%@>",
+        _primaryLanguage];
+}
+@end
+
+@implementation UITextInputPasswordRules
++ (id)passwordRulesWithDescriptor:(id)descriptor {
+    return [[UITextInputPasswordRules alloc]
+        initWithDescriptor:descriptor];
+}
+- (id)init {
+    self = [super init];
+    if (self) _passwordRulesDescriptor = nil;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithDescriptor:(id)descriptor {
+    self = [super init];
+    if (self) _passwordRulesDescriptor = descriptor;
+    return self;
+}
+// Descriptor held; no check faked.
+- (id)passwordRulesDescriptor {
+    return _passwordRulesDescriptor;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextInputPasswordRules: descriptor=%@>",
+        _passwordRulesDescriptor];
+}
+@end

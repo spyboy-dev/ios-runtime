@@ -692,3 +692,5 @@ build_one textformattingdescriptor GateTextFormattingDescriptorApp com.example.g
 build_one textformattingstyle GateTextFormattingStyleApp com.example.gate.textformattingstyle
 build_one textinputassistantitem GateTextInputAssistantItemApp com.example.gate.textinputassistantitem
 build_one textinputcontext GateTextInputContextApp com.example.gate.textinputcontext
+build_one textinputmode GateTextInputModeApp com.example.gate.textinputmode
+build_one textinputpasswordrules GateTextInputPasswordRulesApp com.example.gate.textinputpasswordrules
