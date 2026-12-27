@@ -22434,3 +22434,97 @@ static BOOL guestWidenFinite(double v) {
         _scrollView, (unsigned long)_edge];
 }
 @end
+
+@implementation UISearchContainerViewController
+- (id)init {
+    self = [super init];
+    if (self) {
+        _searchController = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithNibName:(NSString *)nibName
+               bundle:(NSBundle *)bundle {
+    self = [super initWithNibName:nibName bundle:bundle];
+    if (self) {
+        _searchController = nil;
+    }
+    return self;
+}
+- (id)initWithSearchController:(id)searchController {
+    self = [self init];
+    if (self) {
+        _searchController = searchController;
+    }
+    return self;
+}
+- (id)searchController { return _searchController; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISearchContainerViewController: searchController=%@>",
+        _searchController];
+}
+@end
+
+@implementation UISearchDisplayController
+- (id)init {
+    self = [super init];
+    if (self) {
+        _searchBar = nil;
+        _searchContentsController = nil;
+        _delegate = nil;
+        _searchResultsDataSource = nil;
+        _searchResultsDelegate = nil;
+        _searchResultsTitle = nil;
+        _isActive = NO;
+        _displaysSearchBarInNavigationBar = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithSearchBar:(id)searchBar
+     contentsController:(id)contentsController {
+    self = [self init];
+    if (self) {
+        _searchBar = searchBar;
+        _searchContentsController = contentsController;
+    }
+    return self;
+}
+- (id)searchBar { return _searchBar; }
+- (id)searchContentsController { return _searchContentsController; }
+- (id)navigationItem { return nil; }
+- (id)searchResultsTableView { return nil; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate { _delegate = delegate; }
+- (id)searchResultsDataSource { return _searchResultsDataSource; }
+- (void)setSearchResultsDataSource:(id)dataSource {
+    _searchResultsDataSource = dataSource;
+}
+- (id)searchResultsDelegate { return _searchResultsDelegate; }
+- (void)setSearchResultsDelegate:(id)delegate {
+    _searchResultsDelegate = delegate;
+}
+- (NSString *)searchResultsTitle { return _searchResultsTitle; }
+- (void)setSearchResultsTitle:(NSString *)title {
+    _searchResultsTitle = title;
+}
+- (BOOL)isActive { return _isActive; }
+- (BOOL)active { return _isActive; }
+- (void)setActive:(BOOL)active { _isActive = active; }
+- (void)setActive:(BOOL)active animated:(BOOL)animated {
+    _isActive = active;
+}
+- (BOOL)displaysSearchBarInNavigationBar {
+    return _displaysSearchBarInNavigationBar;
+}
+- (void)setDisplaysSearchBarInNavigationBar:(BOOL)displays {
+    _displaysSearchBarInNavigationBar = displays;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISearchDisplayController: searchBar=%@ isActive=%d searchResultsTitle=%@>",
+        _searchBar, (int)_isActive, _searchResultsTitle];
+}
+@end
