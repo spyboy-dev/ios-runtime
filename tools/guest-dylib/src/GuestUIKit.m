@@ -25875,7 +25875,7 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
 - (id)init {
     self = [super init];
     if (self) {
-        _delegate = nil;
+        _editorDelegate = nil;
         _videoPath = nil;
         _videoMaximumDuration = 0;
         _videoQuality = 0;
@@ -25886,8 +25886,8 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
     (void)coder;
     return [self init];
 }
-- (id)delegate { return _delegate; }
-- (void)setDelegate:(id)delegate { _delegate = delegate; }
+- (id)delegate { return _editorDelegate; }
+- (void)setDelegate:(id)delegate { _editorDelegate = delegate; }
 - (NSString *)videoPath { return _videoPath; }
 - (void)setVideoPath:(NSString *)videoPath {
     _videoPath = videoPath;

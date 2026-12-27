@@ -8262,7 +8262,7 @@ typedef struct {
 
 @interface UIVideoEditorController : UINavigationController {
 @public
-    id _delegate;
+    id _editorDelegate;
     NSString *_videoPath;
     double _videoMaximumDuration;
     NSInteger _videoQuality;
