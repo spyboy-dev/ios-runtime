@@ -5112,7 +5112,92 @@ pub mod libsys_fn {
     pub const ACL_SET_FD_NP: u32 = 2025;
     pub const ACL_SET_FILE: u32 = 2026;
     pub const ACL_SET_LINK_NP: u32 = 2027;
-    pub const LAST: u32 = 2027;
+    // DBM family past acl_set_link_np so
+    // no existing index moves: all eleven
+    // were registry symbols only, no alias
+    // or handler anywhere in the bridge.
+    // Handler slice: bridge-held DBM*
+    // handles over an in-memory key/value
+    // map per open database (datum copies
+    // in and out, firstkey/nextkey walk a
+    // snapshot order), persisted only as a
+    // bridge-format file under the guest
+    // path on store/close if the slice
+    // chooses; no host dbm/ndbm library
+    // and no Berkeley DB file format is
+    // claimed. dbm_dirfno answers the
+    // bridge fd only if one is really
+    // held, else -1/EBADF honestly.
+    pub const DBM_CLEARERR: u32 = 2028;
+    pub const DBM_CLOSE: u32 = 2029;
+    pub const DBM_DELETE: u32 = 2030;
+    pub const DBM_DIRFNO: u32 = 2031;
+    pub const DBM_ERROR: u32 = 2032;
+    pub const DBM_FETCH: u32 = 2033;
+    pub const DBM_FIRSTKEY: u32 = 2034;
+    pub const DBM_FORDER: u32 = 2035;
+    pub const DBM_NEXTKEY: u32 = 2036;
+    pub const DBM_OPEN: u32 = 2037;
+    pub const DBM_STORE: u32 = 2038;
+    // devname pair past dbm_store so no
+    // existing index moves: both were
+    // registry symbols only, no alias or
+    // handler anywhere in the bridge.
+    // Handler slice: devname(dev, type)
+    // and devname_r(dev, type, buf, len)
+    // answer the guest /dev name for a
+    // character/block device only when
+    // the bridge really knows one (its
+    // own tty/console nodes); unknown
+    // devices are NULL/ENOENT honestly,
+    // no host /dev scan claimed.
+    pub const DEVNAME: u32 = 2039;
+    pub const DEVNAME_R: u32 = 2040;
+    // dns class/type name tables past
+    // devname_r so no existing index
+    // moves: all four were registry
+    // symbols only, no alias or handler
+    // anywhere in the bridge (dispatch_*
+    // between devname and dns in the
+    // registry is the separate dispatch
+    // subsystem, not this table).
+    // Handler slice: dns_class_string/
+    // dns_type_string answer the static
+    // RFC name for a class/type number,
+    // dns_class_number/dns_type_number
+    // parse a name back, unknown number
+    // or name honestly NULL/0; pure
+    // tables, no resolver or network
+    // claimed. The dns_open/lookup/query
+    // handle family stays for a later
+    // slice.
+    pub const DNS_CLASS_NUMBER: u32 = 2041;
+    pub const DNS_CLASS_STRING: u32 = 2042;
+    pub const DNS_TYPE_NUMBER: u32 = 2043;
+    pub const DNS_TYPE_STRING: u32 = 2044;
+    // dns handle lifecycle/config past
+    // dns_type_string so no existing
+    // index moves: all seven were
+    // registry symbols only, no alias or
+    // handler anywhere in the bridge.
+    // Handler slice: dns_open(options)
+    // hands out an opaque handle over
+    // modelled defaults, dns_free drops
+    // it, dns_set_debug and the buffer
+    // size pair read/write handle state,
+    // dns_search_list_count/domain answer
+    // the modelled search list; no
+    // resolver or network claimed, the
+    // lookup/query/parse/print family
+    // stays for a later slice.
+    pub const DNS_OPEN: u32 = 2045;
+    pub const DNS_FREE: u32 = 2046;
+    pub const DNS_SET_DEBUG: u32 = 2047;
+    pub const DNS_GET_BUFFER_SIZE: u32 = 2048;
+    pub const DNS_SET_BUFFER_SIZE: u32 = 2049;
+    pub const DNS_SEARCH_LIST_COUNT: u32 = 2050;
+    pub const DNS_SEARCH_LIST_DOMAIN: u32 = 2051;
+    pub const LAST: u32 = 2051;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6387,6 +6472,34 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_acl_set_file" => f::ACL_SET_FILE,
         "_acl_set_link_np" =>
             f::ACL_SET_LINK_NP,
+        "_dbm_clearerr" => f::DBM_CLEARERR,
+        "_dbm_close" => f::DBM_CLOSE,
+        "_dbm_delete" => f::DBM_DELETE,
+        "_dbm_dirfno" => f::DBM_DIRFNO,
+        "_dbm_error" => f::DBM_ERROR,
+        "_dbm_fetch" => f::DBM_FETCH,
+        "_dbm_firstkey" => f::DBM_FIRSTKEY,
+        "_dbm_forder" => f::DBM_FORDER,
+        "_dbm_nextkey" => f::DBM_NEXTKEY,
+        "_dbm_open" => f::DBM_OPEN,
+        "_dbm_store" => f::DBM_STORE,
+        "_devname" => f::DEVNAME,
+        "_devname_r" => f::DEVNAME_R,
+        "_dns_class_number" => f::DNS_CLASS_NUMBER,
+        "_dns_class_string" => f::DNS_CLASS_STRING,
+        "_dns_type_number" => f::DNS_TYPE_NUMBER,
+        "_dns_type_string" => f::DNS_TYPE_STRING,
+        "_dns_open" => f::DNS_OPEN,
+        "_dns_free" => f::DNS_FREE,
+        "_dns_set_debug" => f::DNS_SET_DEBUG,
+        "_dns_get_buffer_size" =>
+            f::DNS_GET_BUFFER_SIZE,
+        "_dns_set_buffer_size" =>
+            f::DNS_SET_BUFFER_SIZE,
+        "_dns_search_list_count" =>
+            f::DNS_SEARCH_LIST_COUNT,
+        "_dns_search_list_domain" =>
+            f::DNS_SEARCH_LIST_DOMAIN,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -7203,6 +7316,159 @@ struct AclEntry {
 /// flags). See ACL_COPY_EXT.
 type AclEntryState = (i32, [u8; 16], u32, u32);
 
+/// One open DBM*: bridge-held in-memory
+/// key/value entries in insertion order,
+/// persisted as a bridge-format file at
+/// the guest path plus ".db" (magic
+/// IOSRDBM1, then u32le key/value
+/// lengths and bytes per record). No
+/// host dbm/ndbm library is used and
+/// no Berkeley DB file format is
+/// claimed: a non-empty foreign file
+/// at that path is EINVAL unless
+/// O_TRUNC replaces it. iter_keys is
+/// the firstkey snapshot nextkey
+/// walks, unaffected by later stores
+/// or deletes. datum_buf is the one
+/// guest buffer fetch/firstkey/nextkey
+/// hand out, overwritten by the next
+/// such call on this handle, as ndbm
+/// allows. No fd is held, so
+/// dbm_dirfno answers -1/EBADF.
+/// See DBM_OPEN.
+struct DbmObject {
+    path: PathBuf,
+    entries: Vec<(Vec<u8>, Vec<u8>)>,
+    readonly: bool,
+    error: bool,
+    iter_keys: Option<Vec<Vec<u8>>>,
+    iter_pos: usize,
+    datum_buf: u64,
+    datum_cap: usize,
+}
+
+const DBM_MAGIC: &[u8] = b"IOSRDBM1\n";
+const DBM_MAX_DATUM: u64 = 16 * 1024 * 1024;
+
+fn dbm_encode(
+    entries: &[(Vec<u8>, Vec<u8>)],
+) -> Vec<u8> {
+    let mut out = DBM_MAGIC.to_vec();
+    for (key, value) in entries {
+        out.extend_from_slice(
+            &(key.len() as u32).to_le_bytes(),
+        );
+        out.extend_from_slice(
+            &(value.len() as u32).to_le_bytes(),
+        );
+        out.extend_from_slice(key);
+        out.extend_from_slice(value);
+    }
+    out
+}
+
+/// Empty file decodes as an empty
+/// database; anything else must carry
+/// the bridge magic and whole records.
+fn dbm_decode(
+    bytes: &[u8],
+) -> Option<Vec<(Vec<u8>, Vec<u8>)>> {
+    if bytes.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut rest = bytes.strip_prefix(DBM_MAGIC)?;
+    let mut entries = Vec::new();
+    while !rest.is_empty() {
+        if rest.len() < 8 {
+            return None;
+        }
+        let klen = u32::from_le_bytes(
+            rest[0..4].try_into().ok()?,
+        ) as usize;
+        let vlen = u32::from_le_bytes(
+            rest[4..8].try_into().ok()?,
+        ) as usize;
+        if klen as u64 > DBM_MAX_DATUM
+            || vlen as u64 > DBM_MAX_DATUM
+            || rest.len() < 8 + klen + vlen
+        {
+            return None;
+        }
+        let key = rest[8..8 + klen].to_vec();
+        let value =
+            rest[8 + klen..8 + klen + vlen].to_vec();
+        if entries
+            .iter()
+            .any(|(k, _): &(Vec<u8>, Vec<u8>)| *k == key)
+        {
+            return None;
+        }
+        entries.push((key, value));
+        rest = &rest[8 + klen + vlen..];
+    }
+    Some(entries)
+}
+
+fn dbm_persist(obj: &DbmObject) -> Result<(), i32> {
+    let mut tmp = obj.path.clone().into_os_string();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, dbm_encode(&obj.entries))
+        .map_err(|e| errno_of(&e))?;
+    std::fs::rename(&tmp, &obj.path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        errno_of(&e)
+    })
+}
+
+/// Copy a guest datum in. A NULL pointer
+/// is only valid with size 0 (empty
+/// key/value); oversize is EINVAL and
+/// unreadable memory is EFAULT.
+fn dbm_read_datum(
+    core: &BridgeCore,
+    ptr: u64,
+    size: u64,
+) -> Result<Vec<u8>, i32> {
+    if size > DBM_MAX_DATUM {
+        return Err(EINVAL);
+    }
+    if size == 0 {
+        return Ok(Vec::new());
+    }
+    if ptr == 0 {
+        return Err(EFAULT);
+    }
+    core.read_bytes(ptr, size as usize)
+        .map_err(|_| EFAULT)
+}
+
+/// Hand a datum out in x0/x1 (AAPCS64
+/// struct return): dptr into the
+/// handle's reusable buffer, dsize the
+/// byte count. Empty bytes still get a
+/// non-NULL dptr, so a stored empty
+/// value differs from a missing key.
+fn dbm_return_datum(
+    core: &mut BridgeCore,
+    gate: &mut DirectGate,
+    obj: &mut DbmObject,
+    bytes: &[u8],
+) {
+    if obj.datum_buf == 0
+        || obj.datum_cap < bytes.len().max(1)
+    {
+        obj.datum_cap = bytes.len().max(1);
+        obj.datum_buf =
+            core.data_alloc(obj.datum_cap, 8);
+    }
+    if !bytes.is_empty() {
+        put_bytes(core, obj.datum_buf, bytes);
+    }
+    gate.x[0] = obj.datum_buf;
+    gate.x[1] = bytes.len() as u64;
+}
+
 const ACL_PERM_NAMES: &[(u32, &str)] = &[
     (1 << 1, "read"),
     (1 << 2, "write"),
@@ -7911,6 +8177,14 @@ pub struct LibSysState {
     /// buffers, allocated once; 0 until first use.
     user_from_uid_addr: u64,
     group_from_gid_addr: u64,
+    /// devname static result buffer,
+    /// allocated once; 0 until first use.
+    devname_addr: u64,
+    /// dns_class_string/dns_type_string
+    /// static result buffers, allocated
+    /// once; 0 until first use.
+    dns_class_addr: u64,
+    dns_type_addr: u64,
     /// getcap cgetset entry (searched first) and
     /// cgetfirst/cgetnext sequential snapshot:
     /// per-file records plus the next (file,
@@ -7978,6 +8252,9 @@ pub struct LibSysState {
         HashMap<(String, i32), Vec<AclEntryState>>,
     acl_fd_store:
         HashMap<(i32, i32), Vec<AclEntryState>>,
+    /// Open DBM* handles by guest
+    /// address; see DBM_OPEN.
+    dbms: HashMap<u64, DbmObject>,
     /// cache_t objects by guest handle and
     /// the seven callback struct data
     /// symbol addresses; see CACHE_CREATE.
@@ -8402,6 +8679,9 @@ impl LibSysState {
             group_addr: 0,
             user_from_uid_addr: 0,
             group_from_gid_addr: 0,
+            devname_addr: 0,
+            dns_class_addr: 0,
+            dns_type_addr: 0,
             cget_set_entry: None,
             cget_seq_files: None,
             cget_seq_cursor: (0, 0),
@@ -8427,6 +8707,7 @@ impl LibSysState {
             acl_texts: HashSet::new(),
             acl_file_store: HashMap::new(),
             acl_fd_store: HashMap::new(),
+            dbms: HashMap::new(),
             caches: HashMap::new(),
             cache_cb_addrs: [0; 7],
             fsent_entries: None,
@@ -20575,6 +20856,106 @@ fn getlogin_guest(
     state.libsys.login_name_addr
 }
 
+/// devname/devname_r name lookup: the only
+/// device this bridge really presents is
+/// the /dev/null backing the stdio fds
+/// (fd_meta), whose guest-visible st_rdev
+/// is the host rdev truncated to u32 by
+/// fill_stat, so that exact (dev, S_IFCHR)
+/// pair answers "null" (BSD names carry no
+/// /dev/ prefix). There is no guest tty,
+/// console, or block device and no host
+/// /dev scan, so every other pair,
+/// including a type that is neither
+/// S_IFCHR nor S_IFBLK, is unknown.
+fn devname_guest(dev: u32, kind: u32) -> Option<&'static str> {
+    use std::os::unix::fs::MetadataExt;
+    // S_IFMT mask, S_IFCHR; mode bits past
+    // the file type do not take part.
+    if kind & 0o170000 != 0o020000 {
+        return None;
+    }
+    let null_rdev = std::fs::metadata("/dev/null")
+        .ok()
+        .map(|meta| meta.rdev() as u32)?;
+    (dev == null_rdev).then_some("null")
+}
+
+/// dns class/type name tables (RFC 1035
+/// classes and the IANA type registry as
+/// named in dns.h): pure constants, no
+/// resolver or network behind them.
+/// dns_class_string/dns_type_string answer
+/// the canonical uppercase name for a
+/// known number and NULL for any other;
+/// dns_class_number/dns_type_number parse
+/// a name back case-insensitively (the
+/// netdb name-lookup rule) and answer 0
+/// for unknown, empty, NULL or unmapped
+/// names. Neither direction touches
+/// errno: these are table lookups, not
+/// resolver calls.
+const DNS_CLASSES: &[(u16, &str)] = &[
+    (1, "IN"), (2, "CS"), (3, "CH"),
+    (4, "HS"), (254, "NONE"), (255, "ANY"),
+];
+const DNS_TYPES: &[(u16, &str)] = &[
+    (1, "A"), (2, "NS"), (3, "MD"),
+    (4, "MF"), (5, "CNAME"), (6, "SOA"),
+    (7, "MB"), (8, "MG"), (9, "MR"),
+    (10, "NULL"), (11, "WKS"), (12, "PTR"),
+    (13, "HINFO"), (14, "MINFO"), (15, "MX"),
+    (16, "TXT"), (17, "RP"), (18, "AFSDB"),
+    (19, "X25"), (20, "ISDN"), (21, "RT"),
+    (22, "NSAP"), (23, "NSAP_PTR"),
+    (24, "SIG"), (25, "KEY"), (26, "PX"),
+    (27, "GPOS"), (28, "AAAA"), (29, "LOC"),
+    (30, "NXT"), (31, "EID"), (32, "NIMLOC"),
+    (33, "SRV"), (34, "ATMA"), (35, "NAPTR"),
+    (36, "KX"), (37, "CERT"), (38, "A6"),
+    (39, "DNAME"), (40, "SINK"), (41, "OPT"),
+    (42, "APL"), (43, "DS"), (44, "SSHFP"),
+    (45, "IPSECKEY"), (46, "RRSIG"),
+    (47, "NSEC"), (48, "DNSKEY"),
+    (49, "DHCID"), (50, "NSEC3"),
+    (51, "NSEC3PARAM"), (52, "TLSA"),
+    (53, "SMIMEA"), (55, "HIP"),
+    (56, "NINFO"), (57, "RKEY"),
+    (58, "TALINK"), (59, "CDS"),
+    (60, "CDNSKEY"), (61, "OPENPGPKEY"),
+    (62, "CSYNC"), (63, "ZONEMD"),
+    (64, "SVCB"), (65, "HTTPS"),
+    (99, "SPF"), (100, "UINFO"),
+    (101, "UID"), (102, "GID"),
+    (103, "UNSPEC"), (104, "NID"),
+    (105, "L32"), (106, "L64"), (107, "LP"),
+    (108, "EUI48"), (109, "EUI64"),
+    (249, "TKEY"), (250, "TSIG"),
+    (251, "IXFR"), (252, "AXFR"),
+    (253, "MAILB"), (254, "MAILA"),
+    (255, "ANY"), (256, "URI"), (257, "CAA"),
+    (32768, "TA"), (32769, "DLV"),
+];
+
+fn dns_name_for(
+    table: &'static [(u16, &'static str)],
+    number: u16,
+) -> Option<&'static str> {
+    table.iter()
+        .find(|entry| entry.0 == number)
+        .map(|entry| entry.1)
+}
+
+fn dns_number_for(
+    table: &[(u16, &'static str)], name: &str,
+) -> u16 {
+    table.iter()
+        .find(|entry| {
+            entry.1.eq_ignore_ascii_case(name)
+        })
+        .map_or(0, |entry| entry.0)
+}
+
 /// getlogin_r(buf, size): returns the errno
 /// itself, 0 on success, never -1. NULL buffer
 /// is EFAULT; a buffer too small for the name
@@ -24519,7 +24900,12 @@ pub fn call_libsys_fn(
             }
         }
         f::FSTAT => {
-            let state = cell.borrow();
+            let mut state = cell.borrow_mut();
+            // Standard fds exist from process
+            // start (the WRITE rule), so
+            // fstat(1) before any stdio call
+            // stats the /dev/null backing.
+            state.libsys.ensure_files(core);
             match fd_meta(&state, x[0] as i32) {
                 Some(meta) => {
                     fill_stat(core, x[1], &meta);
@@ -30610,6 +30996,631 @@ pub fn call_libsys_fn(
                             ACL_PERM_MAXIMAL_MASK,
                         ),
                     );
+                }
+            }
+        }
+        f::DBM_CLEARERR | f::DBM_CLOSE
+        | f::DBM_DELETE | f::DBM_DIRFNO
+        | f::DBM_ERROR | f::DBM_FETCH
+        | f::DBM_FIRSTKEY | f::DBM_FORDER
+        | f::DBM_NEXTKEY | f::DBM_OPEN
+        | f::DBM_STORE => {
+            // ndbm family over bridge-held
+            // DBM* handles; see DbmObject
+            // for the file format and the
+            // no-Berkeley-DB claim. datum
+            // arguments arrive by value:
+            // dbm_fetch/delete/forder take
+            // key in x1/x2, dbm_store takes
+            // key x1/x2, content x3/x4 and
+            // flags x5 (DBM_INSERT 0,
+            // DBM_REPLACE 1). datum results
+            // return in x0/x1, NULL dptr
+            // for missing key, empty
+            // database, or exhausted walk.
+            // Unknown handle: EINVAL (-1,
+            // NULL datum, or dbm_error 1);
+            // dbm_close is void and a
+            // no-op there. A failed call
+            // sets the handle error flag
+            // dbm_error reads and
+            // dbm_clearerr clears, except
+            // the documented non-errors:
+            // fetch/delete of a missing
+            // key and DBM_INSERT on an
+            // existing key (returns 1).
+            let mut state = cell.borrow_mut();
+            if index == f::DBM_OPEN {
+                // dbm_open(file, flags, mode):
+                // Darwin open flags, mode
+                // accepted and unused like
+                // open on this bridge. The
+                // database file is the guest
+                // path plus ".db".
+                if x[0] == 0 {
+                    state.libsys.set_errno(
+                        core, EFAULT,
+                    );
+                    ret(gate, 0);
+                    return Ok(());
+                }
+                let Ok(path) = core.read_cstr(x[0])
+                else {
+                    state.libsys.set_errno(
+                        core, EFAULT,
+                    );
+                    ret(gate, 0);
+                    return Ok(());
+                };
+                let flags = x[1] as i32;
+                let access = flags & 0x3;
+                let allowed = 0x3 | 0x200 | 0x400
+                    | 0x800 | 0x0100_0000;
+                if access == 3
+                    || flags & !allowed != 0
+                {
+                    state.libsys.set_errno(
+                        core, EINVAL,
+                    );
+                    ret(gate, 0);
+                    return Ok(());
+                }
+                let guest = path.trim_end_matches('/');
+                if guest.is_empty() {
+                    state.libsys.set_errno(
+                        core,
+                        if path.is_empty() {
+                            ENOENT
+                        } else {
+                            EISDIR
+                        },
+                    );
+                    ret(gate, 0);
+                    return Ok(());
+                }
+                let (host, under_system) =
+                    match state
+                        .libsys
+                        .resolve_path_checked(
+                            guest, true,
+                        ) {
+                        Ok(resolved) => resolved,
+                        Err(errno) => {
+                            state.libsys.set_errno(
+                                core, errno,
+                            );
+                            ret(gate, 0);
+                            return Ok(());
+                        }
+                    };
+                let write_intent = access != 0
+                    || flags & (0x200 | 0x400) != 0;
+                if under_system && write_intent {
+                    state.libsys.set_errno(
+                        core, EROFS,
+                    );
+                    ret(gate, 0);
+                    return Ok(());
+                }
+                let mut db_os = host.into_os_string();
+                db_os.push(".db");
+                let db_path = PathBuf::from(db_os);
+                let existing =
+                    std::fs::read(&db_path);
+                let entries = match existing {
+                    Ok(bytes) => {
+                        if flags & 0x200 != 0
+                            && flags & 0x800 != 0
+                        {
+                            state.libsys.set_errno(
+                                core, EEXIST,
+                            );
+                            ret(gate, 0);
+                            return Ok(());
+                        }
+                        if flags & 0x400 != 0 {
+                            if access == 0 {
+                                state
+                                    .libsys
+                                    .set_errno(
+                                        core, EACCES,
+                                    );
+                                ret(gate, 0);
+                                return Ok(());
+                            }
+                            Vec::new()
+                        } else {
+                            match dbm_decode(&bytes)
+                            {
+                                Some(entries) => {
+                                    entries
+                                }
+                                None => {
+                                    state
+                                        .libsys
+                                        .set_errno(
+                                            core,
+                                            EINVAL,
+                                        );
+                                    ret(gate, 0);
+                                    return Ok(());
+                                }
+                            }
+                        }
+                    }
+                    Err(e)
+                        if e.kind()
+                            == std::io::ErrorKind::NotFound =>
+                    {
+                        if flags & 0x200 == 0 {
+                            state.libsys.set_errno(
+                                core, ENOENT,
+                            );
+                            ret(gate, 0);
+                            return Ok(());
+                        }
+                        Vec::new()
+                    }
+                    Err(e) => {
+                        let errno = errno_of(&e);
+                        state.libsys.set_errno(
+                            core, errno,
+                        );
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                };
+                let obj = DbmObject {
+                    path: db_path,
+                    entries,
+                    readonly: access == 0,
+                    error: false,
+                    iter_keys: None,
+                    iter_pos: 0,
+                    datum_buf: 0,
+                    datum_cap: 0,
+                };
+                // Create/truncate land on
+                // disk at open, so a second
+                // open sees the same state.
+                if flags & (0x200 | 0x400) != 0 {
+                    if let Err(errno) =
+                        dbm_persist(&obj)
+                    {
+                        state.libsys.set_errno(
+                            core, errno,
+                        );
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                }
+                let handle = core.data_alloc(16, 8);
+                state.libsys.dbms.insert(handle, obj);
+                ret(gate, handle);
+                return Ok(());
+            }
+            if index == f::DBM_CLOSE {
+                // Void; mutations already
+                // persisted on store/delete.
+                state.libsys.dbms.remove(&x[0]);
+                ret(gate, 0);
+                return Ok(());
+            }
+            // Disjoint field borrows: the
+            // handle stays borrowed while
+            // errno is written.
+            let libsys = &mut state.libsys;
+            let dbms = &mut libsys.dbms;
+            let errno_cell = &mut libsys.errno_cell;
+            macro_rules! set_errno {
+                ($errno:expr) => {{
+                    if *errno_cell == 0 {
+                        *errno_cell =
+                            core.data_alloc(8, 8);
+                    }
+                    let _ = core.write_bytes(
+                        *errno_cell,
+                        &($errno).to_le_bytes(),
+                    );
+                }};
+            }
+            // Datum-returning calls fail
+            // with a NULL datum, the rest
+            // with -1 (dbm_error with 1).
+            let datum_result = matches!(
+                index,
+                f::DBM_FETCH
+                    | f::DBM_FIRSTKEY
+                    | f::DBM_NEXTKEY
+            );
+            let Some(obj) =
+                dbms.get_mut(&x[0])
+            else {
+                set_errno!(EINVAL);
+                if datum_result {
+                    gate.x[0] = 0;
+                    gate.x[1] = 0;
+                } else if index == f::DBM_ERROR {
+                    ret(gate, 1);
+                } else {
+                    ret_i64(gate, -1);
+                }
+                return Ok(());
+            };
+            match index {
+                f::DBM_ERROR => {
+                    ret(gate, u64::from(obj.error));
+                }
+                f::DBM_CLEARERR => {
+                    obj.error = false;
+                    ret(gate, 0);
+                }
+                f::DBM_DIRFNO => {
+                    // No fd is held for the
+                    // database file.
+                    set_errno!(EBADF);
+                    ret_i64(gate, -1);
+                }
+                f::DBM_FETCH => {
+                    match dbm_read_datum(
+                        core, x[1], x[2],
+                    ) {
+                        Err(errno) => {
+                            obj.error = true;
+                            set_errno!(errno);
+                            gate.x[0] = 0;
+                            gate.x[1] = 0;
+                        }
+                        Ok(key) => {
+                            let value = obj
+                                .entries
+                                .iter()
+                                .find(|(k, _)| {
+                                    *k == key
+                                })
+                                .map(|(_, v)| {
+                                    v.clone()
+                                });
+                            match value {
+                                Some(value) => {
+                                    dbm_return_datum(
+                                        core, gate,
+                                        obj, &value,
+                                    );
+                                }
+                                None => {
+                                    gate.x[0] = 0;
+                                    gate.x[1] = 0;
+                                }
+                            }
+                        }
+                    }
+                }
+                f::DBM_FIRSTKEY
+                | f::DBM_NEXTKEY => {
+                    if index == f::DBM_FIRSTKEY {
+                        let mut keys: Vec<Vec<u8>> =
+                            obj.entries
+                                .iter()
+                                .map(|(k, _)| {
+                                    k.clone()
+                                })
+                                .collect();
+                        keys.sort();
+                        obj.iter_keys = Some(keys);
+                        obj.iter_pos = 0;
+                    }
+                    match &obj.iter_keys {
+                        None => {
+                            // nextkey before
+                            // firstkey.
+                            obj.error = true;
+                            set_errno!(EINVAL);
+                            gate.x[0] = 0;
+                            gate.x[1] = 0;
+                        }
+                        Some(keys)
+                            if obj.iter_pos
+                                < keys.len() =>
+                        {
+                            let key =
+                                keys[obj.iter_pos]
+                                    .clone();
+                            obj.iter_pos += 1;
+                            dbm_return_datum(
+                                core, gate, obj,
+                                &key,
+                            );
+                        }
+                        Some(_) => {
+                            gate.x[0] = 0;
+                            gate.x[1] = 0;
+                        }
+                    }
+                }
+                f::DBM_FORDER => {
+                    // Deterministic bridge
+                    // hash bucket for the
+                    // key; not the Berkeley
+                    // DB hash, which this
+                    // format does not claim.
+                    match dbm_read_datum(
+                        core, x[1], x[2],
+                    ) {
+                        Err(errno) => {
+                            obj.error = true;
+                            set_errno!(errno);
+                            ret_i64(gate, -1);
+                        }
+                        Ok(key) => {
+                            let mut hash =
+                                0xcbf2_9ce4_8422_2325u64;
+                            for byte in key {
+                                hash ^= u64::from(byte);
+                                hash = hash
+                                    .wrapping_mul(
+                                        0x0000_0100_0000_01b3,
+                                    );
+                            }
+                            ret(gate, hash % 1024);
+                        }
+                    }
+                }
+                f::DBM_DELETE => {
+                    if obj.readonly {
+                        obj.error = true;
+                        set_errno!(EACCES);
+                        ret_i64(gate, -1);
+                        return Ok(());
+                    }
+                    match dbm_read_datum(
+                        core, x[1], x[2],
+                    ) {
+                        Err(errno) => {
+                            obj.error = true;
+                            set_errno!(errno);
+                            ret_i64(gate, -1);
+                        }
+                        Ok(key) => {
+                            let pos = obj
+                                .entries
+                                .iter()
+                                .position(|(k, _)| {
+                                    *k == key
+                                });
+                            match pos {
+                                None => {
+                                    set_errno!(ENOENT);
+                                    ret_i64(gate, -1);
+                                }
+                                Some(pos) => {
+                                    let saved =
+                                        obj.entries
+                                            .clone();
+                                    obj.entries
+                                        .remove(pos);
+                                    match dbm_persist(
+                                        obj,
+                                    ) {
+                                        Ok(()) => {
+                                            ret(gate, 0);
+                                        }
+                                        Err(errno) => {
+                                            obj.entries =
+                                                saved;
+                                            obj.error =
+                                                true;
+                                            set_errno!(errno);
+                                            ret_i64(
+                                                gate, -1,
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    // DBM_STORE.
+                    if obj.readonly {
+                        obj.error = true;
+                        set_errno!(EACCES);
+                        ret_i64(gate, -1);
+                        return Ok(());
+                    }
+                    if x[5] > 1 {
+                        obj.error = true;
+                        set_errno!(EINVAL);
+                        ret_i64(gate, -1);
+                        return Ok(());
+                    }
+                    let key = dbm_read_datum(
+                        core, x[1], x[2],
+                    );
+                    let value = dbm_read_datum(
+                        core, x[3], x[4],
+                    );
+                    match (key, value) {
+                        (Err(errno), _)
+                        | (_, Err(errno)) => {
+                            obj.error = true;
+                            set_errno!(errno);
+                            ret_i64(gate, -1);
+                        }
+                        (Ok(key), Ok(value)) => {
+                            let pos = obj
+                                .entries
+                                .iter()
+                                .position(|(k, _)| {
+                                    *k == key
+                                });
+                            if pos.is_some()
+                                && x[5] == 0
+                            {
+                                // DBM_INSERT on an
+                                // existing key.
+                                ret(gate, 1);
+                                return Ok(());
+                            }
+                            let saved =
+                                obj.entries.clone();
+                            match pos {
+                                Some(pos) => {
+                                    obj.entries[pos]
+                                        .1 = value;
+                                }
+                                None => {
+                                    obj.entries.push(
+                                        (key, value),
+                                    );
+                                }
+                            }
+                            match dbm_persist(obj) {
+                                Ok(()) => {
+                                    ret(gate, 0);
+                                }
+                                Err(errno) => {
+                                    obj.entries = saved;
+                                    obj.error = true;
+                                    set_errno!(errno);
+                                    ret_i64(gate, -1);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        f::DEVNAME | f::DEVNAME_R => {
+            // devname(dev, type) returns a
+            // static name or NULL/ENOENT;
+            // devname_r(dev, type, buf, len)
+            // returns 0 or the error number
+            // itself (errno untouched, the
+            // ttyname_r shape): NULL buffer
+            // EFAULT, unknown device ENOENT,
+            // buffer too small for the name
+            // plus NUL ERANGE with nothing
+            // written, unmapped buffer
+            // EFAULT. See devname_guest for
+            // the one device really known.
+            let mut state = cell.borrow_mut();
+            let name = devname_guest(
+                x[0] as u32, x[1] as u32,
+            );
+            if index == f::DEVNAME {
+                match name {
+                    None => {
+                        state.libsys.set_errno(
+                            core, ENOENT,
+                        );
+                        ret(gate, 0);
+                    }
+                    Some(name) => {
+                        if state.libsys.devname_addr
+                            == 0
+                        {
+                            state.libsys.devname_addr =
+                                core.data_alloc(64, 1);
+                        }
+                        let buf =
+                            state.libsys.devname_addr;
+                        write_cstr(
+                            core, buf, name, 64,
+                        );
+                        ret(gate, buf);
+                    }
+                }
+            } else if x[2] == 0 {
+                ret_i64(gate, i64::from(EFAULT));
+            } else {
+                match name {
+                    None => ret_i64(
+                        gate, i64::from(ENOENT),
+                    ),
+                    Some(name)
+                        if (x[3] as i32 as i64)
+                            < name.len() as i64 + 1 =>
+                    {
+                        ret_i64(
+                            gate, i64::from(ERANGE),
+                        );
+                    }
+                    Some(name) => {
+                        let mut out =
+                            name.as_bytes().to_vec();
+                        out.push(0);
+                        match core
+                            .write_bytes(x[2], &out)
+                        {
+                            Ok(()) => ret(gate, 0),
+                            Err(_) => ret_i64(
+                                gate,
+                                i64::from(EFAULT),
+                            ),
+                        }
+                    }
+                }
+            }
+        }
+        f::DNS_CLASS_NUMBER | f::DNS_CLASS_STRING
+        | f::DNS_TYPE_NUMBER | f::DNS_TYPE_STRING => {
+            // Pure RFC name tables, see
+            // DNS_CLASSES/DNS_TYPES: string
+            // forms answer a static buffer
+            // or NULL for an unknown number,
+            // number forms parse a name
+            // case-insensitively or answer 0
+            // for unknown/empty/NULL/unmapped.
+            // No resolver, no network, errno
+            // untouched.
+            let table: &'static [(u16, &'static str)] =
+                if matches!(
+                index,
+                f::DNS_CLASS_NUMBER
+                    | f::DNS_CLASS_STRING
+            ) {
+                DNS_CLASSES
+            } else {
+                DNS_TYPES
+            };
+            if matches!(
+                index,
+                f::DNS_CLASS_NUMBER
+                    | f::DNS_TYPE_NUMBER
+            ) {
+                let name = read_cstr_lossy(core, x[0]);
+                ret(gate, u64::from(
+                    dns_number_for(table, &name),
+                ));
+            } else {
+                match dns_name_for(
+                    table, x[0] as u16,
+                ) {
+                    None => ret(gate, 0),
+                    Some(name) => {
+                        let mut state =
+                            cell.borrow_mut();
+                        let slot = if index
+                            == f::DNS_CLASS_STRING
+                        {
+                            &mut state.libsys
+                                .dns_class_addr
+                        } else {
+                            &mut state.libsys
+                                .dns_type_addr
+                        };
+                        if *slot == 0 {
+                            *slot = core
+                                .data_alloc(64, 1);
+                        }
+                        let buf = *slot;
+                        write_cstr(
+                            core, buf, name, 64,
+                        );
+                        ret(gate, buf);
+                    }
                 }
             }
         }
@@ -76249,7 +77260,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ACL_SET_LINK_NP);
+        assert_eq!(f::LAST, f::DNS_SEARCH_LIST_DOMAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -76611,7 +77622,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ACL_SET_LINK_NP);
+        assert_eq!(f::LAST, f::DNS_SEARCH_LIST_DOMAIN);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -76972,5 +77983,713 @@ mod tests {
                    0);
         assert_eq!(errno(&mut core), EINVAL);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn dbm_family_guest_round_trip() {
+        // Bridge-held DBM* over an
+        // in-memory map persisted as a
+        // bridge-format ".db" file; no
+        // host dbm or Berkeley DB format.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_dbm_clearerr", f::DBM_CLEARERR),
+            ("_dbm_close", f::DBM_CLOSE),
+            ("_dbm_delete", f::DBM_DELETE),
+            ("_dbm_dirfno", f::DBM_DIRFNO),
+            ("_dbm_error", f::DBM_ERROR),
+            ("_dbm_fetch", f::DBM_FETCH),
+            ("_dbm_firstkey", f::DBM_FIRSTKEY),
+            ("_dbm_forder", f::DBM_FORDER),
+            ("_dbm_nextkey", f::DBM_NEXTKEY),
+            ("_dbm_open", f::DBM_OPEN),
+            ("_dbm_store", f::DBM_STORE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::DNS_SEARCH_LIST_DOMAIN);
+        const RDONLY: u64 = 0;
+        const RDWR: u64 = 2;
+        const CREAT: u64 = 0x200;
+        const TRUNC: u64 = 0x400;
+        const EXCL: u64 = 0x800;
+        const INSERT: u64 = 0;
+        const REPLACE: u64 = 1;
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        // Returns (x0, x1): datum results
+        // carry dptr/dsize there.
+        let mut call = |core: &mut BridgeCore,
+                        index: u32, x: [u64; 9]|
+         -> (i64, u64) {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index,
+                           &mut gate)
+                .unwrap();
+            (gate.x[0] as i64, gate.x[1])
+        };
+        let errno_cell = cell.clone();
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            errno_cell
+                .borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let dir = std::env::temp_dir().join(
+            format!(
+                "ios-runtime-dbm-{}",
+                std::process::id()
+            ),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(dir.clone());
+        let path = write_cstr(&mut core, "/probe");
+        let missing = write_cstr(&mut core, "/nope");
+        let empty = write_cstr(&mut core, "");
+        // Open errors: missing without
+        // O_CREAT, NULL, empty, bad flags.
+        assert_eq!(call(&mut core, f::DBM_OPEN,
+                        [missing, RDWR, 0o644, 0,
+                         0, 0, 0, 0, 0]).0,
+                   0);
+        assert_eq!(errno(&mut core), ENOENT);
+        assert_eq!(call(&mut core, f::DBM_OPEN,
+                        [0, RDWR | CREAT, 0o644, 0,
+                         0, 0, 0, 0, 0]).0,
+                   0);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call(&mut core, f::DBM_OPEN,
+                        [empty, RDWR | CREAT, 0o644,
+                         0, 0, 0, 0, 0, 0]).0,
+                   0);
+        assert_eq!(errno(&mut core), ENOENT);
+        assert_eq!(call(&mut core, f::DBM_OPEN,
+                        [path, 3 | CREAT, 0o644, 0,
+                         0, 0, 0, 0, 0]).0,
+                   0);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::DBM_OPEN,
+                        [path, RDWR | CREAT | 0x8,
+                         0o644, 0, 0, 0, 0, 0,
+                         0]).0,
+                   0);
+        assert_eq!(errno(&mut core), EINVAL);
+        // Create: bridge file lands at
+        // probe.db with the bridge magic.
+        let db = call(&mut core, f::DBM_OPEN,
+                      [path, RDWR | CREAT, 0o644, 0,
+                       0, 0, 0, 0, 0]).0 as u64;
+        assert!(db > 0);
+        let on_disk =
+            std::fs::read(dir.join("probe.db"))
+                .unwrap();
+        assert!(on_disk.starts_with(b"IOSRDBM1\n"));
+        // Datum helpers: copy in, and read
+        // a returned datum out before the
+        // next call overwrites its buffer.
+        macro_rules! datum {
+            ($bytes:expr) => {{
+                let bytes: &[u8] = $bytes;
+                let addr = core
+                    .data_alloc(bytes.len().max(1), 8);
+                if !bytes.is_empty() {
+                    put_bytes(&mut core, addr, bytes);
+                }
+                (addr, bytes.len() as u64)
+            }};
+        }
+        macro_rules! store {
+            ($db:expr, $key:expr, $value:expr,
+             $flags:expr) => {{
+                let (kp, ks) = datum!($key);
+                let (vp, vs) = datum!($value);
+                call(&mut core, f::DBM_STORE,
+                     [$db, kp, ks, vp, vs, $flags,
+                      0, 0, 0]).0
+            }};
+        }
+        macro_rules! fetch {
+            ($db:expr, $key:expr) => {{
+                let (kp, ks) = datum!($key);
+                let (ptr, size) =
+                    call(&mut core, f::DBM_FETCH,
+                         [$db, kp, ks, 0, 0, 0, 0,
+                          0, 0]);
+                if ptr == 0 {
+                    assert_eq!(size, 0);
+                    None
+                } else {
+                    Some(core
+                        .read_bytes(ptr as u64,
+                                    size as usize)
+                        .unwrap())
+                }
+            }};
+        }
+        // INSERT, INSERT-existing (1, no
+        // change), REPLACE, fetch back.
+        assert_eq!(store!(db, b"alpha", b"one",
+                          INSERT),
+                   0);
+        assert_eq!(store!(db, b"alpha", b"uno",
+                          INSERT),
+                   1);
+        assert_eq!(fetch!(db, b"alpha"),
+                   Some(b"one".to_vec()));
+        assert_eq!(store!(db, b"alpha", b"uno",
+                          REPLACE),
+                   0);
+        assert_eq!(fetch!(db, b"alpha"),
+                   Some(b"uno".to_vec()));
+        assert_eq!(fetch!(db, b"missing"), None);
+        // Binary key/value with NUL bytes,
+        // and a stored empty value (non-
+        // NULL dptr, size 0).
+        assert_eq!(store!(db, b"k\0y", b"v\0\xff",
+                          INSERT),
+                   0);
+        assert_eq!(fetch!(db, b"k\0y"),
+                   Some(b"v\0\xff".to_vec()));
+        assert_eq!(store!(db, b"empty", b"",
+                          INSERT),
+                   0);
+        assert_eq!(fetch!(db, b"empty"),
+                   Some(Vec::new()));
+        assert_eq!(store!(db, b"beta", b"two",
+                          INSERT),
+                   0);
+        // Bad store flag and bad datum set
+        // the error flag; clearerr clears.
+        assert_eq!(store!(db, b"x", b"y", 7), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::DBM_ERROR,
+                        [db, 0, 0, 0, 0, 0, 0, 0,
+                         0]).0,
+                   1);
+        assert_eq!(call(&mut core, f::DBM_CLEARERR,
+                        [db, 0, 0, 0, 0, 0, 0, 0,
+                         0]).0,
+                   0);
+        assert_eq!(call(&mut core, f::DBM_ERROR,
+                        [db, 0, 0, 0, 0, 0, 0, 0,
+                         0]).0,
+                   0);
+        assert_eq!(call(&mut core, f::DBM_STORE,
+                        [db, 0, 3, 0, 0, INSERT, 0,
+                         0, 0]).0,
+                   -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call(&mut core, f::DBM_CLEARERR,
+                        [db, 0, 0, 0, 0, 0, 0, 0,
+                         0]).0,
+                   0);
+        // firstkey/nextkey walk a sorted
+        // snapshot to exhaustion, then
+        // keep answering NULL.
+        let mut keys = Vec::new();
+        let (mut ptr, mut size) =
+            call(&mut core, f::DBM_FIRSTKEY,
+                 [db, 0, 0, 0, 0, 0, 0, 0, 0]);
+        while ptr != 0 {
+            keys.push(core
+                .read_bytes(ptr as u64,
+                            size as usize)
+                .unwrap());
+            (ptr, size) =
+                call(&mut core, f::DBM_NEXTKEY,
+                     [db, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        assert_eq!(size, 0);
+        assert_eq!(keys,
+                   vec![b"alpha".to_vec(),
+                        b"beta".to_vec(),
+                        b"empty".to_vec(),
+                        b"k\0y".to_vec()]);
+        assert_eq!(call(&mut core, f::DBM_NEXTKEY,
+                        [db, 0, 0, 0, 0, 0, 0, 0,
+                         0]).0,
+                   0);
+        // forder is a stable bucket;
+        // dirfno honestly holds no fd.
+        let (kp, ks) = datum!(b"alpha");
+        let order = call(&mut core, f::DBM_FORDER,
+                         [db, kp, ks, 0, 0, 0, 0,
+                          0, 0]).0;
+        assert!((0..1024).contains(&order));
+        assert_eq!(call(&mut core, f::DBM_FORDER,
+                        [db, kp, ks, 0, 0, 0, 0,
+                         0, 0]).0,
+                   order);
+        assert_eq!(call(&mut core, f::DBM_DIRFNO,
+                        [db, 0, 0, 0, 0, 0, 0, 0,
+                         0]).0,
+                   -1);
+        assert_eq!(errno(&mut core), EBADF);
+        // Delete once; again is -1/ENOENT
+        // without setting the error flag.
+        let (kp, ks) = datum!(b"beta");
+        assert_eq!(call(&mut core, f::DBM_DELETE,
+                        [db, kp, ks, 0, 0, 0, 0,
+                         0, 0]).0,
+                   0);
+        assert_eq!(fetch!(db, b"beta"), None);
+        assert_eq!(call(&mut core, f::DBM_DELETE,
+                        [db, kp, ks, 0, 0, 0, 0,
+                         0, 0]).0,
+                   -1);
+        assert_eq!(errno(&mut core), ENOENT);
+        assert_eq!(call(&mut core, f::DBM_ERROR,
+                        [db, 0, 0, 0, 0, 0, 0, 0,
+                         0]).0,
+                   0);
+        // Unknown handle errors; close is
+        // a void no-op there.
+        assert_eq!(fetch!(0xdead, b"alpha"), None);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(store!(0xdead, b"a", b"b",
+                          INSERT),
+                   -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::DBM_ERROR,
+                        [0xdead, 0, 0, 0, 0, 0, 0,
+                         0, 0]).0,
+                   1);
+        assert_eq!(call(&mut core, f::DBM_CLEARERR,
+                        [0xdead, 0, 0, 0, 0, 0, 0,
+                         0, 0]).0,
+                   -1);
+        assert_eq!(call(&mut core, f::DBM_CLOSE,
+                        [0xdead, 0, 0, 0, 0, 0, 0,
+                         0, 0]).0,
+                   0);
+        // Close and reopen read-only:
+        // entries persisted, stores fail.
+        assert_eq!(call(&mut core, f::DBM_CLOSE,
+                        [db, 0, 0, 0, 0, 0, 0, 0,
+                         0]).0,
+                   0);
+        assert_eq!(fetch!(db, b"alpha"), None);
+        assert_eq!(errno(&mut core), EINVAL);
+        let db = call(&mut core, f::DBM_OPEN,
+                      [path, RDONLY, 0, 0, 0, 0, 0,
+                       0, 0]).0 as u64;
+        assert!(db > 0);
+        assert_eq!(fetch!(db, b"alpha"),
+                   Some(b"uno".to_vec()));
+        assert_eq!(fetch!(db, b"k\0y"),
+                   Some(b"v\0\xff".to_vec()));
+        assert_eq!(store!(db, b"gamma", b"three",
+                          INSERT),
+                   -1);
+        assert_eq!(errno(&mut core), EACCES);
+        assert_eq!(call(&mut core, f::DBM_ERROR,
+                        [db, 0, 0, 0, 0, 0, 0, 0,
+                         0]).0,
+                   1);
+        assert_eq!(call(&mut core, f::DBM_CLEARERR,
+                        [db, 0, 0, 0, 0, 0, 0, 0,
+                         0]).0,
+                   0);
+        // nextkey before firstkey on this
+        // fresh handle is EINVAL.
+        assert_eq!(call(&mut core, f::DBM_NEXTKEY,
+                        [db, 0, 0, 0, 0, 0, 0, 0,
+                         0]).0,
+                   0);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::DBM_CLOSE,
+                        [db, 0, 0, 0, 0, 0, 0, 0,
+                         0]).0,
+                   0);
+        // O_CREAT|O_EXCL on the existing
+        // database is EEXIST.
+        assert_eq!(call(&mut core, f::DBM_OPEN,
+                        [path, RDWR | CREAT | EXCL,
+                         0o644, 0, 0, 0, 0, 0,
+                         0]).0,
+                   0);
+        assert_eq!(errno(&mut core), EEXIST);
+        // A foreign file is EINVAL, never
+        // read as Berkeley DB; O_TRUNC
+        // replaces it with an empty db.
+        std::fs::write(dir.join("foreign.db"),
+                       b"not a bridge database")
+            .unwrap();
+        let foreign =
+            write_cstr(&mut core, "/foreign");
+        assert_eq!(call(&mut core, f::DBM_OPEN,
+                        [foreign, RDWR, 0, 0, 0, 0,
+                         0, 0, 0]).0,
+                   0);
+        assert_eq!(errno(&mut core), EINVAL);
+        let db = call(&mut core, f::DBM_OPEN,
+                      [foreign, RDWR | TRUNC, 0o644,
+                       0, 0, 0, 0, 0, 0]).0 as u64;
+        assert!(db > 0);
+        assert_eq!(call(&mut core, f::DBM_FIRSTKEY,
+                        [db, 0, 0, 0, 0, 0, 0, 0,
+                         0]).0,
+                   0);
+        assert_eq!(call(&mut core, f::DBM_CLOSE,
+                        [db, 0, 0, 0, 0, 0, 0, 0,
+                         0]).0,
+                   0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn devname_family_guest_round_trip() {
+        // Only the stdio /dev/null backing
+        // is a device this bridge presents;
+        // its guest st_rdev/st_mode from
+        // fstat(1) round-trip to "null",
+        // everything else is unknown.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_devname", f::DEVNAME),
+            ("_devname_r", f::DEVNAME_R),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::DNS_SEARCH_LIST_DOMAIN);
+        const CHR: u64 = 0o020000;
+        const BLK: u64 = 0o060000;
+        const REG: u64 = 0o100000;
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let mut call = |core: &mut BridgeCore,
+                        index: u32, x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index,
+                           &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno_cell = cell.clone();
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            errno_cell
+                .borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        // Guest round trip: fstat(1) hands
+        // out the /dev/null st_rdev (offset
+        // 24) and S_IFCHR st_mode (offset
+        // 4); devname names that pair.
+        let stat = core.data_alloc(144, 8);
+        assert_eq!(call(&mut core, f::FSTAT,
+                        [1, stat, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        let raw = core.read_bytes(stat, 28).unwrap();
+        let mode = u64::from(u16::from_le_bytes(
+            raw[4..6].try_into().unwrap(),
+        ));
+        let rdev = u64::from(u32::from_le_bytes(
+            raw[24..28].try_into().unwrap(),
+        ));
+        assert_eq!(mode & 0o170000, CHR);
+        let name = call(&mut core, f::DEVNAME,
+                        [rdev, mode, 0, 0, 0, 0,
+                         0, 0, 0]) as u64;
+        assert!(name > 0);
+        assert_eq!(core.read_cstr(name).unwrap(),
+                   "null");
+        // Static buffer: a second call
+        // answers the same address.
+        assert_eq!(call(&mut core, f::DEVNAME,
+                        [rdev, CHR, 0, 0, 0, 0,
+                         0, 0, 0]) as u64,
+                   name);
+        // Unknown pairs: wrong dev, block
+        // type, regular type, zero dev and
+        // type all NULL/ENOENT.
+        for (dev, kind) in [
+            (rdev ^ 1, CHR),
+            (rdev, BLK),
+            (rdev, REG),
+            (0, 0),
+            (0x0300_0002, CHR),
+        ] {
+            assert_eq!(call(&mut core, f::DEVNAME,
+                            [dev, kind, 0, 0, 0, 0,
+                             0, 0, 0]),
+                       0);
+            assert_eq!(errno(&mut core), ENOENT);
+        }
+        // devname_r: exact fit and roomy
+        // buffers copy name plus NUL and
+        // leave the tail untouched.
+        let buf = core.data_alloc(16, 8);
+        put_bytes(&mut core, buf, b"0123456789abcdef");
+        assert_eq!(call(&mut core, f::DEVNAME_R,
+                        [rdev, CHR, buf, 5, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(core.read_cstr(buf).unwrap(),
+                   "null");
+        assert_eq!(core.read_bytes(buf + 5, 3)
+                       .unwrap(),
+                   b"567".to_vec());
+        assert_eq!(call(&mut core, f::DEVNAME_R,
+                        [rdev, CHR, buf, 16, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(core.read_cstr(buf).unwrap(),
+                   "null");
+        // Short, zero and negative lengths
+        // are ERANGE with nothing written;
+        // NULL buffer is EFAULT; unknown
+        // device is ENOENT. The error is
+        // the return value itself.
+        put_bytes(&mut core, buf, b"0123456789abcdef");
+        for len in [4u64, 1, 0, u64::MAX] {
+            assert_eq!(call(&mut core, f::DEVNAME_R,
+                            [rdev, CHR, buf, len, 0,
+                             0, 0, 0, 0]),
+                       i64::from(ERANGE));
+        }
+        assert_eq!(core.read_bytes(buf, 16).unwrap(),
+                   b"0123456789abcdef".to_vec());
+        assert_eq!(call(&mut core, f::DEVNAME_R,
+                        [rdev, CHR, 0, 16, 0, 0,
+                         0, 0, 0]),
+                   i64::from(EFAULT));
+        assert_eq!(call(&mut core, f::DEVNAME_R,
+                        [rdev ^ 1, CHR, buf, 16, 0,
+                         0, 0, 0, 0]),
+                   i64::from(ENOENT));
+        assert_eq!(call(&mut core, f::DEVNAME_R,
+                        [rdev, BLK, buf, 16, 0, 0,
+                         0, 0, 0]),
+                   i64::from(ENOENT));
+        assert_eq!(core.read_bytes(buf, 16).unwrap(),
+                   b"0123456789abcdef".to_vec());
+    }
+
+    #[test]
+    fn dns_class_type_guest_round_trip() {
+        // Pure RFC tables both ways:
+        // canonical names out, case-folded
+        // names back in, unknown NULL/0.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_dns_class_number",
+             f::DNS_CLASS_NUMBER),
+            ("_dns_class_string",
+             f::DNS_CLASS_STRING),
+            ("_dns_type_number",
+             f::DNS_TYPE_NUMBER),
+            ("_dns_type_string",
+             f::DNS_TYPE_STRING),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::DNS_SEARCH_LIST_DOMAIN);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let mut call = |core: &mut BridgeCore,
+                        index: u32, x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index,
+                           &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let guest_str = |core: &mut BridgeCore,
+                         text: &str| -> u64 {
+            write_cstr(core, text)
+        };
+        // Every table entry round-trips:
+        // number -> canonical name string
+        // -> same number, and the lowercase
+        // name parses to it too.
+        for (table, str_fn, num_fn) in [
+            (DNS_CLASSES, f::DNS_CLASS_STRING,
+             f::DNS_CLASS_NUMBER),
+            (DNS_TYPES, f::DNS_TYPE_STRING,
+             f::DNS_TYPE_NUMBER),
+        ] {
+            for &(number, name) in table {
+                let addr = call(
+                    &mut core, str_fn,
+                    [u64::from(number), 0, 0, 0,
+                     0, 0, 0, 0, 0],
+                ) as u64;
+                assert!(addr > 0, "{number}");
+                assert_eq!(
+                    core.read_cstr(addr).unwrap(),
+                    name,
+                );
+                // The returned guest string
+                // itself parses back.
+                assert_eq!(
+                    call(&mut core, num_fn,
+                         [addr, 0, 0, 0, 0, 0,
+                          0, 0, 0]),
+                    i64::from(number),
+                );
+                let lower = guest_str(
+                    &mut core,
+                    &name.to_ascii_lowercase(),
+                );
+                assert_eq!(
+                    call(&mut core, num_fn,
+                         [lower, 0, 0, 0, 0, 0,
+                          0, 0, 0]),
+                    i64::from(number),
+                );
+            }
+        }
+        // Spot checks across the ranges.
+        for (number, name) in [
+            (1u64, "IN"), (3, "CH"),
+            (254, "NONE"), (255, "ANY"),
+        ] {
+            let addr = call(
+                &mut core, f::DNS_CLASS_STRING,
+                [number, 0, 0, 0, 0, 0, 0, 0, 0],
+            ) as u64;
+            assert_eq!(core.read_cstr(addr).unwrap(),
+                       name);
+        }
+        for (number, name) in [
+            (1u64, "A"), (5, "CNAME"),
+            (15, "MX"), (28, "AAAA"),
+            (33, "SRV"), (65, "HTTPS"),
+            (257, "CAA"), (32769, "DLV"),
+        ] {
+            let addr = call(
+                &mut core, f::DNS_TYPE_STRING,
+                [number, 0, 0, 0, 0, 0, 0, 0, 0],
+            ) as u64;
+            assert_eq!(core.read_cstr(addr).unwrap(),
+                       name);
+        }
+        // Mixed case parses; class and type
+        // tables do not leak into each
+        // other (ANY is in both, A is not a
+        // class, IN is not a type).
+        let mixed = guest_str(&mut core, "CnAmE");
+        assert_eq!(call(&mut core,
+                        f::DNS_TYPE_NUMBER,
+                        [mixed, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   5);
+        let a_name = guest_str(&mut core, "A");
+        assert_eq!(call(&mut core,
+                        f::DNS_CLASS_NUMBER,
+                        [a_name, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        let in_name = guest_str(&mut core, "IN");
+        assert_eq!(call(&mut core,
+                        f::DNS_TYPE_NUMBER,
+                        [in_name, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        // Unknown numbers are NULL, unknown
+        // / empty / NULL / unmapped names
+        // are 0; the uint16 argument
+        // truncates like the C prototype.
+        for (index, number) in [
+            (f::DNS_CLASS_STRING, 0u64),
+            (f::DNS_CLASS_STRING, 5),
+            (f::DNS_CLASS_STRING, 253),
+            (f::DNS_TYPE_STRING, 0),
+            (f::DNS_TYPE_STRING, 54),
+            (f::DNS_TYPE_STRING, 258),
+            (f::DNS_TYPE_STRING, 65535),
+        ] {
+            assert_eq!(call(&mut core, index,
+                            [number, 0, 0, 0, 0,
+                             0, 0, 0, 0]),
+                       0, "{index} {number}");
+        }
+        let trunc = call(
+            &mut core, f::DNS_TYPE_STRING,
+            [0x1_0001, 0, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert_eq!(core.read_cstr(trunc).unwrap(),
+                   "A");
+        for index in [f::DNS_CLASS_NUMBER,
+                      f::DNS_TYPE_NUMBER] {
+            for name in ["", "BOGUS", "TYPE65",
+                         "IN ", " IN"] {
+                let addr = guest_str(&mut core,
+                                     name);
+                assert_eq!(call(&mut core, index,
+                                [addr, 0, 0, 0, 0,
+                                 0, 0, 0, 0]),
+                           0, "{index} {name:?}");
+            }
+            assert_eq!(call(&mut core, index,
+                            [0, 0, 0, 0, 0, 0,
+                             0, 0, 0]),
+                       0);
+            assert_eq!(call(&mut core, index,
+                            [0xdead_0000, 0, 0, 0,
+                             0, 0, 0, 0, 0]),
+                       0);
+        }
+        // Static buffers: repeat string
+        // calls answer the same address per
+        // table, distinct across tables.
+        let class_addr = call(
+            &mut core, f::DNS_CLASS_STRING,
+            [1, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(call(&mut core,
+                        f::DNS_CLASS_STRING,
+                        [3, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   class_addr);
+        let type_addr = call(
+            &mut core, f::DNS_TYPE_STRING,
+            [1, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_ne!(type_addr, class_addr);
+        assert_eq!(call(&mut core,
+                        f::DNS_TYPE_STRING,
+                        [15, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   type_addr);
     }
 }
