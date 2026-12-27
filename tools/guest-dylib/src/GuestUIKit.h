@@ -7148,6 +7148,43 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UISplitArrangementDimension : NSObject {
+@public
+    NSInteger _kind;
+    double _value;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
++ (id)automaticDimension;
++ (id)intrinsicDimension;
++ (id)absoluteDimension:(double)value;
++ (id)fractionalDimension:(double)value;
+- (NSInteger)kind;
+- (double)value;
+- (id)copy;
+- (id)copyWithZone:(id)zone;
+- (NSString *)description;
+@end
+
+@interface UISplitArrangementDimensionRange : NSObject {
+@public
+    id _minimum;
+    id _preferred;
+    id _maximum;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)minimum;
+- (void)setMinimum:(id)minimum;
+- (id)preferred;
+- (void)setPreferred:(id)preferred;
+- (id)maximum;
+- (void)setMaximum:(id)maximum;
+- (id)copy;
+- (id)copyWithZone:(id)zone;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

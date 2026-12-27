@@ -23248,3 +23248,94 @@ viewControllerProvider:(id)provider {
         (long)_axes, _minimum, _preferred, _maximum];
 }
 @end
+
+@implementation UISplitArrangementDimension
+- (id)init {
+    self = [super init];
+    if (self) { _kind = 0; _value = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
++ (id)automaticDimension {
+    return [[UISplitArrangementDimension alloc] init];
+}
++ (id)intrinsicDimension {
+    UISplitArrangementDimension *dim =
+        [[UISplitArrangementDimension alloc] init];
+    dim->_kind = 3;
+    return dim;
+}
++ (id)absoluteDimension:(double)value {
+    if (!(value >= 0)) return nil;
+    UISplitArrangementDimension *dim =
+        [[UISplitArrangementDimension alloc] init];
+    dim->_kind = 1;
+    dim->_value = value;
+    return dim;
+}
++ (id)fractionalDimension:(double)value {
+    if (!(value >= 0 && value <= 1)) return nil;
+    UISplitArrangementDimension *dim =
+        [[UISplitArrangementDimension alloc] init];
+    dim->_kind = 2;
+    dim->_value = value;
+    return dim;
+}
+- (NSInteger)kind { return _kind; }
+- (double)value { return _value; }
+- (id)copy {
+    UISplitArrangementDimension *dim =
+        [[UISplitArrangementDimension alloc] init];
+    dim->_kind = _kind;
+    dim->_value = _value;
+    return dim;
+}
+- (id)copyWithZone:(id)zone { return [self copy]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISplitArrangementDimension: kind=%ld value=%g>",
+        (long)_kind, _value];
+}
+@end
+
+@implementation UISplitArrangementDimensionRange
+- (id)init {
+    self = [super init];
+    if (self) {
+        _minimum = nil;
+        _preferred = nil;
+        _maximum = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)minimum { return _minimum; }
+- (void)setMinimum:(id)minimum {
+    if (minimum == nil) return;
+    _minimum = minimum;
+}
+- (id)preferred { return _preferred; }
+- (void)setPreferred:(id)preferred {
+    if (preferred == nil) return;
+    _preferred = preferred;
+}
+- (id)maximum { return _maximum; }
+- (void)setMaximum:(id)maximum {
+    if (maximum == nil) return;
+    _maximum = maximum;
+}
+- (id)copy {
+    UISplitArrangementDimensionRange *range =
+        [[UISplitArrangementDimensionRange alloc] init];
+    range->_minimum = _minimum;
+    range->_preferred = _preferred;
+    range->_maximum = _maximum;
+    return range;
+}
+- (id)copyWithZone:(id)zone { return [self copy]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISplitArrangementDimensionRange: minimum=%@ preferred=%@ maximum=%@>",
+        _minimum, _preferred, _maximum];
+}
+@end
