@@ -696,3 +696,5 @@ build_one textinputmode GateTextInputModeApp com.example.gate.textinputmode
 build_one textinputpasswordrules GateTextInputPasswordRulesApp com.example.gate.textinputpasswordrules
 build_one textinteraction GateTextInteractionApp com.example.gate.textinteraction
 build_one textitem GateTextItemApp com.example.gate.textitem
+build_one textitemmenupreview GateTextItemMenuPreviewApp com.example.gate.textitemmenupreview
+build_one textloupesession GateTextLoupeSessionApp com.example.gate.textloupesession

@@ -17291,6 +17291,130 @@ fn text_item_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: 
     Some(Ok(result))
 }
 
+fn text_item_menu_preview_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 356.
+    // View held real; wrong
+    // types raise
+    // NSInvalidArgumentException,
+    // old values stay. Default
+    // preview has no view faked.
+    let state = rt.wave2.text_item_menu_previews.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextItemMenuPreview {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" | "defaultPreview" => {
+            rt.wave2.text_item_menu_previews.insert(handle, TextItemMenuPreviewState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithView:" => {
+            let Some(v) = object(0) else {
+                return invalid("view must be an object")
+            };
+            rt.wave2.text_item_menu_previews.insert(handle, TextItemMenuPreviewState { view: v });
+            DispatchValue::Object(handle)
+        }
+        "view" => DispatchValue::Object(state.view),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextItemMenuPreview: view={}>", state.view)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_loupe_session_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 357.
+    // Point, widget, container,
+    // caret, tracking and active
+    // held real; wrong types
+    // raise NSInvalidArgument-
+    // Exception, old values
+    // stay. No loupe faked.
+    let state = rt.wave2.text_loupe_sessions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextLoupeSession {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let point = |i: usize| -> Option<CGPoint> {
+        match args.get(i) {
+            Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => Some(*p),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_loupe_sessions.insert(handle, TextLoupeSessionState::default());
+            DispatchValue::Object(handle)
+        }
+        "beginAt:fromSelectionWidgetView:in:" => {
+            let (Some(p), Some(w), Some(c)) = (point(0), object(1), object(2)) else {
+                return invalid("point/widget/container invalid")
+            };
+            rt.wave2.text_loupe_sessions.insert(handle, TextLoupeSessionState {
+                point_x: p.x, point_y: p.y, widget: w, container: c,
+                caret: [0.0; 4], tracking_caret: false, active: true });
+            DispatchValue::Object(handle)
+        }
+        "moveTo:withCaretRect:trackingCaret:" => {
+            let rect = match args.get(1) {
+                Some(DispatchArg::Rect(r)) if r.origin.x.is_finite()
+                    && r.origin.y.is_finite() && r.size.width.is_finite()
+                    && r.size.height.is_finite() => Some(*r),
+                _ => None,
+            };
+            let tracking = match args.get(2) {
+                Some(DispatchArg::Bool(v)) => Some(*v),
+                Some(DispatchArg::Int(v)) => Some(*v != 0),
+                _ => None,
+            };
+            let (Some(p), Some(r), Some(t)) = (point(0), rect, tracking) else {
+                return invalid("point/caret/tracking invalid")
+            };
+            let mut fresh = state.clone();
+            fresh.point_x = p.x; fresh.point_y = p.y;
+            fresh.caret = [r.origin.x, r.origin.y, r.size.width, r.size.height];
+            fresh.tracking_caret = t;
+            rt.wave2.text_loupe_sessions.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "invalidate" => {
+            let mut fresh = state.clone(); fresh.active = false;
+            rt.wave2.text_loupe_sessions.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isActive" => dv_int(i64::from(state.active)),
+        "trackingCaret" => dv_int(i64::from(state.tracking_caret)),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextLoupeSession: point={},{} widget={} container={} caret={},{},{},{} tracking={} active={}>",
+            state.point_x, state.point_y, state.widget, state.container,
+            state.caret[0], state.caret[1], state.caret[2], state.caret[3],
+            i64::from(state.tracking_caret), i64::from(state.active))),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -19733,6 +19857,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TextItemState::default);
     }
+    if rt.class_inherits(class_name, "UITextItemMenuPreview") {
+        rt.wave2
+            .text_item_menu_previews
+            .entry(handle)
+            .or_insert_with(TextItemMenuPreviewState::default);
+    }
+    if rt.class_inherits(class_name, "UITextLoupeSession") {
+        rt.wave2
+            .text_loupe_sessions
+            .entry(handle)
+            .or_insert_with(TextLoupeSessionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -21978,6 +22114,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.text_item_menu_previews.contains_key(&object) {
+        if let Some(result) = text_item_menu_preview_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_loupe_sessions.contains_key(&object) {
+        if let Some(result) = text_loupe_session_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -22477,6 +22623,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.text_items.contains_key(&object) {
         return text_item_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_item_menu_previews.contains_key(&object) {
+        return text_item_menu_preview_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_loupe_sessions.contains_key(&object) {
+        return text_loupe_session_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -26273,6 +26425,28 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("range", "@@:"),
             ("tagIdentifier", "@@:"),
             ("textAttachment", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextItemMenuPreview" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithView:", "@@:@"),
+            ("defaultPreview", "@@:"),
+            ("view", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextLoupeSession" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("beginAt:fromSelectionWidgetView:in:", "@@:{CGPoint=dd}@@"),
+            ("moveTo:withCaretRect:trackingCaret:", "v@:{CGPoint=dd}{CGRect={CGPoint=dd}{CGSize=dd}}B"),
+            ("invalidate", "v@:"),
+            ("isActive", "B@:"),
+            ("trackingCaret", "B@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

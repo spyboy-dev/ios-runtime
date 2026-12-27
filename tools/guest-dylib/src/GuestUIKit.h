@@ -7943,6 +7943,40 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITextItemMenuPreview : NSObject {
+@public
+    id _view;
+}
++ (id)defaultPreview;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithView:(id)view;
+- (id)view;
+- (NSString *)description;
+@end
+
+@interface UITextLoupeSession : NSObject {
+@public
+    CGPoint _point;
+    id _widget;
+    id _container;
+    CGRect _caretRect;
+    BOOL _trackingCaret;
+    BOOL _active;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)beginAt:(CGPoint)point
+    fromSelectionWidgetView:(id)widget in:(id)container;
+- (void)moveTo:(CGPoint)point
+    withCaretRect:(CGRect)caretRect
+    trackingCaret:(BOOL)trackingCaret;
+- (void)invalidate;
+- (BOOL)isActive;
+- (BOOL)trackingCaret;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

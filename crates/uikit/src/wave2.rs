@@ -414,6 +414,8 @@ pub struct Wave2State {
     pub text_input_password_rules: HashMap<u64, TextInputPasswordRulesState>,
     pub text_interactions: HashMap<u64, TextInteractionState>,
     pub text_items: HashMap<u64, TextItemState>,
+    pub text_item_menu_previews: HashMap<u64, TextItemMenuPreviewState>,
+    pub text_loupe_sessions: HashMap<u64, TextLoupeSessionState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4842,6 +4844,31 @@ pub struct TextInteractionState {
 pub struct TextItemState {
     pub preview: u64,
     pub menu: u64,
+}
+
+/// A UITextItemMenuPreview (gate
+/// widening 356). View held
+/// real; default preview has
+/// no view, none faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextItemMenuPreviewState {
+    pub view: u64,
+}
+
+/// A UITextLoupeSession (gate
+/// widening 357). Point, widget,
+/// container, caret rect,
+/// tracking and active held
+/// real; no loupe shown faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextLoupeSessionState {
+    pub point_x: f32,
+    pub point_y: f32,
+    pub widget: u64,
+    pub container: u64,
+    pub caret: [f32; 4],
+    pub tracking_caret: bool,
+    pub active: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10656,6 +10683,10 @@ impl UIKitRuntime {
             Some("UITextInteraction")
         } else if w.text_items.contains_key(&handle) {
             Some("UITextItem")
+        } else if w.text_item_menu_previews.contains_key(&handle) {
+            Some("UITextItemMenuPreview")
+        } else if w.text_loupe_sessions.contains_key(&handle) {
+            Some("UITextLoupeSession")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

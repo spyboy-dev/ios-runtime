@@ -25121,3 +25121,71 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         _preview, _menu];
 }
 @end
+
+@implementation UITextItemMenuPreview
++ (id)defaultPreview {
+    return [[UITextItemMenuPreview alloc] init];
+}
+- (id)init {
+    self = [super init];
+    if (self) _view = nil;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithView:(id)view {
+    self = [self init];
+    if (self) _view = view;
+    return self;
+}
+- (id)view { return _view; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextItemMenuPreview: view=%@>", _view];
+}
+@end
+
+@implementation UITextLoupeSession
+- (void)gu_loupeReset {
+    _point = CGPointMake(0, 0);
+    _widget = nil;
+    _container = nil;
+    _caretRect = CGRectMake(0, 0, 0, 0);
+    _trackingCaret = NO;
+    _active = NO;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_loupeReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)beginAt:(CGPoint)point
+    fromSelectionWidgetView:(id)widget in:(id)container {
+    _point = point;
+    _widget = widget;
+    _container = container;
+    _caretRect = CGRectMake(0, 0, 0, 0);
+    _trackingCaret = NO;
+    _active = YES;
+    return self;
+}
+- (void)moveTo:(CGPoint)point
+    withCaretRect:(CGRect)caretRect
+    trackingCaret:(BOOL)trackingCaret {
+    _point = point;
+    _caretRect = caretRect;
+    _trackingCaret = trackingCaret;
+}
+- (void)invalidate { _active = NO; }
+- (BOOL)isActive { return _active; }
+- (BOOL)trackingCaret { return _trackingCaret; }
+// No loupe shown/faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextLoupeSession: point=%g,%g widget=%@ container=%@ caret=%g,%g,%g,%g tracking=%d active=%d>",
+        _point.x, _point.y, _widget, _container,
+        _caretRect.origin.x, _caretRect.origin.y,
+        _caretRect.size.width, _caretRect.size.height,
+        (int)_trackingCaret, (int)_active];
+}
+@end

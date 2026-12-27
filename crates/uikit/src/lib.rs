@@ -3915,6 +3915,8 @@ impl UIKitRuntime {
             ("UITextInputPasswordRules", Some("NSObject")),
             ("UITextInteraction", Some("NSObject")),
             ("UITextItem", Some("NSObject")),
+            ("UITextItemMenuPreview", Some("NSObject")),
+            ("UITextLoupeSession", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19243,6 +19245,87 @@ mod tests {
 
 
 
+
+
+    #[test]
+    fn text_item_menu_preview_and_loupe_session_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let mp = "UITextItemMenuPreview";
+        let ls = "UITextLoupeSession";
+
+        let w = rt.alloc_aux(mp);
+        rt.setup_aux_state(w, mp);
+        send(&mut rt, mp, "init", w, &[]);
+        assert_eq!(send(&mut rt, mp, "view", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, mp, "initWithView:", w, &[DispatchArg::Object(111)]);
+        assert_eq!(send(&mut rt, mp, "view", w, &[]), DispatchValue::Object(111));
+        match send(&mut rt, mp, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("view=111"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(mp, "initWithView:", w,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(mp, "setView:", w,
+            &[DispatchArg::Object(9)]).is_err());
+        assert_eq!(send(&mut rt, mp, "view", w, &[]), DispatchValue::Object(111));
+        send(&mut rt, mp, "defaultPreview", w, &[]);
+        assert_eq!(send(&mut rt, mp, "view", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, mp, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, mp, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, mp, "initWithView:", w, &[DispatchArg::Object(222)]);
+        send(&mut rt, mp, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, mp, "view", w, &[]), DispatchValue::Object(0));
+
+        let a = rt.alloc_aux(ls);
+        rt.setup_aux_state(a, ls);
+        send(&mut rt, ls, "init", a, &[]);
+        assert_eq!(send(&mut rt, ls, "isActive", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ls, "trackingCaret", a, &[]), DispatchValue::Int(0));
+        send(&mut rt, ls, "beginAt:fromSelectionWidgetView:in:", a,
+            &[DispatchArg::Point(CGPoint::new(10.0, 20.0)),
+              DispatchArg::Object(333), DispatchArg::Object(444)]);
+        assert_eq!(send(&mut rt, ls, "isActive", a, &[]), DispatchValue::Int(1));
+        match send(&mut rt, ls, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("point=10,20") && d.contains("widget=333")
+                    && d.contains("container=444") && d.contains("active=1"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        send(&mut rt, ls, "moveTo:withCaretRect:trackingCaret:", a,
+            &[DispatchArg::Point(CGPoint::new(30.0, 40.0)),
+              DispatchArg::Rect(CGRect::new(1.0, 2.0, 3.0, 4.0)),
+              DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, ls, "trackingCaret", a, &[]), DispatchValue::Int(1));
+        match send(&mut rt, ls, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("point=30,40") && d.contains("caret=1,2,3,4"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(ls, "beginAt:fromSelectionWidgetView:in:", a,
+            &[DispatchArg::Object(1), DispatchArg::Object(2),
+              DispatchArg::Object(3)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(ls, "moveTo:withCaretRect:trackingCaret:", a,
+            &[DispatchArg::Point(CGPoint::new(f32::NAN, 0.0)),
+              DispatchArg::Rect(CGRect::new(0.0, 0.0, 0.0, 0.0)),
+              DispatchArg::Bool(false)]).is_err());
+        assert!(rt.dispatch_value(ls, "setTrackingCaret:", a,
+            &[DispatchArg::Bool(true)]).is_err());
+        match send(&mut rt, ls, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("point=30,40"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        send(&mut rt, ls, "invalidate", a, &[]);
+        assert_eq!(send(&mut rt, ls, "isActive", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ls, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ls, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, ls, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ls, "isActive", a, &[]), DispatchValue::Int(0));
+    }
 
     #[test]
     fn text_interaction_and_item_hold_real_values() {
