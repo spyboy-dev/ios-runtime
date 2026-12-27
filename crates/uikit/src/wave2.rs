@@ -363,6 +363,8 @@ pub struct Wave2State {
     pub search_display_controllers: HashMap<u64, SearchDisplayControllerState>,
     pub search_suggestion_items: HashMap<u64, SearchSuggestionItemState>,
     pub search_tabs: HashMap<u64, SearchTabState>,
+    pub search_text_fields: HashMap<u64, SearchTextFieldState>,
+    pub search_tokens: HashMap<u64, SearchTokenState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4016,6 +4018,48 @@ impl Default for SearchTabState {
             automatically_activates_search: true,
         }
     }
+}
+
+
+/// A UISearchTextField
+/// (gate widening 306).
+/// Tokens, search suggestions,
+/// token background color and
+/// copy/delete token flags
+/// (both default true) held
+/// real; no search field UI
+/// is presented or faked.
+#[derive(Debug, Clone)]
+pub struct SearchTextFieldState {
+    pub tokens: Vec<u64>,
+    pub search_suggestions: Vec<u64>,
+    pub token_background_color: u64,
+    pub allows_copying_tokens: bool,
+    pub allows_deleting_tokens: bool,
+}
+
+impl Default for SearchTextFieldState {
+    fn default() -> Self {
+        Self {
+            tokens: Vec::new(),
+            search_suggestions: Vec::new(),
+            token_background_color: 0,
+            allows_copying_tokens: true,
+            allows_deleting_tokens: true,
+        }
+    }
+}
+
+/// A UISearchToken
+/// (gate widening 307).
+/// Icon, text and represented
+/// object held real; no token
+/// UI is presented or faked.
+#[derive(Debug, Clone, Default)]
+pub struct SearchTokenState {
+    pub icon: u64,
+    pub text: String,
+    pub represented_object: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9730,6 +9774,10 @@ impl UIKitRuntime {
             Some("UISearchSuggestionItem")
         } else if w.search_tabs.contains_key(&handle) {
             Some("UISearchTab")
+        } else if w.search_text_fields.contains_key(&handle) {
+            Some("UISearchTextField")
+        } else if w.search_tokens.contains_key(&handle) {
+            Some("UISearchToken")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

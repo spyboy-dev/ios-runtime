@@ -3865,6 +3865,8 @@ impl UIKitRuntime {
             ("UISearchDisplayController", Some("NSObject")),
             ("UISearchSuggestionItem", Some("NSObject")),
             ("UISearchTab", Some("UITab")),
+            ("UISearchTextField", Some("UITextField")),
+            ("UISearchToken", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18230,6 +18232,172 @@ mod tests {
             DispatchValue::Int(reg));
     }
 
+
+
+    #[test]
+    fn search_text_field_and_search_token_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let tf = "UISearchTextField";
+        let tk = "UISearchToken";
+
+        let f = rt.alloc_aux(tf);
+        rt.setup_aux_state(f, tf);
+        send(&mut rt, tf, "init", f, &[]);
+        assert_eq!(send(&mut rt, tf, "tokens", f, &[]),
+            DispatchValue::Objects(Vec::new()));
+        assert_eq!(send(&mut rt, tf, "searchSuggestions", f, &[]),
+            DispatchValue::Objects(Vec::new()));
+        assert_eq!(send(&mut rt, tf, "tokenBackgroundColor", f, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tf, "allowsCopyingTokens", f, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tf, "allowsDeletingTokens", f, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tf, "textualRange", f, &[]),
+            DispatchValue::Object(0));
+        let tok1 = rt.alloc_aux(tk);
+        let tok2 = rt.alloc_aux(tk);
+        send(&mut rt, tf, "insertToken:atIndex:", f,
+            &[DispatchArg::Object(tok1), DispatchArg::Int(0)]);
+        send(&mut rt, tf, "insertToken:atIndex:", f,
+            &[DispatchArg::Object(tok2), DispatchArg::Int(0)]);
+        assert_eq!(send(&mut rt, tf, "tokens", f, &[]),
+            DispatchValue::Objects(vec![tok2, tok1]));
+        assert_eq!(send(&mut rt, tf, "tokensInRange:", f,
+            &[DispatchArg::Object(0)]),
+            DispatchValue::Objects(vec![tok2, tok1]));
+        assert_eq!(send(&mut rt, tf, "positionOfTokenAtIndex:", f,
+            &[DispatchArg::Int(0)]), DispatchValue::Object(0));
+        send(&mut rt, tf, "removeTokenAtIndex:", f, &[DispatchArg::Int(0)]);
+        assert_eq!(send(&mut rt, tf, "tokens", f, &[]),
+            DispatchValue::Objects(vec![tok1]));
+        let sugg = rt.alloc_aux("NSObject");
+        send(&mut rt, tf, "setSearchSuggestions:", f,
+            &[DispatchArg::Objects(vec![sugg])]);
+        assert_eq!(send(&mut rt, tf, "searchSuggestions", f, &[]),
+            DispatchValue::Objects(vec![sugg]));
+        let color = rt.alloc_aux("NSObject");
+        send(&mut rt, tf, "setTokenBackgroundColor:", f,
+            &[DispatchArg::Object(color)]);
+        assert_eq!(send(&mut rt, tf, "tokenBackgroundColor", f, &[]),
+            DispatchValue::Object(color));
+        send(&mut rt, tf, "setAllowsCopyingTokens:", f,
+            &[DispatchArg::Bool(false)]);
+        send(&mut rt, tf, "setAllowsDeletingTokens:", f,
+            &[DispatchArg::Int(0)]);
+        assert_eq!(send(&mut rt, tf, "allowsCopyingTokens", f, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tf, "allowsDeletingTokens", f, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, tf, "replaceTextualPortionOfRange:withToken:atIndex:", f,
+            &[DispatchArg::Object(0), DispatchArg::Object(tok2),
+              DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, tf, "tokens", f, &[]),
+            DispatchValue::Objects(vec![tok1, tok2]));
+        send(&mut rt, tf, "setTokens:", f,
+            &[DispatchArg::Objects(vec![tok2])]);
+        assert_eq!(send(&mut rt, tf, "tokens", f, &[]),
+            DispatchValue::Objects(vec![tok2]));
+        let err = rt.dispatch_value(tf, "insertToken:atIndex:", f,
+            &[DispatchArg::Object(tok1), DispatchArg::Int(5)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(tf, "insertToken:atIndex:", f,
+            &[DispatchArg::Object(0), DispatchArg::Int(0)]).is_err());
+        assert!(rt.dispatch_value(tf, "removeTokenAtIndex:", f,
+            &[DispatchArg::Int(9)]).is_err());
+        assert!(rt.dispatch_value(tf, "setTokens:", f,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(tf, "setTokenBackgroundColor:", f,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(tf, "setAllowsCopyingTokens:", f,
+            &[DispatchArg::Int(2)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, tf, "tokens", f, &[]),
+            DispatchValue::Objects(vec![tok2]));
+        assert_eq!(send(&mut rt, tf, "allowsCopyingTokens", f, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, tf, "init", f, &[]);
+        assert_eq!(send(&mut rt, tf, "tokens", f, &[]),
+            DispatchValue::Objects(Vec::new()));
+        assert_eq!(send(&mut rt, tf, "allowsCopyingTokens", f, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, tf, "initWithCoder:", f, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tf, "tokenBackgroundColor", f, &[]),
+            DispatchValue::Object(0));
+
+        let w = rt.alloc_aux(tk);
+        rt.setup_aux_state(w, tk);
+        send(&mut rt, tk, "init", w, &[]);
+        assert_eq!(send(&mut rt, tk, "representedObject", w, &[]),
+            DispatchValue::Object(0));
+        let icon = rt.alloc_aux("NSObject");
+        send(&mut rt, tk, "initWithIcon:text:", w,
+            &[DispatchArg::Object(icon), DispatchArg::Text("Cats".into())]);
+        let represented = rt.alloc_aux("NSObject");
+        send(&mut rt, tk, "setRepresentedObject:", w,
+            &[DispatchArg::Object(represented)]);
+        assert_eq!(send(&mut rt, tk, "representedObject", w, &[]),
+            DispatchValue::Object(represented));
+        match send(&mut rt, tk, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("Cats"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let made = match rt.dispatch_class(tk, "tokenWithIcon:text:",
+            &[DispatchArg::Object(icon),
+              DispatchArg::Text("Dogs".into())]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("factory {other:?}"),
+        };
+        assert!(made != 0 && made != w);
+        match send(&mut rt, tk, "description", made, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("Dogs"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(tk, "initWithIcon:text:", w,
+            &[DispatchArg::Int(3), DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(tk, "initWithIcon:text:", w,
+            &[DispatchArg::Object(icon), DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(tk, "setRepresentedObject:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_class(tk, "tokenWithIcon:text:",
+            &[DispatchArg::Bool(true), DispatchArg::Text("x".into())]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, tk, "representedObject", w, &[]),
+            DispatchValue::Object(represented));
+        send(&mut rt, tk, "init", w, &[]);
+        assert_eq!(send(&mut rt, tk, "representedObject", w, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, tk, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        match send(&mut rt, tk, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(!d.contains("Cats"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(tf, "representedObject", f, &[]).is_err());
+        assert!(rt.dispatch_value(tf, "initWithIcon:text:", f,
+            &[DispatchArg::Object(icon),
+              DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(tk, "tokens", w, &[]).is_err());
+        assert!(rt.dispatch_value(tk, "allowsCopyingTokens", w, &[]).is_err());
+        assert!(rt.dispatch_value(tk, "insertToken:atIndex:", w,
+            &[DispatchArg::Object(tok1), DispatchArg::Int(0)]).is_err());
+        assert_eq!(send(&mut rt, tf, "isEqual:", f,
+            &[DispatchArg::Object(f)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tf, "isEqual:", f,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tf, "hash", f, &[]),
+            DispatchValue::Int(f));
+        assert_eq!(send(&mut rt, tk, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tk, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tk, "hash", w, &[]),
+            DispatchValue::Int(w));
+    }
 
     #[test]
     fn search_suggestion_item_and_search_tab_hold_real_values() {

@@ -13584,6 +13584,239 @@ fn search_tab_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args:
     Some(Ok(result))
 }
 
+
+fn search_token_state(selector: &str, args: &[DispatchArg]) -> Option<Result<SearchTokenState, String>> {
+    // Shared init/factory parsing
+    // for gate widening 307.
+    let bad = |what: &str| Some(Err(format!(
+        "NSInvalidArgumentException: UISearchToken {what}"
+    )));
+    let state = match selector {
+        "initWithIcon:text:" | "tokenWithIcon:text:" => {
+            let icon = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                _ => return bad("icon must be an object or nil"),
+            };
+            let text = match args.get(1) {
+                Some(DispatchArg::Text(v)) => v.clone(),
+                Some(DispatchArg::Object(0)) => String::new(),
+                _ => return bad("text must be a string or nil"),
+            };
+            SearchTokenState { icon, text, represented_object: 0 }
+        }
+        _ => return None,
+    };
+    Some(Ok(state))
+}
+
+fn search_text_field_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 306.
+    // Tokens, suggestions, token
+    // background color and copy/
+    // delete flags (default true)
+    // held real; wrong types and
+    // out-of-range token indexes
+    // raise, old values stay.
+    // No search field UI shown.
+    let state = rt.wave2.search_text_fields.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISearchTextField {what}"
+        ))))
+    };
+    let objects = |i: usize| match args.get(i) {
+        Some(DispatchArg::Objects(v)) => Some(v.clone()),
+        Some(DispatchArg::Object(0)) => Some(Vec::new()),
+        _ => None,
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    let index = |i: usize| match args.get(i) {
+        Some(DispatchArg::Int(v)) => Some(*v),
+        _ => None,
+    };
+    let flag = |i: usize| match args.get(i) {
+        Some(DispatchArg::Bool(b)) => Some(*b),
+        Some(DispatchArg::Int(v)) if *v == 0 || *v == 1 => Some(*v != 0),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.search_text_fields.insert(handle, SearchTextFieldState::default());
+            DispatchValue::Object(handle)
+        }
+        "tokens" => DispatchValue::Objects(state.tokens.clone()),
+        "setTokens:" => {
+            let Some(v) = objects(0) else {
+                return invalid("tokens must be an array or nil");
+            };
+            let mut fresh = state.clone(); fresh.tokens = v;
+            rt.wave2.search_text_fields.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "searchSuggestions" => DispatchValue::Objects(state.search_suggestions.clone()),
+        "setSearchSuggestions:" => {
+            let Some(v) = objects(0) else {
+                return invalid("searchSuggestions must be an array or nil");
+            };
+            let mut fresh = state.clone(); fresh.search_suggestions = v;
+            rt.wave2.search_text_fields.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "tokenBackgroundColor" => DispatchValue::Object(state.token_background_color),
+        "setTokenBackgroundColor:" => {
+            let Some(v) = object(0) else {
+                return invalid("tokenBackgroundColor must be an object or nil");
+            };
+            let mut fresh = state.clone(); fresh.token_background_color = v;
+            rt.wave2.search_text_fields.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "allowsCopyingTokens" => dv_int(i64::from(state.allows_copying_tokens)),
+        "setAllowsCopyingTokens:" => {
+            let Some(v) = flag(0) else {
+                return invalid("allowsCopyingTokens must be BOOL");
+            };
+            let mut fresh = state.clone(); fresh.allows_copying_tokens = v;
+            rt.wave2.search_text_fields.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "allowsDeletingTokens" => dv_int(i64::from(state.allows_deleting_tokens)),
+        "setAllowsDeletingTokens:" => {
+            let Some(v) = flag(0) else {
+                return invalid("allowsDeletingTokens must be BOOL");
+            };
+            let mut fresh = state.clone(); fresh.allows_deleting_tokens = v;
+            rt.wave2.search_text_fields.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "insertToken:atIndex:" => {
+            let (Some(token), Some(at)) = (object(0), index(1)) else {
+                return invalid("token must be an object and index an integer");
+            };
+            if token == 0 || at < 0 || at as usize > state.tokens.len() {
+                return invalid("token must be non-nil and index within tokens");
+            }
+            let mut fresh = state.clone();
+            fresh.tokens.insert(at as usize, token);
+            rt.wave2.search_text_fields.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "removeTokenAtIndex:" => {
+            let Some(at) = index(0) else {
+                return invalid("index must be an integer");
+            };
+            if at < 0 || at as usize >= state.tokens.len() {
+                return invalid("index must be within tokens");
+            }
+            let mut fresh = state.clone();
+            fresh.tokens.remove(at as usize);
+            rt.wave2.search_text_fields.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "positionOfTokenAtIndex:" => {
+            let Some(at) = index(0) else {
+                return invalid("index must be an integer");
+            };
+            if at < 0 || at as usize >= state.tokens.len() {
+                return invalid("index must be within tokens");
+            }
+            // No text layout exists,
+            // so no position is faked.
+            DispatchValue::Object(0)
+        }
+        "replaceTextualPortionOfRange:withToken:atIndex:" => {
+            let (Some(_range), Some(token), Some(at)) =
+                (object(0), object(1), index(2)) else {
+                return invalid("range and token must be objects and index an integer");
+            };
+            if token == 0 || at < 0 || at as usize > state.tokens.len() {
+                return invalid("token must be non-nil and index within tokens");
+            }
+            let mut fresh = state.clone();
+            fresh.tokens.insert(at as usize, token);
+            rt.wave2.search_text_fields.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "tokensInRange:" => {
+            let Some(_range) = object(0) else {
+                return invalid("range must be an object or nil");
+            };
+            DispatchValue::Objects(state.tokens.clone())
+        }
+        "textualRange" => DispatchValue::Object(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISearchTextField: tokens={} searchSuggestions={} allowsCopyingTokens={} allowsDeletingTokens={}>",
+            state.tokens.len(), state.search_suggestions.len(),
+            state.allows_copying_tokens, state.allows_deleting_tokens
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn search_token_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 307.
+    // Icon, text and represented
+    // object held real; wrong
+    // types raise, old values
+    // stay. No token UI shown.
+    let state = rt.wave2.search_tokens.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISearchToken {what}"
+        ))))
+    };
+    if selector == "initWithIcon:text:" || selector == "tokenWithIcon:text:" {
+        return match search_token_state(selector, args) {
+            Some(Ok(fresh)) => {
+                if selector.starts_with("tokenWith") {
+                    let item = rt.alloc_aux("UISearchToken");
+                    rt.wave2.search_tokens.insert(item, fresh);
+                    Some(Ok(DispatchValue::Object(item)))
+                } else {
+                    rt.wave2.search_tokens.insert(handle, fresh);
+                    Some(Ok(DispatchValue::Object(handle)))
+                }
+            }
+            Some(Err(message)) => Some(Err(UIKitError::InvalidState(message))),
+            None => None,
+        };
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.search_tokens.insert(handle, SearchTokenState::default());
+            DispatchValue::Object(handle)
+        }
+        "representedObject" => DispatchValue::Object(state.represented_object),
+        "setRepresentedObject:" => {
+            let v = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                _ => return invalid("representedObject must be an object or nil"),
+            };
+            let mut fresh = state.clone();
+            fresh.represented_object = v;
+            rt.wave2.search_tokens.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISearchToken: text={} icon={} representedObject={}>",
+            state.text, state.icon, state.represented_object
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -15726,6 +15959,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(SearchTabState::default);
     }
+    if rt.class_inherits(class_name, "UISearchTextField") {
+        rt.wave2
+            .search_text_fields
+            .entry(handle)
+            .or_insert_with(SearchTextFieldState::default);
+    }
+    if rt.class_inherits(class_name, "UISearchToken") {
+        rt.wave2
+            .search_tokens
+            .entry(handle)
+            .or_insert_with(SearchTokenState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -15805,6 +16050,17 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             Some(Ok(fresh)) => {
                 let item = rt.alloc_aux("UISearchSuggestionItem");
                 rt.wave2.search_suggestion_items.insert(item, fresh);
+                Some(Ok(DispatchValue::Object(item)))
+            }
+            Some(Err(message)) => Some(Err(UIKitError::InvalidState(message))),
+            None => None,
+        };
+    }
+    if class_name == "UISearchToken" && selector == "tokenWithIcon:text:" {
+        return match search_token_state(selector, args) {
+            Some(Ok(fresh)) => {
+                let item = rt.alloc_aux("UISearchToken");
+                rt.wave2.search_tokens.insert(item, fresh);
                 Some(Ok(DispatchValue::Object(item)))
             }
             Some(Err(message)) => Some(Err(UIKitError::InvalidState(message))),
@@ -17579,6 +17835,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.search_text_fields.contains_key(&object) {
+        if let Some(result) = search_text_field_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.search_tokens.contains_key(&object) {
+        if let Some(result) = search_token_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -17931,6 +18197,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.search_tabs.contains_key(&object) {
         return search_tab_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.search_text_fields.contains_key(&object) {
+        return search_text_field_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.search_tokens.contains_key(&object) {
+        return search_token_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -20994,6 +21266,40 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setImage:", "v@:@"),
             ("automaticallyActivatesSearch", "B@:"),
             ("setAutomaticallyActivatesSearch:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISearchTextField" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("tokens", "@@:"),
+            ("setTokens:", "v@:@"),
+            ("searchSuggestions", "@@:"),
+            ("setSearchSuggestions:", "v@:@"),
+            ("tokenBackgroundColor", "@@:"),
+            ("setTokenBackgroundColor:", "v@:@"),
+            ("allowsCopyingTokens", "B@:"),
+            ("setAllowsCopyingTokens:", "v@:B"),
+            ("allowsDeletingTokens", "B@:"),
+            ("setAllowsDeletingTokens:", "v@:B"),
+            ("insertToken:atIndex:", "v@:@q"),
+            ("removeTokenAtIndex:", "v@:q"),
+            ("positionOfTokenAtIndex:", "@@:q"),
+            ("replaceTextualPortionOfRange:withToken:atIndex:", "v@:@@q"),
+            ("tokensInRange:", "@@:@"),
+            ("textualRange", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISearchToken" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithIcon:text:", "@@:@@"),
+            ("tokenWithIcon:text:", "@@:@@"),
+            ("representedObject", "@@:"),
+            ("setRepresentedObject:", "v@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
