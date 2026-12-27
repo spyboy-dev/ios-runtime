@@ -37901,6 +37901,186 @@ fn call_libsys_fn_rest(
                 },
             );
         }
+        f::EXP2L | f::EXPL | f::EXPM1L
+        | f::FABSL | f::FDIML => {
+            // Long-double math: arm64
+            // Darwin long double is
+            // double, so these run the
+            // same path as exp2/exp/
+            // expm1/fabs/fdim (kinds
+            // 13/12/14/28/45), NaN and
+            // infinities included.
+            // fdim is x-y when x>y, else
+            // +0 (fdim(inf,inf) is +0),
+            // NaN when either side is.
+            let a = arg_f64(gate, 0);
+            let value = match index {
+                f::EXP2L => a.exp2(),
+                f::EXPL => a.exp(),
+                f::EXPM1L => a.exp_m1(),
+                f::FABSL => a.abs(),
+                _ => {
+                    let b = arg_f64(gate, 1);
+                    if a.is_nan() || b.is_nan() {
+                        f64::NAN
+                    } else {
+                        (a - b).max(0.0)
+                    }
+                }
+            };
+            ret_f64(gate, value);
+        }
+        f::EXT => {
+            // ext is a registry symbol
+            // with no documented
+            // signature in the SDK
+            // headers or docs the
+            // registry was built from,
+            // and no handler anywhere in
+            // the bridge. Nothing about
+            // it is invented: fail
+            // ENOTSUP rather than fake a
+            // success under a guessed
+            // signature.
+            let mut state = cell.borrow_mut();
+            state.libsys.set_errno(core, ENOTSUP);
+            ret_i64(gate, -1);
+        }
+        f::FDOPEN => {
+            // fdopen(fd, mode): a fresh
+            // FILE over an already-open
+            // guest fd, taking ownership
+            // (fclose closes the fd, as
+            // with fopen's FILE). Mode
+            // is parsed first (NULL/
+            // unreadable/empty, a first
+            // character past r/w/a, or a
+            // trailing character past
+            // +bex is EINVAL and the fd
+            // stays open), then the fd
+            // must be open (EBADF) and a
+            // directory fd takes no
+            // write/append mode (EISDIR).
+            // Append seeks to end; the
+            // fd's own access mode is
+            // not tracked, so a mode
+            // narrower than the fd is
+            // not policed. No new fd is
+            // minted and no file is
+            // created or truncated.
+            let mode = read_cstr_lossy(core, x[1]);
+            let mut chars = mode.chars();
+            let first = chars.next();
+            let rest_ok = chars
+                .all(|c| matches!(c, '+' | 'b' | 'e' | 'x'));
+            let mut state = cell.borrow_mut();
+            if !matches!(first, Some('r' | 'w' | 'a'))
+                || !rest_ok
+                || mode.matches('+').count() > 1
+            {
+                state.libsys.set_errno(core, EINVAL);
+                ret(gate, 0);
+                return Ok(());
+            }
+            let fd = x[0] as i32;
+            match state.libsys.fds.get(&fd) {
+                None => {
+                    state.libsys.set_errno(core, EBADF);
+                    ret(gate, 0);
+                }
+                Some(Fd::Dir(_))
+                    if first != Some('r') =>
+                {
+                    state.libsys.set_errno(core, EISDIR);
+                    ret(gate, 0);
+                }
+                Some(_) => {
+                    if first == Some('a') {
+                        if let Some(Fd::File(file)) =
+                            state.libsys.fds.get_mut(&fd)
+                        {
+                            let _ = file
+                                .seek(SeekFrom::End(0));
+                        }
+                    }
+                    state.libsys.ensure_files(core);
+                    let addr = core.data_alloc(64, 8);
+                    core.write_bytes(
+                        addr, &fd.to_le_bytes(),
+                    )
+                    .ok();
+                    core.write_u64(addr + 8, 0x4649_4c45);
+                    state.libsys.files.insert(addr, fd);
+                    ret(gate, addr);
+                }
+            }
+        }
+        f::FDOPENDIR => {
+            // fdopendir(fd): a DIR over
+            // an already-open directory
+            // fd, taking ownership
+            // (closedir closes the fd).
+            // Unknown fd is EBADF, an
+            // open non-directory fd is
+            // ENOTDIR; entries are read
+            // from the host directory
+            // the fd names, exactly as
+            // opendir reads them.
+            let fd = x[0] as i32;
+            let mut state = cell.borrow_mut();
+            let host = match state.libsys.fds.get(&fd) {
+                None => {
+                    state.libsys.set_errno(core, EBADF);
+                    ret(gate, 0);
+                    return Ok(());
+                }
+                Some(Fd::Dir(host)) => host.clone(),
+                Some(_) => {
+                    state.libsys.set_errno(core, ENOTDIR);
+                    ret(gate, 0);
+                    return Ok(());
+                }
+            };
+            match std::fs::read_dir(&host) {
+                Ok(read) => {
+                    let mut entries: Vec<(String, u8)> =
+                        vec![(".".to_string(), 4),
+                             ("..".to_string(), 4)];
+                    for entry in read.flatten() {
+                        let name = entry
+                            .file_name()
+                            .to_string_lossy()
+                            .to_string();
+                        let dtype = match entry.file_type()
+                        {
+                            Ok(t) if t.is_dir() => 4,
+                            Ok(t) if t.is_symlink() => 10,
+                            Ok(t) if t.is_file() => 8,
+                            _ => 0,
+                        };
+                        entries.push((name, dtype));
+                    }
+                    let dirent_addr =
+                        core.data_alloc(1048, 8);
+                    let handle = core.data_alloc(64, 8);
+                    state.libsys.dir_handles.insert(
+                        handle,
+                        DirState {
+                            entries,
+                            index: 0,
+                            dirent_addr,
+                            fd,
+                        },
+                    );
+                    ret(gate, handle);
+                }
+                Err(e) => {
+                    let errno = errno_of(&e);
+                    state.libsys.set_errno(core, errno);
+                    ret(gate, 0);
+                }
+            }
+        }
         // --- strings ---
         f::STRCMP | f::STRNCMP => {
             // Compare raw bytes up to the limit; the operands may
@@ -82374,5 +82554,275 @@ mod tests {
                 &mut core, index, x, sp), 4,
                 "{index}");
         }
+    }
+    #[test]
+    fn exp2l_expl_expm1l_ext_fabsl_fdiml_fdopen_fdopendir_guest_round_trip() {
+        // Long-double (=double) math
+        // real; ext ENOTSUP (no
+        // documented signature);
+        // fdopen/fdopendir wrap an
+        // open guest fd with mode/fd/
+        // dir validation and ownership.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_exp2l", f::EXP2L),
+            ("_expl", f::EXPL),
+            ("_expm1l", f::EXPM1L),
+            ("_ext", f::EXT),
+            ("_fabsl", f::FABSL),
+            ("_fdiml", f::FDIML),
+            ("_fdopen", f::FDOPEN),
+            ("_fdopendir", f::FDOPENDIR),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::FDOPENDIR);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let callf = |core: &mut BridgeCore,
+                     index: u32, a: f64, b: f64|
+         -> f64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x: [0; 9], _pad: 0,
+                v: [a.to_bits() as u128,
+                    b.to_bits() as u128,
+                    0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            f64::from_bits(gate.v[0] as u64)
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        // Math against known values.
+        for (index, a, want) in [
+            (f::EXP2L, 10.0, 1024.0),
+            (f::EXP2L, -1.0, 0.5),
+            (f::EXP2L, 0.0, 1.0),
+            (f::EXPL, 0.0, 1.0),
+            (f::EXPL, 1.0, std::f64::consts::E),
+            (f::EXPM1L, 0.0, 0.0),
+            (f::EXPM1L, 1.0,
+             std::f64::consts::E - 1.0),
+            (f::FABSL, -3.5, 3.5),
+            (f::FABSL, 3.5, 3.5),
+        ] {
+            let got = callf(&mut core, index, a, 0.0);
+            assert!((got - want).abs() < 1e-12,
+                    "{index} {a} {got}");
+        }
+        // expm1l keeps small-argument
+        // precision expl(x)-1 loses.
+        let got = callf(&mut core, f::EXPM1L,
+                        1e-8, 0.0);
+        assert!((got - 1e-8).abs() < 1e-16, "{got}");
+        assert_eq!(callf(&mut core, f::EXP2L,
+                         f64::INFINITY, 0.0),
+                   f64::INFINITY);
+        assert_eq!(callf(&mut core, f::EXP2L,
+                         f64::NEG_INFINITY, 0.0), 0.0);
+        assert_eq!(callf(&mut core, f::EXPL,
+                         f64::NEG_INFINITY, 0.0), 0.0);
+        assert_eq!(callf(&mut core, f::EXPM1L,
+                         f64::NEG_INFINITY, 0.0), -1.0);
+        assert_eq!(callf(&mut core, f::FABSL,
+                         f64::NEG_INFINITY, 0.0),
+                   f64::INFINITY);
+        let neg_zero = callf(&mut core, f::FABSL,
+                             -0.0, 0.0);
+        assert_eq!(neg_zero, 0.0);
+        assert!(neg_zero.is_sign_positive());
+        for index in [f::EXP2L, f::EXPL,
+                      f::EXPM1L, f::FABSL] {
+            assert!(callf(&mut core, index,
+                          f64::NAN, 0.0).is_nan());
+        }
+        // fdiml: x-y past y, else +0.
+        for (a, b, want) in [
+            (5.0, 3.0, 2.0),
+            (3.0, 5.0, 0.0),
+            (3.0, 3.0, 0.0),
+            (f64::INFINITY, f64::INFINITY, 0.0),
+            (f64::INFINITY, 1.0, f64::INFINITY),
+            (1.0, f64::NEG_INFINITY, f64::INFINITY),
+        ] {
+            assert_eq!(callf(&mut core, f::FDIML,
+                             a, b), want, "{a} {b}");
+        }
+        assert!(callf(&mut core, f::FDIML,
+                      f64::NAN, 1.0).is_nan());
+        assert!(callf(&mut core, f::FDIML,
+                      1.0, f64::NAN).is_nan());
+        // ext: no documented signature,
+        // ENOTSUP, nothing faked.
+        assert_eq!(call(&mut core, f::EXT,
+                        [0; 9]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        // fdopen/fdopendir over a real
+        // guest sandbox tree.
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-fdopen-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sub"))
+            .unwrap();
+        std::fs::write(root.join("data.txt"),
+                       b"hello").unwrap();
+        std::fs::write(root.join("sub/a.txt"),
+                       b"x").unwrap();
+        std::fs::write(root.join("sub/b.txt"),
+                       b"x").unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let data_path = write_cstr(&mut core,
+                                   "/data.txt");
+        let fd = call(&mut core, f::OPEN,
+                      [data_path, 0, 0, 0, 0, 0,
+                       0, 0, 0]);
+        assert!(fd > 2, "{fd}");
+        // Invalid mode is EINVAL and
+        // leaves the fd open; a bad
+        // fd with a valid mode is
+        // EBADF.
+        for mode_text in ["q", "", "r++", "rz"] {
+            let mode = write_cstr(&mut core,
+                                  mode_text);
+            assert_eq!(call(
+                &mut core, f::FDOPEN,
+                [fd as u64, mode, 0, 0, 0, 0,
+                 0, 0, 0]), 0, "{mode_text}");
+            assert_eq!(errno(&mut core), EINVAL);
+        }
+        assert_eq!(call(
+            &mut core, f::FDOPEN,
+            [fd as u64, 0, 0, 0, 0, 0, 0,
+             0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        let mode_r = write_cstr(&mut core, "r");
+        assert_eq!(call(
+            &mut core, f::FDOPEN,
+            [9999, mode_r, 0, 0, 0, 0, 0,
+             0, 0]), 0);
+        assert_eq!(errno(&mut core), EBADF);
+        // fdopendir on a file fd is
+        // ENOTDIR, on a bad fd EBADF.
+        assert_eq!(call(
+            &mut core, f::FDOPENDIR,
+            [fd as u64, 0, 0, 0, 0, 0, 0,
+             0, 0]), 0);
+        assert_eq!(errno(&mut core), ENOTDIR);
+        assert_eq!(call(
+            &mut core, f::FDOPENDIR,
+            [9999, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(errno(&mut core), EBADF);
+        // Valid fdopen: FILE over the
+        // same fd, reads through it,
+        // fclose closes the fd.
+        let stream = call(
+            &mut core, f::FDOPEN,
+            [fd as u64, mode_r, 0, 0, 0, 0,
+             0, 0, 0]);
+        assert_ne!(stream, 0);
+        assert_eq!(call(
+            &mut core, f::FILENO,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), fd);
+        assert_eq!(call(
+            &mut core, f::FGETC,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), b'h' as i64);
+        assert_eq!(call(
+            &mut core, f::FCLOSE,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::FDOPEN,
+            [fd as u64, mode_r, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EBADF);
+        // fdopendir over a directory
+        // fd (O_DIRECTORY 0x100000):
+        // entries read back, closedir
+        // closes the fd.
+        let sub_path = write_cstr(&mut core,
+                                  "/sub");
+        let dir_fd = call(
+            &mut core, f::OPEN,
+            [sub_path, 0x100000, 0, 0, 0, 0,
+             0, 0, 0]);
+        assert!(dir_fd > 2, "{dir_fd}");
+        // Write mode on a directory
+        // fd is EISDIR, fd stays open.
+        let mode_w = write_cstr(&mut core, "w");
+        assert_eq!(call(
+            &mut core, f::FDOPEN,
+            [dir_fd as u64, mode_w, 0, 0,
+             0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EISDIR);
+        let dir = call(
+            &mut core, f::FDOPENDIR,
+            [dir_fd as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]);
+        assert_ne!(dir, 0);
+        let mut names: Vec<String> = Vec::new();
+        loop {
+            let entry = call(
+                &mut core, f::READDIR,
+                [dir as u64, 0, 0, 0, 0, 0,
+                 0, 0, 0]);
+            if entry == 0 {
+                break;
+            }
+            // dirent name at +21.
+            names.push(read_cstr_lossy(
+                &core, entry as u64 + 21));
+        }
+        names.sort();
+        assert_eq!(names,
+                   [".", "..", "a.txt", "b.txt"]);
+        assert_eq!(call(
+            &mut core, f::CLOSEDIR,
+            [dir as u64, 0, 0, 0, 0, 0, 0,
+             0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::FDOPENDIR,
+            [dir_fd as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EBADF);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
