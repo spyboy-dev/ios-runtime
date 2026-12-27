@@ -23635,3 +23635,71 @@ viewControllerProvider:(id)provider {
         _contentTransition, _options];
 }
 @end
+
+@implementation UISymbolEffectCompletionContext
+- (id)init {
+    self = [super init];
+    if (self) {
+        _effect = nil;
+        _sender = nil;
+        _isFinished = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithEffect:(id)effect sender:(id)sender
+          isFinished:(BOOL)isFinished {
+    if (!effect) return nil;
+    self = [super init];
+    if (self) {
+        _effect = effect;
+        _sender = sender;
+        _isFinished = isFinished;
+    }
+    return self;
+}
++ (id)contextWithEffect:(id)effect sender:(id)sender
+             isFinished:(BOOL)isFinished {
+    return [[UISymbolEffectCompletionContext alloc]
+        initWithEffect:effect sender:sender
+            isFinished:isFinished];
+}
+- (id)effect { return _effect; }
+- (id)sender { return _sender; }
+- (BOOL)isFinished { return _isFinished; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISymbolEffectCompletionContext: effect=%@ sender=%@ finished=%d>",
+        _effect, _sender, (int)_isFinished];
+}
+@end
+
+@implementation UITabAccessory
+- (id)init {
+    self = [super init];
+    if (self) {
+        _contentView = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithContentView:(id)contentView {
+    if (!contentView) return nil;
+    self = [super init];
+    if (self) {
+        _contentView = contentView;
+    }
+    return self;
+}
++ (id)accessoryWithContentView:(id)contentView {
+    return [[UITabAccessory alloc]
+        initWithContentView:contentView];
+}
+- (id)contentView { return _contentView; }
++ (NSInteger)unspecified { return 0; }
+- (NSInteger)unspecified { return 0; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITabAccessory: contentView=%@>", _contentView];
+}
+@end

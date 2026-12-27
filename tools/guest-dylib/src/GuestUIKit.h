@@ -7323,6 +7323,38 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UISymbolEffectCompletionContext : NSObject {
+@public
+    id _effect;
+    id _sender;
+    BOOL _isFinished;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithEffect:(id)effect sender:(id)sender
+          isFinished:(BOOL)isFinished;
++ (id)contextWithEffect:(id)effect sender:(id)sender
+             isFinished:(BOOL)isFinished;
+- (id)effect;
+- (id)sender;
+- (BOOL)isFinished;
+- (NSString *)description;
+@end
+
+@interface UITabAccessory : NSObject {
+@public
+    id _contentView;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithContentView:(id)contentView;
++ (id)accessoryWithContentView:(id)contentView;
+- (id)contentView;
++ (NSInteger)unspecified;
+- (NSInteger)unspecified;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
