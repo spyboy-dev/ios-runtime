@@ -367,6 +367,8 @@ pub struct Wave2State {
     pub search_tokens: HashMap<u64, SearchTokenState>,
     pub shadow_properties: HashMap<u64, ShadowPropertiesState>,
     pub shapes: HashMap<u64, ShapeState>,
+    pub shape_resolution_contexts: HashMap<u64, ShapeResolutionContextState>,
+    pub slider_ticks: HashMap<u64, SliderTickState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4127,6 +4129,28 @@ impl Default for ShapeState {
             provider: 0,
         }
     }
+}
+
+/// A UIShapeResolutionContext
+/// (gate widening 310).
+/// Content shape held real;
+/// no shape is resolved,
+/// rendered or faked.
+#[derive(Debug, Clone, Default)]
+pub struct ShapeResolutionContextState {
+    pub content_shape: u64,
+}
+
+/// A UISliderTick
+/// (gate widening 311).
+/// Position, title and image
+/// held real; no tick is
+/// rendered or faked.
+#[derive(Debug, Clone, Default)]
+pub struct SliderTickState {
+    pub position: f64,
+    pub title: String,
+    pub image: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9849,6 +9873,10 @@ impl UIKitRuntime {
             Some("UIShadowProperties")
         } else if w.shapes.contains_key(&handle) {
             Some("UIShape")
+        } else if w.shape_resolution_contexts.contains_key(&handle) {
+            Some("UIShapeResolutionContext")
+        } else if w.slider_ticks.contains_key(&handle) {
+            Some("UISliderTick")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

@@ -14119,6 +14119,166 @@ fn shape_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[Di
     Some(Ok(result))
 }
 
+fn shape_resolution_context_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 310.
+    // Content shape held real;
+    // wrong types raise, old
+    // value stays. Nothing resolved.
+    let state = rt.wave2.shape_resolution_contexts.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIShapeResolutionContext {what}"
+        ))))
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.shape_resolution_contexts.insert(handle, ShapeResolutionContextState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithContentShape:" => {
+            let Some(v) = object(0) else {
+                return invalid("contentShape must be an object or nil");
+            };
+            rt.wave2.shape_resolution_contexts.insert(handle,
+                ShapeResolutionContextState { content_shape: v });
+            DispatchValue::Object(handle)
+        }
+        "contentShape" => DispatchValue::Object(state.content_shape),
+        "setContentShape:" => {
+            let Some(v) = object(0) else {
+                return invalid("contentShape must be an object or nil");
+            };
+            let mut fresh = state.clone(); fresh.content_shape = v;
+            rt.wave2.shape_resolution_contexts.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIShapeResolutionContext: contentShape={}>",
+            state.content_shape
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn slider_tick_state(selector: &str, args: &[DispatchArg]) -> Option<Result<SliderTickState, String>> {
+    // Shared factory parsing
+    // for gate widening 311.
+    let bad = |what: &str| Some(Err(format!(
+        "NSInvalidArgumentException: UISliderTick {what}"
+    )));
+    if selector != "tickWithPosition:title:image:"
+        && selector != "initWithPosition:title:image:" {
+        return None;
+    }
+    let position = match args.get(0) {
+        Some(DispatchArg::Number(v)) if v.is_finite() => *v,
+        Some(DispatchArg::Int(v)) => *v as f64,
+        _ => return bad("position must be a number"),
+    };
+    if !(0.0..=1.0).contains(&position) {
+        return bad("position must be within 0 to 1");
+    }
+    let title = match args.get(1) {
+        Some(DispatchArg::Text(v)) => v.clone(),
+        Some(DispatchArg::Object(0)) | Some(DispatchArg::Guest(0)) => String::new(),
+        _ => return bad("title must be a string or nil"),
+    };
+    let image = match args.get(2) {
+        Some(DispatchArg::Object(v)) => *v,
+        Some(DispatchArg::Guest(v)) => *v,
+        _ => return bad("image must be an object or nil"),
+    };
+    Some(Ok(SliderTickState { position, title, image }))
+}
+
+fn slider_tick_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 311.
+    // Position, title and image
+    // held real; wrong types and
+    // out-of-range position raise,
+    // old values stay. No tick shown.
+    let state = rt.wave2.slider_ticks.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISliderTick {what}"
+        ))))
+    };
+    if selector == "initWithPosition:title:image:" {
+        return match slider_tick_state(selector, args) {
+            Some(Ok(fresh)) => {
+                rt.wave2.slider_ticks.insert(handle, fresh);
+                Some(Ok(DispatchValue::Object(handle)))
+            }
+            Some(Err(message)) => Some(Err(UIKitError::InvalidState(message))),
+            None => None,
+        };
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.slider_ticks.insert(handle, SliderTickState::default());
+            DispatchValue::Object(handle)
+        }
+        "position" => DispatchValue::Double(state.position),
+        "setPosition:" => {
+            let v = match args.get(0) {
+                Some(DispatchArg::Number(v)) if v.is_finite() => *v,
+                Some(DispatchArg::Int(v)) => *v as f64,
+                _ => return invalid("position must be a number"),
+            };
+            if !(0.0..=1.0).contains(&v) {
+                return invalid("position must be within 0 to 1");
+            }
+            let mut fresh = state.clone(); fresh.position = v;
+            rt.wave2.slider_ticks.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "title" => {
+            if state.title.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.title.clone())
+            }
+        }
+        "setTitle:" => {
+            let title = match args.get(0) {
+                Some(DispatchArg::Text(v)) => v.clone(),
+                Some(DispatchArg::Object(0)) | Some(DispatchArg::Guest(0)) => String::new(),
+                _ => return invalid("title must be a string or nil"),
+            };
+            let mut fresh = state.clone(); fresh.title = title;
+            rt.wave2.slider_ticks.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "image" => DispatchValue::Object(state.image),
+        "setImage:" => {
+            let v = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                _ => return invalid("image must be an object or nil"),
+            };
+            let mut fresh = state.clone(); fresh.image = v;
+            rt.wave2.slider_ticks.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISliderTick: position={} title={} image={}>",
+            state.position, state.title, state.image
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -16285,6 +16445,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(ShapeState::default);
     }
+    if rt.class_inherits(class_name, "UIShapeResolutionContext") {
+        rt.wave2
+            .shape_resolution_contexts
+            .entry(handle)
+            .or_insert_with(ShapeResolutionContextState::default);
+    }
+    if rt.class_inherits(class_name, "UISliderTick") {
+        rt.wave2
+            .slider_ticks
+            .entry(handle)
+            .or_insert_with(SliderTickState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -16392,6 +16564,17 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
                 Err(message) => Some(Err(UIKitError::InvalidState(message))),
             };
         }
+    }
+    if class_name == "UISliderTick" && selector == "tickWithPosition:title:image:" {
+        return match slider_tick_state(selector, args) {
+            Some(Ok(fresh)) => {
+                let item = rt.alloc_aux("UISliderTick");
+                rt.wave2.slider_ticks.insert(item, fresh);
+                Some(Ok(DispatchValue::Object(item)))
+            }
+            Some(Err(message)) => Some(Err(UIKitError::InvalidState(message))),
+            None => None,
+        };
     }
     let result = match (class_name, selector) {
         ("UIHoverStyle", "automaticStyle") => {
@@ -18181,6 +18364,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.shape_resolution_contexts.contains_key(&object) {
+        if let Some(result) = shape_resolution_context_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.slider_ticks.contains_key(&object) {
+        if let Some(result) = slider_tick_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -18545,6 +18738,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.shapes.contains_key(&object) {
         return shape_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.shape_resolution_contexts.contains_key(&object) {
+        return shape_resolution_context_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.slider_ticks.contains_key(&object) {
+        return slider_tick_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -21680,6 +21879,31 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("shapeByApplyingInset:", "@@:d"),
             ("shapeByApplyingInsets:", "@@:{UIEdgeInsets=dddd}"),
             ("resolvedShapeInContext:", "@@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIShapeResolutionContext" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContentShape:", "@@:@"),
+            ("contentShape", "@@:"),
+            ("setContentShape:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISliderTick" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithPosition:title:image:", "@@:d@@"),
+            ("tickWithPosition:title:image:", "@@:d@@"),
+            ("position", "d@:"),
+            ("setPosition:", "v@:d"),
+            ("title", "@@:"),
+            ("setTitle:", "v@:@"),
+            ("image", "@@:"),
+            ("setImage:", "v@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

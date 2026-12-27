@@ -3869,6 +3869,8 @@ impl UIKitRuntime {
             ("UISearchToken", Some("NSObject")),
             ("UIShadowProperties", Some("NSObject")),
             ("UIShape", Some("NSObject")),
+            ("UIShapeResolutionContext", Some("NSObject")),
+            ("UISliderTick", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18398,6 +18400,137 @@ mod tests {
         assert_eq!(send(&mut rt, sh, "isEqual:", w,
             &[DispatchArg::Object(0)]), DispatchValue::Int(0));
         assert_eq!(send(&mut rt, sh, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn shape_resolution_context_and_slider_tick_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let cx = "UIShapeResolutionContext";
+        let tk = "UISliderTick";
+
+        let c = rt.alloc_aux(cx);
+        rt.setup_aux_state(c, cx);
+        send(&mut rt, cx, "init", c, &[]);
+        assert_eq!(send(&mut rt, cx, "contentShape", c, &[]),
+            DispatchValue::Object(0));
+        let shape = rt.alloc_aux("UIShape");
+        send(&mut rt, cx, "setContentShape:", c,
+            &[DispatchArg::Object(shape)]);
+        assert_eq!(send(&mut rt, cx, "contentShape", c, &[]),
+            DispatchValue::Object(shape));
+        match send(&mut rt, cx, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("contentShape="), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(cx, "setContentShape:", c,
+            &[DispatchArg::Int(3)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(cx, "initWithContentShape:", c,
+            &[DispatchArg::Text("x".into())]).is_err());
+        // Old value stays after refused sets.
+        assert_eq!(send(&mut rt, cx, "contentShape", c, &[]),
+            DispatchValue::Object(shape));
+        let shape2 = rt.alloc_aux("UIShape");
+        send(&mut rt, cx, "initWithContentShape:", c,
+            &[DispatchArg::Object(shape2)]);
+        assert_eq!(send(&mut rt, cx, "contentShape", c, &[]),
+            DispatchValue::Object(shape2));
+        send(&mut rt, cx, "init", c, &[]);
+        assert_eq!(send(&mut rt, cx, "contentShape", c, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, cx, "initWithCoder:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, cx, "contentShape", c, &[]),
+            DispatchValue::Object(0));
+
+        let w = rt.alloc_aux(tk);
+        rt.setup_aux_state(w, tk);
+        send(&mut rt, tk, "init", w, &[]);
+        assert_eq!(send(&mut rt, tk, "position", w, &[]),
+            DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, tk, "title", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tk, "image", w, &[]),
+            DispatchValue::Object(0));
+        let image = rt.alloc_aux("NSObject");
+        let tick = match rt.dispatch_class(tk,
+            "tickWithPosition:title:image:",
+            &[DispatchArg::Number(0.5),
+              DispatchArg::Text("Mid".into()),
+              DispatchArg::Object(image)]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("factory {other:?}"),
+        };
+        assert!(tick != 0 && tick != w);
+        assert_eq!(send(&mut rt, tk, "position", tick, &[]),
+            DispatchValue::Double(0.5));
+        assert_eq!(send(&mut rt, tk, "title", tick, &[]),
+            DispatchValue::Text("Mid".into()));
+        assert_eq!(send(&mut rt, tk, "image", tick, &[]),
+            DispatchValue::Object(image));
+        match send(&mut rt, tk, "description", tick, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("position=0.5"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        send(&mut rt, tk, "setPosition:", tick, &[DispatchArg::Number(0.75)]);
+        send(&mut rt, tk, "setTitle:", tick,
+            &[DispatchArg::Text("High".into())]);
+        assert_eq!(send(&mut rt, tk, "position", tick, &[]),
+            DispatchValue::Double(0.75));
+        assert_eq!(send(&mut rt, tk, "title", tick, &[]),
+            DispatchValue::Text("High".into()));
+        let err = rt.dispatch_class(tk, "tickWithPosition:title:image:",
+            &[DispatchArg::Number(2.0),
+              DispatchArg::Text("X".into()),
+              DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_class(tk, "tickWithPosition:title:image:",
+            &[DispatchArg::Number(0.5), DispatchArg::Int(3),
+              DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(tk, "setPosition:", tick,
+            &[DispatchArg::Number(-1.0)]).is_err());
+        assert!(rt.dispatch_value(tk, "setTitle:", tick,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(tk, "setImage:", tick,
+            &[DispatchArg::Bool(true)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, tk, "position", tick, &[]),
+            DispatchValue::Double(0.75));
+        assert_eq!(send(&mut rt, tk, "title", tick, &[]),
+            DispatchValue::Text("High".into()));
+        send(&mut rt, tk, "initWithPosition:title:image:", w,
+            &[DispatchArg::Number(0.25),
+              DispatchArg::Text("Low".into()),
+              DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tk, "position", w, &[]),
+            DispatchValue::Double(0.25));
+        send(&mut rt, tk, "init", w, &[]);
+        assert_eq!(send(&mut rt, tk, "position", w, &[]),
+            DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, tk, "title", w, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, tk, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(cx, "position", c, &[]).is_err());
+        assert!(rt.dispatch_value(cx, "tickWithPosition:title:image:", c,
+            &[DispatchArg::Number(0.5),
+              DispatchArg::Text("X".into()),
+              DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(tk, "contentShape", w, &[]).is_err());
+        assert!(rt.dispatch_value(tk, "setContentShape:", w,
+            &[DispatchArg::Object(shape)]).is_err());
+        assert_eq!(send(&mut rt, cx, "isEqual:", c,
+            &[DispatchArg::Object(c)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cx, "isEqual:", c,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cx, "hash", c, &[]), DispatchValue::Int(c));
+        assert_eq!(send(&mut rt, tk, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tk, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tk, "hash", w, &[]), DispatchValue::Int(w));
     }
 
     #[test]
