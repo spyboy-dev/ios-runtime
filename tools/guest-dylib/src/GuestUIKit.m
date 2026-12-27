@@ -24585,8 +24585,8 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
     bodyRect:(CGRect *)bodyRect
     lastLineRect:(CGRect *)lastLineRect
     textOrigin:(CGPoint *)textOrigin {
-    if (firstLineRect == NULL || bodyRect == NULL ||
-        lastLineRect == NULL || textOrigin == NULL) return;
+    if (!firstLineRect || !bodyRect ||
+        !lastLineRect || !textOrigin) return;
     if (![self gu_rectOK:*firstLineRect] ||
         ![self gu_rectOK:*bodyRect] ||
         ![self gu_rectOK:*lastLineRect]) return;
