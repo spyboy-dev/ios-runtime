@@ -418,6 +418,8 @@ pub struct Wave2State {
     pub text_loupe_sessions: HashMap<u64, TextLoupeSessionState>,
     pub text_placeholders: HashMap<u64, TextPlaceholderState>,
     pub text_search_options: HashMap<u64, TextSearchOptionsState>,
+    pub text_searching_find_sessions: HashMap<u64, TextSearchingFindSessionState>,
+    pub text_selection_display_interactions: HashMap<u64, TextSelectionDisplayInteractionState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4892,6 +4894,29 @@ pub struct TextSearchOptionsState {
     pub raw_value: i64,
     pub string_compare_options: i64,
     pub word_match_method: i64,
+}
+
+/// A UITextSearchingFindSession
+/// (gate widening 360).
+/// Searchable object held
+/// real; no search faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextSearchingFindSessionState {
+    pub searchable_object: u64,
+}
+
+/// A UITextSelectionDisplayInteraction
+/// (gate widening 361). Text
+/// input, delegate and
+/// activated held real;
+/// cursor/highlight/handle
+/// views empty, no selection
+/// display faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextSelectionDisplayInteractionState {
+    pub text_input: u64,
+    pub delegate: u64,
+    pub activated: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10714,6 +10739,10 @@ impl UIKitRuntime {
             Some("UITextPlaceholder")
         } else if w.text_search_options.contains_key(&handle) {
             Some("UITextSearchOptions")
+        } else if w.text_searching_find_sessions.contains_key(&handle) {
+            Some("UITextSearchingFindSession")
+        } else if w.text_selection_display_interactions.contains_key(&handle) {
+            Some("UITextSelectionDisplayInteraction")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

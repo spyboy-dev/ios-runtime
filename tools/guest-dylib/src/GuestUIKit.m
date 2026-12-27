@@ -25256,3 +25256,59 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         (long)_wordMatchMethod];
 }
 @end
+
+@implementation UITextSearchingFindSession
+- (id)init {
+    self = [super init];
+    if (self) _searchableObject = nil;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithSearchableObject:(id)searchableObject {
+    self = [self init];
+    if (self) _searchableObject = searchableObject;
+    return self;
+}
+- (id)searchableObject { return _searchableObject; }
+// No search faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextSearchingFindSession: searchableObject=%@>",
+        _searchableObject];
+}
+@end
+
+@implementation UITextSelectionDisplayInteraction
+- (id)init {
+    self = [super init];
+    if (self) {
+        _textInput = nil;
+        _delegate = nil;
+        _activated = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTextInput:(id)textInput delegate:(id)delegate {
+    self = [self init];
+    if (self) {
+        _textInput = textInput;
+        _delegate = delegate;
+    }
+    return self;
+}
+- (id)textInput { return _textInput; }
+- (id)delegate { return _delegate; }
+- (id)cursorView { return nil; }
+- (id)highlightView { return nil; }
+- (id)handleViews { return [NSArray array]; }
+- (BOOL)isActivated { return _activated; }
+- (void)layoutManagedSubviews {}
+- (void)setNeedsSelectionUpdate {}
+// No selection display faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextSelectionDisplayInteraction: textInput=%@ delegate=%@ activated=%d>",
+        _textInput, _delegate, (int)_activated];
+}
+@end

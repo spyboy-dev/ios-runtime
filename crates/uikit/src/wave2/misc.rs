@@ -17513,6 +17513,99 @@ fn text_search_options_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &s
     Some(Ok(result))
 }
 
+fn text_searching_find_session_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 360.
+    // Searchable object held
+    // real; wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. No
+    // search faked.
+    let state = rt.wave2.text_searching_find_sessions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextSearchingFindSession {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_searching_find_sessions.insert(handle, TextSearchingFindSessionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithSearchableObject:" => {
+            let obj = match args.first() {
+                Some(DispatchArg::Object(v)) => Some(*v),
+                Some(DispatchArg::Guest(v)) => Some(*v),
+                _ => None,
+            };
+            let Some(obj) = obj else {
+                return invalid("searchableObject must be an object")
+            };
+            rt.wave2.text_searching_find_sessions.insert(handle,
+                TextSearchingFindSessionState { searchable_object: obj });
+            DispatchValue::Object(handle)
+        }
+        "searchableObject" => DispatchValue::Object(state.searchable_object),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextSearchingFindSession: searchableObject={}>",
+            state.searchable_object)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_selection_display_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 361.
+    // Text input, delegate and
+    // activated held real;
+    // wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. Cursor,
+    // highlight and handle
+    // views empty; layout and
+    // update are no-ops, no
+    // selection display faked.
+    let state = rt.wave2.text_selection_display_interactions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextSelectionDisplayInteraction {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_selection_display_interactions.insert(handle, TextSelectionDisplayInteractionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTextInput:delegate:" => {
+            let obj = |i: usize| match args.get(i) {
+                Some(DispatchArg::Object(v)) => Some(*v),
+                Some(DispatchArg::Guest(v)) => Some(*v),
+                _ => None,
+            };
+            let (Some(text_input), Some(delegate)) = (obj(0), obj(1)) else {
+                return invalid("textInput and delegate must be objects")
+            };
+            rt.wave2.text_selection_display_interactions.insert(handle,
+                TextSelectionDisplayInteractionState { text_input, delegate, activated: false });
+            DispatchValue::Object(handle)
+        }
+        "textInput" => DispatchValue::Object(state.text_input),
+        "delegate" => DispatchValue::Object(state.delegate),
+        "cursorView" | "highlightView" => DispatchValue::Object(0),
+        "handleViews" => DispatchValue::Objects(vec![]),
+        "isActivated" => dv_int(i64::from(state.activated)),
+        "layoutManagedSubviews" | "setNeedsSelectionUpdate" => DispatchValue::Void,
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextSelectionDisplayInteraction: textInput={} delegate={} activated={}>",
+            state.text_input, state.delegate, i64::from(state.activated))),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -19979,6 +20072,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TextSearchOptionsState::default);
     }
+    if rt.class_inherits(class_name, "UITextSearchingFindSession") {
+        rt.wave2
+            .text_searching_find_sessions
+            .entry(handle)
+            .or_insert_with(TextSearchingFindSessionState::default);
+    }
+    if rt.class_inherits(class_name, "UITextSelectionDisplayInteraction") {
+        rt.wave2
+            .text_selection_display_interactions
+            .entry(handle)
+            .or_insert_with(TextSelectionDisplayInteractionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -22244,6 +22349,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.text_searching_find_sessions.contains_key(&object) {
+        if let Some(result) = text_searching_find_session_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_selection_display_interactions.contains_key(&object) {
+        if let Some(result) = text_selection_display_interaction_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -22755,6 +22870,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.text_search_options.contains_key(&object) {
         return text_search_options_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_searching_find_sessions.contains_key(&object) {
+        return text_searching_find_session_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_selection_display_interactions.contains_key(&object) {
+        return text_selection_display_interaction_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -26596,6 +26717,31 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("rawValue", "q@:"),
             ("stringCompareOptions", "q@:"),
             ("wordMatchMethod", "q@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextSearchingFindSession" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithSearchableObject:", "@@:@"),
+            ("searchableObject", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextSelectionDisplayInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTextInput:delegate:", "@@:@@"),
+            ("textInput", "@@:"),
+            ("delegate", "@@:"),
+            ("cursorView", "@@:"),
+            ("highlightView", "@@:"),
+            ("handleViews", "@@:"),
+            ("isActivated", "B@:"),
+            ("layoutManagedSubviews", "v@:"),
+            ("setNeedsSelectionUpdate", "v@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

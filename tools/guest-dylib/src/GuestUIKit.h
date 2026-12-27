@@ -8006,6 +8006,37 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITextSearchingFindSession : NSObject {
+@public
+    id _searchableObject;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithSearchableObject:(id)searchableObject;
+- (id)searchableObject;
+- (NSString *)description;
+@end
+
+@interface UITextSelectionDisplayInteraction : NSObject {
+@public
+    id _textInput;
+    id _delegate;
+    BOOL _activated;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTextInput:(id)textInput delegate:(id)delegate;
+- (id)textInput;
+- (id)delegate;
+- (id)cursorView;
+- (id)highlightView;
+- (id)handleViews;
+- (BOOL)isActivated;
+- (void)layoutManagedSubviews;
+- (void)setNeedsSelectionUpdate;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

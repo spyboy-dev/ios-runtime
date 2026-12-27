@@ -3919,6 +3919,8 @@ impl UIKitRuntime {
             ("UITextLoupeSession", Some("NSObject")),
             ("UITextPlaceholder", Some("NSObject")),
             ("UITextSearchOptions", Some("NSObject")),
+            ("UITextSearchingFindSession", Some("NSObject")),
+            ("UITextSelectionDisplayInteraction", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19249,6 +19251,69 @@ mod tests {
 
 
 
+
+    #[test]
+    fn text_searching_find_session_and_selection_display_interaction_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let fs = "UITextSearchingFindSession";
+        let sd = "UITextSelectionDisplayInteraction";
+
+        let w = rt.alloc_aux(fs);
+        rt.setup_aux_state(w, fs);
+        send(&mut rt, fs, "init", w, &[]);
+        assert_eq!(send(&mut rt, fs, "searchableObject", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, fs, "initWithSearchableObject:", w, &[DispatchArg::Object(111)]);
+        assert_eq!(send(&mut rt, fs, "searchableObject", w, &[]), DispatchValue::Object(111));
+        match send(&mut rt, fs, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("searchableObject=111"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(fs, "initWithSearchableObject:", w,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(fs, "setSearchableObject:", w,
+            &[DispatchArg::Object(9)]).is_err());
+        assert_eq!(send(&mut rt, fs, "searchableObject", w, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, fs, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, fs, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, fs, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, fs, "searchableObject", w, &[]), DispatchValue::Object(0));
+
+        let a = rt.alloc_aux(sd);
+        rt.setup_aux_state(a, sd);
+        send(&mut rt, sd, "init", a, &[]);
+        assert_eq!(send(&mut rt, sd, "textInput", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sd, "delegate", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sd, "isActivated", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sd, "cursorView", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sd, "highlightView", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sd, "handleViews", a, &[]),
+            DispatchValue::Objects(vec![]));
+        send(&mut rt, sd, "initWithTextInput:delegate:", a,
+            &[DispatchArg::Object(222), DispatchArg::Object(333)]);
+        assert_eq!(send(&mut rt, sd, "textInput", a, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, sd, "delegate", a, &[]), DispatchValue::Object(333));
+        send(&mut rt, sd, "layoutManagedSubviews", a, &[]);
+        send(&mut rt, sd, "setNeedsSelectionUpdate", a, &[]);
+        assert_eq!(send(&mut rt, sd, "isActivated", a, &[]), DispatchValue::Int(0));
+        match send(&mut rt, sd, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("textInput=222"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(sd, "initWithTextInput:delegate:", a,
+            &[DispatchArg::Text("x".into()), DispatchArg::Object(1)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(sd, "setTextInput:", a,
+            &[DispatchArg::Object(9)]).is_err());
+        assert_eq!(send(&mut rt, sd, "textInput", a, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, sd, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sd, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, sd, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, sd, "textInput", a, &[]), DispatchValue::Object(0));
+    }
 
     #[test]
     fn text_placeholder_and_search_options_hold_real_values() {
