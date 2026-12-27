@@ -23530,3 +23530,282 @@ viewControllerProvider:(id)provider {
         _behavior, _effect, _handler, _view];
 }
 @end
+
+@implementation UIStandardTextCursorView
+- (id)init {
+    self = [super init];
+    if (self) {
+        _blinking = NO;
+        _blinkResets = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithFrame:(CGRect)frame {
+    if (!(frame.size.width >= 0 && frame.size.height >= 0)) return nil;
+    self = [super initWithFrame:frame];
+    if (self) {
+        _blinking = NO;
+        _blinkResets = 0;
+    }
+    return self;
+}
+- (void)setFrame:(CGRect)frame {
+    if (!(frame.size.width >= 0 && frame.size.height >= 0)) return;
+    [super setFrame:frame];
+}
+- (BOOL)isBlinking { return _blinking; }
+- (void)setBlinking:(BOOL)blinking { _blinking = blinking; }
+- (void)resetBlinkAnimation { _blinkResets++; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIStandardTextCursorView: frame=%g,%g,%g,%g blinking=%d resets=%ld>",
+        _frame.origin.x, _frame.origin.y,
+        _frame.size.width, _frame.size.height,
+        (int)_blinking, (long)_blinkResets];
+}
+@end
+
+@implementation UIStatusBarManager
+- (id)init {
+    self = [super init];
+    if (self) {
+        _statusBarFrame = CGRectMake(0, 0, 0, 0);
+        _statusBarStyle = 0;
+        _statusBarHidden = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (CGRect)statusBarFrame { return _statusBarFrame; }
+- (NSInteger)statusBarStyle { return _statusBarStyle; }
+- (BOOL)isStatusBarHidden { return _statusBarHidden; }
+- (BOOL)statusBarHidden { return _statusBarHidden; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIStatusBarManager: frame=%g,%g,%g,%g style=%ld hidden=%d>",
+        _statusBarFrame.origin.x, _statusBarFrame.origin.y,
+        _statusBarFrame.size.width, _statusBarFrame.size.height,
+        (long)_statusBarStyle, (int)_statusBarHidden];
+}
+@end
+
+@implementation UIStoryboardPopoverSegue
+- (id)init {
+    self = [super init];
+    if (self) {
+        _identifier = nil;
+        _sourceViewController = nil;
+        _destinationViewController = nil;
+        _popoverController = nil;
+        _performCount = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithIdentifier:(NSString *)identifier
+                  source:(UIViewController *)source
+             destination:(UIViewController *)destination {
+    if (!source || !destination) return nil;
+    self = [super initWithIdentifier:identifier
+                              source:source
+                         destination:destination];
+    if (self) {
+        _popoverController = nil;
+        _performCount = 0;
+    }
+    return self;
+}
+- (UIViewController *)source { return _sourceViewController; }
+- (UIViewController *)destination {
+    return _destinationViewController;
+}
+- (id)popoverController { return _popoverController; }
+- (void)perform { _performCount++; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIStoryboardPopoverSegue: identifier=%@ popover=%@ performs=%ld>",
+        _identifier, _popoverController, (long)_performCount];
+}
+@end
+
+@implementation UIStoryboardUnwindSegueSource
+- (id)init {
+    self = [super init];
+    if (self) {
+        _source = nil;
+        _sender = nil;
+        _unwindAction = (SEL)0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithSource:(id)source sender:(id)sender
+        unwindAction:(SEL)action {
+    if (!source || !action) return nil;
+    self = [super init];
+    if (self) {
+        _source = source;
+        _sender = sender;
+        _unwindAction = action;
+    }
+    return self;
+}
+- (id)source { return _source; }
+- (id)sourceViewController { return _source; }
+- (id)sender { return _sender; }
+- (SEL)unwindAction { return _unwindAction; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIStoryboardUnwindSegueSource: source=%@ sender=%@ action=%p>",
+        _source, _sender, (void *)_unwindAction];
+}
+@end
+
+@implementation UISwipeActionsConfiguration
+- (id)init {
+    self = [super init];
+    if (self) {
+        _actions = [NSArray array];
+        _performsFirstActionWithFullSwipe = YES;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithActions:(NSArray *)actions {
+    if (!actions) return nil;
+    self = [super init];
+    if (self) {
+        _actions = [NSArray arrayWithArray:actions];
+        _performsFirstActionWithFullSwipe = YES;
+    }
+    return self;
+}
++ (id)configurationWithActions:(NSArray *)actions {
+    return [[UISwipeActionsConfiguration alloc]
+        initWithActions:actions];
+}
+- (NSArray *)actions { return _actions; }
+- (BOOL)performsFirstActionWithFullSwipe {
+    return _performsFirstActionWithFullSwipe;
+}
+- (void)setPerformsFirstActionWithFullSwipe:(BOOL)value {
+    _performsFirstActionWithFullSwipe = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISwipeActionsConfiguration: actions=%lu fullSwipe=%d>",
+        (unsigned long)[_actions count],
+        (int)_performsFirstActionWithFullSwipe];
+}
+@end
+
+@implementation UISymbolContentTransition
+- (id)init {
+    self = [super init];
+    if (self) {
+        _contentTransition = nil;
+        _options = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithContentTransition:(id)contentTransition {
+    return [self initWithContentTransition:contentTransition
+                                   options:nil];
+}
+- (id)initWithContentTransition:(id)contentTransition
+                        options:(id)options {
+    if (!contentTransition) return nil;
+    self = [super init];
+    if (self) {
+        _contentTransition = contentTransition;
+        _options = options;
+    }
+    return self;
+}
++ (id)transitionWithContentTransition:(id)contentTransition {
+    return [[UISymbolContentTransition alloc]
+        initWithContentTransition:contentTransition];
+}
++ (id)transitionWithContentTransition:(id)contentTransition
+                              options:(id)options {
+    return [[UISymbolContentTransition alloc]
+        initWithContentTransition:contentTransition options:options];
+}
+- (id)contentTransition { return _contentTransition; }
+- (id)options { return _options; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISymbolContentTransition: content=%@ options=%@>",
+        _contentTransition, _options];
+}
+@end
+
+@implementation UISymbolEffectCompletionContext
+- (id)init {
+    self = [super init];
+    if (self) {
+        _effect = nil;
+        _sender = nil;
+        _isFinished = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithEffect:(id)effect sender:(id)sender
+          isFinished:(BOOL)isFinished {
+    if (!effect) return nil;
+    self = [super init];
+    if (self) {
+        _effect = effect;
+        _sender = sender;
+        _isFinished = isFinished;
+    }
+    return self;
+}
++ (id)contextWithEffect:(id)effect sender:(id)sender
+             isFinished:(BOOL)isFinished {
+    return [[UISymbolEffectCompletionContext alloc]
+        initWithEffect:effect sender:sender
+            isFinished:isFinished];
+}
+- (id)effect { return _effect; }
+- (id)sender { return _sender; }
+- (BOOL)isFinished { return _isFinished; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISymbolEffectCompletionContext: effect=%@ sender=%@ finished=%d>",
+        _effect, _sender, (int)_isFinished];
+}
+@end
+
+@implementation UITabAccessory
+- (id)init {
+    self = [super init];
+    if (self) {
+        _contentView = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithContentView:(id)contentView {
+    if (!contentView) return nil;
+    self = [super init];
+    if (self) {
+        _contentView = contentView;
+    }
+    return self;
+}
++ (id)accessoryWithContentView:(id)contentView {
+    return [[UITabAccessory alloc]
+        initWithContentView:contentView];
+}
+- (id)contentView { return _contentView; }
++ (NSInteger)unspecified { return 0; }
+- (NSInteger)unspecified { return 0; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITabAccessory: contentView=%@>", _contentView];
+}
+@end

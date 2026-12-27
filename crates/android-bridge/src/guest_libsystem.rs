@@ -8255,6 +8255,9 @@ pub struct LibSysState {
     /// Open DBM* handles by guest
     /// address; see DBM_OPEN.
     dbms: HashMap<u64, DbmObject>,
+    /// Open dns_handle_t handles by guest
+    /// address; see DNS_OPEN.
+    dns_handles: HashMap<u64, DnsHandle>,
     /// cache_t objects by guest handle and
     /// the seven callback struct data
     /// symbol addresses; see CACHE_CREATE.
@@ -8708,6 +8711,7 @@ impl LibSysState {
             acl_file_store: HashMap::new(),
             acl_fd_store: HashMap::new(),
             dbms: HashMap::new(),
+            dns_handles: HashMap::new(),
             caches: HashMap::new(),
             cache_cb_addrs: [0; 7],
             fsent_entries: None,
@@ -20956,6 +20960,87 @@ fn dns_number_for(
         .map_or(0, |entry| entry.0)
 }
 
+/// One open dns_handle_t: bridge-held
+/// handle state only. debug is the raw
+/// dns_set_debug flag (no getter in the
+/// API, and no debug logging is claimed
+/// while no resolver runs), buffer_size
+/// is the dns_lookup receive-buffer size
+/// (dns_util.h default 1024; no buffer
+/// is allocated until a lookup slice
+/// exists), search_list is parsed from
+/// a guest resolv.conf-format file when
+/// one is really there and is empty
+/// otherwise: no system configuration,
+/// nameserver, resolver or network is
+/// modelled or claimed. See DNS_OPEN.
+struct DnsHandle {
+    debug: u32,
+    buffer_size: u32,
+    search_list: Vec<String>,
+}
+
+const DNS_DEFAULT_BUFFER_SIZE: u32 = 1024;
+/// resolv.conf search lists cap at six
+/// domains (the res_state dnsrch size).
+const DNS_MAX_SEARCH_DOMAINS: usize = 6;
+
+fn dns_valid_domain(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 253
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.bytes().all(|b| {
+                    b.is_ascii_alphanumeric()
+                        || b == b'-' || b == b'_'
+                })
+        })
+}
+
+/// Parse the search list out of
+/// resolv.conf-format text: "search"
+/// takes up to six domains, "domain"
+/// takes one, the last of the two wins
+/// (they are mutually exclusive), '#'
+/// and ';' start comments, and every
+/// other directive (nameserver, options,
+/// sortlist) is ignored because no
+/// resolver runs behind the handle.
+/// Invalid domain tokens are skipped.
+fn dns_parse_search_list(text: &str) -> Vec<String> {
+    let mut list: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let line = line
+            .split(['#', ';'])
+            .next()
+            .unwrap_or("");
+        let mut tokens = line.split_whitespace();
+        match tokens.next() {
+            Some("search") => {
+                list = tokens
+                    .filter(|t| dns_valid_domain(t))
+                    .take(DNS_MAX_SEARCH_DOMAINS)
+                    .map(str::to_string)
+                    .collect();
+            }
+            Some("domain") => {
+                if let Some(domain) = tokens
+                    .find(|t| dns_valid_domain(t))
+                {
+                    list = vec![domain.to_string()];
+                }
+            }
+            _ => {}
+        }
+    }
+    list
+}
+
 /// getlogin_r(buf, size): returns the errno
 /// itself, 0 on success, never -1. NULL buffer
 /// is EFAULT; a buffer too small for the name
@@ -31620,6 +31705,231 @@ pub fn call_libsys_fn(
                             core, buf, name, 64,
                         );
                         ret(gate, buf);
+                    }
+                }
+            }
+        }
+        f::DNS_OPEN | f::DNS_FREE
+        | f::DNS_SET_DEBUG
+        | f::DNS_GET_BUFFER_SIZE
+        | f::DNS_SET_BUFFER_SIZE
+        | f::DNS_SEARCH_LIST_COUNT
+        | f::DNS_SEARCH_LIST_DOMAIN => {
+            // dns handle lifecycle/config
+            // over bridge-held handles; see
+            // DnsHandle. dns_open(NULL) is
+            // the super handle: its search
+            // list comes from a guest
+            // /etc/resolv.conf when one is
+            // really there, else empty (no
+            // system configuration is
+            // modelled). A name starting
+            // with '/' or '.' is a
+            // resolv.conf-format file path;
+            // any other name looks for a
+            // guest /etc/resolver/<name>
+            // file. No such file is NULL
+            // with ENOENT (dns.h: NULL if
+            // none can be found), an
+            // unreadable name pointer is
+            // NULL/EFAULT, an empty name
+            // finds no configuration.
+            // dns_free is void and a no-op
+            // on NULL/unknown handles; the
+            // other calls on an unknown
+            // handle set EINVAL and answer
+            // 0/NULL (void setters just set
+            // errno). dns_search_list_domain
+            // hands out a fresh copy the
+            // caller frees, NULL out of
+            // range with errno untouched.
+            // No resolver or network is
+            // claimed anywhere here.
+            let mut state = cell.borrow_mut();
+            if index == f::DNS_OPEN {
+                let search_list = if x[0] == 0 {
+                    // Super handle: primary
+                    // guest resolv.conf if
+                    // present, else empty.
+                    match state.libsys
+                        .resolve_path_checked(
+                            "/etc/resolv.conf",
+                            true,
+                        ) {
+                        Ok((host, _)) => {
+                            std::fs::read_to_string(
+                                &host,
+                            )
+                            .map(|text| {
+                                dns_parse_search_list(
+                                    &text,
+                                )
+                            })
+                            .unwrap_or_default()
+                        }
+                        Err(_) => Vec::new(),
+                    }
+                } else {
+                    let Ok(name) =
+                        core.read_cstr(x[0])
+                    else {
+                        state.libsys.set_errno(
+                            core, EFAULT,
+                        );
+                        ret(gate, 0);
+                        return Ok(());
+                    };
+                    let guest_path =
+                        if name.starts_with('/')
+                            || name.starts_with('.')
+                        {
+                            Some(name.clone())
+                        } else if dns_valid_domain(
+                            &name,
+                        ) {
+                            Some(format!(
+                                "/etc/resolver/{name}"
+                            ))
+                        } else {
+                            None
+                        };
+                    let Some(guest_path) =
+                        guest_path
+                    else {
+                        state.libsys.set_errno(
+                            core, ENOENT,
+                        );
+                        ret(gate, 0);
+                        return Ok(());
+                    };
+                    let host = match state.libsys
+                        .resolve_path_checked(
+                            &guest_path, true,
+                        ) {
+                        Ok((host, _)) => host,
+                        Err(errno) => {
+                            state.libsys.set_errno(
+                                core, errno,
+                            );
+                            ret(gate, 0);
+                            return Ok(());
+                        }
+                    };
+                    match std::fs::read_to_string(
+                        &host,
+                    ) {
+                        Ok(text) => {
+                            dns_parse_search_list(
+                                &text,
+                            )
+                        }
+                        Err(e) => {
+                            let errno =
+                                errno_of(&e);
+                            state.libsys.set_errno(
+                                core, errno,
+                            );
+                            ret(gate, 0);
+                            return Ok(());
+                        }
+                    }
+                };
+                let handle =
+                    core.data_alloc(16, 8);
+                state.libsys.dns_handles.insert(
+                    handle,
+                    DnsHandle {
+                        debug: 0,
+                        buffer_size:
+                            DNS_DEFAULT_BUFFER_SIZE,
+                        search_list,
+                    },
+                );
+                ret(gate, handle);
+                return Ok(());
+            }
+            if index == f::DNS_FREE {
+                state
+                    .libsys
+                    .dns_handles
+                    .remove(&x[0]);
+                ret(gate, 0);
+                return Ok(());
+            }
+            // Disjoint field borrows: the
+            // handle stays borrowed while
+            // errno is written (dbm shape).
+            let libsys = &mut state.libsys;
+            let handles = &mut libsys.dns_handles;
+            let errno_cell = &mut libsys.errno_cell;
+            macro_rules! set_errno {
+                ($errno:expr) => {{
+                    if *errno_cell == 0 {
+                        *errno_cell =
+                            core.data_alloc(8, 8);
+                    }
+                    let _ = core.write_bytes(
+                        *errno_cell,
+                        &($errno).to_le_bytes(),
+                    );
+                }};
+            }
+            let Some(handle) = handles.get_mut(&x[0])
+            else {
+                set_errno!(EINVAL);
+                ret(gate, 0);
+                return Ok(());
+            };
+            match index {
+                f::DNS_SET_DEBUG => {
+                    handle.debug = x[1] as u32;
+                    ret(gate, 0);
+                }
+                f::DNS_GET_BUFFER_SIZE => {
+                    ret(
+                        gate,
+                        u64::from(
+                            handle.buffer_size,
+                        ),
+                    );
+                }
+                f::DNS_SET_BUFFER_SIZE => {
+                    handle.buffer_size =
+                        x[1] as u32;
+                    ret(gate, 0);
+                }
+                f::DNS_SEARCH_LIST_COUNT => {
+                    ret(
+                        gate,
+                        handle.search_list.len()
+                            as u64,
+                    );
+                }
+                _ => {
+                    // DNS_SEARCH_LIST_DOMAIN:
+                    // fresh caller-freed copy,
+                    // NULL out of range.
+                    match handle
+                        .search_list
+                        .get(x[1] as u32 as usize)
+                    {
+                        None => ret(gate, 0),
+                        Some(domain) => {
+                            let domain =
+                                domain.clone();
+                            let buf = core
+                                .data_alloc(
+                                    domain.len() + 1,
+                                    1,
+                                );
+                            write_cstr(
+                                core,
+                                buf,
+                                &domain,
+                                domain.len() + 1,
+                            );
+                            ret(gate, buf);
+                        }
                     }
                 }
             }
@@ -57679,7 +57989,11 @@ mod tests {
         assert_eq!(rd64(&core, info + 24), 0);
         assert_eq!(rd32(&core, countp), 10);
         assert_eq!(rd32(&core, objp), 0);
-        // Query at region start is stable (walk step).
+        // Query at region start returns a region holding
+        // that address (walk step). Exact bounds can grow
+        // when a parallel test maps adjacent memory and
+        // the host coalesces mappings, so assert
+        // containment rather than identical bounds.
         core.write_bytes(addrp, &start.to_le_bytes()).unwrap();
         core.write_bytes(countp, &10u32.to_le_bytes()).unwrap();
         assert_eq!(
@@ -57687,8 +58001,10 @@ mod tests {
                  [1, addrp, sizep, 9, info, countp, objp, 0, 0]),
             0
         );
-        assert_eq!(rd64(&core, addrp), start);
-        assert_eq!(rd64(&core, sizep), size);
+        let (start2, size2) = (rd64(&core, addrp), rd64(&core, sizep));
+        assert!(start2 <= start && start < start2 + size2,
+                "{start2:#x}+{size2:#x} vs {start:#x}");
+        assert!(size2 >= 8192);
         // Past the end: next region or invalid address,
         // never a region overlapping the previous one.
         core.write_bytes(addrp, &(start + size).to_le_bytes()).unwrap();
@@ -78691,5 +79007,305 @@ mod tests {
                         [15, 0, 0, 0, 0, 0,
                          0, 0, 0]),
                    type_addr);
+    }
+
+    #[test]
+    fn dns_handle_lifecycle_guest_round_trip() {
+        // Bridge-held dns_handle_t state:
+        // search list parsed from a real
+        // guest resolv.conf-format file,
+        // empty when none is there; no
+        // resolver or network claimed.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_dns_open", f::DNS_OPEN),
+            ("_dns_free", f::DNS_FREE),
+            ("_dns_set_debug",
+             f::DNS_SET_DEBUG),
+            ("_dns_get_buffer_size",
+             f::DNS_GET_BUFFER_SIZE),
+            ("_dns_set_buffer_size",
+             f::DNS_SET_BUFFER_SIZE),
+            ("_dns_search_list_count",
+             f::DNS_SEARCH_LIST_COUNT),
+            ("_dns_search_list_domain",
+             f::DNS_SEARCH_LIST_DOMAIN),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::DNS_SEARCH_LIST_DOMAIN);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let mut call = |core: &mut BridgeCore,
+                        index: u32, x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index,
+                           &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno_cell = cell.clone();
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            errno_cell
+                .borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let dir = std::env::temp_dir().join(
+            format!(
+                "ios-runtime-dns-{}",
+                std::process::id()
+            ),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(dir.clone());
+        // Super handle with no guest
+        // /etc/resolv.conf: empty search
+        // list, dns_util default buffer
+        // 1024, domain NULL out of range.
+        let super_h = call(
+            &mut core, f::DNS_OPEN,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert!(super_h > 0);
+        assert_eq!(call(&mut core,
+                        f::DNS_SEARCH_LIST_COUNT,
+                        [super_h, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core,
+                        f::DNS_SEARCH_LIST_DOMAIN,
+                        [super_h, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core,
+                        f::DNS_GET_BUFFER_SIZE,
+                        [super_h, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   1024);
+        // Buffer size round-trips per
+        // handle, truncating to uint32
+        // like the C prototype; debug flag
+        // is stored (no getter exists, so
+        // the stored state is checked
+        // directly and labelled as such).
+        call(&mut core, f::DNS_SET_BUFFER_SIZE,
+             [super_h, 0x1_0000_2000, 0, 0, 0,
+              0, 0, 0, 0]);
+        assert_eq!(call(&mut core,
+                        f::DNS_GET_BUFFER_SIZE,
+                        [super_h, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0x2000);
+        call(&mut core, f::DNS_SET_DEBUG,
+             [super_h, 1, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            cell.borrow()
+                .libsys
+                .dns_handles
+                .get(&super_h)
+                .map(|h| h.debug),
+            Some(1),
+        );
+        // A real guest resolv.conf: the
+        // super handle picks its search
+        // list up, a path open reads the
+        // named file (domain then search,
+        // last wins, comments and other
+        // directives ignored, invalid
+        // tokens skipped, six-domain cap).
+        std::fs::create_dir_all(dir.join("etc"))
+            .unwrap();
+        std::fs::write(
+            dir.join("etc/resolv.conf"),
+            "nameserver 192.0.2.1\n\
+             search corp.example example.com # lan\n",
+        )
+        .unwrap();
+        let super2 = call(
+            &mut core, f::DNS_OPEN,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert!(super2 > 0);
+        assert_ne!(super2, super_h);
+        assert_eq!(call(&mut core,
+                        f::DNS_SEARCH_LIST_COUNT,
+                        [super2, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   2);
+        // Per-handle buffer state is
+        // independent of the first handle.
+        assert_eq!(call(&mut core,
+                        f::DNS_GET_BUFFER_SIZE,
+                        [super2, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   1024);
+        let first = call(
+            &mut core, f::DNS_SEARCH_LIST_DOMAIN,
+            [super2, 0, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert_eq!(core.read_cstr(first).unwrap(),
+                   "corp.example");
+        let second = call(
+            &mut core, f::DNS_SEARCH_LIST_DOMAIN,
+            [super2, 1, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert_eq!(core.read_cstr(second).unwrap(),
+                   "example.com");
+        // Fresh copy per call (caller
+        // frees), out of range NULL.
+        let again = call(
+            &mut core, f::DNS_SEARCH_LIST_DOMAIN,
+            [super2, 0, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert_ne!(again, first);
+        assert_eq!(core.read_cstr(again).unwrap(),
+                   "corp.example");
+        assert_eq!(call(&mut core,
+                        f::DNS_SEARCH_LIST_DOMAIN,
+                        [super2, 2, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core,
+                        f::DNS_SEARCH_LIST_DOMAIN,
+                        [super2, u64::from(u32::MAX),
+                         0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        std::fs::write(
+            dir.join("custom.conf"),
+            "domain old.example\n\
+             search a.example ..bad b.example \
+             c.example d.example e.example \
+             f.example g.example ; tail\n\
+             options ndots:2\n",
+        )
+        .unwrap();
+        let custom = write_cstr(
+            &mut core, "/custom.conf",
+        );
+        let plain = call(
+            &mut core, f::DNS_OPEN,
+            [custom, 0, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert!(plain > 0);
+        assert_eq!(call(&mut core,
+                        f::DNS_SEARCH_LIST_COUNT,
+                        [plain, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   6);
+        let last = call(
+            &mut core, f::DNS_SEARCH_LIST_DOMAIN,
+            [plain, 5, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert_eq!(core.read_cstr(last).unwrap(),
+                   "f.example");
+        // Named configuration through a
+        // guest /etc/resolver/<name> file;
+        // a name with no file, an empty
+        // name, a missing path and an
+        // unmapped name pointer are
+        // NULL with errno.
+        std::fs::create_dir_all(
+            dir.join("etc/resolver"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("etc/resolver/corp.example"),
+            "domain corp.example\n",
+        )
+        .unwrap();
+        let named = write_cstr(
+            &mut core, "corp.example",
+        );
+        let named_h = call(
+            &mut core, f::DNS_OPEN,
+            [named, 0, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert!(named_h > 0);
+        assert_eq!(call(&mut core,
+                        f::DNS_SEARCH_LIST_COUNT,
+                        [named_h, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   1);
+        for (name, want) in [
+            ("absent.example", ENOENT),
+            ("", ENOENT),
+            ("/nope.conf", ENOENT),
+            ("../escape", ENOENT),
+        ] {
+            let addr = write_cstr(&mut core, name);
+            assert_eq!(call(&mut core, f::DNS_OPEN,
+                            [addr, 0, 0, 0, 0, 0,
+                             0, 0, 0]),
+                       0, "{name:?}");
+            assert_eq!(errno(&mut core), want,
+                       "{name:?}");
+        }
+        assert_eq!(call(&mut core, f::DNS_OPEN,
+                        [0xdead_0000, 0, 0, 0, 0,
+                         0, 0, 0, 0]),
+                   0);
+        assert_eq!(errno(&mut core), EFAULT);
+        // Unknown handle: EINVAL and
+        // 0/NULL; void setters set errno
+        // only. dns_free drops the handle
+        // (later calls are unknown) and
+        // is a no-op on NULL/unknown and
+        // on a second free.
+        for index in [
+            f::DNS_SET_DEBUG,
+            f::DNS_GET_BUFFER_SIZE,
+            f::DNS_SET_BUFFER_SIZE,
+            f::DNS_SEARCH_LIST_COUNT,
+            f::DNS_SEARCH_LIST_DOMAIN,
+        ] {
+            assert_eq!(call(&mut core, index,
+                            [0xdead_0000, 1, 0, 0,
+                             0, 0, 0, 0, 0]),
+                       0, "{index}");
+            assert_eq!(errno(&mut core), EINVAL,
+                       "{index}");
+        }
+        call(&mut core, f::DNS_FREE,
+             [plain, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core,
+                        f::DNS_SEARCH_LIST_COUNT,
+                        [plain, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(errno(&mut core), EINVAL);
+        for handle in [plain, 0, 0xdead_0000] {
+            call(&mut core, f::DNS_FREE,
+                 [handle, 0, 0, 0, 0, 0, 0,
+                  0, 0]);
+        }
+        // Other handles survive the free.
+        assert_eq!(call(&mut core,
+                        f::DNS_SEARCH_LIST_COUNT,
+                        [super2, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   2);
+        for handle in [super_h, super2, named_h] {
+            call(&mut core, f::DNS_FREE,
+                 [handle, 0, 0, 0, 0, 0, 0,
+                  0, 0]);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

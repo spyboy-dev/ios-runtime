@@ -14864,6 +14864,434 @@ fn spring_loaded_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, select
     Some(Ok(result))
 }
 
+fn standard_text_cursor_view_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 320.
+    // Frame, blinking and reset
+    // count held real; wrong types
+    // and negative sizes raise,
+    // old values stay. No caret
+    // animation is performed.
+    let state = rt.wave2.standard_text_cursor_views.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIStandardTextCursorView {what}"
+        ))))
+    };
+    let valid_frame = |f: &CGRect| {
+        f.origin.x.is_finite() && f.origin.y.is_finite()
+            && f.size.width.is_finite() && f.size.height.is_finite()
+            && f.size.width >= 0.0 && f.size.height >= 0.0
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.standard_text_cursor_views.insert(handle, StandardTextCursorViewState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithFrame:" => {
+            let frame = match args.get(0) {
+                Some(DispatchArg::Rect(f)) if valid_frame(f) => *f,
+                _ => return invalid("frame must be a finite rect with non-negative size"),
+            };
+            rt.wave2.standard_text_cursor_views.insert(handle,
+                StandardTextCursorViewState { frame, ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        "frame" => DispatchValue::Rect(state.frame),
+        "setFrame:" => {
+            let frame = match args.get(0) {
+                Some(DispatchArg::Rect(f)) if valid_frame(f) => *f,
+                _ => return invalid("frame must be a finite rect with non-negative size"),
+            };
+            let mut fresh = state.clone(); fresh.frame = frame;
+            rt.wave2.standard_text_cursor_views.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isBlinking" => dv_int(i64::from(state.blinking)),
+        "setBlinking:" => {
+            let blinking = match args.get(0) {
+                Some(DispatchArg::Bool(v)) => *v,
+                Some(DispatchArg::Int(0)) => false,
+                Some(DispatchArg::Int(1)) => true,
+                _ => return invalid("blinking must be a bool"),
+            };
+            let mut fresh = state.clone(); fresh.blinking = blinking;
+            rt.wave2.standard_text_cursor_views.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "resetBlinkAnimation" => {
+            let mut fresh = state.clone();
+            fresh.blink_resets = fresh.blink_resets.saturating_add(1);
+            rt.wave2.standard_text_cursor_views.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIStandardTextCursorView: frame={},{},{},{} blinking={} resets={}>",
+            state.frame.origin.x, state.frame.origin.y,
+            state.frame.size.width, state.frame.size.height,
+            state.blinking, state.blink_resets
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn status_bar_manager_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 321.
+    // Read-only frame, style and
+    // hidden flag held real; no
+    // window scene is attached, so
+    // defaults are zero/default/
+    // visible and no status bar
+    // is shown or faked.
+    let state = rt.wave2.status_bar_managers.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.status_bar_managers.insert(handle, StatusBarManagerState::default());
+            DispatchValue::Object(handle)
+        }
+        "statusBarFrame" => DispatchValue::Rect(state.frame),
+        "statusBarStyle" => dv_int(state.style),
+        "isStatusBarHidden" | "statusBarHidden" => dv_int(i64::from(state.hidden)),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIStatusBarManager: frame={},{},{},{} style={} hidden={}>",
+            state.frame.origin.x, state.frame.origin.y,
+            state.frame.size.width, state.frame.size.height,
+            state.style, state.hidden
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn storyboard_popover_segue_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 322.
+    // Identifier, source and
+    // destination held real; the
+    // popover controller is nil
+    // because no popover is
+    // presented or faked. Wrong
+    // types and nil endpoints
+    // raise, old values stay.
+    let state = rt.wave2.storyboard_popover_segue.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIStoryboardPopoverSegue {what}"
+        ))))
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) if *v != 0 => Some(*v),
+        Some(DispatchArg::Guest(v)) if *v != 0 => Some(*v),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.storyboard_popover_segue.insert(handle, StoryboardPopoverSegueState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithIdentifier:source:destination:" => {
+            let identifier = match args.get(0) {
+                Some(DispatchArg::Text(v)) => Some(v.clone()),
+                Some(DispatchArg::Object(0)) | Some(DispatchArg::None) => None,
+                _ => return invalid("identifier must be a string or nil"),
+            };
+            let (Some(source), Some(destination)) = (object(1), object(2)) else {
+                return invalid("source and destination must be non-nil objects");
+            };
+            rt.wave2.storyboard_popover_segue.insert(handle,
+                StoryboardPopoverSegueState { identifier, source, destination, performs: 0 });
+            DispatchValue::Object(handle)
+        }
+        "identifier" => match &state.identifier {
+            Some(v) => DispatchValue::Text(v.clone()),
+            None => DispatchValue::Object(0),
+        },
+        "source" | "sourceViewController" => DispatchValue::Object(state.source),
+        "destination" | "destinationViewController" => DispatchValue::Object(state.destination),
+        "popoverController" => DispatchValue::Object(0),
+        "perform" => {
+            let mut fresh = state.clone();
+            fresh.performs = fresh.performs.saturating_add(1);
+            rt.wave2.storyboard_popover_segue.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIStoryboardPopoverSegue: identifier={} source={} destination={} popover=0 performs={}>",
+            state.identifier.as_deref().unwrap_or("(null)"),
+            state.source, state.destination, state.performs
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn storyboard_unwind_segue_source_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 323.
+    // Source, sender and unwind
+    // action name held real; nil
+    // source, wrong types and an
+    // empty action raise, old
+    // values stay. No unwind is
+    // performed or faked.
+    let state = rt.wave2.storyboard_unwind_segue_sources.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIStoryboardUnwindSegueSource {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.storyboard_unwind_segue_sources.insert(handle, StoryboardUnwindSegueSourceState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithSource:sender:unwindAction:" => {
+            let source = match args.get(0) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("source must be a non-nil object"),
+            };
+            let sender = match args.get(1) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                Some(DispatchArg::None) => 0,
+                _ => return invalid("sender must be an object or nil"),
+            };
+            let action = match args.get(2) {
+                Some(DispatchArg::Text(v)) if !v.is_empty() => v.clone(),
+                _ => return invalid("unwind action must be a non-empty selector name"),
+            };
+            rt.wave2.storyboard_unwind_segue_sources.insert(handle,
+                StoryboardUnwindSegueSourceState { source, sender, unwind_action: Some(action) });
+            DispatchValue::Object(handle)
+        }
+        "source" | "sourceViewController" => DispatchValue::Object(state.source),
+        "sender" => DispatchValue::Object(state.sender),
+        "unwindAction" => match &state.unwind_action {
+            Some(v) => DispatchValue::Text(v.clone()),
+            None => DispatchValue::Object(0),
+        },
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIStoryboardUnwindSegueSource: source={} sender={} action={}>",
+            state.source, state.sender,
+            state.unwind_action.as_deref().unwrap_or("(null)")
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn swipe_actions_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 324.
+    // Actions and full-swipe flag
+    // held real, default true;
+    // wrong types and nil actions
+    // raise, old values stay. No
+    // swipe is performed or faked.
+    let state = rt.wave2.swipe_actions_configurations.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISwipeActionsConfiguration {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.swipe_actions_configurations.insert(handle, SwipeActionsConfigurationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithActions:" | "configurationWithActions:" => {
+            let actions = match args.get(0) {
+                Some(DispatchArg::Objects(v)) if v.iter().all(|a| *a != 0) => v.clone(),
+                _ => return invalid("actions must be an array of non-nil objects"),
+            };
+            rt.wave2.swipe_actions_configurations.insert(handle,
+                SwipeActionsConfigurationState { actions, ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        "actions" => DispatchValue::Objects(state.actions.clone()),
+        "performsFirstActionWithFullSwipe" =>
+            dv_int(i64::from(state.performs_first_action_with_full_swipe)),
+        "setPerformsFirstActionWithFullSwipe:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Bool(v)) => *v,
+                Some(DispatchArg::Int(0)) => false,
+                Some(DispatchArg::Int(1)) => true,
+                _ => return invalid("performsFirstActionWithFullSwipe must be a bool"),
+            };
+            let mut fresh = state.clone();
+            fresh.performs_first_action_with_full_swipe = value;
+            rt.wave2.swipe_actions_configurations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISwipeActionsConfiguration: actions={} fullSwipe={}>",
+            state.actions.len(), state.performs_first_action_with_full_swipe
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn symbol_content_transition_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 325.
+    // Content transition and
+    // options held real; nil
+    // content and wrong types
+    // raise, old values stay. No
+    // symbol transition is run.
+    let state = rt.wave2.symbol_content_transitions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISymbolContentTransition {what}"
+        ))))
+    };
+    let content = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) if *v != 0 => Some(*v),
+        Some(DispatchArg::Guest(v)) if *v != 0 => Some(*v),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.symbol_content_transitions.insert(handle, SymbolContentTransitionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithContentTransition:" | "transitionWithContentTransition:" => {
+            let Some(content_transition) = content(0) else {
+                return invalid("content transition must be a non-nil object");
+            };
+            rt.wave2.symbol_content_transitions.insert(handle,
+                SymbolContentTransitionState { content_transition, options: 0 });
+            DispatchValue::Object(handle)
+        }
+        "initWithContentTransition:options:" | "transitionWithContentTransition:options:" => {
+            let Some(content_transition) = content(0) else {
+                return invalid("content transition must be a non-nil object");
+            };
+            let options = match args.get(1) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                Some(DispatchArg::None) => 0,
+                _ => return invalid("options must be an object or nil"),
+            };
+            rt.wave2.symbol_content_transitions.insert(handle,
+                SymbolContentTransitionState { content_transition, options });
+            DispatchValue::Object(handle)
+        }
+        "contentTransition" => DispatchValue::Object(state.content_transition),
+        "options" => DispatchValue::Object(state.options),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISymbolContentTransition: content={} options={}>",
+            state.content_transition, state.options
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn symbol_effect_completion_context_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 326.
+    // Effect, sender and finished
+    // flag held real; nil effect
+    // and wrong types raise, old
+    // values stay. No symbol
+    // effect is performed/faked.
+    let state = rt.wave2.symbol_effect_completion_contexts.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISymbolEffectCompletionContext {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.symbol_effect_completion_contexts.insert(handle, SymbolEffectCompletionContextState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithEffect:sender:isFinished:" | "contextWithEffect:sender:isFinished:" => {
+            let effect = match args.get(0) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("effect must be a non-nil object"),
+            };
+            let sender = match args.get(1) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                Some(DispatchArg::None) => 0,
+                _ => return invalid("sender must be an object or nil"),
+            };
+            let is_finished = match args.get(2) {
+                Some(DispatchArg::Bool(v)) => *v,
+                Some(DispatchArg::Int(0)) => false,
+                Some(DispatchArg::Int(1)) => true,
+                _ => return invalid("isFinished must be a bool"),
+            };
+            rt.wave2.symbol_effect_completion_contexts.insert(handle,
+                SymbolEffectCompletionContextState { effect, sender, is_finished });
+            DispatchValue::Object(handle)
+        }
+        "effect" => DispatchValue::Object(state.effect),
+        "sender" => DispatchValue::Object(state.sender),
+        "isFinished" => dv_int(i64::from(state.is_finished)),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISymbolEffectCompletionContext: effect={} sender={} finished={}>",
+            state.effect, state.sender, state.is_finished
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn tab_accessory_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 327.
+    // Content view held real; nil
+    // content view and wrong types
+    // raise, old value stays.
+    // unspecified is the
+    // Environment.unspecified value
+    // 0. No accessory is presented.
+    let state = rt.wave2.tab_accessories.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITabAccessory {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.tab_accessories.insert(handle, TabAccessoryState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithContentView:" | "accessoryWithContentView:" => {
+            let content_view = match args.get(0) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("contentView must be a non-nil object"),
+            };
+            rt.wave2.tab_accessories.insert(handle, TabAccessoryState { content_view });
+            DispatchValue::Object(handle)
+        }
+        "contentView" => DispatchValue::Object(state.content_view),
+        "unspecified" => dv_int(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITabAccessory: contentView={}>", state.content_view
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -17110,6 +17538,54 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(SpringLoadedInteractionState::default);
     }
+    if rt.class_inherits(class_name, "UIStandardTextCursorView") {
+        rt.wave2
+            .standard_text_cursor_views
+            .entry(handle)
+            .or_insert_with(StandardTextCursorViewState::default);
+    }
+    if rt.class_inherits(class_name, "UIStatusBarManager") {
+        rt.wave2
+            .status_bar_managers
+            .entry(handle)
+            .or_insert_with(StatusBarManagerState::default);
+    }
+    if rt.class_inherits(class_name, "UIStoryboardPopoverSegue") {
+        rt.wave2
+            .storyboard_popover_segue
+            .entry(handle)
+            .or_insert_with(StoryboardPopoverSegueState::default);
+    }
+    if rt.class_inherits(class_name, "UIStoryboardUnwindSegueSource") {
+        rt.wave2
+            .storyboard_unwind_segue_sources
+            .entry(handle)
+            .or_insert_with(StoryboardUnwindSegueSourceState::default);
+    }
+    if rt.class_inherits(class_name, "UISwipeActionsConfiguration") {
+        rt.wave2
+            .swipe_actions_configurations
+            .entry(handle)
+            .or_insert_with(SwipeActionsConfigurationState::default);
+    }
+    if rt.class_inherits(class_name, "UISymbolContentTransition") {
+        rt.wave2
+            .symbol_content_transitions
+            .entry(handle)
+            .or_insert_with(SymbolContentTransitionState::default);
+    }
+    if rt.class_inherits(class_name, "UISymbolEffectCompletionContext") {
+        rt.wave2
+            .symbol_effect_completion_contexts
+            .entry(handle)
+            .or_insert_with(SymbolEffectCompletionContextState::default);
+    }
+    if rt.class_inherits(class_name, "UITabAccessory") {
+        rt.wave2
+            .tab_accessories
+            .entry(handle)
+            .or_insert_with(TabAccessoryState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -19134,6 +19610,46 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.standard_text_cursor_views.contains_key(&object) {
+        if let Some(result) = standard_text_cursor_view_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.status_bar_managers.contains_key(&object) {
+        if let Some(result) = status_bar_manager_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.storyboard_popover_segue.contains_key(&object) {
+        if let Some(result) = storyboard_popover_segue_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.storyboard_unwind_segue_sources.contains_key(&object) {
+        if let Some(result) = storyboard_unwind_segue_source_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.swipe_actions_configurations.contains_key(&object) {
+        if let Some(result) = swipe_actions_configuration_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.symbol_content_transitions.contains_key(&object) {
+        if let Some(result) = symbol_content_transition_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.symbol_effect_completion_contexts.contains_key(&object) {
+        if let Some(result) = symbol_effect_completion_context_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.tab_accessories.contains_key(&object) {
+        if let Some(result) = tab_accessory_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -19528,6 +20044,30 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.spring_loaded_interactions.contains_key(&object) {
         return spring_loaded_interaction_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.standard_text_cursor_views.contains_key(&object) {
+        return standard_text_cursor_view_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.status_bar_managers.contains_key(&object) {
+        return status_bar_manager_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.storyboard_popover_segue.contains_key(&object) {
+        return storyboard_popover_segue_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.storyboard_unwind_segue_sources.contains_key(&object) {
+        return storyboard_unwind_segue_source_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.swipe_actions_configurations.contains_key(&object) {
+        return swipe_actions_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.symbol_content_transitions.contains_key(&object) {
+        return symbol_content_transition_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.symbol_effect_completion_contexts.contains_key(&object) {
+        return symbol_effect_completion_context_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.tab_accessories.contains_key(&object) {
+        return tab_accessory_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -22809,6 +23349,105 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("view", "@@:"),
             ("willMoveToView:", "v@:@"),
             ("didMoveToView", "v@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIStandardTextCursorView" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithFrame:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("frame", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("setFrame:", "v@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("isBlinking", "B@:"),
+            ("setBlinking:", "v@:B"),
+            ("resetBlinkAnimation", "v@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIStatusBarManager" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("statusBarFrame", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("statusBarStyle", "q@:"),
+            ("isStatusBarHidden", "B@:"),
+            ("statusBarHidden", "B@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIStoryboardPopoverSegue" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithIdentifier:source:destination:", "@@:@@@"),
+            ("identifier", "@@:"),
+            ("source", "@@:"),
+            ("sourceViewController", "@@:"),
+            ("destination", "@@:"),
+            ("destinationViewController", "@@:"),
+            ("popoverController", "@@:"),
+            ("perform", "v@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIStoryboardUnwindSegueSource" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithSource:sender:unwindAction:", "@@:@@:"),
+            ("source", "@@:"),
+            ("sourceViewController", "@@:"),
+            ("sender", "@@:"),
+            ("unwindAction", ":@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISwipeActionsConfiguration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithActions:", "@@:@"),
+            ("configurationWithActions:", "@@:@"),
+            ("actions", "@@:"),
+            ("performsFirstActionWithFullSwipe", "B@:"),
+            ("setPerformsFirstActionWithFullSwipe:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISymbolContentTransition" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContentTransition:", "@@:@"),
+            ("initWithContentTransition:options:", "@@:@@"),
+            ("transitionWithContentTransition:", "@@:@"),
+            ("transitionWithContentTransition:options:", "@@:@@"),
+            ("contentTransition", "@@:"),
+            ("options", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISymbolEffectCompletionContext" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithEffect:sender:isFinished:", "@@:@@B"),
+            ("contextWithEffect:sender:isFinished:", "@@:@@B"),
+            ("effect", "@@:"),
+            ("sender", "@@:"),
+            ("isFinished", "B@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITabAccessory" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContentView:", "@@:@"),
+            ("accessoryWithContentView:", "@@:@"),
+            ("contentView", "@@:"),
+            ("unspecified", "q@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

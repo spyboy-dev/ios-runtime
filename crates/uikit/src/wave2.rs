@@ -377,6 +377,14 @@ pub struct Wave2State {
     pub split_arrangement_dimension_ranges: HashMap<u64, SplitArrangementDimensionRangeState>,
     pub split_arrangement_view_properties: HashMap<u64, SplitArrangementViewPropertiesState>,
     pub spring_loaded_interactions: HashMap<u64, SpringLoadedInteractionState>,
+    pub standard_text_cursor_views: HashMap<u64, StandardTextCursorViewState>,
+    pub status_bar_managers: HashMap<u64, StatusBarManagerState>,
+    pub storyboard_popover_segue: HashMap<u64, StoryboardPopoverSegueState>,
+    pub storyboard_unwind_segue_sources: HashMap<u64, StoryboardUnwindSegueSourceState>,
+    pub swipe_actions_configurations: HashMap<u64, SwipeActionsConfigurationState>,
+    pub symbol_content_transitions: HashMap<u64, SymbolContentTransitionState>,
+    pub symbol_effect_completion_contexts: HashMap<u64, SymbolEffectCompletionContextState>,
+    pub tab_accessories: HashMap<u64, TabAccessoryState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4286,6 +4294,106 @@ pub struct SpringLoadedInteractionState {
     pub effect: u64,
     pub handler: u64,
     pub view: u64,
+}
+
+/// A UIStandardTextCursorView
+/// (gate widening 320).
+/// Frame, blinking flag and
+/// blink reset count held real;
+/// no caret animation is run.
+#[derive(Debug, Clone, Default)]
+pub struct StandardTextCursorViewState {
+    pub frame: CGRect,
+    pub blinking: bool,
+    pub blink_resets: u64,
+}
+
+/// A UIStatusBarManager
+/// (gate widening 321).
+/// Frame, style and hidden flag
+/// held real; no window scene is
+/// attached, defaults stay zero.
+#[derive(Debug, Clone, Default)]
+pub struct StatusBarManagerState {
+    pub frame: CGRect,
+    pub style: i64,
+    pub hidden: bool,
+}
+
+/// A UIStoryboardPopoverSegue
+/// (gate widening 322).
+/// Identifier, source and
+/// destination held real; the
+/// popover controller stays nil,
+/// no popover is presented.
+#[derive(Debug, Clone, Default)]
+pub struct StoryboardPopoverSegueState {
+    pub identifier: Option<String>,
+    pub source: u64,
+    pub destination: u64,
+    pub performs: u64,
+}
+
+/// A UIStoryboardUnwindSegueSource
+/// (gate widening 323).
+/// Source, sender and unwind
+/// action name held real; no
+/// unwind is performed.
+#[derive(Debug, Clone, Default)]
+pub struct StoryboardUnwindSegueSourceState {
+    pub source: u64,
+    pub sender: u64,
+    pub unwind_action: Option<String>,
+}
+
+/// A UISwipeActionsConfiguration
+/// (gate widening 324).
+/// Actions and the full-swipe
+/// flag held real; no swipe is
+/// performed or faked.
+#[derive(Debug, Clone)]
+pub struct SwipeActionsConfigurationState {
+    pub actions: Vec<u64>,
+    pub performs_first_action_with_full_swipe: bool,
+}
+
+impl Default for SwipeActionsConfigurationState {
+    fn default() -> Self {
+        Self { actions: Vec::new(), performs_first_action_with_full_swipe: true }
+    }
+}
+
+/// A UISymbolContentTransition
+/// (gate widening 325).
+/// Content transition and
+/// options held real; no symbol
+/// transition is performed.
+#[derive(Debug, Clone, Default)]
+pub struct SymbolContentTransitionState {
+    pub content_transition: u64,
+    pub options: u64,
+}
+
+/// A UISymbolEffectCompletionContext
+/// (gate widening 326).
+/// Effect, sender and finished
+/// flag held real; no symbol
+/// effect is performed or faked.
+#[derive(Debug, Clone, Default)]
+pub struct SymbolEffectCompletionContextState {
+    pub effect: u64,
+    pub sender: u64,
+    pub is_finished: bool,
+}
+
+/// A UITabAccessory
+/// (gate widening 327).
+/// Content view held real; no
+/// tab accessory is presented
+/// or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TabAccessoryState {
+    pub content_view: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10034,6 +10142,22 @@ impl UIKitRuntime {
             Some("UISplitArrangementViewProperties")
         } else if w.spring_loaded_interactions.contains_key(&handle) {
             Some("UISpringLoadedInteraction")
+        } else if w.standard_text_cursor_views.contains_key(&handle) {
+            Some("UIStandardTextCursorView")
+        } else if w.status_bar_managers.contains_key(&handle) {
+            Some("UIStatusBarManager")
+        } else if w.storyboard_popover_segue.contains_key(&handle) {
+            Some("UIStoryboardPopoverSegue")
+        } else if w.storyboard_unwind_segue_sources.contains_key(&handle) {
+            Some("UIStoryboardUnwindSegueSource")
+        } else if w.swipe_actions_configurations.contains_key(&handle) {
+            Some("UISwipeActionsConfiguration")
+        } else if w.symbol_content_transitions.contains_key(&handle) {
+            Some("UISymbolContentTransition")
+        } else if w.symbol_effect_completion_contexts.contains_key(&handle) {
+            Some("UISymbolEffectCompletionContext")
+        } else if w.tab_accessories.contains_key(&handle) {
+            Some("UITabAccessory")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
@@ -10208,6 +10332,12 @@ impl UIKitRuntime {
         if self.class_inherits(class_name, "UIView") {
             let id = self.alloc_view(class_name)?;
             self.setup_view_state(id, class_name);
+            // View subclasses with aux state (gate widening
+            // 320 standard text cursor) need it set up here;
+            // this branch never ran setup_aux_state.
+            if self.class_inherits(class_name, "UIStandardTextCursorView") {
+                self.setup_aux_state(id.0 as u64, class_name);
+            }
             return Ok(id.0 as u64);
         }
         // Everything else is an aux object with per-class
