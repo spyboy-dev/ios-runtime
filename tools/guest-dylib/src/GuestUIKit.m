@@ -24890,3 +24890,99 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         _styleKey, _title, _attributes];
 }
 @end
+
+@implementation UITextInputAssistantItem
+- (void)gu_assistantReset {
+    _allowsHidingShortcuts = NO;
+    _leadingBarButtonGroups = nil;
+    _trailingBarButtonGroups = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_assistantReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (BOOL)allowsHidingShortcuts {
+    return _allowsHidingShortcuts;
+}
+- (void)setAllowsHidingShortcuts:(BOOL)allows {
+    _allowsHidingShortcuts = allows;
+}
+- (id)leadingBarButtonGroups {
+    return _leadingBarButtonGroups;
+}
+- (void)setLeadingBarButtonGroups:(id)groups {
+    _leadingBarButtonGroups = groups;
+}
+- (id)trailingBarButtonGroups {
+    return _trailingBarButtonGroups;
+}
+- (void)setTrailingBarButtonGroups:(id)groups {
+    _trailingBarButtonGroups = groups;
+}
+// No shortcut bar shown or faked.
+- (id)keyboardAction { return nil; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextInputAssistantItem: allowsHidingShortcuts=%d leading=%@ trailing=%@>",
+        (int)_allowsHidingShortcuts,
+        _leadingBarButtonGroups,
+        _trailingBarButtonGroups];
+}
+@end
+
+@implementation UITextInputContext
++ (id)current {
+    static id shared = nil;
+    if (shared == nil)
+        shared = [[UITextInputContext alloc] init];
+    return shared;
+}
+- (void)gu_contextReset {
+    _dictationInputExpected = NO;
+    _hardwareKeyboardInputExpected = NO;
+    _pencilInputExpected = NO;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_contextReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (BOOL)isDictationInputExpected {
+    return _dictationInputExpected;
+}
+- (BOOL)dictationInputExpected {
+    return _dictationInputExpected;
+}
+- (void)setDictationInputExpected:(BOOL)expected {
+    _dictationInputExpected = expected;
+}
+- (BOOL)isHardwareKeyboardInputExpected {
+    return _hardwareKeyboardInputExpected;
+}
+- (BOOL)hardwareKeyboardInputExpected {
+    return _hardwareKeyboardInputExpected;
+}
+- (void)setHardwareKeyboardInputExpected:(BOOL)expected {
+    _hardwareKeyboardInputExpected = expected;
+}
+- (BOOL)isPencilInputExpected {
+    return _pencilInputExpected;
+}
+- (BOOL)pencilInputExpected {
+    return _pencilInputExpected;
+}
+- (void)setPencilInputExpected:(BOOL)expected {
+    _pencilInputExpected = expected;
+}
+// No input source claimed/faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextInputContext: dictation=%d hardwareKeyboard=%d pencil=%d>",
+        (int)_dictationInputExpected,
+        (int)_hardwareKeyboardInputExpected,
+        (int)_pencilInputExpected];
+}
+@end

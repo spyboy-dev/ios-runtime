@@ -16942,6 +16942,151 @@ fn text_formatting_style_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: 
     Some(Ok(result))
 }
 
+
+fn text_input_assistant_item_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 350.
+    // Allows-hiding flag and bar
+    // button groups held real;
+    // wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. Keyboard
+    // action readonly empty, no
+    // shortcut bar shown/faked.
+    let state = rt.wave2.text_input_assistant_items.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextInputAssistantItem {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let boolean = |i: usize| -> Option<bool> {
+        match args.get(i) {
+            Some(DispatchArg::Bool(b)) => Some(*b),
+            Some(DispatchArg::Int(0)) => Some(false),
+            Some(DispatchArg::Int(1)) => Some(true),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_input_assistant_items.insert(handle, TextInputAssistantItemState::default());
+            DispatchValue::Object(handle)
+        }
+        "allowsHidingShortcuts" => dv_int(i64::from(state.allows_hiding_shortcuts)),
+        "setAllowsHidingShortcuts:" => {
+            let Some(v) = boolean(0) else {
+                return invalid("allowsHidingShortcuts must be a boolean")
+            };
+            let mut fresh = state.clone(); fresh.allows_hiding_shortcuts = v;
+            rt.wave2.text_input_assistant_items.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "leadingBarButtonGroups" => DispatchValue::Object(state.leading_groups),
+        "setLeadingBarButtonGroups:" => {
+            let Some(v) = object(0) else {
+                return invalid("leadingBarButtonGroups must be an object")
+            };
+            let mut fresh = state.clone(); fresh.leading_groups = v;
+            rt.wave2.text_input_assistant_items.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "trailingBarButtonGroups" => DispatchValue::Object(state.trailing_groups),
+        "setTrailingBarButtonGroups:" => {
+            let Some(v) = object(0) else {
+                return invalid("trailingBarButtonGroups must be an object")
+            };
+            let mut fresh = state.clone(); fresh.trailing_groups = v;
+            rt.wave2.text_input_assistant_items.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "keyboardAction" => DispatchValue::Object(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextInputAssistantItem: allowsHidingShortcuts={} leading={} trailing={}>",
+            state.allows_hiding_shortcuts, state.leading_groups, state.trailing_groups
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_input_context_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 351.
+    // Dictation, hardware
+    // keyboard and pencil
+    // expectation flags held
+    // real; wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. No input
+    // source claimed or faked.
+    let state = rt.wave2.text_input_contexts.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextInputContext {what}"
+        ))))
+    };
+    let boolean = |i: usize| -> Option<bool> {
+        match args.get(i) {
+            Some(DispatchArg::Bool(b)) => Some(*b),
+            Some(DispatchArg::Int(0)) => Some(false),
+            Some(DispatchArg::Int(1)) => Some(true),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_input_contexts.insert(handle, TextInputContextState::default());
+            DispatchValue::Object(handle)
+        }
+        "current" => DispatchValue::Object(handle),
+        "isDictationInputExpected" | "dictationInputExpected" =>
+            dv_int(i64::from(state.dictation_expected)),
+        "setDictationInputExpected:" => {
+            let Some(v) = boolean(0) else {
+                return invalid("dictationInputExpected must be a boolean")
+            };
+            let mut fresh = state.clone(); fresh.dictation_expected = v;
+            rt.wave2.text_input_contexts.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isHardwareKeyboardInputExpected" | "hardwareKeyboardInputExpected" =>
+            dv_int(i64::from(state.hardware_keyboard_expected)),
+        "setHardwareKeyboardInputExpected:" => {
+            let Some(v) = boolean(0) else {
+                return invalid("hardwareKeyboardInputExpected must be a boolean")
+            };
+            let mut fresh = state.clone(); fresh.hardware_keyboard_expected = v;
+            rt.wave2.text_input_contexts.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isPencilInputExpected" | "pencilInputExpected" =>
+            dv_int(i64::from(state.pencil_expected)),
+        "setPencilInputExpected:" => {
+            let Some(v) = boolean(0) else {
+                return invalid("pencilInputExpected must be a boolean")
+            };
+            let mut fresh = state.clone(); fresh.pencil_expected = v;
+            rt.wave2.text_input_contexts.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextInputContext: dictation={} hardwareKeyboard={} pencil={}>",
+            state.dictation_expected, state.hardware_keyboard_expected, state.pencil_expected
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -19348,6 +19493,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TextFormattingStyleState::default);
     }
+    if rt.class_inherits(class_name, "UITextInputAssistantItem") {
+        rt.wave2
+            .text_input_assistant_items
+            .entry(handle)
+            .or_insert_with(TextInputAssistantItemState::default);
+    }
+    if rt.class_inherits(class_name, "UITextInputContext") {
+        rt.wave2
+            .text_input_contexts
+            .entry(handle)
+            .or_insert_with(TextInputContextState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -21563,6 +21720,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.text_input_assistant_items.contains_key(&object) {
+        if let Some(result) = text_input_assistant_item_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_input_contexts.contains_key(&object) {
+        if let Some(result) = text_input_context_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -22044,6 +22211,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.text_formatting_styles.contains_key(&object) {
         return text_formatting_style_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_input_assistant_items.contains_key(&object) {
+        return text_input_assistant_item_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_input_contexts.contains_key(&object) {
+        return text_input_context_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -25757,6 +25930,37 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("styleKey", "@@:"),
             ("title", "@@:"),
             ("attributes", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextInputAssistantItem" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("allowsHidingShortcuts", "B@:"),
+            ("setAllowsHidingShortcuts:", "v@:B"),
+            ("leadingBarButtonGroups", "@@:"),
+            ("setLeadingBarButtonGroups:", "v@:@"),
+            ("trailingBarButtonGroups", "@@:"),
+            ("setTrailingBarButtonGroups:", "v@:@"),
+            ("keyboardAction", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextInputContext" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("current", "@@:"),
+            ("isDictationInputExpected", "B@:"),
+            ("dictationInputExpected", "B@:"),
+            ("setDictationInputExpected:", "v@:B"),
+            ("isHardwareKeyboardInputExpected", "B@:"),
+            ("hardwareKeyboardInputExpected", "B@:"),
+            ("setHardwareKeyboardInputExpected:", "v@:B"),
+            ("isPencilInputExpected", "B@:"),
+            ("pencilInputExpected", "B@:"),
+            ("setPencilInputExpected:", "v@:B"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

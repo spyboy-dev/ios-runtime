@@ -408,6 +408,8 @@ pub struct Wave2State {
     pub text_formatting_change_values: HashMap<u64, TextFormattingChangeValueState>,
     pub text_formatting_descriptors: HashMap<u64, TextFormattingDescriptorState>,
     pub text_formatting_styles: HashMap<u64, TextFormattingStyleState>,
+    pub text_input_assistant_items: HashMap<u64, TextInputAssistantItemState>,
+    pub text_input_contexts: HashMap<u64, TextInputContextState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4765,6 +4767,33 @@ pub struct TextFormattingStyleState {
     pub style_key: u64,
     pub title: u64,
     pub attributes: u64,
+}
+
+/// A UITextInputAssistantItem
+/// (gate widening 350).
+/// Allows-hiding flag and
+/// leading/trailing bar button
+/// groups held real; keyboard
+/// action stays empty, no
+/// shortcut bar shown or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextInputAssistantItemState {
+    pub allows_hiding_shortcuts: bool,
+    pub leading_groups: u64,
+    pub trailing_groups: u64,
+}
+
+/// A UITextInputContext (gate
+/// widening 351). Dictation,
+/// hardware keyboard and pencil
+/// expectation flags held real;
+/// no input source is claimed
+/// or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextInputContextState {
+    pub dictation_expected: bool,
+    pub hardware_keyboard_expected: bool,
+    pub pencil_expected: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10567,6 +10596,10 @@ impl UIKitRuntime {
             Some("UITextFormattingViewControllerFormattingDescriptor")
         } else if w.text_formatting_styles.contains_key(&handle) {
             Some("UITextFormattingViewControllerFormattingStyle")
+        } else if w.text_input_assistant_items.contains_key(&handle) {
+            Some("UITextInputAssistantItem")
+        } else if w.text_input_contexts.contains_key(&handle) {
+            Some("UITextInputContext")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

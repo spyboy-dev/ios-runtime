@@ -7839,6 +7839,45 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITextInputAssistantItem : NSObject {
+@public
+    BOOL _allowsHidingShortcuts;
+    id _leadingBarButtonGroups;
+    id _trailingBarButtonGroups;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)allowsHidingShortcuts;
+- (void)setAllowsHidingShortcuts:(BOOL)allows;
+- (id)leadingBarButtonGroups;
+- (void)setLeadingBarButtonGroups:(id)groups;
+- (id)trailingBarButtonGroups;
+- (void)setTrailingBarButtonGroups:(id)groups;
+- (id)keyboardAction;
+- (NSString *)description;
+@end
+
+@interface UITextInputContext : NSObject {
+@public
+    BOOL _dictationInputExpected;
+    BOOL _hardwareKeyboardInputExpected;
+    BOOL _pencilInputExpected;
+}
++ (id)current;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isDictationInputExpected;
+- (BOOL)dictationInputExpected;
+- (void)setDictationInputExpected:(BOOL)expected;
+- (BOOL)isHardwareKeyboardInputExpected;
+- (BOOL)hardwareKeyboardInputExpected;
+- (void)setHardwareKeyboardInputExpected:(BOOL)expected;
+- (BOOL)isPencilInputExpected;
+- (BOOL)pencilInputExpected;
+- (void)setPencilInputExpected:(BOOL)expected;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

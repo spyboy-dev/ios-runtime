@@ -3909,6 +3909,8 @@ impl UIKitRuntime {
             ("UITextFormattingViewControllerChangeValue", Some("NSObject")),
             ("UITextFormattingViewControllerFormattingDescriptor", Some("NSObject")),
             ("UITextFormattingViewControllerFormattingStyle", Some("NSObject")),
+            ("UITextInputAssistantItem", Some("NSObject")),
+            ("UITextInputContext", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19234,6 +19236,84 @@ mod tests {
 
 
 
+
+
+    #[test]
+    fn text_input_assistant_item_and_context_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ai = "UITextInputAssistantItem";
+        let cx = "UITextInputContext";
+
+        let w = rt.alloc_aux(ai);
+        rt.setup_aux_state(w, ai);
+        send(&mut rt, ai, "init", w, &[]);
+        assert_eq!(send(&mut rt, ai, "allowsHidingShortcuts", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ai, "leadingBarButtonGroups", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ai, "trailingBarButtonGroups", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ai, "keyboardAction", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, ai, "setAllowsHidingShortcuts:", w, &[DispatchArg::Bool(true)]);
+        send(&mut rt, ai, "setLeadingBarButtonGroups:", w, &[DispatchArg::Object(111)]);
+        send(&mut rt, ai, "setTrailingBarButtonGroups:", w, &[DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, ai, "allowsHidingShortcuts", w, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ai, "leadingBarButtonGroups", w, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, ai, "trailingBarButtonGroups", w, &[]), DispatchValue::Object(222));
+        match send(&mut rt, ai, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("allowsHidingShortcuts=true") && d.contains("leading=111")
+                    && d.contains("trailing=222"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(ai, "setAllowsHidingShortcuts:", w,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(ai, "setLeadingBarButtonGroups:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(ai, "setKeyboardAction:", w,
+            &[DispatchArg::Object(9)]).is_err());
+        assert_eq!(send(&mut rt, ai, "leadingBarButtonGroups", w, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, ai, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ai, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, ai, "init", w, &[]);
+        assert_eq!(send(&mut rt, ai, "allowsHidingShortcuts", w, &[]), DispatchValue::Int(0));
+        send(&mut rt, ai, "setAllowsHidingShortcuts:", w, &[DispatchArg::Bool(true)]);
+        send(&mut rt, ai, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ai, "allowsHidingShortcuts", w, &[]), DispatchValue::Int(0));
+
+        let a = rt.alloc_aux(cx);
+        rt.setup_aux_state(a, cx);
+        send(&mut rt, cx, "init", a, &[]);
+        assert_eq!(send(&mut rt, cx, "isDictationInputExpected", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cx, "isHardwareKeyboardInputExpected", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cx, "isPencilInputExpected", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cx, "current", a, &[]), DispatchValue::Object(a));
+        send(&mut rt, cx, "setDictationInputExpected:", a, &[DispatchArg::Bool(true)]);
+        send(&mut rt, cx, "setHardwareKeyboardInputExpected:", a, &[DispatchArg::Bool(true)]);
+        send(&mut rt, cx, "setPencilInputExpected:", a, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, cx, "dictationInputExpected", a, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cx, "hardwareKeyboardInputExpected", a, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cx, "pencilInputExpected", a, &[]), DispatchValue::Int(1));
+        match send(&mut rt, cx, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("dictation=true") && d.contains("hardwareKeyboard=true")
+                    && d.contains("pencil=true"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert!(rt.dispatch_value(cx, "setDictationInputExpected:", a,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(cx, "setPencilInputExpected:", a,
+            &[DispatchArg::Int(2)]).is_err());
+        assert_eq!(send(&mut rt, cx, "isDictationInputExpected", a, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cx, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cx, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, cx, "init", a, &[]);
+        assert_eq!(send(&mut rt, cx, "isDictationInputExpected", a, &[]), DispatchValue::Int(0));
+        send(&mut rt, cx, "setPencilInputExpected:", a, &[DispatchArg::Bool(true)]);
+        send(&mut rt, cx, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, cx, "isPencilInputExpected", a, &[]), DispatchValue::Int(0));
+    }
 
     #[test]
     fn text_formatting_descriptor_and_style_hold_real_values() {
