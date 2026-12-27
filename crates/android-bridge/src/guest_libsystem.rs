@@ -8147,6 +8147,11 @@ pub struct LibSysState {
     /// devname static result buffer,
     /// allocated once; 0 until first use.
     devname_addr: u64,
+    /// dns_class_string/dns_type_string
+    /// static result buffers, allocated
+    /// once; 0 until first use.
+    dns_class_addr: u64,
+    dns_type_addr: u64,
     /// getcap cgetset entry (searched first) and
     /// cgetfirst/cgetnext sequential snapshot:
     /// per-file records plus the next (file,
@@ -8642,6 +8647,8 @@ impl LibSysState {
             user_from_uid_addr: 0,
             group_from_gid_addr: 0,
             devname_addr: 0,
+            dns_class_addr: 0,
+            dns_type_addr: 0,
             cget_set_entry: None,
             cget_seq_files: None,
             cget_seq_cursor: (0, 0),
@@ -20841,6 +20848,81 @@ fn devname_guest(dev: u32, kind: u32) -> Option<&'static str> {
     (dev == null_rdev).then_some("null")
 }
 
+/// dns class/type name tables (RFC 1035
+/// classes and the IANA type registry as
+/// named in dns.h): pure constants, no
+/// resolver or network behind them.
+/// dns_class_string/dns_type_string answer
+/// the canonical uppercase name for a
+/// known number and NULL for any other;
+/// dns_class_number/dns_type_number parse
+/// a name back case-insensitively (the
+/// netdb name-lookup rule) and answer 0
+/// for unknown, empty, NULL or unmapped
+/// names. Neither direction touches
+/// errno: these are table lookups, not
+/// resolver calls.
+const DNS_CLASSES: &[(u16, &str)] = &[
+    (1, "IN"), (2, "CS"), (3, "CH"),
+    (4, "HS"), (254, "NONE"), (255, "ANY"),
+];
+const DNS_TYPES: &[(u16, &str)] = &[
+    (1, "A"), (2, "NS"), (3, "MD"),
+    (4, "MF"), (5, "CNAME"), (6, "SOA"),
+    (7, "MB"), (8, "MG"), (9, "MR"),
+    (10, "NULL"), (11, "WKS"), (12, "PTR"),
+    (13, "HINFO"), (14, "MINFO"), (15, "MX"),
+    (16, "TXT"), (17, "RP"), (18, "AFSDB"),
+    (19, "X25"), (20, "ISDN"), (21, "RT"),
+    (22, "NSAP"), (23, "NSAP_PTR"),
+    (24, "SIG"), (25, "KEY"), (26, "PX"),
+    (27, "GPOS"), (28, "AAAA"), (29, "LOC"),
+    (30, "NXT"), (31, "EID"), (32, "NIMLOC"),
+    (33, "SRV"), (34, "ATMA"), (35, "NAPTR"),
+    (36, "KX"), (37, "CERT"), (38, "A6"),
+    (39, "DNAME"), (40, "SINK"), (41, "OPT"),
+    (42, "APL"), (43, "DS"), (44, "SSHFP"),
+    (45, "IPSECKEY"), (46, "RRSIG"),
+    (47, "NSEC"), (48, "DNSKEY"),
+    (49, "DHCID"), (50, "NSEC3"),
+    (51, "NSEC3PARAM"), (52, "TLSA"),
+    (53, "SMIMEA"), (55, "HIP"),
+    (56, "NINFO"), (57, "RKEY"),
+    (58, "TALINK"), (59, "CDS"),
+    (60, "CDNSKEY"), (61, "OPENPGPKEY"),
+    (62, "CSYNC"), (63, "ZONEMD"),
+    (64, "SVCB"), (65, "HTTPS"),
+    (99, "SPF"), (100, "UINFO"),
+    (101, "UID"), (102, "GID"),
+    (103, "UNSPEC"), (104, "NID"),
+    (105, "L32"), (106, "L64"), (107, "LP"),
+    (108, "EUI48"), (109, "EUI64"),
+    (249, "TKEY"), (250, "TSIG"),
+    (251, "IXFR"), (252, "AXFR"),
+    (253, "MAILB"), (254, "MAILA"),
+    (255, "ANY"), (256, "URI"), (257, "CAA"),
+    (32768, "TA"), (32769, "DLV"),
+];
+
+fn dns_name_for(
+    table: &'static [(u16, &'static str)],
+    number: u16,
+) -> Option<&'static str> {
+    table.iter()
+        .find(|entry| entry.0 == number)
+        .map(|entry| entry.1)
+}
+
+fn dns_number_for(
+    table: &[(u16, &'static str)], name: &str,
+) -> u16 {
+    table.iter()
+        .find(|entry| {
+            entry.1.eq_ignore_ascii_case(name)
+        })
+        .map_or(0, |entry| entry.0)
+}
+
 /// getlogin_r(buf, size): returns the errno
 /// itself, 0 on success, never -1. NULL buffer
 /// is EFAULT; a buffer too small for the name
@@ -31251,6 +31333,66 @@ pub fn call_libsys_fn(
                                 i64::from(EFAULT),
                             ),
                         }
+                    }
+                }
+            }
+        }
+        f::DNS_CLASS_NUMBER | f::DNS_CLASS_STRING
+        | f::DNS_TYPE_NUMBER | f::DNS_TYPE_STRING => {
+            // Pure RFC name tables, see
+            // DNS_CLASSES/DNS_TYPES: string
+            // forms answer a static buffer
+            // or NULL for an unknown number,
+            // number forms parse a name
+            // case-insensitively or answer 0
+            // for unknown/empty/NULL/unmapped.
+            // No resolver, no network, errno
+            // untouched.
+            let table: &'static [(u16, &'static str)] =
+                if matches!(
+                index,
+                f::DNS_CLASS_NUMBER
+                    | f::DNS_CLASS_STRING
+            ) {
+                DNS_CLASSES
+            } else {
+                DNS_TYPES
+            };
+            if matches!(
+                index,
+                f::DNS_CLASS_NUMBER
+                    | f::DNS_TYPE_NUMBER
+            ) {
+                let name = read_cstr_lossy(core, x[0]);
+                ret(gate, u64::from(
+                    dns_number_for(table, &name),
+                ));
+            } else {
+                match dns_name_for(
+                    table, x[0] as u16,
+                ) {
+                    None => ret(gate, 0),
+                    Some(name) => {
+                        let mut state =
+                            cell.borrow_mut();
+                        let slot = if index
+                            == f::DNS_CLASS_STRING
+                        {
+                            &mut state.libsys
+                                .dns_class_addr
+                        } else {
+                            &mut state.libsys
+                                .dns_type_addr
+                        };
+                        if *slot == 0 {
+                            *slot = core
+                                .data_alloc(64, 1);
+                        }
+                        let buf = *slot;
+                        write_cstr(
+                            core, buf, name, 64,
+                        );
+                        ret(gate, buf);
                     }
                 }
             }
@@ -76398,7 +76540,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DEVNAME_R);
+        assert_eq!(f::LAST, f::DNS_TYPE_STRING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -76760,7 +76902,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DEVNAME_R);
+        assert_eq!(f::LAST, f::DNS_TYPE_STRING);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -77147,7 +77289,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DEVNAME_R);
+        assert_eq!(f::LAST, f::DNS_TYPE_STRING);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -77504,7 +77646,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DEVNAME_R);
+        assert_eq!(f::LAST, f::DNS_TYPE_STRING);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -77628,5 +77770,206 @@ mod tests {
                    i64::from(ENOENT));
         assert_eq!(core.read_bytes(buf, 16).unwrap(),
                    b"0123456789abcdef".to_vec());
+    }
+
+    #[test]
+    fn dns_class_type_guest_round_trip() {
+        // Pure RFC tables both ways:
+        // canonical names out, case-folded
+        // names back in, unknown NULL/0.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_dns_class_number",
+             f::DNS_CLASS_NUMBER),
+            ("_dns_class_string",
+             f::DNS_CLASS_STRING),
+            ("_dns_type_number",
+             f::DNS_TYPE_NUMBER),
+            ("_dns_type_string",
+             f::DNS_TYPE_STRING),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::DNS_TYPE_STRING);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let mut call = |core: &mut BridgeCore,
+                        index: u32, x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index,
+                           &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let guest_str = |core: &mut BridgeCore,
+                         text: &str| -> u64 {
+            write_cstr(core, text)
+        };
+        // Every table entry round-trips:
+        // number -> canonical name string
+        // -> same number, and the lowercase
+        // name parses to it too.
+        for (table, str_fn, num_fn) in [
+            (DNS_CLASSES, f::DNS_CLASS_STRING,
+             f::DNS_CLASS_NUMBER),
+            (DNS_TYPES, f::DNS_TYPE_STRING,
+             f::DNS_TYPE_NUMBER),
+        ] {
+            for &(number, name) in table {
+                let addr = call(
+                    &mut core, str_fn,
+                    [u64::from(number), 0, 0, 0,
+                     0, 0, 0, 0, 0],
+                ) as u64;
+                assert!(addr > 0, "{number}");
+                assert_eq!(
+                    core.read_cstr(addr).unwrap(),
+                    name,
+                );
+                // The returned guest string
+                // itself parses back.
+                assert_eq!(
+                    call(&mut core, num_fn,
+                         [addr, 0, 0, 0, 0, 0,
+                          0, 0, 0]),
+                    i64::from(number),
+                );
+                let lower = guest_str(
+                    &mut core,
+                    &name.to_ascii_lowercase(),
+                );
+                assert_eq!(
+                    call(&mut core, num_fn,
+                         [lower, 0, 0, 0, 0, 0,
+                          0, 0, 0]),
+                    i64::from(number),
+                );
+            }
+        }
+        // Spot checks across the ranges.
+        for (number, name) in [
+            (1u64, "IN"), (3, "CH"),
+            (254, "NONE"), (255, "ANY"),
+        ] {
+            let addr = call(
+                &mut core, f::DNS_CLASS_STRING,
+                [number, 0, 0, 0, 0, 0, 0, 0, 0],
+            ) as u64;
+            assert_eq!(core.read_cstr(addr).unwrap(),
+                       name);
+        }
+        for (number, name) in [
+            (1u64, "A"), (5, "CNAME"),
+            (15, "MX"), (28, "AAAA"),
+            (33, "SRV"), (65, "HTTPS"),
+            (257, "CAA"), (32769, "DLV"),
+        ] {
+            let addr = call(
+                &mut core, f::DNS_TYPE_STRING,
+                [number, 0, 0, 0, 0, 0, 0, 0, 0],
+            ) as u64;
+            assert_eq!(core.read_cstr(addr).unwrap(),
+                       name);
+        }
+        // Mixed case parses; class and type
+        // tables do not leak into each
+        // other (ANY is in both, A is not a
+        // class, IN is not a type).
+        let mixed = guest_str(&mut core, "CnAmE");
+        assert_eq!(call(&mut core,
+                        f::DNS_TYPE_NUMBER,
+                        [mixed, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   5);
+        let a_name = guest_str(&mut core, "A");
+        assert_eq!(call(&mut core,
+                        f::DNS_CLASS_NUMBER,
+                        [a_name, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        let in_name = guest_str(&mut core, "IN");
+        assert_eq!(call(&mut core,
+                        f::DNS_TYPE_NUMBER,
+                        [in_name, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        // Unknown numbers are NULL, unknown
+        // / empty / NULL / unmapped names
+        // are 0; the uint16 argument
+        // truncates like the C prototype.
+        for (index, number) in [
+            (f::DNS_CLASS_STRING, 0u64),
+            (f::DNS_CLASS_STRING, 5),
+            (f::DNS_CLASS_STRING, 253),
+            (f::DNS_TYPE_STRING, 0),
+            (f::DNS_TYPE_STRING, 54),
+            (f::DNS_TYPE_STRING, 258),
+            (f::DNS_TYPE_STRING, 65535),
+        ] {
+            assert_eq!(call(&mut core, index,
+                            [number, 0, 0, 0, 0,
+                             0, 0, 0, 0]),
+                       0, "{index} {number}");
+        }
+        let trunc = call(
+            &mut core, f::DNS_TYPE_STRING,
+            [0x1_0001, 0, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert_eq!(core.read_cstr(trunc).unwrap(),
+                   "A");
+        for index in [f::DNS_CLASS_NUMBER,
+                      f::DNS_TYPE_NUMBER] {
+            for name in ["", "BOGUS", "TYPE65",
+                         "IN ", " IN"] {
+                let addr = guest_str(&mut core,
+                                     name);
+                assert_eq!(call(&mut core, index,
+                                [addr, 0, 0, 0, 0,
+                                 0, 0, 0, 0]),
+                           0, "{index} {name:?}");
+            }
+            assert_eq!(call(&mut core, index,
+                            [0, 0, 0, 0, 0, 0,
+                             0, 0, 0]),
+                       0);
+            assert_eq!(call(&mut core, index,
+                            [0xdead_0000, 0, 0, 0,
+                             0, 0, 0, 0, 0]),
+                       0);
+        }
+        // Static buffers: repeat string
+        // calls answer the same address per
+        // table, distinct across tables.
+        let class_addr = call(
+            &mut core, f::DNS_CLASS_STRING,
+            [1, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(call(&mut core,
+                        f::DNS_CLASS_STRING,
+                        [3, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   class_addr);
+        let type_addr = call(
+            &mut core, f::DNS_TYPE_STRING,
+            [1, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_ne!(type_addr, class_addr);
+        assert_eq!(call(&mut core,
+                        f::DNS_TYPE_STRING,
+                        [15, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   type_addr);
     }
 }
