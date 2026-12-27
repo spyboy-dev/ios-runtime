@@ -5239,14 +5239,18 @@ pub mod libsys_fn {
     // three were registry symbols
     // only, no alias or handler
     // anywhere in the bridge. Handler
-    // slice: real resolver transport
-    // over the handle's configuration
-    // (dns_query/dns_search fill the
-    // guest buffer and from/fromlen,
-    // dns_lookup parses into a
-    // dns_reply_t); until a transport
-    // exists nothing is faked and no
-    // network is claimed.
+    // slice: validation/error semantics
+    // only, because no resolver
+    // transport exists behind the
+    // handle (search list only, no
+    // nameservers; getaddrinfo yields
+    // addresses, not packets): valid
+    // requests fail ENOTSUP untouched
+    // rather than faking a reply. A
+    // real transport would fill the
+    // guest buffer and from/fromlen
+    // (query/search) and parse into a
+    // dns_reply_t (lookup).
     pub const DNS_LOOKUP: u32 = 2062;
     pub const DNS_QUERY: u32 = 2063;
     pub const DNS_SEARCH: u32 = 2064;
@@ -33161,6 +33165,177 @@ pub fn call_libsys_fn(
                 state.libsys.set_errno(core, EIO);
             }
             ret(gate, 0);
+        }
+        f::DNS_LOOKUP | f::DNS_QUERY
+        | f::DNS_SEARCH => {
+            // dns lookup/query/search
+            // (dns.h/dns_util.h):
+            // dns_lookup(dns, name,
+            // dnsclass, dnstype) answers a
+            // dns_reply_t* or NULL;
+            // dns_query/dns_search(dns,
+            // name, dnsclass, dnstype, buf,
+            // len, from, fromlen) answer
+            // the response byte count or
+            // -1. There is NO resolver
+            // transport behind the handle:
+            // DnsHandle holds only the
+            // search list, buffer size and
+            // debug flag (nameserver
+            // directives are ignored at
+            // dns_open), and the bridge's
+            // only name path,
+            // guest_sockets::resolve, is
+            // the host getaddrinfo: it
+            // yields addresses only, no
+            // raw packet, arbitrary
+            // class/type records, TTLs or
+            // responding server, so
+            // synthesising a reply from it
+            // would be faking the network.
+            // What is implemented is the
+            // validation surface, in
+            // argument order: unknown/NULL
+            // handle EINVAL (the handle
+            // family's rule), NULL or
+            // unreadable name EFAULT,
+            // empty/malformed name EINVAL
+            // (one trailing dot and the
+            // root "." are legal), class
+            // or type 0 or past the u16
+            // wire range EINVAL (unknown
+            // in-range numbers are legal
+            // on the wire), then for
+            // query/search a NULL or
+            // unreadable buf EFAULT, a buf
+            // too small for a DNS header
+            // (<12) EMSGSIZE, from without
+            // fromlen or an unreadable
+            // fromlen EFAULT, and a
+            // zero *fromlen with a from
+            // buffer EMSGSIZE; dns_lookup
+            // instead checks the handle
+            // buffer size the same way.
+            // A fully valid request then
+            // fails ENOTSUP: NULL/-1,
+            // buf/from/*fromlen untouched,
+            // until a real nameserver
+            // transport exists. No network
+            // is claimed.
+            let fail_with = |core: &mut BridgeCore,
+                             gate: &mut DirectGate,
+                             errno: i32| {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, errno);
+                if index == f::DNS_LOOKUP {
+                    ret(gate, 0);
+                } else {
+                    ret_i64(gate, -1);
+                }
+            };
+            let buffer_size = {
+                let state = cell.borrow();
+                state
+                    .libsys
+                    .dns_handles
+                    .get(&x[0])
+                    .map(|h| h.buffer_size)
+            };
+            let Some(buffer_size) = buffer_size
+            else {
+                fail_with(core, gate, EINVAL);
+                return Ok(());
+            };
+            if x[1] == 0 {
+                fail_with(core, gate, EFAULT);
+                return Ok(());
+            }
+            let Ok(name) = core.read_cstr(x[1])
+            else {
+                fail_with(core, gate, EFAULT);
+                return Ok(());
+            };
+            let stripped = name
+                .strip_suffix('.')
+                .unwrap_or(&name);
+            let name_ok = name == "."
+                || dns_valid_domain(stripped)
+                || stripped
+                    .strip_prefix("*.")
+                    .is_some_and(dns_valid_domain);
+            if !name_ok {
+                fail_with(core, gate, EINVAL);
+                return Ok(());
+            }
+            // dnsclass/dnstype are uint32_t
+            // in the prototypes, u16 on
+            // the wire.
+            for value in [x[2] as u32, x[3] as u32] {
+                if value == 0 || value > 0xffff {
+                    fail_with(core, gate, EINVAL);
+                    return Ok(());
+                }
+            }
+            if index == f::DNS_LOOKUP {
+                if buffer_size < 12 {
+                    fail_with(
+                        core,
+                        gate,
+                        crate::guest_sockets::EMSGSIZE,
+                    );
+                    return Ok(());
+                }
+            } else {
+                let len = x[5] as u32;
+                if x[4] == 0 {
+                    fail_with(core, gate, EFAULT);
+                    return Ok(());
+                }
+                if len < 12 {
+                    fail_with(
+                        core,
+                        gate,
+                        crate::guest_sockets::EMSGSIZE,
+                    );
+                    return Ok(());
+                }
+                if core.read_bytes(x[4], 12).is_err()
+                {
+                    fail_with(core, gate, EFAULT);
+                    return Ok(());
+                }
+                // from is optional, fromlen
+                // is its in/out size: a from
+                // buffer needs a readable
+                // fromlen with room in it.
+                if x[6] != 0 && x[7] == 0 {
+                    fail_with(core, gate, EFAULT);
+                    return Ok(());
+                }
+                if x[7] != 0 {
+                    let Ok(raw) =
+                        core.read_bytes(x[7], 4)
+                    else {
+                        fail_with(
+                            core, gate, EFAULT,
+                        );
+                        return Ok(());
+                    };
+                    let fromlen = u32::from_le_bytes([
+                        raw[0], raw[1], raw[2],
+                        raw[3],
+                    ]);
+                    if x[6] != 0 && fromlen == 0 {
+                        fail_with(
+                            core,
+                            gate,
+                            crate::guest_sockets::EMSGSIZE,
+                        );
+                        return Ok(());
+                    }
+                }
+            }
+            fail_with(core, gate, ENOTSUP);
         }
         f::USER_FROM_UID | f::GROUP_FROM_GID => {
             // user_from_uid/group_from_gid(id, noname):
@@ -80747,5 +80922,245 @@ mod tests {
              example.com 42 IN 65280 090807\n",
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dns_lookup_query_search_guest_round_trip() {
+        // Validation/error semantics
+        // only: no resolver transport
+        // exists behind the handle, so
+        // a valid request is ENOTSUP
+        // with buf/from/*fromlen
+        // untouched, never a faked
+        // reply. No network claimed.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_dns_lookup", f::DNS_LOOKUP),
+            ("_dns_query", f::DNS_QUERY),
+            ("_dns_search", f::DNS_SEARCH),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::DNS_SEARCH);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let mut call = |core: &mut BridgeCore,
+                        index: u32, x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index,
+                           &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno_cell = cell.clone();
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            errno_cell
+                .borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let handle = call(
+            &mut core, f::DNS_OPEN,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert!(handle > 0);
+        let name = write_cstr(
+            &mut core, "example.com",
+        );
+        let buf = core.data_alloc(1024, 1);
+        core.write_bytes(buf, &[0xaa; 64]).unwrap();
+        let from = core.data_alloc(128, 8);
+        core.write_bytes(from, &[0xbb; 32]).unwrap();
+        let fromlen = core.data_alloc(4, 4);
+        core.write_bytes(
+            fromlen, &128u32.to_le_bytes(),
+        )
+        .unwrap();
+        // Valid requests: lookup NULL,
+        // query/search -1, all ENOTSUP,
+        // outputs byte-identical after.
+        // Trailing dot, root, wildcard
+        // and unknown in-range
+        // class/type are valid wire
+        // values and reach ENOTSUP too.
+        for (index, want) in [
+            (f::DNS_LOOKUP, 0),
+            (f::DNS_QUERY, -1),
+            (f::DNS_SEARCH, -1),
+        ] {
+            assert_eq!(call(
+                &mut core, index,
+                [handle, name, 1, 1, buf, 1024,
+                 from, fromlen, 0],
+            ), want, "{index}");
+            assert_eq!(errno(&mut core), ENOTSUP,
+                       "{index}");
+        }
+        for valid in [
+            "example.com.", ".",
+            "*.example.com", "_sip._tcp.example.com",
+        ] {
+            let addr = write_cstr(&mut core, valid);
+            assert_eq!(call(
+                &mut core, f::DNS_LOOKUP,
+                [handle, addr, 65280, 65281, 0, 0,
+                 0, 0, 0],
+            ), 0, "{valid}");
+            assert_eq!(errno(&mut core), ENOTSUP,
+                       "{valid}");
+        }
+        // from/fromlen both NULL is a
+        // legal query shape.
+        assert_eq!(call(
+            &mut core, f::DNS_QUERY,
+            [handle, name, 1, 28, buf, 512, 0, 0,
+             0],
+        ), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert_eq!(
+            core.read_bytes(buf, 64).unwrap(),
+            vec![0xaa; 64],
+        );
+        assert_eq!(
+            core.read_bytes(from, 32).unwrap(),
+            vec![0xbb; 32],
+        );
+        assert_eq!(
+            core.read_bytes(fromlen, 4).unwrap(),
+            128u32.to_le_bytes(),
+        );
+        // Bad handle (NULL/unknown, and
+        // after dns_free): EINVAL.
+        for bad in [0, 0xdead_0000] {
+            for (index, want) in [
+                (f::DNS_LOOKUP, 0),
+                (f::DNS_QUERY, -1),
+                (f::DNS_SEARCH, -1),
+            ] {
+                assert_eq!(call(
+                    &mut core, index,
+                    [bad, name, 1, 1, buf, 1024,
+                     from, fromlen, 0],
+                ), want, "{index} {bad:#x}");
+                assert_eq!(errno(&mut core),
+                           EINVAL, "{index}");
+            }
+        }
+        // NULL/unreadable name EFAULT;
+        // empty/malformed name and
+        // class/type 0 or past u16
+        // EINVAL.
+        for (addr, want) in [
+            (0, EFAULT),
+            (0xdead_0000, EFAULT),
+        ] {
+            assert_eq!(call(
+                &mut core, f::DNS_LOOKUP,
+                [handle, addr, 1, 1, 0, 0, 0, 0,
+                 0],
+            ), 0);
+            assert_eq!(errno(&mut core), want);
+        }
+        for bad_name in [
+            "", "a..b", "-bad.example",
+            "bad-.example", "exa mple.com",
+            ".example.com",
+        ] {
+            let addr =
+                write_cstr(&mut core, bad_name);
+            assert_eq!(call(
+                &mut core, f::DNS_SEARCH,
+                [handle, addr, 1, 1, buf, 1024,
+                 from, fromlen, 0],
+            ), -1, "{bad_name:?}");
+            assert_eq!(errno(&mut core), EINVAL,
+                       "{bad_name:?}");
+        }
+        for (class, dnstype) in [
+            (0, 1), (1, 0), (0x1_0000, 1),
+            (1, 0x1_0000),
+        ] {
+            assert_eq!(call(
+                &mut core, f::DNS_QUERY,
+                [handle, name, class, dnstype,
+                 buf, 1024, from, fromlen, 0],
+            ), -1, "{class} {dnstype}");
+            assert_eq!(errno(&mut core), EINVAL);
+        }
+        // Buffer surface: NULL/unreadable
+        // buf EFAULT, len under a DNS
+        // header EMSGSIZE, from without
+        // fromlen / unreadable fromlen
+        // EFAULT, zero *fromlen with a
+        // from buffer EMSGSIZE.
+        let emsgsize =
+            crate::guest_sockets::EMSGSIZE;
+        for (b, len, fr, fl, want) in [
+            (0, 1024, from, fromlen, EFAULT),
+            (0xdead_0000, 1024, from, fromlen,
+             EFAULT),
+            (buf, 0, from, fromlen, emsgsize),
+            (buf, 11, from, fromlen, emsgsize),
+            (buf, 1024, from, 0, EFAULT),
+            (buf, 1024, from, 0xdead_0000,
+             EFAULT),
+            (buf, 1024, 0, 0xdead_0000, EFAULT),
+        ] {
+            assert_eq!(call(
+                &mut core, f::DNS_QUERY,
+                [handle, name, 1, 1, b, len, fr,
+                 fl, 0],
+            ), -1, "{b:#x} {len} {fr:#x} {fl:#x}");
+            assert_eq!(errno(&mut core), want);
+        }
+        core.write_bytes(
+            fromlen, &0u32.to_le_bytes(),
+        )
+        .unwrap();
+        assert_eq!(call(
+            &mut core, f::DNS_SEARCH,
+            [handle, name, 1, 1, buf, 1024, from,
+             fromlen, 0],
+        ), -1);
+        assert_eq!(errno(&mut core), emsgsize);
+        // Lookup checks the handle
+        // buffer size the same way;
+        // restoring it returns to
+        // ENOTSUP.
+        call(&mut core, f::DNS_SET_BUFFER_SIZE,
+             [handle, 8, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(
+            &mut core, f::DNS_LOOKUP,
+            [handle, name, 1, 1, 0, 0, 0, 0, 0],
+        ), 0);
+        assert_eq!(errno(&mut core), emsgsize);
+        call(&mut core, f::DNS_SET_BUFFER_SIZE,
+             [handle, 1024, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(
+            &mut core, f::DNS_LOOKUP,
+            [handle, name, 1, 1, 0, 0, 0, 0, 0],
+        ), 0);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        // Freed handle is unknown again.
+        call(&mut core, f::DNS_FREE,
+             [handle, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(
+            &mut core, f::DNS_LOOKUP,
+            [handle, name, 1, 1, 0, 0, 0, 0, 0],
+        ), 0);
+        assert_eq!(errno(&mut core), EINVAL);
     }
 }
