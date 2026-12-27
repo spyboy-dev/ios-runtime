@@ -23424,3 +23424,62 @@ viewControllerProvider:(id)provider {
         _behavior, _effect, _handler, _view];
 }
 @end
+
+@implementation UIStandardTextCursorView
+- (id)init {
+    self = [super init];
+    if (self) {
+        _blinking = NO;
+        _blinkResets = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithFrame:(CGRect)frame {
+    if (!(frame.size.width >= 0 && frame.size.height >= 0)) return nil;
+    self = [super initWithFrame:frame];
+    if (self) {
+        _blinking = NO;
+        _blinkResets = 0;
+    }
+    return self;
+}
+- (void)setFrame:(CGRect)frame {
+    if (!(frame.size.width >= 0 && frame.size.height >= 0)) return;
+    [super setFrame:frame];
+}
+- (BOOL)isBlinking { return _blinking; }
+- (void)setBlinking:(BOOL)blinking { _blinking = blinking; }
+- (void)resetBlinkAnimation { _blinkResets++; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIStandardTextCursorView: frame=%g,%g,%g,%g blinking=%d resets=%ld>",
+        _frame.origin.x, _frame.origin.y,
+        _frame.size.width, _frame.size.height,
+        (int)_blinking, (long)_blinkResets];
+}
+@end
+
+@implementation UIStatusBarManager
+- (id)init {
+    self = [super init];
+    if (self) {
+        _statusBarFrame = CGRectMake(0, 0, 0, 0);
+        _statusBarStyle = 0;
+        _statusBarHidden = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (CGRect)statusBarFrame { return _statusBarFrame; }
+- (NSInteger)statusBarStyle { return _statusBarStyle; }
+- (BOOL)isStatusBarHidden { return _statusBarHidden; }
+- (BOOL)statusBarHidden { return _statusBarHidden; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIStatusBarManager: frame=%g,%g,%g,%g style=%ld hidden=%d>",
+        _statusBarFrame.origin.x, _statusBarFrame.origin.y,
+        _statusBarFrame.size.width, _statusBarFrame.size.height,
+        (long)_statusBarStyle, (int)_statusBarHidden];
+}
+@end

@@ -7226,6 +7226,36 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UIStandardTextCursorView : UIView {
+@public
+    BOOL _blinking;
+    NSInteger _blinkResets;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithFrame:(CGRect)frame;
+- (void)setFrame:(CGRect)frame;
+- (BOOL)isBlinking;
+- (void)setBlinking:(BOOL)blinking;
+- (void)resetBlinkAnimation;
+- (NSString *)description;
+@end
+
+@interface UIStatusBarManager : NSObject {
+@public
+    CGRect _statusBarFrame;
+    NSInteger _statusBarStyle;
+    BOOL _statusBarHidden;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (CGRect)statusBarFrame;
+- (NSInteger)statusBarStyle;
+- (BOOL)isStatusBarHidden;
+- (BOOL)statusBarHidden;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
