@@ -5350,7 +5350,31 @@ pub mod libsys_fn {
     pub const FDIML: u32 = 2088;
     pub const FDOPEN: u32 = 2089;
     pub const FDOPENDIR: u32 = 2090;
-    pub const LAST: u32 = 2090;
+    // Next unwired singles in registry
+    // order past fdopendir (feof/
+    // ferror/fflush/ffs/ffsl/ffsll/
+    // fgetattrlist/fgetln/fgets already
+    // wired; fgetc already wired at
+    // FGETC 563, so it is not re-added):
+    // fflags is the fd form of the
+    // chflags flag word, fflagstostr
+    // renders that word as text,
+    // ffsctl is filesystem control with
+    // no guest filesystem behind it,
+    // fgetpos reports the FILE
+    // position, and fgetwc/fgetwln/
+    // fgetws are the wide-char FILE
+    // readers over the same byte
+    // stream fgetc/fgetln/fgets use.
+    // Nothing faked.
+    pub const FFLAGS: u32 = 2091;
+    pub const FFLAGSTOSTR: u32 = 2092;
+    pub const FFSCTL: u32 = 2093;
+    pub const FGETPOS: u32 = 2094;
+    pub const FGETWC: u32 = 2095;
+    pub const FGETWLN: u32 = 2096;
+    pub const FGETWS: u32 = 2097;
+    pub const LAST: u32 = 2097;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6705,6 +6729,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_fdiml" => f::FDIML,
         "_fdopen" => f::FDOPEN,
         "_fdopendir" => f::FDOPENDIR,
+        "_fflags" => f::FFLAGS,
+        "_fflagstostr" => f::FFLAGSTOSTR,
+        "_ffsctl" => f::FFSCTL,
+        "_fgetpos" => f::FGETPOS,
+        "_fgetwc" => f::FGETWC,
+        "_fgetwln" => f::FGETWLN,
+        "_fgetws" => f::FGETWS,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -79232,7 +79263,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FDOPENDIR);
+        assert_eq!(f::LAST, f::FGETWS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -79594,7 +79625,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FDOPENDIR);
+        assert_eq!(f::LAST, f::FGETWS);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -79981,7 +80012,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FDOPENDIR);
+        assert_eq!(f::LAST, f::FGETWS);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -80338,7 +80369,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FDOPENDIR);
+        assert_eq!(f::LAST, f::FGETWS);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -80485,7 +80516,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FDOPENDIR);
+        assert_eq!(f::LAST, f::FGETWS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -80693,7 +80724,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FDOPENDIR);
+                   f::FGETWS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -80991,7 +81022,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FDOPENDIR);
+                   f::FGETWS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -81403,7 +81434,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FDOPENDIR);
+                   f::FGETWS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -81696,7 +81727,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FDOPENDIR);
+        assert_eq!(f::LAST, f::FGETWS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -81940,7 +81971,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FDOPENDIR);
+                   f::FGETWS);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -82089,7 +82120,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FDOPENDIR);
+        assert_eq!(f::LAST, f::FGETWS);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -82310,7 +82341,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FDOPENDIR);
+                   f::FGETWS);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -82580,7 +82611,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FDOPENDIR);
+        assert_eq!(f::LAST, f::FGETWS);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
