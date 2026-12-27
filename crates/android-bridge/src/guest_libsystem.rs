@@ -5274,7 +5274,28 @@ pub mod libsys_fn {
     pub const DXPRINTF_EXEC: u32 = 2066;
     pub const VDXPRINTF: u32 = 2067;
     pub const VDXPRINTF_EXEC: u32 = 2068;
-    pub const LAST: u32 = 2068;
+    // exec family past vdxprintf_exec
+    // so no existing index moves: all
+    // six were registry symbols only,
+    // no alias or handler anywhere in
+    // the bridge (encrypt, endrpcent,
+    // erfcl/erfl, etap_trace_thread
+    // and the exception_raise MIG
+    // trio between dxprintf and exec
+    // in the registry are separate
+    // singles/families, not this one).
+    // Handler slice: path/argv/envp
+    // validation, then ENOTSUP, since
+    // the guest process image cannot
+    // be replaced; until then no exec
+    // is claimed.
+    pub const EXECL: u32 = 2069;
+    pub const EXECLE: u32 = 2070;
+    pub const EXECLP: u32 = 2071;
+    pub const EXECV: u32 = 2072;
+    pub const EXECVE: u32 = 2073;
+    pub const EXECVP: u32 = 2074;
+    pub const LAST: u32 = 2074;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6603,6 +6624,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_vdxprintf" => f::VDXPRINTF,
         "_vdxprintf_exec" =>
             f::VDXPRINTF_EXEC,
+        "_execl" => f::EXECL,
+        "_execle" => f::EXECLE,
+        "_execlp" => f::EXECLP,
+        "_execv" => f::EXECV,
+        "_execve" => f::EXECVE,
+        "_execvp" => f::EXECVP,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -78591,7 +78618,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VDXPRINTF_EXEC);
+        assert_eq!(f::LAST, f::EXECVP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -78953,7 +78980,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VDXPRINTF_EXEC);
+        assert_eq!(f::LAST, f::EXECVP);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -79340,7 +79367,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VDXPRINTF_EXEC);
+        assert_eq!(f::LAST, f::EXECVP);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -79697,7 +79724,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VDXPRINTF_EXEC);
+        assert_eq!(f::LAST, f::EXECVP);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -79844,7 +79871,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VDXPRINTF_EXEC);
+        assert_eq!(f::LAST, f::EXECVP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -80052,7 +80079,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::VDXPRINTF_EXEC);
+                   f::EXECVP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -80350,7 +80377,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::VDXPRINTF_EXEC);
+                   f::EXECVP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -80762,7 +80789,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::VDXPRINTF_EXEC);
+                   f::EXECVP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -81055,7 +81082,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VDXPRINTF_EXEC);
+        assert_eq!(f::LAST, f::EXECVP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -81299,7 +81326,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::VDXPRINTF_EXEC);
+                   f::EXECVP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
