@@ -25862,3 +25862,120 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         (unsigned long)[[self categories] count]];
 }
 @end
+
+@implementation UIVideoEditorController
+// Delegate, video path,
+// maximum duration and quality
+// held real; no video editing
+// faked, canEdit stays NO.
++ (BOOL)canEditVideoAtPath:(NSString *)videoPath {
+    (void)videoPath;
+    return NO;
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _delegate = nil;
+        _videoPath = nil;
+        _videoMaximumDuration = 0;
+        _videoQuality = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate { _delegate = delegate; }
+- (NSString *)videoPath { return _videoPath; }
+- (void)setVideoPath:(NSString *)videoPath {
+    _videoPath = videoPath;
+}
+- (double)videoMaximumDuration {
+    return _videoMaximumDuration;
+}
+- (void)setVideoMaximumDuration:(double)duration {
+    _videoMaximumDuration = duration;
+}
+- (NSInteger)videoQuality { return _videoQuality; }
+- (void)setVideoQuality:(NSInteger)quality {
+    _videoQuality = quality;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIVideoEditorController: videoPath=%@ "
+        @"videoMaximumDuration=%f videoQuality=%ld>",
+        _videoPath, _videoMaximumDuration,
+        (long)_videoQuality];
+}
+@end
+
+@implementation UIViewConfigurationState
+// Trait collection and the
+// five state flags held real;
+// no view state faked.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _traitCollection = nil;
+        _disabled = NO;
+        _focused = NO;
+        _highlighted = NO;
+        _pinned = NO;
+        _selected = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)initWithTraitCollection:(id)traitCollection {
+    self = [self init];
+    if (self) {
+        _traitCollection = traitCollection;
+    }
+    return self;
+}
+- (id)copy {
+    UIViewConfigurationState *fresh =
+        [[UIViewConfigurationState alloc] init];
+    fresh->_traitCollection = _traitCollection;
+    fresh->_disabled = _disabled;
+    fresh->_focused = _focused;
+    fresh->_highlighted = _highlighted;
+    fresh->_pinned = _pinned;
+    fresh->_selected = _selected;
+    return fresh;
+}
+- (id)traitCollection { return _traitCollection; }
+- (void)setTraitCollection:(id)traitCollection {
+    _traitCollection = traitCollection;
+}
+- (BOOL)isDisabled { return _disabled; }
+- (BOOL)disabled { return _disabled; }
+- (void)setDisabled:(BOOL)disabled { _disabled = disabled; }
+- (BOOL)isFocused { return _focused; }
+- (BOOL)focused { return _focused; }
+- (void)setFocused:(BOOL)focused { _focused = focused; }
+- (BOOL)isHighlighted { return _highlighted; }
+- (BOOL)highlighted { return _highlighted; }
+- (void)setHighlighted:(BOOL)highlighted {
+    _highlighted = highlighted;
+}
+- (BOOL)isPinned { return _pinned; }
+- (BOOL)pinned { return _pinned; }
+- (void)setPinned:(BOOL)pinned { _pinned = pinned; }
+- (BOOL)isSelected { return _selected; }
+- (BOOL)selected { return _selected; }
+- (void)setSelected:(BOOL)selected { _selected = selected; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIViewConfigurationState: disabled=%d "
+        @"focused=%d highlighted=%d pinned=%d "
+        @"selected=%d>",
+        _disabled, _focused, _highlighted,
+        _pinned, _selected];
+}
+@end

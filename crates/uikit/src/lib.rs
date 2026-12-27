@@ -3931,6 +3931,8 @@ impl UIKitRuntime {
             ("UIUserNotificationAction", Some("NSObject")),
             ("UIUserNotificationCategory", Some("NSObject")),
             ("UIUserNotificationSettings", Some("NSObject")),
+            ("UIVideoEditorController", Some("UINavigationController")),
+            ("UIViewConfigurationState", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19343,6 +19345,112 @@ mod tests {
         assert_eq!(send(&mut rt, settings, "isEqual:", b,
             &[DispatchArg::Object(b)]), DispatchValue::Int(1));
         assert_eq!(send(&mut rt, settings, "hash", b, &[]),
+            DispatchValue::Int(b));
+    }
+
+
+    #[test]
+    fn video_editor_controller_and_view_configuration_state_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let editor = "UIVideoEditorController";
+        let state_cls = "UIViewConfigurationState";
+
+        assert_eq!(rt.dispatch_class(editor, "canEditVideoAtPath:",
+            &[DispatchArg::Text("/tmp/clip.mov".into())]).unwrap(),
+            DispatchValue::Int(0));
+        let a = rt.alloc_aux(editor);
+        rt.setup_aux_state(a, editor);
+        send(&mut rt, editor, "init", a, &[]);
+        assert_eq!(send(&mut rt, editor, "delegate", a, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, editor, "videoPath", a, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, editor, "videoMaximumDuration", a, &[]),
+            DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, editor, "videoQuality", a, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, editor, "setDelegate:", a, &[DispatchArg::Object(4242)]);
+        send(&mut rt, editor, "setVideoPath:", a,
+            &[DispatchArg::Text("/tmp/clip.mov".into())]);
+        send(&mut rt, editor, "setVideoMaximumDuration:", a,
+            &[DispatchArg::Number(12.5)]);
+        send(&mut rt, editor, "setVideoQuality:", a, &[DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, editor, "delegate", a, &[]),
+            DispatchValue::Object(4242));
+        assert_eq!(send(&mut rt, editor, "videoPath", a, &[]),
+            DispatchValue::Text("/tmp/clip.mov".into()));
+        assert_eq!(send(&mut rt, editor, "videoMaximumDuration", a, &[]),
+            DispatchValue::Double(12.5));
+        assert_eq!(send(&mut rt, editor, "videoQuality", a, &[]),
+            DispatchValue::Int(2));
+        match send(&mut rt, editor, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIVideoEditorController")
+                && d.contains("videoQuality=2"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        send(&mut rt, editor, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, editor, "videoPath", a, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, editor, "isEqual:", a,
+            &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, editor, "hash", a, &[]),
+            DispatchValue::Int(a));
+
+        let b = rt.alloc_aux(state_cls);
+        rt.setup_aux_state(b, state_cls);
+        send(&mut rt, state_cls, "initWithTraitCollection:", b,
+            &[DispatchArg::Object(99)]);
+        assert_eq!(send(&mut rt, state_cls, "traitCollection", b, &[]),
+            DispatchValue::Object(99));
+        for sel in ["isDisabled", "isFocused", "isHighlighted",
+                    "isPinned", "isSelected"] {
+            assert_eq!(send(&mut rt, state_cls, sel, b, &[]),
+                DispatchValue::Int(0), "{sel}");
+        }
+        send(&mut rt, state_cls, "setDisabled:", b, &[DispatchArg::Bool(true)]);
+        send(&mut rt, state_cls, "setFocused:", b, &[DispatchArg::Bool(true)]);
+        send(&mut rt, state_cls, "setHighlighted:", b, &[DispatchArg::Int(1)]);
+        send(&mut rt, state_cls, "setPinned:", b, &[DispatchArg::Bool(true)]);
+        send(&mut rt, state_cls, "setSelected:", b, &[DispatchArg::Bool(true)]);
+        for sel in ["isDisabled", "disabled", "isFocused", "focused",
+                    "isHighlighted", "highlighted", "isPinned", "pinned",
+                    "isSelected", "selected"] {
+            assert_eq!(send(&mut rt, state_cls, sel, b, &[]),
+                DispatchValue::Int(1), "{sel}");
+        }
+        send(&mut rt, state_cls, "setSelected:", b, &[DispatchArg::Bool(false)]);
+        assert_eq!(send(&mut rt, state_cls, "isSelected", b, &[]),
+            DispatchValue::Int(0));
+        match send(&mut rt, state_cls, "description", b, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIViewConfigurationState")
+                && d.contains("disabled=true"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let bcopy = obj(send(&mut rt, state_cls, "copy", b, &[]));
+        assert_ne!(bcopy, b);
+        assert_eq!(send(&mut rt, state_cls, "traitCollection", bcopy, &[]),
+            DispatchValue::Object(99));
+        assert_eq!(send(&mut rt, state_cls, "isDisabled", bcopy, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, state_cls, "init", bcopy, &[]);
+        assert_eq!(send(&mut rt, state_cls, "isDisabled", bcopy, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, state_cls, "traitCollection", bcopy, &[]),
+            DispatchValue::Object(0));
+        assert!(rt.dispatch_value(editor, "isDisabled", a, &[]).is_err());
+        assert!(rt.dispatch_value(state_cls, "videoPath", b, &[]).is_err());
+        assert_eq!(send(&mut rt, state_cls, "isEqual:", b,
+            &[DispatchArg::Object(b)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, state_cls, "hash", b, &[]),
             DispatchValue::Int(b));
     }
 

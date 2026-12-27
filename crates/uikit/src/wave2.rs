@@ -430,6 +430,8 @@ pub struct Wave2State {
     pub user_notification_actions: HashMap<u64, UserNotificationActionState>,
     pub user_notification_categories: HashMap<u64, UserNotificationCategoryState>,
     pub user_notification_settings: HashMap<u64, UserNotificationSettingsState>,
+    pub video_editor_controllers: HashMap<u64, VideoEditorControllerState>,
+    pub view_configuration_states: HashMap<u64, ViewConfigurationStateState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -5091,6 +5093,36 @@ pub struct UserNotificationCategoryState {
 pub struct UserNotificationSettingsState {
     pub types: i64,
     pub categories: Vec<u64>,
+}
+
+/// A UIVideoEditorController
+/// (gate widening 372).
+/// Delegate, video path,
+/// maximum duration and quality
+/// held real; no video editing
+/// faked, canEdit stays NO.
+#[derive(Debug, Clone, Default)]
+pub struct VideoEditorControllerState {
+    pub delegate: u64,
+    pub video_path: String,
+    pub video_maximum_duration: f64,
+    pub video_quality: i64,
+}
+
+/// A UIViewConfigurationState
+/// (gate widening 373).
+/// Trait collection and the
+/// disabled/focused/highlighted/
+/// pinned/selected flags held
+/// real; no view state faked.
+#[derive(Debug, Clone, Default)]
+pub struct ViewConfigurationStateState {
+    pub trait_collection: u64,
+    pub disabled: bool,
+    pub focused: bool,
+    pub highlighted: bool,
+    pub pinned: bool,
+    pub selected: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10937,6 +10969,10 @@ impl UIKitRuntime {
             Some("UIUserNotificationCategory")
         } else if w.user_notification_settings.contains_key(&handle) {
             Some("UIUserNotificationSettings")
+        } else if w.video_editor_controllers.contains_key(&handle) {
+            Some("UIVideoEditorController")
+        } else if w.view_configuration_states.contains_key(&handle) {
+            Some("UIViewConfigurationState")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

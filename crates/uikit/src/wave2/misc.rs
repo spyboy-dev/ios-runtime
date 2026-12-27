@@ -18264,6 +18264,139 @@ fn user_notification_settings_dispatch(rt: &mut UIKitRuntime, handle: u64, selec
     Some(Ok(result))
 }
 
+fn video_editor_controller_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 372.
+    // Delegate, video path,
+    // maximum duration and quality
+    // held real; no video editing
+    // faked.
+    let state = rt.wave2.video_editor_controllers.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" | "initWithNibName:bundle:" => {
+            rt.wave2.video_editor_controllers.insert(handle,
+                VideoEditorControllerState::default());
+            DispatchValue::Object(handle)
+        }
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            let mut s = state.clone();
+            s.delegate = object_arg(args, 0);
+            rt.wave2.video_editor_controllers.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "videoPath" => {
+            if state.video_path.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.video_path.clone())
+            }
+        }
+        "setVideoPath:" => {
+            let mut s = state.clone();
+            s.video_path = text_arg(args, 0);
+            rt.wave2.video_editor_controllers.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "videoMaximumDuration" => DispatchValue::Double(state.video_maximum_duration),
+        "setVideoMaximumDuration:" => {
+            let mut s = state.clone();
+            s.video_maximum_duration = float_arg(args, 0);
+            rt.wave2.video_editor_controllers.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "videoQuality" => dv_int(state.video_quality),
+        "setVideoQuality:" => {
+            let mut s = state.clone();
+            s.video_quality = int_arg(args, 0);
+            rt.wave2.video_editor_controllers.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIVideoEditorController: videoPath={:?} videoMaximumDuration={} videoQuality={}>",
+            state.video_path, state.video_maximum_duration, state.video_quality)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn view_configuration_state_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 373.
+    // Trait collection and the
+    // five state flags held real;
+    // no view state faked.
+    let state = rt.wave2.view_configuration_states.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.view_configuration_states.insert(handle,
+                ViewConfigurationStateState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTraitCollection:" => {
+            let mut s = ViewConfigurationStateState::default();
+            s.trait_collection = object_arg(args, 0);
+            rt.wave2.view_configuration_states.insert(handle, s);
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIViewConfigurationState");
+            rt.wave2.view_configuration_states.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "traitCollection" => DispatchValue::Object(state.trait_collection),
+        "setTraitCollection:" => {
+            let mut s = state.clone();
+            s.trait_collection = object_arg(args, 0);
+            rt.wave2.view_configuration_states.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "isDisabled" | "disabled" => dv_int(i64::from(state.disabled)),
+        "setDisabled:" => {
+            let mut s = state.clone();
+            s.disabled = bool_arg(args, 0);
+            rt.wave2.view_configuration_states.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "isFocused" | "focused" => dv_int(i64::from(state.focused)),
+        "setFocused:" => {
+            let mut s = state.clone();
+            s.focused = bool_arg(args, 0);
+            rt.wave2.view_configuration_states.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "isHighlighted" | "highlighted" => dv_int(i64::from(state.highlighted)),
+        "setHighlighted:" => {
+            let mut s = state.clone();
+            s.highlighted = bool_arg(args, 0);
+            rt.wave2.view_configuration_states.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "isPinned" | "pinned" => dv_int(i64::from(state.pinned)),
+        "setPinned:" => {
+            let mut s = state.clone();
+            s.pinned = bool_arg(args, 0);
+            rt.wave2.view_configuration_states.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "isSelected" | "selected" => dv_int(i64::from(state.selected)),
+        "setSelected:" => {
+            let mut s = state.clone();
+            s.selected = bool_arg(args, 0);
+            rt.wave2.view_configuration_states.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIViewConfigurationState: disabled={} focused={} highlighted={} pinned={} selected={}>",
+            state.disabled, state.focused, state.highlighted,
+            state.pinned, state.selected)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -20802,6 +20935,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(UserNotificationSettingsState::default);
     }
+    if rt.class_inherits(class_name, "UIVideoEditorController") {
+        rt.wave2
+            .video_editor_controllers
+            .entry(handle)
+            .or_insert_with(VideoEditorControllerState::default);
+    }
+    if rt.class_inherits(class_name, "UIViewConfigurationState") {
+        rt.wave2
+            .view_configuration_states
+            .entry(handle)
+            .or_insert_with(ViewConfigurationStateState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -21149,6 +21294,12 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
                     categories: objects_arg(args, 1),
                 });
             DispatchValue::Object(handle)
+        }
+        ("UIVideoEditorController", "canEditVideoAtPath:") => {
+            // No video editor exists
+            // here, so nothing is
+            // editable; not faked.
+            dv_int(0)
         }
         ("UIUpdateInfo", "currentFor:") => {
             // No update is running, so
@@ -23174,6 +23325,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.video_editor_controllers.contains_key(&object) {
+        if let Some(result) = video_editor_controller_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.view_configuration_states.contains_key(&object) {
+        if let Some(result) = view_configuration_state_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -23721,6 +23882,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.user_notification_settings.contains_key(&object) {
         return user_notification_settings_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.video_editor_controllers.contains_key(&object) {
+        return video_editor_controller_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.view_configuration_states.contains_key(&object) {
+        return view_configuration_state_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -27749,6 +27916,49 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("copy", "@@:"),
             ("types", "Q@:"),
             ("categories", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIVideoEditorController" => vec![
+            ("canEditVideoAtPath:", "B@:@"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithNibName:bundle:", "@@:@@"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("videoPath", "@@:"),
+            ("setVideoPath:", "v@:@"),
+            ("videoMaximumDuration", "d@:"),
+            ("setVideoMaximumDuration:", "v@:d"),
+            ("videoQuality", "q@:"),
+            ("setVideoQuality:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIViewConfigurationState" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTraitCollection:", "@@:@"),
+            ("copy", "@@:"),
+            ("traitCollection", "@@:"),
+            ("setTraitCollection:", "v@:@"),
+            ("isDisabled", "B@:"),
+            ("disabled", "B@:"),
+            ("setDisabled:", "v@:B"),
+            ("isFocused", "B@:"),
+            ("focused", "B@:"),
+            ("setFocused:", "v@:B"),
+            ("isHighlighted", "B@:"),
+            ("highlighted", "B@:"),
+            ("setHighlighted:", "v@:B"),
+            ("isPinned", "B@:"),
+            ("pinned", "B@:"),
+            ("setPinned:", "v@:B"),
+            ("isSelected", "B@:"),
+            ("selected", "B@:"),
+            ("setSelected:", "v@:B"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

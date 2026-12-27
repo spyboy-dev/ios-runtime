@@ -8260,6 +8260,60 @@ typedef struct {
 - (NSString *)description;
 @end
 
+@interface UIVideoEditorController : UINavigationController {
+@public
+    id _delegate;
+    NSString *_videoPath;
+    double _videoMaximumDuration;
+    NSInteger _videoQuality;
+}
++ (BOOL)canEditVideoAtPath:(NSString *)videoPath;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (NSString *)videoPath;
+- (void)setVideoPath:(NSString *)videoPath;
+- (double)videoMaximumDuration;
+- (void)setVideoMaximumDuration:(double)duration;
+- (NSInteger)videoQuality;
+- (void)setVideoQuality:(NSInteger)quality;
+- (NSString *)description;
+@end
+
+@interface UIViewConfigurationState : NSObject {
+@public
+    id _traitCollection;
+    BOOL _disabled;
+    BOOL _focused;
+    BOOL _highlighted;
+    BOOL _pinned;
+    BOOL _selected;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTraitCollection:(id)traitCollection;
+- (id)copy;
+- (id)traitCollection;
+- (void)setTraitCollection:(id)traitCollection;
+- (BOOL)isDisabled;
+- (BOOL)disabled;
+- (void)setDisabled:(BOOL)disabled;
+- (BOOL)isFocused;
+- (BOOL)focused;
+- (void)setFocused:(BOOL)focused;
+- (BOOL)isHighlighted;
+- (BOOL)highlighted;
+- (void)setHighlighted:(BOOL)highlighted;
+- (BOOL)isPinned;
+- (BOOL)pinned;
+- (void)setPinned:(BOOL)pinned;
+- (BOOL)isSelected;
+- (BOOL)selected;
+- (void)setSelected:(BOOL)selected;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
