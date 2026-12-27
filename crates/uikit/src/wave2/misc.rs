@@ -15509,6 +15509,150 @@ fn table_view_diffable_data_source_dispatch(rt: &mut UIKitRuntime, handle: u64, 
     Some(Ok(result))
 }
 
+fn table_view_diffable_data_source_reference_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 332.
+    // Table view, cell provider and
+    // default row animation held
+    // real; nil table view/provider,
+    // out-of-range animation and
+    // wrong types raise, old values
+    // stay. No snapshot is applied.
+    let state = rt.wave2.table_view_diffable_data_source_references.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITableViewDiffableDataSourceReference {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.table_view_diffable_data_source_references.insert(handle, TableViewDiffableDataSourceReferenceState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTableView:cellProvider:" => {
+            let table_view = match args.get(0) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("tableView must be a non-nil object"),
+            };
+            let cell_provider = match args.get(1) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("cellProvider must be a non-nil object"),
+            };
+            rt.wave2.table_view_diffable_data_source_references.insert(handle,
+                TableViewDiffableDataSourceReferenceState {
+                    table_view, cell_provider, default_row_animation: 0,
+                });
+            DispatchValue::Object(handle)
+        }
+        "tableView" => DispatchValue::Object(state.table_view),
+        "cellProvider" => DispatchValue::Object(state.cell_provider),
+        "defaultRowAnimation" => dv_int(state.default_row_animation),
+        "setDefaultRowAnimation:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Int(v)) if (0..=6).contains(v) || *v == 100 => *v,
+                _ => return invalid("defaultRowAnimation must be a valid row animation"),
+            };
+            let mut next = state.clone();
+            next.default_row_animation = value;
+            rt.wave2.table_view_diffable_data_source_references.insert(handle, next);
+            DispatchValue::Object(handle)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITableViewDiffableDataSourceReference: tableView={} animation={}>",
+            state.table_view, state.default_row_animation
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn table_view_drop_placeholder_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 333.
+    // Insertion index path, reuse
+    // identifier, cell update
+    // handler and preview
+    // parameters provider held
+    // real, never invoked; nil
+    // index path/handler, empty
+    // reuse identifier and wrong
+    // types raise, old values
+    // stay. Provider settable back
+    // to nil. No placeholder cell
+    // is shown or faked.
+    let state = rt.wave2.table_view_drop_placeholders.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITableViewDropPlaceholder {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.table_view_drop_placeholders.insert(handle, TableViewDropPlaceholderState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithInsertionIndexPath:reuseIdentifier:cellUpdateHandler:" => {
+            let insertion_index_path = match args.get(0) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("insertionIndexPath must be a non-nil object"),
+            };
+            let reuse_identifier = match args.get(1) {
+                Some(DispatchArg::Text(v)) if !v.is_empty() => v.clone(),
+                _ => return invalid("reuseIdentifier must be a non-empty string"),
+            };
+            let cell_update_handler = match args.get(2) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("cellUpdateHandler must be a non-nil object"),
+            };
+            rt.wave2.table_view_drop_placeholders.insert(handle,
+                TableViewDropPlaceholderState {
+                    insertion_index_path, reuse_identifier, cell_update_handler,
+                    preview_parameters_provider: 0,
+                });
+            DispatchValue::Object(handle)
+        }
+        "insertionIndexPath" => DispatchValue::Object(state.insertion_index_path),
+        "reuseIdentifier" => DispatchValue::Text(state.reuse_identifier.clone()),
+        "cellUpdateHandler" => DispatchValue::Object(state.cell_update_handler),
+        "setCellUpdateHandler:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                _ => return invalid("cellUpdateHandler must be an object"),
+            };
+            let mut next = state.clone();
+            next.cell_update_handler = value;
+            rt.wave2.table_view_drop_placeholders.insert(handle, next);
+            DispatchValue::Void
+        }
+        "previewParametersProvider" => DispatchValue::Object(state.preview_parameters_provider),
+        "setPreviewParametersProvider:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                _ => return invalid("previewParametersProvider must be an object"),
+            };
+            let mut next = state.clone();
+            next.preview_parameters_provider = value;
+            rt.wave2.table_view_drop_placeholders.insert(handle, next);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITableViewDropPlaceholder: insertionIndexPath={} reuseIdentifier={} previewParametersProvider={}>",
+            state.insertion_index_path, state.reuse_identifier,
+            state.preview_parameters_provider
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -17807,6 +17951,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TableViewDiffableDataSourceState::default);
     }
+    if rt.class_inherits(class_name, "UITableViewDiffableDataSourceReference") {
+        rt.wave2
+            .table_view_diffable_data_source_references
+            .entry(handle)
+            .or_insert_with(TableViewDiffableDataSourceReferenceState::default);
+    }
+    if rt.class_inherits(class_name, "UITableViewDropPlaceholder") {
+        rt.wave2
+            .table_view_drop_placeholders
+            .entry(handle)
+            .or_insert_with(TableViewDropPlaceholderState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -19891,6 +20047,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.table_view_diffable_data_source_references.contains_key(&object) {
+        if let Some(result) = table_view_diffable_data_source_reference_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.table_view_drop_placeholders.contains_key(&object) {
+        if let Some(result) = table_view_drop_placeholder_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -20321,6 +20487,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.table_view_diffable_data_sources.contains_key(&object) {
         return table_view_diffable_data_source_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.table_view_diffable_data_source_references.contains_key(&object) {
+        return table_view_diffable_data_source_reference_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.table_view_drop_placeholders.contains_key(&object) {
+        return table_view_drop_placeholder_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -23750,6 +23922,32 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("cellProvider", "@@:"),
             ("defaultRowAnimation", "q@:"),
             ("setDefaultRowAnimation:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITableViewDiffableDataSourceReference" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTableView:cellProvider:", "@@:@@"),
+            ("tableView", "@@:"),
+            ("cellProvider", "@@:"),
+            ("defaultRowAnimation", "q@:"),
+            ("setDefaultRowAnimation:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITableViewDropPlaceholder" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithInsertionIndexPath:reuseIdentifier:cellUpdateHandler:", "@@:@@@"),
+            ("insertionIndexPath", "@@:"),
+            ("reuseIdentifier", "@@:"),
+            ("cellUpdateHandler", "@@:"),
+            ("setCellUpdateHandler:", "v@:@"),
+            ("previewParametersProvider", "@@:"),
+            ("setPreviewParametersProvider:", "v@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

@@ -3891,6 +3891,8 @@ impl UIKitRuntime {
             ("UITabSidebarItem", Some("NSObject")),
             ("UITabSidebarScrollTarget", Some("NSObject")),
             ("UITableViewDiffableDataSource", Some("NSObject")),
+            ("UITableViewDiffableDataSourceReference", Some("NSObject")),
+            ("UITableViewDropPlaceholder", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18975,6 +18977,128 @@ mod tests {
         assert_eq!(send(&mut rt, range, "isEqual:", w,
             &[DispatchArg::Object(0)]), DispatchValue::Int(0));
         assert_eq!(send(&mut rt, range, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn diffable_reference_and_drop_placeholder_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let refc = "UITableViewDiffableDataSourceReference";
+        let dp = "UITableViewDropPlaceholder";
+
+        let w = rt.alloc_aux(refc);
+        rt.setup_aux_state(w, refc);
+        send(&mut rt, refc, "init", w, &[]);
+        assert_eq!(send(&mut rt, refc, "tableView", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, refc, "defaultRowAnimation", w, &[]), DispatchValue::Int(0));
+        send(&mut rt, refc, "initWithTableView:cellProvider:", w,
+            &[DispatchArg::Object(333), DispatchArg::Object(444)]);
+        assert_eq!(send(&mut rt, refc, "tableView", w, &[]), DispatchValue::Object(333));
+        assert_eq!(send(&mut rt, refc, "cellProvider", w, &[]), DispatchValue::Object(444));
+        send(&mut rt, refc, "setDefaultRowAnimation:", w, &[DispatchArg::Int(5)]);
+        assert_eq!(send(&mut rt, refc, "defaultRowAnimation", w, &[]), DispatchValue::Int(5));
+        send(&mut rt, refc, "setDefaultRowAnimation:", w, &[DispatchArg::Int(100)]);
+        assert_eq!(send(&mut rt, refc, "defaultRowAnimation", w, &[]), DispatchValue::Int(100));
+        match send(&mut rt, refc, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("tableView=333") && d.contains("animation=100"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(refc, "initWithTableView:cellProvider:", w,
+            &[DispatchArg::Object(0), DispatchArg::Object(444)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(refc, "initWithTableView:cellProvider:", w,
+            &[DispatchArg::Object(333), DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(refc, "initWithTableView:cellProvider:", w,
+            &[DispatchArg::Text("x".into()), DispatchArg::Object(444)]).is_err());
+        assert!(rt.dispatch_value(refc, "setDefaultRowAnimation:", w,
+            &[DispatchArg::Int(7)]).is_err());
+        assert!(rt.dispatch_value(refc, "setDefaultRowAnimation:", w,
+            &[DispatchArg::Int(-1)]).is_err());
+        assert!(rt.dispatch_value(refc, "setDefaultRowAnimation:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert_eq!(send(&mut rt, refc, "tableView", w, &[]), DispatchValue::Object(333));
+        assert_eq!(send(&mut rt, refc, "defaultRowAnimation", w, &[]), DispatchValue::Int(100));
+        assert!(rt.dispatch_value(refc, "setTableView:", w, &[DispatchArg::Object(555)]).is_err());
+        assert!(rt.dispatch_value(refc, "setCellProvider:", w, &[DispatchArg::Object(555)]).is_err());
+        send(&mut rt, refc, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, refc, "tableView", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, refc, "defaultRowAnimation", w, &[]), DispatchValue::Int(0));
+
+        let c = rt.alloc_aux(dp);
+        rt.setup_aux_state(c, dp);
+        send(&mut rt, dp, "init", c, &[]);
+        assert_eq!(send(&mut rt, dp, "insertionIndexPath", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, dp, "reuseIdentifier", c, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, dp, "previewParametersProvider", c, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, dp, "initWithInsertionIndexPath:reuseIdentifier:cellUpdateHandler:", c,
+            &[DispatchArg::Object(111), DispatchArg::Text("cell".into()),
+              DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, dp, "insertionIndexPath", c, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, dp, "reuseIdentifier", c, &[]),
+            DispatchValue::Text("cell".into()));
+        assert_eq!(send(&mut rt, dp, "cellUpdateHandler", c, &[]), DispatchValue::Object(222));
+        send(&mut rt, dp, "setPreviewParametersProvider:", c, &[DispatchArg::Object(333)]);
+        assert_eq!(send(&mut rt, dp, "previewParametersProvider", c, &[]),
+            DispatchValue::Object(333));
+        send(&mut rt, dp, "setPreviewParametersProvider:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, dp, "previewParametersProvider", c, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, dp, "setPreviewParametersProvider:", c, &[DispatchArg::Object(333)]);
+        match send(&mut rt, dp, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("reuseIdentifier=cell")
+                    && d.contains("previewParametersProvider=333"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let init_dp = "initWithInsertionIndexPath:reuseIdentifier:cellUpdateHandler:";
+        let err = rt.dispatch_value(dp, init_dp, c,
+            &[DispatchArg::Object(0), DispatchArg::Text("cell".into()),
+              DispatchArg::Object(222)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(dp, init_dp, c,
+            &[DispatchArg::Object(111), DispatchArg::Text(String::new()),
+              DispatchArg::Object(222)]).is_err());
+        assert!(rt.dispatch_value(dp, init_dp, c,
+            &[DispatchArg::Object(111), DispatchArg::Text("cell".into()),
+              DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(dp, init_dp, c,
+            &[DispatchArg::Text("x".into()), DispatchArg::Text("cell".into()),
+              DispatchArg::Object(222)]).is_err());
+        assert!(rt.dispatch_value(dp, "setPreviewParametersProvider:", c,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(dp, "setCellUpdateHandler:", c,
+            &[DispatchArg::Int(1)]).is_err());
+        assert_eq!(send(&mut rt, dp, "insertionIndexPath", c, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, dp, "previewParametersProvider", c, &[]),
+            DispatchValue::Object(333));
+        assert!(rt.dispatch_value(dp, "setInsertionIndexPath:", c,
+            &[DispatchArg::Object(555)]).is_err());
+        assert!(rt.dispatch_value(dp, "setReuseIdentifier:", c,
+            &[DispatchArg::Text("x".into())]).is_err());
+        send(&mut rt, dp, "init", c, &[]);
+        assert_eq!(send(&mut rt, dp, "insertionIndexPath", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, dp, "previewParametersProvider", c, &[]),
+            DispatchValue::Object(0));
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(refc, "insertionIndexPath", w, &[]).is_err());
+        assert!(rt.dispatch_value(refc, "previewParametersProvider", w, &[]).is_err());
+        assert!(rt.dispatch_value(dp, "tableView", c, &[]).is_err());
+        assert!(rt.dispatch_value(dp, "defaultRowAnimation", c, &[]).is_err());
+        assert_eq!(send(&mut rt, refc, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, refc, "isEqual:", w,
+            &[DispatchArg::Object(c)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, refc, "hash", w, &[]), DispatchValue::Int(w));
+        assert_eq!(send(&mut rt, dp, "isEqual:", c,
+            &[DispatchArg::Object(c)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dp, "isEqual:", c,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "hash", c, &[]), DispatchValue::Int(c));
     }
 
     #[test]

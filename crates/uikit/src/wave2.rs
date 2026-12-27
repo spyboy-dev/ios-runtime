@@ -389,6 +389,8 @@ pub struct Wave2State {
     pub tab_sidebar_items: HashMap<u64, TabSidebarItemState>,
     pub tab_sidebar_scroll_targets: HashMap<u64, TabSidebarScrollTargetState>,
     pub table_view_diffable_data_sources: HashMap<u64, TableViewDiffableDataSourceState>,
+    pub table_view_diffable_data_source_references: HashMap<u64, TableViewDiffableDataSourceReferenceState>,
+    pub table_view_drop_placeholders: HashMap<u64, TableViewDropPlaceholderState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4449,6 +4451,38 @@ pub struct TableViewDiffableDataSourceState {
     pub table_view: u64,
     pub cell_provider: u64,
     pub default_row_animation: i64,
+}
+
+/// A UITableViewDiffableDataSourceReference
+/// (gate widening 332), the ObjC
+/// reference form of the diffable
+/// data source. Table view, cell
+/// provider and default row
+/// animation held real; no
+/// snapshot is applied or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TableViewDiffableDataSourceReferenceState {
+    pub table_view: u64,
+    pub cell_provider: u64,
+    pub default_row_animation: i64,
+}
+
+/// A UITableViewDropPlaceholder
+/// (gate widening 333), a
+/// UITableViewPlaceholder subclass
+/// flattened to NSObject like
+/// guest. Insertion index path,
+/// reuse identifier, cell update
+/// handler and preview parameters
+/// provider held real, handlers
+/// never invoked; no placeholder
+/// cell is shown or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TableViewDropPlaceholderState {
+    pub insertion_index_path: u64,
+    pub reuse_identifier: String,
+    pub cell_update_handler: u64,
+    pub preview_parameters_provider: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10215,6 +10249,10 @@ impl UIKitRuntime {
             Some("UITabSidebarScrollTarget")
         } else if w.table_view_diffable_data_sources.contains_key(&handle) {
             Some("UITableViewDiffableDataSource")
+        } else if w.table_view_diffable_data_source_references.contains_key(&handle) {
+            Some("UITableViewDiffableDataSourceReference")
+        } else if w.table_view_drop_placeholders.contains_key(&handle) {
+            Some("UITableViewDropPlaceholder")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
