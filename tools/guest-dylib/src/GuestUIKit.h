@@ -6917,6 +6917,52 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UISearchTextField : UITextField {
+@public
+    NSMutableArray *_tokens;
+    NSArray *_searchSuggestions;
+    id _tokenBackgroundColor;
+    BOOL _allowsCopyingTokens;
+    BOOL _allowsDeletingTokens;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSArray *)tokens;
+- (void)setTokens:(NSArray *)tokens;
+- (NSArray *)searchSuggestions;
+- (void)setSearchSuggestions:(NSArray *)suggestions;
+- (id)tokenBackgroundColor;
+- (void)setTokenBackgroundColor:(id)color;
+- (BOOL)allowsCopyingTokens;
+- (void)setAllowsCopyingTokens:(BOOL)allows;
+- (BOOL)allowsDeletingTokens;
+- (void)setAllowsDeletingTokens:(BOOL)allows;
+- (void)insertToken:(id)token atIndex:(NSInteger)index;
+- (void)removeTokenAtIndex:(NSInteger)index;
+- (id)positionOfTokenAtIndex:(NSInteger)index;
+- (void)replaceTextualPortionOfRange:(id)range
+                           withToken:(id)token
+                             atIndex:(NSInteger)index;
+- (NSArray *)tokensInRange:(id)range;
+- (id)textualRange;
+- (NSString *)description;
+@end
+
+@interface UISearchToken : NSObject {
+@public
+    id _icon;
+    NSString *_text;
+    id _representedObject;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithIcon:(id)icon text:(NSString *)text;
++ (id)tokenWithIcon:(id)icon text:(NSString *)text;
+- (id)representedObject;
+- (void)setRepresentedObject:(id)representedObject;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

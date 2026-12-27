@@ -646,3 +646,5 @@ build_one searchcontainerviewcontroller GateSearchContainerViewControllerApp com
 build_one searchdisplaycontroller GateSearchDisplayControllerApp com.example.gate.searchdisplaycontroller
 build_one searchsuggestionitem GateSearchSuggestionItemApp com.example.gate.searchsuggestionitem
 build_one searchtab GateSearchTabApp com.example.gate.searchtab
+build_one searchtextfield GateSearchTextFieldApp com.example.gate.searchtextfield
+build_one searchtoken GateSearchTokenApp com.example.gate.searchtoken

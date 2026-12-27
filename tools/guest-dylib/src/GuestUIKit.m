@@ -22710,3 +22710,107 @@ viewControllerProvider:(id)provider {
         (int)_automaticallyActivatesSearch];
 }
 @end
+
+@implementation UISearchTextField
+- (id)init {
+    self = [super init];
+    if (self) {
+        _tokens = [[NSMutableArray alloc] init];
+        _searchSuggestions = nil;
+        _tokenBackgroundColor = nil;
+        _allowsCopyingTokens = YES;
+        _allowsDeletingTokens = YES;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSArray *)tokens { return _tokens; }
+- (void)setTokens:(NSArray *)tokens {
+    _tokens = tokens == nil
+        ? [[NSMutableArray alloc] init]
+        : [NSMutableArray arrayWithArray:tokens];
+}
+- (NSArray *)searchSuggestions { return _searchSuggestions; }
+- (void)setSearchSuggestions:(NSArray *)suggestions {
+    _searchSuggestions = suggestions;
+}
+- (id)tokenBackgroundColor { return _tokenBackgroundColor; }
+- (void)setTokenBackgroundColor:(id)color {
+    _tokenBackgroundColor = color;
+}
+- (BOOL)allowsCopyingTokens { return _allowsCopyingTokens; }
+- (void)setAllowsCopyingTokens:(BOOL)allows {
+    _allowsCopyingTokens = allows;
+}
+- (BOOL)allowsDeletingTokens { return _allowsDeletingTokens; }
+- (void)setAllowsDeletingTokens:(BOOL)allows {
+    _allowsDeletingTokens = allows;
+}
+- (void)insertToken:(id)token atIndex:(NSInteger)index {
+    if (token == nil || index < 0 ||
+        (NSUInteger)index > [_tokens count]) {
+        return;
+    }
+    [_tokens insertObject:token atIndex:(NSUInteger)index];
+}
+- (void)removeTokenAtIndex:(NSInteger)index {
+    if (index < 0 ||
+        (NSUInteger)index >= [_tokens count]) {
+        return;
+    }
+    [_tokens removeObjectAtIndex:(NSUInteger)index];
+}
+- (id)positionOfTokenAtIndex:(NSInteger)index {
+    // No text layout exists,
+    // so no position is faked.
+    return nil;
+}
+- (void)replaceTextualPortionOfRange:(id)range
+                           withToken:(id)token
+                             atIndex:(NSInteger)index {
+    [self insertToken:token atIndex:index];
+}
+- (NSArray *)tokensInRange:(id)range { return _tokens; }
+- (id)textualRange { return nil; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISearchTextField: tokens=%lu searchSuggestions=%lu allowsCopyingTokens=%d allowsDeletingTokens=%d>",
+        (unsigned long)[_tokens count],
+        (unsigned long)[_searchSuggestions count],
+        (int)_allowsCopyingTokens,
+        (int)_allowsDeletingTokens];
+}
+@end
+
+@implementation UISearchToken
+- (id)init {
+    self = [super init];
+    if (self) {
+        _icon = nil;
+        _text = nil;
+        _representedObject = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithIcon:(id)icon text:(NSString *)text {
+    self = [self init];
+    if (self) {
+        _icon = icon;
+        _text = text;
+    }
+    return self;
+}
++ (id)tokenWithIcon:(id)icon text:(NSString *)text {
+    return [[self alloc] initWithIcon:icon text:text];
+}
+- (id)representedObject { return _representedObject; }
+- (void)setRepresentedObject:(id)representedObject {
+    _representedObject = representedObject;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISearchToken: text=%@ icon=%@ representedObject=%@>",
+        _text, _icon, _representedObject];
+}
+@end
