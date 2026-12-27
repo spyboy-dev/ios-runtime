@@ -3862,6 +3862,20 @@ impl UIKitRuntime {
             ("UISearchDisplayController", Some("NSObject")),
             ("UISearchSuggestionItem", Some("NSObject")),
             ("UISearchTab", Some("UITab")),
+            ("UISearchTextField", Some("UITextField")),
+            ("UISearchToken", Some("NSObject")),
+            ("UIShadowProperties", Some("NSObject")),
+            ("UIShape", Some("NSObject")),
+            ("UIShapeResolutionContext", Some("NSObject")),
+            ("UISliderTick", Some("NSObject")),
+            ("UISliderTrackConfiguration", Some("NSObject")),
+            ("UISmartReplySuggestion", Some("UIInputSuggestion")),
+            ("UISnapBehavior", Some("UIDynamicBehavior")),
+            ("UISplitArrangement", Some("UIArrangement")),
+            ("UISplitArrangementDimension", Some("NSObject")),
+            ("UISplitArrangementDimensionRange", Some("NSObject")),
+            ("UISplitArrangementViewProperties", Some("NSObject")),
+            ("UISpringLoadedInteraction", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18227,6 +18241,1032 @@ mod tests {
             DispatchValue::Int(reg));
     }
 
+
+
+
+    #[test]
+    fn shadow_properties_and_shape_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let sp = "UIShadowProperties";
+        let sh = "UIShape";
+
+        let s = rt.alloc_aux(sp);
+        rt.setup_aux_state(s, sp);
+        send(&mut rt, sp, "init", s, &[]);
+        assert_eq!(send(&mut rt, sp, "color", s, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sp, "offset", s, &[]),
+            DispatchValue::Size(CGSize::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, sp, "opacity", s, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, sp, "radius", s, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, sp, "path", s, &[]), DispatchValue::Object(0));
+        let color = rt.alloc_aux("NSObject");
+        let path = rt.alloc_aux("NSObject");
+        send(&mut rt, sp, "setColor:", s, &[DispatchArg::Object(color)]);
+        send(&mut rt, sp, "setOffset:", s,
+            &[DispatchArg::Size(CGSize::new(2.0, -3.0))]);
+        send(&mut rt, sp, "setOpacity:", s, &[DispatchArg::Number(0.5)]);
+        send(&mut rt, sp, "setRadius:", s, &[DispatchArg::Number(8.0)]);
+        send(&mut rt, sp, "setPath:", s, &[DispatchArg::Object(path)]);
+        assert_eq!(send(&mut rt, sp, "color", s, &[]), DispatchValue::Object(color));
+        assert_eq!(send(&mut rt, sp, "offset", s, &[]),
+            DispatchValue::Size(CGSize::new(2.0, -3.0)));
+        assert_eq!(send(&mut rt, sp, "opacity", s, &[]), DispatchValue::Double(0.5));
+        assert_eq!(send(&mut rt, sp, "radius", s, &[]), DispatchValue::Double(8.0));
+        assert_eq!(send(&mut rt, sp, "path", s, &[]), DispatchValue::Object(path));
+        match send(&mut rt, sp, "description", s, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("opacity=0.5"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(sp, "setOpacity:", s,
+            &[DispatchArg::Number(2.0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(sp, "setRadius:", s,
+            &[DispatchArg::Number(-1.0)]).is_err());
+        assert!(rt.dispatch_value(sp, "setColor:", s,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(sp, "setOffset:", s,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(sp, "setPath:", s,
+            &[DispatchArg::Bool(true)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, sp, "opacity", s, &[]), DispatchValue::Double(0.5));
+        assert_eq!(send(&mut rt, sp, "color", s, &[]), DispatchValue::Object(color));
+        send(&mut rt, sp, "init", s, &[]);
+        assert_eq!(send(&mut rt, sp, "color", s, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sp, "opacity", s, &[]), DispatchValue::Double(0.0));
+        send(&mut rt, sp, "initWithCoder:", s, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, sp, "radius", s, &[]), DispatchValue::Double(0.0));
+
+        let w = rt.alloc_aux(sh);
+        rt.setup_aux_state(w, sh);
+        send(&mut rt, sh, "init", w, &[]);
+        match send(&mut rt, sh, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("kind=rect"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let capsule = match rt.dispatch_class(sh, "capsuleShape", &[]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("factory {other:?}"),
+        };
+        assert!(capsule != 0 && capsule != w);
+        match send(&mut rt, sh, "description", capsule, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("kind=capsule"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let rounded = match rt.dispatch_class(sh,
+            "rectShapeWithCornerRadius:cornerCurve:maskedCorners:",
+            &[DispatchArg::Number(12.0), DispatchArg::Int(1),
+              DispatchArg::Int(5)]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("factory {other:?}"),
+        };
+        match send(&mut rt, sh, "description", rounded, &[]) {
+            DispatchValue::Text(d) => {
+                assert!(d.contains("kind=rect"), "{d}");
+                assert!(d.contains("cornerRadius=12"), "{d}");
+                assert!(d.contains("maskedCorners=5"), "{d}");
+            }
+            other => panic!("description {other:?}"),
+        }
+        let fixed = match rt.dispatch_class(sh,
+            "fixedRectShapeWithRect:cornerRadius:",
+            &[DispatchArg::Rect(CGRect::new(1.0, 2.0, 30.0, 40.0)),
+              DispatchArg::Number(4.0)]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("factory {other:?}"),
+        };
+        match send(&mut rt, sh, "description", fixed, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("kind=fixedRect"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let bezier = rt.alloc_aux("NSObject");
+        let path_shape = match rt.dispatch_class(sh, "shapeWithBezierPath:",
+            &[DispatchArg::Object(bezier)]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("factory {other:?}"),
+        };
+        match send(&mut rt, sh, "description", path_shape, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("kind=bezierPath"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let inset = match send(&mut rt, sh, "shapeByApplyingInset:", rounded,
+            &[DispatchArg::Number(3.0)]) {
+            DispatchValue::Object(v) => v,
+            other => panic!("inset {other:?}"),
+        };
+        assert!(inset != rounded);
+        match send(&mut rt, sh, "description", inset, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("inset=3"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let resolved = match send(&mut rt, sh, "resolvedShapeInContext:", rounded,
+            &[DispatchArg::Object(0)]) {
+            DispatchValue::Object(v) => v,
+            other => panic!("resolved {other:?}"),
+        };
+        assert!(resolved != 0);
+        let err = rt.dispatch_class(sh, "rectShapeWithCornerRadius:",
+            &[DispatchArg::Number(-2.0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_class(sh, "shapeWithBezierPath:",
+            &[DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_class(sh, "shapeWithProvider:",
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_class(sh,
+            "rectShapeWithCornerRadius:cornerCurve:maskedCorners:",
+            &[DispatchArg::Number(4.0), DispatchArg::Int(9),
+              DispatchArg::Int(5)]).is_err());
+        assert!(rt.dispatch_value(sh, "shapeByApplyingInset:", rounded,
+            &[DispatchArg::Text("x".into())]).is_err());
+        // Old values stay after refused calls.
+        match send(&mut rt, sh, "description", rounded, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("cornerRadius=12"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        send(&mut rt, sh, "init", w, &[]);
+        send(&mut rt, sh, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(sp, "capsuleShape", s, &[]).is_err());
+        assert!(rt.dispatch_value(sp, "shapeByApplyingInset:", s,
+            &[DispatchArg::Number(1.0)]).is_err());
+        assert!(rt.dispatch_value(sh, "opacity", w, &[]).is_err());
+        assert!(rt.dispatch_value(sh, "setColor:", w,
+            &[DispatchArg::Object(color)]).is_err());
+        assert_eq!(send(&mut rt, sp, "isEqual:", s,
+            &[DispatchArg::Object(s)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sp, "isEqual:", s,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sp, "hash", s, &[]), DispatchValue::Int(s));
+        assert_eq!(send(&mut rt, sh, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sh, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sh, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn shape_resolution_context_and_slider_tick_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let cx = "UIShapeResolutionContext";
+        let tk = "UISliderTick";
+
+        let c = rt.alloc_aux(cx);
+        rt.setup_aux_state(c, cx);
+        send(&mut rt, cx, "init", c, &[]);
+        assert_eq!(send(&mut rt, cx, "contentShape", c, &[]),
+            DispatchValue::Object(0));
+        let shape = rt.alloc_aux("UIShape");
+        send(&mut rt, cx, "setContentShape:", c,
+            &[DispatchArg::Object(shape)]);
+        assert_eq!(send(&mut rt, cx, "contentShape", c, &[]),
+            DispatchValue::Object(shape));
+        match send(&mut rt, cx, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("contentShape="), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(cx, "setContentShape:", c,
+            &[DispatchArg::Int(3)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(cx, "initWithContentShape:", c,
+            &[DispatchArg::Text("x".into())]).is_err());
+        // Old value stays after refused sets.
+        assert_eq!(send(&mut rt, cx, "contentShape", c, &[]),
+            DispatchValue::Object(shape));
+        let shape2 = rt.alloc_aux("UIShape");
+        send(&mut rt, cx, "initWithContentShape:", c,
+            &[DispatchArg::Object(shape2)]);
+        assert_eq!(send(&mut rt, cx, "contentShape", c, &[]),
+            DispatchValue::Object(shape2));
+        send(&mut rt, cx, "init", c, &[]);
+        assert_eq!(send(&mut rt, cx, "contentShape", c, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, cx, "initWithCoder:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, cx, "contentShape", c, &[]),
+            DispatchValue::Object(0));
+
+        let w = rt.alloc_aux(tk);
+        rt.setup_aux_state(w, tk);
+        send(&mut rt, tk, "init", w, &[]);
+        assert_eq!(send(&mut rt, tk, "position", w, &[]),
+            DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, tk, "title", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tk, "image", w, &[]),
+            DispatchValue::Object(0));
+        let image = rt.alloc_aux("NSObject");
+        let tick = match rt.dispatch_class(tk,
+            "tickWithPosition:title:image:",
+            &[DispatchArg::Number(0.5),
+              DispatchArg::Text("Mid".into()),
+              DispatchArg::Object(image)]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("factory {other:?}"),
+        };
+        assert!(tick != 0 && tick != w);
+        assert_eq!(send(&mut rt, tk, "position", tick, &[]),
+            DispatchValue::Double(0.5));
+        assert_eq!(send(&mut rt, tk, "title", tick, &[]),
+            DispatchValue::Text("Mid".into()));
+        assert_eq!(send(&mut rt, tk, "image", tick, &[]),
+            DispatchValue::Object(image));
+        match send(&mut rt, tk, "description", tick, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("position=0.5"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        send(&mut rt, tk, "setPosition:", tick, &[DispatchArg::Number(0.75)]);
+        send(&mut rt, tk, "setTitle:", tick,
+            &[DispatchArg::Text("High".into())]);
+        assert_eq!(send(&mut rt, tk, "position", tick, &[]),
+            DispatchValue::Double(0.75));
+        assert_eq!(send(&mut rt, tk, "title", tick, &[]),
+            DispatchValue::Text("High".into()));
+        let err = rt.dispatch_class(tk, "tickWithPosition:title:image:",
+            &[DispatchArg::Number(2.0),
+              DispatchArg::Text("X".into()),
+              DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_class(tk, "tickWithPosition:title:image:",
+            &[DispatchArg::Number(0.5), DispatchArg::Int(3),
+              DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(tk, "setPosition:", tick,
+            &[DispatchArg::Number(-1.0)]).is_err());
+        assert!(rt.dispatch_value(tk, "setTitle:", tick,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(tk, "setImage:", tick,
+            &[DispatchArg::Bool(true)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, tk, "position", tick, &[]),
+            DispatchValue::Double(0.75));
+        assert_eq!(send(&mut rt, tk, "title", tick, &[]),
+            DispatchValue::Text("High".into()));
+        send(&mut rt, tk, "initWithPosition:title:image:", w,
+            &[DispatchArg::Number(0.25),
+              DispatchArg::Text("Low".into()),
+              DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tk, "position", w, &[]),
+            DispatchValue::Double(0.25));
+        send(&mut rt, tk, "init", w, &[]);
+        assert_eq!(send(&mut rt, tk, "position", w, &[]),
+            DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, tk, "title", w, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, tk, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(cx, "position", c, &[]).is_err());
+        assert!(rt.dispatch_value(cx, "tickWithPosition:title:image:", c,
+            &[DispatchArg::Number(0.5),
+              DispatchArg::Text("X".into()),
+              DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(tk, "contentShape", w, &[]).is_err());
+        assert!(rt.dispatch_value(tk, "setContentShape:", w,
+            &[DispatchArg::Object(shape)]).is_err());
+        assert_eq!(send(&mut rt, cx, "isEqual:", c,
+            &[DispatchArg::Object(c)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cx, "isEqual:", c,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cx, "hash", c, &[]), DispatchValue::Int(c));
+        assert_eq!(send(&mut rt, tk, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tk, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tk, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn slider_track_configuration_and_smart_reply_suggestion_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let tc = "UISliderTrackConfiguration";
+        let sr = "UISmartReplySuggestion";
+
+        let c = rt.alloc_aux(tc);
+        rt.setup_aux_state(c, tc);
+        send(&mut rt, tc, "init", c, &[]);
+        assert_eq!(send(&mut rt, tc, "ticks", c, &[]),
+            DispatchValue::Objects(Vec::new()));
+        assert_eq!(send(&mut rt, tc, "allowsTickValuesOnly", c, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tc, "minimumEnabledValue", c, &[]),
+            DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, tc, "maximumEnabledValue", c, &[]),
+            DispatchValue::Double(1.0));
+        assert_eq!(send(&mut rt, tc, "neutralValue", c, &[]),
+            DispatchValue::Double(0.0));
+        let tick1 = rt.alloc_aux("UISliderTick");
+        let tick2 = rt.alloc_aux("UISliderTick");
+        let made = match rt.dispatch_class(tc, "configurationWithTicks:",
+            &[DispatchArg::Objects(vec![tick1, tick2])]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("factory {other:?}"),
+        };
+        assert!(made != 0 && made != c);
+        assert_eq!(send(&mut rt, tc, "ticks", made, &[]),
+            DispatchValue::Objects(vec![tick1, tick2]));
+        let numbered = match rt.dispatch_class(tc,
+            "configurationWithNumberOfTicks:",
+            &[DispatchArg::Int(3)]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("factory {other:?}"),
+        };
+        let gen = match send(&mut rt, tc, "ticks", numbered, &[]) {
+            DispatchValue::Objects(v) => v,
+            other => panic!("ticks {other:?}"),
+        };
+        assert_eq!(gen.len(), 3);
+        assert_eq!(send(&mut rt, "UISliderTick", "position", gen[0], &[]),
+            DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, "UISliderTick", "position", gen[1], &[]),
+            DispatchValue::Double(0.5));
+        assert_eq!(send(&mut rt, "UISliderTick", "position", gen[2], &[]),
+            DispatchValue::Double(1.0));
+        send(&mut rt, tc, "setAllowsTickValuesOnly:", c,
+            &[DispatchArg::Bool(false)]);
+        send(&mut rt, tc, "setMinimumEnabledValue:", c,
+            &[DispatchArg::Number(0.25)]);
+        send(&mut rt, tc, "setMaximumEnabledValue:", c,
+            &[DispatchArg::Number(0.75)]);
+        send(&mut rt, tc, "setNeutralValue:", c,
+            &[DispatchArg::Number(0.5)]);
+        send(&mut rt, tc, "setTicks:", c,
+            &[DispatchArg::Objects(vec![tick1])]);
+        assert_eq!(send(&mut rt, tc, "allowsTickValuesOnly", c, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tc, "neutralValue", c, &[]),
+            DispatchValue::Double(0.5));
+        match send(&mut rt, tc, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("neutralValue=0.5"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_class(tc, "configurationWithTicks:",
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_class(tc, "configurationWithTicks:",
+            &[DispatchArg::Objects(vec![0])]).is_err());
+        assert!(rt.dispatch_class(tc, "configurationWithNumberOfTicks:",
+            &[DispatchArg::Int(-1)]).is_err());
+        assert!(rt.dispatch_class(tc, "configurationWithNumberOfTicks:",
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(tc, "setTicks:", c,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(tc, "setAllowsTickValuesOnly:", c,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(tc, "setMinimumEnabledValue:", c,
+            &[DispatchArg::Number(2.0)]).is_err());
+        assert!(rt.dispatch_value(tc, "setMaximumEnabledValue:", c,
+            &[DispatchArg::Number(0.0)]).is_err());
+        assert!(rt.dispatch_value(tc, "setNeutralValue:", c,
+            &[DispatchArg::Bool(true)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, tc, "ticks", c, &[]),
+            DispatchValue::Objects(vec![tick1]));
+        assert_eq!(send(&mut rt, tc, "minimumEnabledValue", c, &[]),
+            DispatchValue::Double(0.25));
+        assert_eq!(send(&mut rt, tc, "maximumEnabledValue", c, &[]),
+            DispatchValue::Double(0.75));
+        send(&mut rt, tc, "initWithTicks:", c,
+            &[DispatchArg::Objects(vec![tick2])]);
+        assert_eq!(send(&mut rt, tc, "ticks", c, &[]),
+            DispatchValue::Objects(vec![tick2]));
+        assert_eq!(send(&mut rt, tc, "allowsTickValuesOnly", c, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, tc, "init", c, &[]);
+        assert_eq!(send(&mut rt, tc, "ticks", c, &[]),
+            DispatchValue::Objects(Vec::new()));
+        send(&mut rt, tc, "initWithCoder:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tc, "neutralValue", c, &[]),
+            DispatchValue::Double(0.0));
+
+        let w = rt.alloc_aux(sr);
+        rt.setup_aux_state(w, sr);
+        send(&mut rt, sr, "init", w, &[]);
+        assert_eq!(send(&mut rt, sr, "smartReply", w, &[]),
+            DispatchValue::Object(0));
+        let made = match rt.dispatch_class(sr, "suggestionWithSmartReply:",
+            &[DispatchArg::Text("Sounds good".into())]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("factory {other:?}"),
+        };
+        assert!(made != 0 && made != w);
+        assert_eq!(send(&mut rt, sr, "smartReply", made, &[]),
+            DispatchValue::Text("Sounds good".into()));
+        send(&mut rt, sr, "setSmartReply:", w,
+            &[DispatchArg::Text("On my way".into())]);
+        assert_eq!(send(&mut rt, sr, "smartReply", w, &[]),
+            DispatchValue::Text("On my way".into()));
+        match send(&mut rt, sr, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("smartReply=On my way"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(sr, "setSmartReply:", w,
+            &[DispatchArg::Int(3)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_class(sr, "suggestionWithSmartReply:",
+            &[DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(sr, "initWithSmartReply:", w,
+            &[DispatchArg::Number(1.0)]).is_err());
+        // Old value stays after refused sets.
+        assert_eq!(send(&mut rt, sr, "smartReply", w, &[]),
+            DispatchValue::Text("On my way".into()));
+        send(&mut rt, sr, "initWithSmartReply:", w,
+            &[DispatchArg::Text("Thanks".into())]);
+        assert_eq!(send(&mut rt, sr, "smartReply", w, &[]),
+            DispatchValue::Text("Thanks".into()));
+        send(&mut rt, sr, "init", w, &[]);
+        assert_eq!(send(&mut rt, sr, "smartReply", w, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, sr, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(tc, "smartReply", c, &[]).is_err());
+        assert!(rt.dispatch_value(tc, "setSmartReply:", c,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(sr, "ticks", w, &[]).is_err());
+        assert!(rt.dispatch_value(sr, "configurationWithTicks:", w,
+            &[DispatchArg::Objects(vec![tick1])]).is_err());
+        assert_eq!(send(&mut rt, tc, "isEqual:", c,
+            &[DispatchArg::Object(c)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tc, "isEqual:", c,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tc, "hash", c, &[]), DispatchValue::Int(c));
+        assert_eq!(send(&mut rt, sr, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sr, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sr, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn snap_behavior_and_split_arrangement_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let sb = "UISnapBehavior";
+        let sa = "UISplitArrangement";
+
+        let c = rt.alloc_aux(sb);
+        rt.setup_aux_state(c, sb);
+        send(&mut rt, sb, "init", c, &[]);
+        assert_eq!(send(&mut rt, sb, "item", c, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sb, "snapPoint", c, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, sb, "damping", c, &[]),
+            DispatchValue::Double(0.5));
+        let item = rt.alloc_aux("NSObject");
+        send(&mut rt, sb, "initWithItem:snapTo:", c,
+            &[DispatchArg::Object(item),
+              DispatchArg::Point(CGPoint::new(100.0, 200.0))]);
+        assert_eq!(send(&mut rt, sb, "item", c, &[]),
+            DispatchValue::Object(item));
+        assert_eq!(send(&mut rt, sb, "snapPoint", c, &[]),
+            DispatchValue::Point(CGPoint::new(100.0, 200.0)));
+        send(&mut rt, sb, "setSnapPoint:", c,
+            &[DispatchArg::Point(CGPoint::new(50.0, 60.0))]);
+        send(&mut rt, sb, "setDamping:", c,
+            &[DispatchArg::Number(0.25)]);
+        assert_eq!(send(&mut rt, sb, "snapPoint", c, &[]),
+            DispatchValue::Point(CGPoint::new(50.0, 60.0)));
+        assert_eq!(send(&mut rt, sb, "damping", c, &[]),
+            DispatchValue::Double(0.25));
+        match send(&mut rt, sb, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("damping=0.25"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(sb, "initWithItem:snapTo:", c,
+            &[DispatchArg::Object(0),
+              DispatchArg::Point(CGPoint::new(1.0, 2.0))]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(sb, "initWithItem:snapToPoint:", c,
+            &[DispatchArg::Object(item), DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(sb, "setSnapPoint:", c,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(sb, "setDamping:", c,
+            &[DispatchArg::Number(2.0)]).is_err());
+        assert!(rt.dispatch_value(sb, "setDamping:", c,
+            &[DispatchArg::Bool(true)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, sb, "item", c, &[]),
+            DispatchValue::Object(item));
+        assert_eq!(send(&mut rt, sb, "damping", c, &[]),
+            DispatchValue::Double(0.25));
+        send(&mut rt, sb, "initWithItem:snapToPoint:", c,
+            &[DispatchArg::Object(item),
+              DispatchArg::Point(CGPoint::new(10.0, 20.0))]);
+        assert_eq!(send(&mut rt, sb, "snapPoint", c, &[]),
+            DispatchValue::Point(CGPoint::new(10.0, 20.0)));
+        assert_eq!(send(&mut rt, sb, "damping", c, &[]),
+            DispatchValue::Double(0.5));
+        send(&mut rt, sb, "init", c, &[]);
+        assert_eq!(send(&mut rt, sb, "item", c, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, sb, "initWithCoder:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, sb, "damping", c, &[]),
+            DispatchValue::Double(0.5));
+
+        let w = rt.alloc_aux(sa);
+        rt.setup_aux_state(w, sa);
+        send(&mut rt, sa, "init", w, &[]);
+        assert_eq!(send(&mut rt, sa, "axes", w, &[]),
+            DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, sa, "minimum", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sa, "preferred", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sa, "maximum", w, &[]),
+            DispatchValue::Object(0));
+        let dim_min = rt.alloc_aux("NSObject");
+        let dim_pref = rt.alloc_aux("NSObject");
+        let dim_max = rt.alloc_aux("NSObject");
+        send(&mut rt, sa, "setMinimum:", w,
+            &[DispatchArg::Object(dim_min)]);
+        send(&mut rt, sa, "setPreferred:", w,
+            &[DispatchArg::Object(dim_pref)]);
+        send(&mut rt, sa, "setMaximum:", w,
+            &[DispatchArg::Object(dim_max)]);
+        let horiz = match send(&mut rt, sa, "axes:", w,
+            &[DispatchArg::Int(1)]) {
+            DispatchValue::Object(v) => v,
+            other => panic!("axes: {other:?}"),
+        };
+        assert!(horiz != 0 && horiz != w);
+        assert_eq!(send(&mut rt, sa, "axes", horiz, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sa, "minimum", horiz, &[]),
+            DispatchValue::Object(dim_min));
+        assert_eq!(send(&mut rt, sa, "axes", w, &[]),
+            DispatchValue::Int(3));
+        send(&mut rt, sa, "setAxes:", w, &[DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, sa, "axes", w, &[]),
+            DispatchValue::Int(2));
+        match send(&mut rt, sa, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("axes=2"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(sa, "axes:", w,
+            &[DispatchArg::Int(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(sa, "setAxes:", w,
+            &[DispatchArg::Int(4)]).is_err());
+        assert!(rt.dispatch_value(sa, "setAxes:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(sa, "setMinimum:", w,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(sa, "setPreferred:", w,
+            &[DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(sa, "setMaximum:", w,
+            &[DispatchArg::Number(1.0)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, sa, "axes", w, &[]),
+            DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, sa, "minimum", w, &[]),
+            DispatchValue::Object(dim_min));
+        send(&mut rt, sa, "init", w, &[]);
+        assert_eq!(send(&mut rt, sa, "axes", w, &[]),
+            DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, sa, "minimum", w, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, sa, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(sb, "axes", c, &[]).is_err());
+        assert!(rt.dispatch_value(sb, "setMinimum:", c,
+            &[DispatchArg::Object(dim_min)]).is_err());
+        assert!(rt.dispatch_value(sa, "damping", w, &[]).is_err());
+        assert!(rt.dispatch_value(sa, "initWithItem:snapTo:", w,
+            &[DispatchArg::Object(item),
+              DispatchArg::Point(CGPoint::new(1.0, 2.0))]).is_err());
+        assert_eq!(send(&mut rt, sb, "isEqual:", c,
+            &[DispatchArg::Object(c)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sb, "isEqual:", c,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sb, "hash", c, &[]), DispatchValue::Int(c));
+        assert_eq!(send(&mut rt, sa, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sa, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sa, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn split_arrangement_dimension_and_range_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let dim = "UISplitArrangementDimension";
+        let range = "UISplitArrangementDimensionRange";
+        let obj_of = |v: DispatchValue| match v {
+            DispatchValue::Object(v) => v,
+            other => panic!("object {other:?}"),
+        };
+
+        let auto = obj_of(rt.dispatch_class(dim, "automaticDimension", &[]).unwrap());
+        assert_eq!(send(&mut rt, dim, "kind", auto, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dim, "value", auto, &[]), DispatchValue::Double(0.0));
+        let abs = obj_of(rt.dispatch_class(dim, "absoluteDimension:",
+            &[DispatchArg::Number(320.0)]).unwrap());
+        assert_eq!(send(&mut rt, dim, "kind", abs, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dim, "value", abs, &[]), DispatchValue::Double(320.0));
+        let frac = obj_of(rt.dispatch_class(dim, "fractionalDimension:",
+            &[DispatchArg::Number(0.6)]).unwrap());
+        assert_eq!(send(&mut rt, dim, "kind", frac, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, dim, "value", frac, &[]), DispatchValue::Double(0.6));
+        let intr = obj_of(rt.dispatch_class(dim, "intrinsicDimension", &[]).unwrap());
+        assert_eq!(send(&mut rt, dim, "kind", intr, &[]), DispatchValue::Int(3));
+        match send(&mut rt, dim, "description", abs, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("kind=1 value=320"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_class(dim, "absoluteDimension:",
+            &[DispatchArg::Number(-1.0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_class(dim, "fractionalDimension:",
+            &[DispatchArg::Number(1.5)]).is_err());
+        assert!(rt.dispatch_class(dim, "fractionalDimension:",
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_class(dim, "absoluteDimension:",
+            &[DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_class(dim, "absoluteDimension:",
+            &[DispatchArg::Object(0)]).is_err());
+        // Instance factory refuses too, receiver stays.
+        assert!(rt.dispatch_value(dim, "absoluteDimension:", abs,
+            &[DispatchArg::Number(-5.0)]).is_err());
+        assert_eq!(send(&mut rt, dim, "value", abs, &[]), DispatchValue::Double(320.0));
+        let copied = obj_of(send(&mut rt, dim, "copy", abs, &[]));
+        assert!(copied != 0 && copied != abs);
+        assert_eq!(send(&mut rt, dim, "value", copied, &[]), DispatchValue::Double(320.0));
+        send(&mut rt, dim, "init", abs, &[]);
+        assert_eq!(send(&mut rt, dim, "kind", abs, &[]), DispatchValue::Int(0));
+        send(&mut rt, dim, "initWithCoder:", abs, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, dim, "value", abs, &[]), DispatchValue::Double(0.0));
+
+        let w = rt.alloc_aux(range);
+        rt.setup_aux_state(w, range);
+        send(&mut rt, range, "init", w, &[]);
+        assert_eq!(send(&mut rt, range, "minimum", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, range, "preferred", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, range, "maximum", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, range, "setMinimum:", w, &[DispatchArg::Object(frac)]);
+        send(&mut rt, range, "setPreferred:", w, &[DispatchArg::Object(copied)]);
+        send(&mut rt, range, "setMaximum:", w, &[DispatchArg::Object(intr)]);
+        assert_eq!(send(&mut rt, range, "minimum", w, &[]), DispatchValue::Object(frac));
+        assert_eq!(send(&mut rt, range, "preferred", w, &[]), DispatchValue::Object(copied));
+        assert_eq!(send(&mut rt, range, "maximum", w, &[]), DispatchValue::Object(intr));
+        match send(&mut rt, range, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains(&format!("preferred={copied}")), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(range, "setMinimum:", w,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(range, "setPreferred:", w,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(range, "setMaximum:", w,
+            &[DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(range, "setMaximum:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, range, "minimum", w, &[]), DispatchValue::Object(frac));
+        assert_eq!(send(&mut rt, range, "maximum", w, &[]), DispatchValue::Object(intr));
+        let range_copy = obj_of(send(&mut rt, range, "copy", w, &[]));
+        assert!(range_copy != 0 && range_copy != w);
+        assert_eq!(send(&mut rt, range, "preferred", range_copy, &[]),
+            DispatchValue::Object(copied));
+        send(&mut rt, range, "init", w, &[]);
+        assert_eq!(send(&mut rt, range, "minimum", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, range, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, range, "maximum", w, &[]), DispatchValue::Object(0));
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(dim, "minimum", frac, &[]).is_err());
+        assert!(rt.dispatch_value(dim, "setPreferred:", frac,
+            &[DispatchArg::Object(copied)]).is_err());
+        assert!(rt.dispatch_value(range, "kind", w, &[]).is_err());
+        assert!(rt.dispatch_value(range, "absoluteDimension:", w,
+            &[DispatchArg::Number(1.0)]).is_err());
+        assert_eq!(send(&mut rt, dim, "isEqual:", frac,
+            &[DispatchArg::Object(frac)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dim, "isEqual:", frac,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dim, "hash", frac, &[]), DispatchValue::Int(frac));
+        assert_eq!(send(&mut rt, range, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, range, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, range, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn split_view_properties_and_spring_loaded_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let props = "UISplitArrangementViewProperties";
+        let spring = "UISpringLoadedInteraction";
+
+        let c = rt.alloc_aux(props);
+        rt.setup_aux_state(c, props);
+        send(&mut rt, props, "init", c, &[]);
+        assert_eq!(send(&mut rt, props, "width", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, props, "height", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, props, "layoutPriority", c, &[]),
+            DispatchValue::Double(0.0));
+        let width = rt.alloc_aux("NSObject");
+        let height = rt.alloc_aux("NSObject");
+        send(&mut rt, props, "setWidth:", c, &[DispatchArg::Object(width)]);
+        send(&mut rt, props, "setHeight:", c, &[DispatchArg::Object(height)]);
+        send(&mut rt, props, "setLayoutPriority:", c,
+            &[DispatchArg::Number(750.0)]);
+        assert_eq!(send(&mut rt, props, "width", c, &[]),
+            DispatchValue::Object(width));
+        assert_eq!(send(&mut rt, props, "height", c, &[]),
+            DispatchValue::Object(height));
+        assert_eq!(send(&mut rt, props, "layoutPriority", c, &[]),
+            DispatchValue::Double(750.0));
+        match send(&mut rt, props, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("layoutPriority=750"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(props, "setWidth:", c,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(props, "setHeight:", c,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(props, "setLayoutPriority:", c,
+            &[DispatchArg::Number(1001.0)]).is_err());
+        assert!(rt.dispatch_value(props, "setLayoutPriority:", c,
+            &[DispatchArg::Number(-1.0)]).is_err());
+        assert!(rt.dispatch_value(props, "setLayoutPriority:", c,
+            &[DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(props, "setLayoutPriority:", c,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert_eq!(send(&mut rt, props, "width", c, &[]),
+            DispatchValue::Object(width));
+        assert_eq!(send(&mut rt, props, "layoutPriority", c, &[]),
+            DispatchValue::Double(750.0));
+        let copied = match send(&mut rt, props, "copy", c, &[]) {
+            DispatchValue::Object(v) => v,
+            other => panic!("copy {other:?}"),
+        };
+        assert!(copied != 0 && copied != c);
+        assert_eq!(send(&mut rt, props, "width", copied, &[]),
+            DispatchValue::Object(width));
+        send(&mut rt, props, "init", c, &[]);
+        assert_eq!(send(&mut rt, props, "width", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, props, "layoutPriority", c, &[]),
+            DispatchValue::Double(0.0));
+        send(&mut rt, props, "initWithCoder:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, props, "height", c, &[]), DispatchValue::Object(0));
+
+        let w = rt.alloc_aux(spring);
+        rt.setup_aux_state(w, spring);
+        send(&mut rt, spring, "init", w, &[]);
+        assert_eq!(send(&mut rt, spring, "interactionBehavior", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, spring, "interactionEffect", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, spring, "activationHandler", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, spring, "view", w, &[]), DispatchValue::Object(0));
+        let handler = rt.alloc_aux("NSObject");
+        send(&mut rt, spring, "initWithActivationHandler:", w,
+            &[DispatchArg::Object(handler)]);
+        assert_eq!(send(&mut rt, spring, "activationHandler", w, &[]),
+            DispatchValue::Object(handler));
+        let behavior = rt.alloc_aux("NSObject");
+        let effect = rt.alloc_aux("NSObject");
+        send(&mut rt, spring,
+            "initWithInteractionBehavior:interactionEffect:activationHandler:", w,
+            &[DispatchArg::Object(behavior), DispatchArg::Object(effect),
+              DispatchArg::Object(handler)]);
+        assert_eq!(send(&mut rt, spring, "interactionBehavior", w, &[]),
+            DispatchValue::Object(behavior));
+        assert_eq!(send(&mut rt, spring, "interactionEffect", w, &[]),
+            DispatchValue::Object(effect));
+        let view = rt.alloc_aux("NSObject");
+        send(&mut rt, spring, "willMoveToView:", w, &[DispatchArg::Object(view)]);
+        send(&mut rt, spring, "didMoveToView", w, &[]);
+        assert_eq!(send(&mut rt, spring, "view", w, &[]),
+            DispatchValue::Object(view));
+        match send(&mut rt, spring, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains(&format!("handler={handler}")), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(spring, "initWithActivationHandler:", w,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(spring,
+            "initWithInteractionBehavior:interactionEffect:activationHandler:", w,
+            &[DispatchArg::Object(behavior), DispatchArg::Object(0),
+              DispatchArg::Object(handler)]).is_err());
+        assert!(rt.dispatch_value(spring,
+            "initWithInteractionBehavior:interactionEffect:activationHandler:", w,
+            &[DispatchArg::Int(1), DispatchArg::Object(effect),
+              DispatchArg::Object(handler)]).is_err());
+        assert!(rt.dispatch_value(spring, "willMoveToView:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert_eq!(send(&mut rt, spring, "interactionBehavior", w, &[]),
+            DispatchValue::Object(behavior));
+        assert_eq!(send(&mut rt, spring, "view", w, &[]),
+            DispatchValue::Object(view));
+        send(&mut rt, spring, "willMoveToView:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, spring, "view", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, spring, "init", w, &[]);
+        assert_eq!(send(&mut rt, spring, "activationHandler", w, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, spring, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, spring, "interactionEffect", w, &[]),
+            DispatchValue::Object(0));
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(props, "interactionBehavior", c, &[]).is_err());
+        assert!(rt.dispatch_value(props, "initWithActivationHandler:", c,
+            &[DispatchArg::Object(handler)]).is_err());
+        assert!(rt.dispatch_value(spring, "width", w, &[]).is_err());
+        assert!(rt.dispatch_value(spring, "setLayoutPriority:", w,
+            &[DispatchArg::Number(1.0)]).is_err());
+        assert_eq!(send(&mut rt, props, "isEqual:", c,
+            &[DispatchArg::Object(c)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, props, "isEqual:", c,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, props, "hash", c, &[]), DispatchValue::Int(c));
+        assert_eq!(send(&mut rt, spring, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, spring, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, spring, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn search_text_field_and_search_token_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let tf = "UISearchTextField";
+        let tk = "UISearchToken";
+
+        let f = rt.alloc_aux(tf);
+        rt.setup_aux_state(f, tf);
+        send(&mut rt, tf, "init", f, &[]);
+        assert_eq!(send(&mut rt, tf, "tokens", f, &[]),
+            DispatchValue::Objects(Vec::new()));
+        assert_eq!(send(&mut rt, tf, "searchSuggestions", f, &[]),
+            DispatchValue::Objects(Vec::new()));
+        assert_eq!(send(&mut rt, tf, "tokenBackgroundColor", f, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tf, "allowsCopyingTokens", f, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tf, "allowsDeletingTokens", f, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tf, "textualRange", f, &[]),
+            DispatchValue::Object(0));
+        let tok1 = rt.alloc_aux(tk);
+        let tok2 = rt.alloc_aux(tk);
+        send(&mut rt, tf, "insertToken:atIndex:", f,
+            &[DispatchArg::Object(tok1), DispatchArg::Int(0)]);
+        send(&mut rt, tf, "insertToken:atIndex:", f,
+            &[DispatchArg::Object(tok2), DispatchArg::Int(0)]);
+        assert_eq!(send(&mut rt, tf, "tokens", f, &[]),
+            DispatchValue::Objects(vec![tok2, tok1]));
+        assert_eq!(send(&mut rt, tf, "tokensInRange:", f,
+            &[DispatchArg::Object(0)]),
+            DispatchValue::Objects(vec![tok2, tok1]));
+        assert_eq!(send(&mut rt, tf, "positionOfTokenAtIndex:", f,
+            &[DispatchArg::Int(0)]), DispatchValue::Object(0));
+        send(&mut rt, tf, "removeTokenAtIndex:", f, &[DispatchArg::Int(0)]);
+        assert_eq!(send(&mut rt, tf, "tokens", f, &[]),
+            DispatchValue::Objects(vec![tok1]));
+        let sugg = rt.alloc_aux("NSObject");
+        send(&mut rt, tf, "setSearchSuggestions:", f,
+            &[DispatchArg::Objects(vec![sugg])]);
+        assert_eq!(send(&mut rt, tf, "searchSuggestions", f, &[]),
+            DispatchValue::Objects(vec![sugg]));
+        let color = rt.alloc_aux("NSObject");
+        send(&mut rt, tf, "setTokenBackgroundColor:", f,
+            &[DispatchArg::Object(color)]);
+        assert_eq!(send(&mut rt, tf, "tokenBackgroundColor", f, &[]),
+            DispatchValue::Object(color));
+        send(&mut rt, tf, "setAllowsCopyingTokens:", f,
+            &[DispatchArg::Bool(false)]);
+        send(&mut rt, tf, "setAllowsDeletingTokens:", f,
+            &[DispatchArg::Int(0)]);
+        assert_eq!(send(&mut rt, tf, "allowsCopyingTokens", f, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tf, "allowsDeletingTokens", f, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, tf, "replaceTextualPortionOfRange:withToken:atIndex:", f,
+            &[DispatchArg::Object(0), DispatchArg::Object(tok2),
+              DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, tf, "tokens", f, &[]),
+            DispatchValue::Objects(vec![tok1, tok2]));
+        send(&mut rt, tf, "setTokens:", f,
+            &[DispatchArg::Objects(vec![tok2])]);
+        assert_eq!(send(&mut rt, tf, "tokens", f, &[]),
+            DispatchValue::Objects(vec![tok2]));
+        let err = rt.dispatch_value(tf, "insertToken:atIndex:", f,
+            &[DispatchArg::Object(tok1), DispatchArg::Int(5)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(tf, "insertToken:atIndex:", f,
+            &[DispatchArg::Object(0), DispatchArg::Int(0)]).is_err());
+        assert!(rt.dispatch_value(tf, "removeTokenAtIndex:", f,
+            &[DispatchArg::Int(9)]).is_err());
+        assert!(rt.dispatch_value(tf, "setTokens:", f,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(tf, "setTokenBackgroundColor:", f,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(tf, "setAllowsCopyingTokens:", f,
+            &[DispatchArg::Int(2)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, tf, "tokens", f, &[]),
+            DispatchValue::Objects(vec![tok2]));
+        assert_eq!(send(&mut rt, tf, "allowsCopyingTokens", f, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, tf, "init", f, &[]);
+        assert_eq!(send(&mut rt, tf, "tokens", f, &[]),
+            DispatchValue::Objects(Vec::new()));
+        assert_eq!(send(&mut rt, tf, "allowsCopyingTokens", f, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, tf, "initWithCoder:", f, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tf, "tokenBackgroundColor", f, &[]),
+            DispatchValue::Object(0));
+
+        let w = rt.alloc_aux(tk);
+        rt.setup_aux_state(w, tk);
+        send(&mut rt, tk, "init", w, &[]);
+        assert_eq!(send(&mut rt, tk, "representedObject", w, &[]),
+            DispatchValue::Object(0));
+        let icon = rt.alloc_aux("NSObject");
+        send(&mut rt, tk, "initWithIcon:text:", w,
+            &[DispatchArg::Object(icon), DispatchArg::Text("Cats".into())]);
+        let represented = rt.alloc_aux("NSObject");
+        send(&mut rt, tk, "setRepresentedObject:", w,
+            &[DispatchArg::Object(represented)]);
+        assert_eq!(send(&mut rt, tk, "representedObject", w, &[]),
+            DispatchValue::Object(represented));
+        match send(&mut rt, tk, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("Cats"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let made = match rt.dispatch_class(tk, "tokenWithIcon:text:",
+            &[DispatchArg::Object(icon),
+              DispatchArg::Text("Dogs".into())]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("factory {other:?}"),
+        };
+        assert!(made != 0 && made != w);
+        match send(&mut rt, tk, "description", made, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("Dogs"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(tk, "initWithIcon:text:", w,
+            &[DispatchArg::Int(3), DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(tk, "initWithIcon:text:", w,
+            &[DispatchArg::Object(icon), DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(tk, "setRepresentedObject:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_class(tk, "tokenWithIcon:text:",
+            &[DispatchArg::Bool(true), DispatchArg::Text("x".into())]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, tk, "representedObject", w, &[]),
+            DispatchValue::Object(represented));
+        send(&mut rt, tk, "init", w, &[]);
+        assert_eq!(send(&mut rt, tk, "representedObject", w, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, tk, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        match send(&mut rt, tk, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(!d.contains("Cats"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(tf, "representedObject", f, &[]).is_err());
+        assert!(rt.dispatch_value(tf, "initWithIcon:text:", f,
+            &[DispatchArg::Object(icon),
+              DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(tk, "tokens", w, &[]).is_err());
+        assert!(rt.dispatch_value(tk, "allowsCopyingTokens", w, &[]).is_err());
+        assert!(rt.dispatch_value(tk, "insertToken:atIndex:", w,
+            &[DispatchArg::Object(tok1), DispatchArg::Int(0)]).is_err());
+        assert_eq!(send(&mut rt, tf, "isEqual:", f,
+            &[DispatchArg::Object(f)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tf, "isEqual:", f,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tf, "hash", f, &[]),
+            DispatchValue::Int(f));
+        assert_eq!(send(&mut rt, tk, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tk, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tk, "hash", w, &[]),
+            DispatchValue::Int(w));
+    }
 
     #[test]
     fn search_suggestion_item_and_search_tab_hold_real_values() {

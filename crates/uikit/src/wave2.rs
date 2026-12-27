@@ -363,6 +363,20 @@ pub struct Wave2State {
     pub search_display_controllers: HashMap<u64, SearchDisplayControllerState>,
     pub search_suggestion_items: HashMap<u64, SearchSuggestionItemState>,
     pub search_tabs: HashMap<u64, SearchTabState>,
+    pub search_text_fields: HashMap<u64, SearchTextFieldState>,
+    pub search_tokens: HashMap<u64, SearchTokenState>,
+    pub shadow_properties: HashMap<u64, ShadowPropertiesState>,
+    pub shapes: HashMap<u64, ShapeState>,
+    pub shape_resolution_contexts: HashMap<u64, ShapeResolutionContextState>,
+    pub slider_ticks: HashMap<u64, SliderTickState>,
+    pub slider_track_configurations: HashMap<u64, SliderTrackConfigurationState>,
+    pub smart_reply_suggestions: HashMap<u64, SmartReplySuggestionState>,
+    pub snap_behaviors: HashMap<u64, SnapBehaviorState>,
+    pub split_arrangements: HashMap<u64, SplitArrangementState>,
+    pub split_arrangement_dimensions: HashMap<u64, SplitArrangementDimensionState>,
+    pub split_arrangement_dimension_ranges: HashMap<u64, SplitArrangementDimensionRangeState>,
+    pub split_arrangement_view_properties: HashMap<u64, SplitArrangementViewPropertiesState>,
+    pub spring_loaded_interactions: HashMap<u64, SpringLoadedInteractionState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4016,6 +4030,262 @@ impl Default for SearchTabState {
             automatically_activates_search: true,
         }
     }
+}
+
+
+/// A UISearchTextField
+/// (gate widening 306).
+/// Tokens, search suggestions,
+/// token background color and
+/// copy/delete token flags
+/// (both default true) held
+/// real; no search field UI
+/// is presented or faked.
+#[derive(Debug, Clone)]
+pub struct SearchTextFieldState {
+    pub tokens: Vec<u64>,
+    pub search_suggestions: Vec<u64>,
+    pub token_background_color: u64,
+    pub allows_copying_tokens: bool,
+    pub allows_deleting_tokens: bool,
+}
+
+impl Default for SearchTextFieldState {
+    fn default() -> Self {
+        Self {
+            tokens: Vec::new(),
+            search_suggestions: Vec::new(),
+            token_background_color: 0,
+            allows_copying_tokens: true,
+            allows_deleting_tokens: true,
+        }
+    }
+}
+
+/// A UISearchToken
+/// (gate widening 307).
+/// Icon, text and represented
+/// object held real; no token
+/// UI is presented or faked.
+#[derive(Debug, Clone, Default)]
+pub struct SearchTokenState {
+    pub icon: u64,
+    pub text: String,
+    pub represented_object: u64,
+}
+
+
+/// A UIShadowProperties
+/// (gate widening 308).
+/// Color, offset, opacity,
+/// radius and path held real;
+/// no shadow is rendered
+/// or faked.
+#[derive(Debug, Clone, Default)]
+pub struct ShadowPropertiesState {
+    pub color: u64,
+    pub offset_width: f64,
+    pub offset_height: f64,
+    pub opacity: f64,
+    pub radius: f64,
+    pub path: u64,
+}
+
+/// A UIShape
+/// (gate widening 309).
+/// Kind, corner radius/curve,
+/// masked corners, fixed rect,
+/// inset and path/provider
+/// held real; no shape is
+/// rendered or faked.
+#[derive(Debug, Clone)]
+pub struct ShapeState {
+    pub kind: String,
+    pub corner_radius: f64,
+    pub corner_curve: i64,
+    pub masked_corners: i64,
+    pub rect_x: f64,
+    pub rect_y: f64,
+    pub rect_width: f64,
+    pub rect_height: f64,
+    pub inset: f64,
+    pub inset_top: f64,
+    pub inset_left: f64,
+    pub inset_bottom: f64,
+    pub inset_right: f64,
+    pub bezier_path: u64,
+    pub provider: u64,
+}
+
+impl Default for ShapeState {
+    fn default() -> Self {
+        Self {
+            kind: "rect".to_string(),
+            corner_radius: 0.0,
+            corner_curve: 0,
+            masked_corners: 15,
+            rect_x: 0.0,
+            rect_y: 0.0,
+            rect_width: 0.0,
+            rect_height: 0.0,
+            inset: 0.0,
+            inset_top: 0.0,
+            inset_left: 0.0,
+            inset_bottom: 0.0,
+            inset_right: 0.0,
+            bezier_path: 0,
+            provider: 0,
+        }
+    }
+}
+
+/// A UIShapeResolutionContext
+/// (gate widening 310).
+/// Content shape held real;
+/// no shape is resolved,
+/// rendered or faked.
+#[derive(Debug, Clone, Default)]
+pub struct ShapeResolutionContextState {
+    pub content_shape: u64,
+}
+
+/// A UISliderTick
+/// (gate widening 311).
+/// Position, title and image
+/// held real; no tick is
+/// rendered or faked.
+#[derive(Debug, Clone, Default)]
+pub struct SliderTickState {
+    pub position: f64,
+    pub title: String,
+    pub image: u64,
+}
+
+/// A UISliderTrackConfiguration
+/// (gate widening 312).
+/// Ticks and values held real;
+/// no track is rendered or faked.
+#[derive(Debug, Clone)]
+pub struct SliderTrackConfigurationState {
+    pub ticks: Vec<u64>,
+    pub allows_tick_values_only: bool,
+    pub minimum_enabled_value: f64,
+    pub maximum_enabled_value: f64,
+    pub neutral_value: f64,
+}
+
+impl Default for SliderTrackConfigurationState {
+    fn default() -> Self {
+        Self {
+            ticks: Vec::new(),
+            allows_tick_values_only: true,
+            minimum_enabled_value: 0.0,
+            maximum_enabled_value: 1.0,
+            neutral_value: 0.0,
+        }
+    }
+}
+
+/// A UISmartReplySuggestion
+/// (gate widening 313).
+/// Reply text held real; no
+/// reply is generated or faked.
+#[derive(Debug, Clone, Default)]
+pub struct SmartReplySuggestionState {
+    pub smart_reply: String,
+}
+
+/// A UISnapBehavior
+/// (gate widening 314).
+/// Item, snap point and damping
+/// held real; no physics is
+/// simulated or faked.
+#[derive(Debug, Clone)]
+pub struct SnapBehaviorState {
+    pub item: u64,
+    pub snap_x: f64,
+    pub snap_y: f64,
+    pub damping: f64,
+}
+
+impl Default for SnapBehaviorState {
+    fn default() -> Self {
+        Self { item: 0, snap_x: 0.0, snap_y: 0.0, damping: 0.5 }
+    }
+}
+
+/// A UISplitArrangement
+/// (gate widening 315).
+/// Axes and dimension objects
+/// held real; no split layout
+/// is performed or faked.
+#[derive(Debug, Clone)]
+pub struct SplitArrangementState {
+    pub axes: i64,
+    pub minimum: u64,
+    pub preferred: u64,
+    pub maximum: u64,
+}
+
+impl Default for SplitArrangementState {
+    fn default() -> Self {
+        Self { axes: 3, minimum: 0, preferred: 0, maximum: 0 }
+    }
+}
+
+/// A UISplitArrangementDimension
+/// (gate widening 316).
+/// Kind (0 automatic, 1 absolute,
+/// 2 fractional, 3 intrinsic) and
+/// value held real; no split
+/// layout is performed or faked.
+#[derive(Debug, Clone)]
+pub struct SplitArrangementDimensionState {
+    pub kind: i64,
+    pub value: f64,
+}
+
+impl Default for SplitArrangementDimensionState {
+    fn default() -> Self {
+        Self { kind: 0, value: 0.0 }
+    }
+}
+
+/// A UISplitArrangementDimensionRange
+/// (gate widening 317).
+/// Minimum, preferred and maximum
+/// dimension objects held real;
+/// no split layout is performed.
+#[derive(Debug, Clone, Default)]
+pub struct SplitArrangementDimensionRangeState {
+    pub minimum: u64,
+    pub preferred: u64,
+    pub maximum: u64,
+}
+
+/// A UISplitArrangementViewProperties
+/// (gate widening 318).
+/// Width/height range objects and
+/// layout priority held real; no
+/// split layout is performed.
+#[derive(Debug, Clone, Default)]
+pub struct SplitArrangementViewPropertiesState {
+    pub width: u64,
+    pub height: u64,
+    pub layout_priority: f64,
+}
+
+/// A UISpringLoadedInteraction
+/// (gate widening 319).
+/// Behavior, effect, handler and
+/// view held real; no spring
+/// loading is performed or faked.
+#[derive(Debug, Clone, Default)]
+pub struct SpringLoadedInteractionState {
+    pub behavior: u64,
+    pub effect: u64,
+    pub handler: u64,
+    pub view: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9736,6 +10006,34 @@ impl UIKitRuntime {
             Some("UISearchSuggestionItem")
         } else if w.search_tabs.contains_key(&handle) {
             Some("UISearchTab")
+        } else if w.search_text_fields.contains_key(&handle) {
+            Some("UISearchTextField")
+        } else if w.search_tokens.contains_key(&handle) {
+            Some("UISearchToken")
+        } else if w.shadow_properties.contains_key(&handle) {
+            Some("UIShadowProperties")
+        } else if w.shapes.contains_key(&handle) {
+            Some("UIShape")
+        } else if w.shape_resolution_contexts.contains_key(&handle) {
+            Some("UIShapeResolutionContext")
+        } else if w.slider_ticks.contains_key(&handle) {
+            Some("UISliderTick")
+        } else if w.slider_track_configurations.contains_key(&handle) {
+            Some("UISliderTrackConfiguration")
+        } else if w.smart_reply_suggestions.contains_key(&handle) {
+            Some("UISmartReplySuggestion")
+        } else if w.snap_behaviors.contains_key(&handle) {
+            Some("UISnapBehavior")
+        } else if w.split_arrangements.contains_key(&handle) {
+            Some("UISplitArrangement")
+        } else if w.split_arrangement_dimensions.contains_key(&handle) {
+            Some("UISplitArrangementDimension")
+        } else if w.split_arrangement_dimension_ranges.contains_key(&handle) {
+            Some("UISplitArrangementDimensionRange")
+        } else if w.split_arrangement_view_properties.contains_key(&handle) {
+            Some("UISplitArrangementViewProperties")
+        } else if w.spring_loaded_interactions.contains_key(&handle) {
+            Some("UISpringLoadedInteraction")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

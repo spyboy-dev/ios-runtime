@@ -13584,6 +13584,1286 @@ fn search_tab_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args:
     Some(Ok(result))
 }
 
+
+fn search_token_state(selector: &str, args: &[DispatchArg]) -> Option<Result<SearchTokenState, String>> {
+    // Shared init/factory parsing
+    // for gate widening 307.
+    let bad = |what: &str| Some(Err(format!(
+        "NSInvalidArgumentException: UISearchToken {what}"
+    )));
+    let state = match selector {
+        "initWithIcon:text:" | "tokenWithIcon:text:" => {
+            let icon = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                _ => return bad("icon must be an object or nil"),
+            };
+            let text = match args.get(1) {
+                Some(DispatchArg::Text(v)) => v.clone(),
+                Some(DispatchArg::Object(0)) => String::new(),
+                _ => return bad("text must be a string or nil"),
+            };
+            SearchTokenState { icon, text, represented_object: 0 }
+        }
+        _ => return None,
+    };
+    Some(Ok(state))
+}
+
+fn search_text_field_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 306.
+    // Tokens, suggestions, token
+    // background color and copy/
+    // delete flags (default true)
+    // held real; wrong types and
+    // out-of-range token indexes
+    // raise, old values stay.
+    // No search field UI shown.
+    let state = rt.wave2.search_text_fields.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISearchTextField {what}"
+        ))))
+    };
+    let objects = |i: usize| match args.get(i) {
+        Some(DispatchArg::Objects(v)) => Some(v.clone()),
+        Some(DispatchArg::Object(0)) => Some(Vec::new()),
+        _ => None,
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    let index = |i: usize| match args.get(i) {
+        Some(DispatchArg::Int(v)) => Some(*v),
+        _ => None,
+    };
+    let flag = |i: usize| match args.get(i) {
+        Some(DispatchArg::Bool(b)) => Some(*b),
+        Some(DispatchArg::Int(v)) if *v == 0 || *v == 1 => Some(*v != 0),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.search_text_fields.insert(handle, SearchTextFieldState::default());
+            DispatchValue::Object(handle)
+        }
+        "tokens" => DispatchValue::Objects(state.tokens.clone()),
+        "setTokens:" => {
+            let Some(v) = objects(0) else {
+                return invalid("tokens must be an array or nil");
+            };
+            let mut fresh = state.clone(); fresh.tokens = v;
+            rt.wave2.search_text_fields.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "searchSuggestions" => DispatchValue::Objects(state.search_suggestions.clone()),
+        "setSearchSuggestions:" => {
+            let Some(v) = objects(0) else {
+                return invalid("searchSuggestions must be an array or nil");
+            };
+            let mut fresh = state.clone(); fresh.search_suggestions = v;
+            rt.wave2.search_text_fields.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "tokenBackgroundColor" => DispatchValue::Object(state.token_background_color),
+        "setTokenBackgroundColor:" => {
+            let Some(v) = object(0) else {
+                return invalid("tokenBackgroundColor must be an object or nil");
+            };
+            let mut fresh = state.clone(); fresh.token_background_color = v;
+            rt.wave2.search_text_fields.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "allowsCopyingTokens" => dv_int(i64::from(state.allows_copying_tokens)),
+        "setAllowsCopyingTokens:" => {
+            let Some(v) = flag(0) else {
+                return invalid("allowsCopyingTokens must be BOOL");
+            };
+            let mut fresh = state.clone(); fresh.allows_copying_tokens = v;
+            rt.wave2.search_text_fields.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "allowsDeletingTokens" => dv_int(i64::from(state.allows_deleting_tokens)),
+        "setAllowsDeletingTokens:" => {
+            let Some(v) = flag(0) else {
+                return invalid("allowsDeletingTokens must be BOOL");
+            };
+            let mut fresh = state.clone(); fresh.allows_deleting_tokens = v;
+            rt.wave2.search_text_fields.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "insertToken:atIndex:" => {
+            let (Some(token), Some(at)) = (object(0), index(1)) else {
+                return invalid("token must be an object and index an integer");
+            };
+            if token == 0 || at < 0 || at as usize > state.tokens.len() {
+                return invalid("token must be non-nil and index within tokens");
+            }
+            let mut fresh = state.clone();
+            fresh.tokens.insert(at as usize, token);
+            rt.wave2.search_text_fields.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "removeTokenAtIndex:" => {
+            let Some(at) = index(0) else {
+                return invalid("index must be an integer");
+            };
+            if at < 0 || at as usize >= state.tokens.len() {
+                return invalid("index must be within tokens");
+            }
+            let mut fresh = state.clone();
+            fresh.tokens.remove(at as usize);
+            rt.wave2.search_text_fields.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "positionOfTokenAtIndex:" => {
+            let Some(at) = index(0) else {
+                return invalid("index must be an integer");
+            };
+            if at < 0 || at as usize >= state.tokens.len() {
+                return invalid("index must be within tokens");
+            }
+            // No text layout exists,
+            // so no position is faked.
+            DispatchValue::Object(0)
+        }
+        "replaceTextualPortionOfRange:withToken:atIndex:" => {
+            let (Some(_range), Some(token), Some(at)) =
+                (object(0), object(1), index(2)) else {
+                return invalid("range and token must be objects and index an integer");
+            };
+            if token == 0 || at < 0 || at as usize > state.tokens.len() {
+                return invalid("token must be non-nil and index within tokens");
+            }
+            let mut fresh = state.clone();
+            fresh.tokens.insert(at as usize, token);
+            rt.wave2.search_text_fields.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "tokensInRange:" => {
+            let Some(_range) = object(0) else {
+                return invalid("range must be an object or nil");
+            };
+            DispatchValue::Objects(state.tokens.clone())
+        }
+        "textualRange" => DispatchValue::Object(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISearchTextField: tokens={} searchSuggestions={} allowsCopyingTokens={} allowsDeletingTokens={}>",
+            state.tokens.len(), state.search_suggestions.len(),
+            state.allows_copying_tokens, state.allows_deleting_tokens
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn search_token_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 307.
+    // Icon, text and represented
+    // object held real; wrong
+    // types raise, old values
+    // stay. No token UI shown.
+    let state = rt.wave2.search_tokens.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISearchToken {what}"
+        ))))
+    };
+    if selector == "initWithIcon:text:" || selector == "tokenWithIcon:text:" {
+        return match search_token_state(selector, args) {
+            Some(Ok(fresh)) => {
+                if selector.starts_with("tokenWith") {
+                    let item = rt.alloc_aux("UISearchToken");
+                    rt.wave2.search_tokens.insert(item, fresh);
+                    Some(Ok(DispatchValue::Object(item)))
+                } else {
+                    rt.wave2.search_tokens.insert(handle, fresh);
+                    Some(Ok(DispatchValue::Object(handle)))
+                }
+            }
+            Some(Err(message)) => Some(Err(UIKitError::InvalidState(message))),
+            None => None,
+        };
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.search_tokens.insert(handle, SearchTokenState::default());
+            DispatchValue::Object(handle)
+        }
+        "representedObject" => DispatchValue::Object(state.represented_object),
+        "setRepresentedObject:" => {
+            let v = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                _ => return invalid("representedObject must be an object or nil"),
+            };
+            let mut fresh = state.clone();
+            fresh.represented_object = v;
+            rt.wave2.search_tokens.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISearchToken: text={} icon={} representedObject={}>",
+            state.text, state.icon, state.represented_object
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn shadow_properties_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 308.
+    // Color, offset, opacity,
+    // radius and path held real;
+    // wrong types and out-of-range
+    // opacity/radius raise, old
+    // values stay. No shadow shown.
+    let state = rt.wave2.shadow_properties.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIShadowProperties {what}"
+        ))))
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    let number = |i: usize| match args.get(i) {
+        Some(DispatchArg::Number(v)) if v.is_finite() => Some(*v),
+        Some(DispatchArg::Int(v)) => Some(*v as f64),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.shadow_properties.insert(handle, ShadowPropertiesState::default());
+            DispatchValue::Object(handle)
+        }
+        "color" => DispatchValue::Object(state.color),
+        "setColor:" => {
+            let Some(v) = object(0) else {
+                return invalid("color must be an object or nil");
+            };
+            let mut fresh = state.clone(); fresh.color = v;
+            rt.wave2.shadow_properties.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "offset" => DispatchValue::Size(CGSize::new(
+            state.offset_width as f32, state.offset_height as f32)),
+        "setOffset:" => {
+            let (w, h) = match args.get(0) {
+                Some(DispatchArg::Size(v)) => (v.width as f64, v.height as f64),
+                Some(DispatchArg::Point(v)) => (v.x as f64, v.y as f64),
+                _ => return invalid("offset must be a size"),
+            };
+            if !w.is_finite() || !h.is_finite() {
+                return invalid("offset must be finite");
+            }
+            let mut fresh = state.clone();
+            fresh.offset_width = w; fresh.offset_height = h;
+            rt.wave2.shadow_properties.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "opacity" => DispatchValue::Double(state.opacity),
+        "setOpacity:" => {
+            let Some(v) = number(0) else {
+                return invalid("opacity must be a number");
+            };
+            if !(0.0..=1.0).contains(&v) {
+                return invalid("opacity must be within 0 to 1");
+            }
+            let mut fresh = state.clone(); fresh.opacity = v;
+            rt.wave2.shadow_properties.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "radius" => DispatchValue::Double(state.radius),
+        "setRadius:" => {
+            let Some(v) = number(0) else {
+                return invalid("radius must be a number");
+            };
+            if v < 0.0 {
+                return invalid("radius must not be negative");
+            }
+            let mut fresh = state.clone(); fresh.radius = v;
+            rt.wave2.shadow_properties.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "path" => DispatchValue::Object(state.path),
+        "setPath:" => {
+            let Some(v) = object(0) else {
+                return invalid("path must be an object or nil");
+            };
+            let mut fresh = state.clone(); fresh.path = v;
+            rt.wave2.shadow_properties.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIShadowProperties: color={} offset={}x{} opacity={} radius={} path={}>",
+            state.color, state.offset_width, state.offset_height,
+            state.opacity, state.radius, state.path
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn shape_state(selector: &str, args: &[DispatchArg]) -> Option<Result<ShapeState, String>> {
+    // Shared factory parsing
+    // for gate widening 309.
+    let bad = |what: &str| Some(Err(format!(
+        "NSInvalidArgumentException: UIShape {what}"
+    )));
+    let number = |i: usize| match args.get(i) {
+        Some(DispatchArg::Number(v)) if v.is_finite() => Some(*v),
+        Some(DispatchArg::Int(v)) => Some(*v as f64),
+        _ => None,
+    };
+    let integer = |i: usize| match args.get(i) {
+        Some(DispatchArg::Int(v)) => Some(*v),
+        _ => None,
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    let mut state = ShapeState::default();
+    match selector {
+        "capsuleShape" => state.kind = "capsule".to_string(),
+        "circleShape" => state.kind = "circle".to_string(),
+        "rectShape" => {}
+        "rectShapeWithCornerRadius:"
+        | "rectShapeWithCornerRadius:cornerCurve:"
+        | "rectShapeWithCornerRadius:cornerCurve:maskedCorners:" => {
+            let Some(radius) = number(0) else {
+                return bad("cornerRadius must be a number");
+            };
+            if radius < 0.0 {
+                return bad("cornerRadius must not be negative");
+            }
+            state.corner_radius = radius;
+            if selector.contains("cornerCurve:") {
+                let Some(curve) = integer(1) else {
+                    return bad("cornerCurve must be an integer");
+                };
+                if curve != 0 && curve != 1 {
+                    return bad("cornerCurve must be 0 or 1");
+                }
+                state.corner_curve = curve;
+            }
+            if selector.contains("maskedCorners:") {
+                let Some(masked) = integer(2) else {
+                    return bad("maskedCorners must be an integer");
+                };
+                if !(0..=15).contains(&masked) {
+                    return bad("maskedCorners must be within 0 to 15");
+                }
+                state.masked_corners = masked;
+            }
+        }
+        "fixedRectShapeWithRect:"
+        | "fixedRectShapeWithRect:cornerRadius:"
+        | "fixedRectShapeWithRect:cornerRadius:cornerCurve:maskedCorners:" => {
+            let rect = match args.get(0) {
+                Some(DispatchArg::Rect(v)) => *v,
+                _ => return bad("rect must be a rect"),
+            };
+            state.kind = "fixedRect".to_string();
+            state.rect_x = rect.origin.x as f64;
+            state.rect_y = rect.origin.y as f64;
+            state.rect_width = rect.size.width as f64;
+            state.rect_height = rect.size.height as f64;
+            if selector.contains("cornerRadius:") {
+                let Some(radius) = number(1) else {
+                    return bad("cornerRadius must be a number");
+                };
+                if radius < 0.0 {
+                    return bad("cornerRadius must not be negative");
+                }
+                state.corner_radius = radius;
+            }
+            if selector.contains("cornerCurve:") {
+                let Some(curve) = integer(2) else {
+                    return bad("cornerCurve must be an integer");
+                };
+                if curve != 0 && curve != 1 {
+                    return bad("cornerCurve must be 0 or 1");
+                }
+                state.corner_curve = curve;
+            }
+            if selector.contains("maskedCorners:") {
+                let Some(masked) = integer(3) else {
+                    return bad("maskedCorners must be an integer");
+                };
+                if !(0..=15).contains(&masked) {
+                    return bad("maskedCorners must be within 0 to 15");
+                }
+                state.masked_corners = masked;
+            }
+        }
+        "shapeWithBezierPath:" => {
+            let Some(path) = object(0) else {
+                return bad("bezierPath must be an object");
+            };
+            if path == 0 {
+                return bad("bezierPath must be non-nil");
+            }
+            state.kind = "bezierPath".to_string();
+            state.bezier_path = path;
+        }
+        "shapeWithProvider:" => {
+            let Some(provider) = object(0) else {
+                return bad("provider must be an object");
+            };
+            if provider == 0 {
+                return bad("provider must be non-nil");
+            }
+            state.kind = "provider".to_string();
+            state.provider = provider;
+        }
+        _ => return None,
+    }
+    Some(Ok(state))
+}
+
+fn shape_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 309.
+    // Kind, corner values, fixed
+    // rect, inset and path/provider
+    // held real; wrong types raise,
+    // old values stay. No shape shown.
+    let state = rt.wave2.shapes.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIShape {what}"
+        ))))
+    };
+    if let Some(parsed) = shape_state(selector, args) {
+        return match parsed {
+            Ok(fresh) => {
+                let item = rt.alloc_aux("UIShape");
+                rt.wave2.shapes.insert(item, fresh);
+                Some(Ok(DispatchValue::Object(item)))
+            }
+            Err(message) => Some(Err(UIKitError::InvalidState(message))),
+        };
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.shapes.insert(handle, ShapeState::default());
+            DispatchValue::Object(handle)
+        }
+        "shapeByApplyingInset:" => {
+            let inset = match args.get(0) {
+                Some(DispatchArg::Number(v)) if v.is_finite() => *v,
+                Some(DispatchArg::Int(v)) => *v as f64,
+                _ => return invalid("inset must be a number"),
+            };
+            let mut fresh = state.clone();
+            fresh.inset += inset;
+            fresh.inset_top += inset;
+            fresh.inset_left += inset;
+            fresh.inset_bottom += inset;
+            fresh.inset_right += inset;
+            let item = rt.alloc_aux("UIShape");
+            rt.wave2.shapes.insert(item, fresh);
+            DispatchValue::Object(item)
+        }
+        "shapeByApplyingInsets:" => {
+            let (top, left, bottom, right) = match args.get(0) {
+                Some(DispatchArg::Insets(t, l, b, r)) =>
+                    (*t as f64, *l as f64, *b as f64, *r as f64),
+                _ => return invalid("insets must be edge insets"),
+            };
+            let mut fresh = state.clone();
+            fresh.inset_top += top;
+            fresh.inset_left += left;
+            fresh.inset_bottom += bottom;
+            fresh.inset_right += right;
+            let item = rt.alloc_aux("UIShape");
+            rt.wave2.shapes.insert(item, fresh);
+            DispatchValue::Object(item)
+        }
+        "resolvedShapeInContext:" => {
+            match args.get(0) {
+                Some(DispatchArg::Object(_)) | Some(DispatchArg::Guest(_)) => {}
+                _ => return invalid("context must be an object or nil"),
+            }
+            // No layout context exists,
+            // so the stored shape is
+            // returned as a copy, not
+            // a faked resolved path.
+            let item = rt.alloc_aux("UIShape");
+            rt.wave2.shapes.insert(item, state.clone());
+            DispatchValue::Object(item)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIShape: kind={} cornerRadius={} cornerCurve={} maskedCorners={} rect={},{},{}x{} inset={} bezierPath={} provider={}>",
+            state.kind, state.corner_radius, state.corner_curve,
+            state.masked_corners, state.rect_x, state.rect_y,
+            state.rect_width, state.rect_height, state.inset,
+            state.bezier_path, state.provider
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn shape_resolution_context_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 310.
+    // Content shape held real;
+    // wrong types raise, old
+    // value stays. Nothing resolved.
+    let state = rt.wave2.shape_resolution_contexts.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIShapeResolutionContext {what}"
+        ))))
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.shape_resolution_contexts.insert(handle, ShapeResolutionContextState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithContentShape:" => {
+            let Some(v) = object(0) else {
+                return invalid("contentShape must be an object or nil");
+            };
+            rt.wave2.shape_resolution_contexts.insert(handle,
+                ShapeResolutionContextState { content_shape: v });
+            DispatchValue::Object(handle)
+        }
+        "contentShape" => DispatchValue::Object(state.content_shape),
+        "setContentShape:" => {
+            let Some(v) = object(0) else {
+                return invalid("contentShape must be an object or nil");
+            };
+            let mut fresh = state.clone(); fresh.content_shape = v;
+            rt.wave2.shape_resolution_contexts.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIShapeResolutionContext: contentShape={}>",
+            state.content_shape
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn slider_tick_state(selector: &str, args: &[DispatchArg]) -> Option<Result<SliderTickState, String>> {
+    // Shared factory parsing
+    // for gate widening 311.
+    let bad = |what: &str| Some(Err(format!(
+        "NSInvalidArgumentException: UISliderTick {what}"
+    )));
+    if selector != "tickWithPosition:title:image:"
+        && selector != "initWithPosition:title:image:" {
+        return None;
+    }
+    let position = match args.get(0) {
+        Some(DispatchArg::Number(v)) if v.is_finite() => *v,
+        Some(DispatchArg::Int(v)) => *v as f64,
+        _ => return bad("position must be a number"),
+    };
+    if !(0.0..=1.0).contains(&position) {
+        return bad("position must be within 0 to 1");
+    }
+    let title = match args.get(1) {
+        Some(DispatchArg::Text(v)) => v.clone(),
+        Some(DispatchArg::Object(0)) | Some(DispatchArg::Guest(0)) => String::new(),
+        _ => return bad("title must be a string or nil"),
+    };
+    let image = match args.get(2) {
+        Some(DispatchArg::Object(v)) => *v,
+        Some(DispatchArg::Guest(v)) => *v,
+        _ => return bad("image must be an object or nil"),
+    };
+    Some(Ok(SliderTickState { position, title, image }))
+}
+
+fn slider_tick_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 311.
+    // Position, title and image
+    // held real; wrong types and
+    // out-of-range position raise,
+    // old values stay. No tick shown.
+    let state = rt.wave2.slider_ticks.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISliderTick {what}"
+        ))))
+    };
+    if selector == "initWithPosition:title:image:" {
+        return match slider_tick_state(selector, args) {
+            Some(Ok(fresh)) => {
+                rt.wave2.slider_ticks.insert(handle, fresh);
+                Some(Ok(DispatchValue::Object(handle)))
+            }
+            Some(Err(message)) => Some(Err(UIKitError::InvalidState(message))),
+            None => None,
+        };
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.slider_ticks.insert(handle, SliderTickState::default());
+            DispatchValue::Object(handle)
+        }
+        "position" => DispatchValue::Double(state.position),
+        "setPosition:" => {
+            let v = match args.get(0) {
+                Some(DispatchArg::Number(v)) if v.is_finite() => *v,
+                Some(DispatchArg::Int(v)) => *v as f64,
+                _ => return invalid("position must be a number"),
+            };
+            if !(0.0..=1.0).contains(&v) {
+                return invalid("position must be within 0 to 1");
+            }
+            let mut fresh = state.clone(); fresh.position = v;
+            rt.wave2.slider_ticks.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "title" => {
+            if state.title.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.title.clone())
+            }
+        }
+        "setTitle:" => {
+            let title = match args.get(0) {
+                Some(DispatchArg::Text(v)) => v.clone(),
+                Some(DispatchArg::Object(0)) | Some(DispatchArg::Guest(0)) => String::new(),
+                _ => return invalid("title must be a string or nil"),
+            };
+            let mut fresh = state.clone(); fresh.title = title;
+            rt.wave2.slider_ticks.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "image" => DispatchValue::Object(state.image),
+        "setImage:" => {
+            let v = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                _ => return invalid("image must be an object or nil"),
+            };
+            let mut fresh = state.clone(); fresh.image = v;
+            rt.wave2.slider_ticks.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISliderTick: position={} title={} image={}>",
+            state.position, state.title, state.image
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn slider_track_ticks(args: &[DispatchArg]) -> Option<Vec<u64>> {
+    match args.get(0) {
+        Some(DispatchArg::Objects(v)) if v.iter().all(|t| *t != 0) => Some(v.clone()),
+        _ => None,
+    }
+}
+
+fn slider_track_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 312.
+    // Ticks and values held real;
+    // wrong types and inverted
+    // bounds raise, old values
+    // stay. No track is shown.
+    let state = rt.wave2.slider_track_configurations.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISliderTrackConfiguration {what}"
+        ))))
+    };
+    let number = |i: usize| match args.get(i) {
+        Some(DispatchArg::Number(v)) if v.is_finite() => Some(*v),
+        Some(DispatchArg::Int(v)) => Some(*v as f64),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.slider_track_configurations.insert(handle, SliderTrackConfigurationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTicks:" => {
+            let Some(ticks) = slider_track_ticks(args) else {
+                return invalid("ticks must be an array of ticks");
+            };
+            let mut fresh = SliderTrackConfigurationState::default();
+            fresh.ticks = ticks;
+            rt.wave2.slider_track_configurations.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "ticks" => DispatchValue::Objects(state.ticks.clone()),
+        "setTicks:" => {
+            let Some(ticks) = slider_track_ticks(args) else {
+                return invalid("ticks must be an array of ticks");
+            };
+            let mut fresh = state.clone(); fresh.ticks = ticks;
+            rt.wave2.slider_track_configurations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "allowsTickValuesOnly" => dv_int(i64::from(state.allows_tick_values_only)),
+        "setAllowsTickValuesOnly:" => {
+            let v = match args.get(0) {
+                Some(DispatchArg::Bool(v)) => *v,
+                Some(DispatchArg::Int(0)) => false,
+                Some(DispatchArg::Int(1)) => true,
+                _ => return invalid("allowsTickValuesOnly must be a bool"),
+            };
+            let mut fresh = state.clone(); fresh.allows_tick_values_only = v;
+            rt.wave2.slider_track_configurations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "minimumEnabledValue" => DispatchValue::Double(state.minimum_enabled_value),
+        "setMinimumEnabledValue:" => {
+            let Some(v) = number(0) else {
+                return invalid("minimumEnabledValue must be a number");
+            };
+            if v > state.maximum_enabled_value {
+                return invalid("minimumEnabledValue must not exceed maximumEnabledValue");
+            }
+            let mut fresh = state.clone(); fresh.minimum_enabled_value = v;
+            rt.wave2.slider_track_configurations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "maximumEnabledValue" => DispatchValue::Double(state.maximum_enabled_value),
+        "setMaximumEnabledValue:" => {
+            let Some(v) = number(0) else {
+                return invalid("maximumEnabledValue must be a number");
+            };
+            if v < state.minimum_enabled_value {
+                return invalid("maximumEnabledValue must not be below minimumEnabledValue");
+            }
+            let mut fresh = state.clone(); fresh.maximum_enabled_value = v;
+            rt.wave2.slider_track_configurations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "neutralValue" => DispatchValue::Double(state.neutral_value),
+        "setNeutralValue:" => {
+            let Some(v) = number(0) else {
+                return invalid("neutralValue must be a number");
+            };
+            let mut fresh = state.clone(); fresh.neutral_value = v;
+            rt.wave2.slider_track_configurations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISliderTrackConfiguration: ticks={} allowsTickValuesOnly={} minimumEnabledValue={} maximumEnabledValue={} neutralValue={}>",
+            state.ticks.len(), state.allows_tick_values_only,
+            state.minimum_enabled_value, state.maximum_enabled_value,
+            state.neutral_value
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn smart_reply_text(args: &[DispatchArg]) -> Option<String> {
+    match args.get(0) {
+        Some(DispatchArg::Text(v)) => Some(v.clone()),
+        Some(DispatchArg::Object(0)) | Some(DispatchArg::Guest(0)) => Some(String::new()),
+        _ => None,
+    }
+}
+
+fn smart_reply_suggestion_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 313.
+    // Reply text held real;
+    // wrong types raise, old
+    // value stays. No reply
+    // is generated or faked.
+    let state = rt.wave2.smart_reply_suggestions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISmartReplySuggestion {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.smart_reply_suggestions.insert(handle, SmartReplySuggestionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithSmartReply:" => {
+            let Some(v) = smart_reply_text(args) else {
+                return invalid("smartReply must be a string or nil");
+            };
+            rt.wave2.smart_reply_suggestions.insert(handle,
+                SmartReplySuggestionState { smart_reply: v });
+            DispatchValue::Object(handle)
+        }
+        "smartReply" => {
+            if state.smart_reply.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.smart_reply.clone())
+            }
+        }
+        "setSmartReply:" => {
+            let Some(v) = smart_reply_text(args) else {
+                return invalid("smartReply must be a string or nil");
+            };
+            let mut fresh = state.clone(); fresh.smart_reply = v;
+            rt.wave2.smart_reply_suggestions.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISmartReplySuggestion: smartReply={}>",
+            state.smart_reply
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn snap_behavior_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 314.
+    // Item, snap point and damping
+    // held real; wrong types, nil
+    // item and out-of-range damping
+    // raise, old values stay.
+    // No physics is simulated.
+    let state = rt.wave2.snap_behaviors.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISnapBehavior {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.snap_behaviors.insert(handle, SnapBehaviorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithItem:snapTo:" | "initWithItem:snapToPoint:" => {
+            let item = match args.get(0) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("item must be a non-nil object"),
+            };
+            let (x, y) = match args.get(1) {
+                Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => {
+                    (p.x as f64, p.y as f64)
+                }
+                _ => return invalid("snapPoint must be a point"),
+            };
+            rt.wave2.snap_behaviors.insert(handle, SnapBehaviorState {
+                item, snap_x: x, snap_y: y, damping: 0.5,
+            });
+            DispatchValue::Object(handle)
+        }
+        "item" => DispatchValue::Object(state.item),
+        "snapPoint" => DispatchValue::Point(CGPoint::new(
+            state.snap_x as f32, state.snap_y as f32)),
+        "setSnapPoint:" => {
+            let (x, y) = match args.get(0) {
+                Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => {
+                    (p.x as f64, p.y as f64)
+                }
+                _ => return invalid("snapPoint must be a point"),
+            };
+            let mut fresh = state.clone(); fresh.snap_x = x; fresh.snap_y = y;
+            rt.wave2.snap_behaviors.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "damping" => DispatchValue::Double(state.damping),
+        "setDamping:" => {
+            let v = match args.get(0) {
+                Some(DispatchArg::Number(v)) if v.is_finite() => *v,
+                Some(DispatchArg::Int(v)) => *v as f64,
+                _ => return invalid("damping must be a number"),
+            };
+            if !(0.0..=1.0).contains(&v) {
+                return invalid("damping must be within 0 to 1");
+            }
+            let mut fresh = state.clone(); fresh.damping = v;
+            rt.wave2.snap_behaviors.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISnapBehavior: item={} snapPoint=({}, {}) damping={}>",
+            state.item, state.snap_x, state.snap_y, state.damping
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn split_arrangement_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 315.
+    // Axes and dimension objects
+    // held real; wrong types and
+    // invalid axes raise, old
+    // values stay. No layout done.
+    let state = rt.wave2.split_arrangements.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISplitArrangement {what}"
+        ))))
+    };
+    let axes_value = |i: usize| match args.get(i) {
+        Some(DispatchArg::Int(v)) if (1..=3).contains(v) => Some(*v),
+        _ => None,
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    if selector == "axes:" {
+        return match axes_value(0) {
+            Some(axes) => {
+                let item = rt.alloc_aux("UISplitArrangement");
+                let mut fresh = state.clone(); fresh.axes = axes;
+                rt.wave2.split_arrangements.insert(item, fresh);
+                Some(Ok(DispatchValue::Object(item)))
+            }
+            None => invalid("axes must be 1, 2 or 3"),
+        };
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.split_arrangements.insert(handle, SplitArrangementState::default());
+            DispatchValue::Object(handle)
+        }
+        "axes" => DispatchValue::Int(state.axes as u64),
+        "setAxes:" => {
+            let Some(axes) = axes_value(0) else {
+                return invalid("axes must be 1, 2 or 3");
+            };
+            let mut fresh = state.clone(); fresh.axes = axes;
+            rt.wave2.split_arrangements.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "minimum" => DispatchValue::Object(state.minimum),
+        "setMinimum:" => {
+            let Some(v) = object(0) else {
+                return invalid("minimum must be an object or nil");
+            };
+            let mut fresh = state.clone(); fresh.minimum = v;
+            rt.wave2.split_arrangements.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "preferred" => DispatchValue::Object(state.preferred),
+        "setPreferred:" => {
+            let Some(v) = object(0) else {
+                return invalid("preferred must be an object or nil");
+            };
+            let mut fresh = state.clone(); fresh.preferred = v;
+            rt.wave2.split_arrangements.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "maximum" => DispatchValue::Object(state.maximum),
+        "setMaximum:" => {
+            let Some(v) = object(0) else {
+                return invalid("maximum must be an object or nil");
+            };
+            let mut fresh = state.clone(); fresh.maximum = v;
+            rt.wave2.split_arrangements.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISplitArrangement: axes={} minimum={} preferred={} maximum={}>",
+            state.axes, state.minimum, state.preferred, state.maximum
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn split_arrangement_dimension_state(selector: &str, args: &[DispatchArg]) -> Option<Result<SplitArrangementDimensionState, String>> {
+    // Gate widening 316 factory parse.
+    let invalid = |what: &str| Some(Err(format!(
+        "NSInvalidArgumentException: UISplitArrangementDimension {what}")));
+    let number = |i: usize| match args.get(i) {
+        Some(DispatchArg::Number(v)) if v.is_finite() => Some(*v),
+        Some(DispatchArg::Int(v)) => Some(*v as f64),
+        _ => None,
+    };
+    match selector {
+        "automaticDimension" => Some(Ok(SplitArrangementDimensionState { kind: 0, value: 0.0 })),
+        "intrinsicDimension" => Some(Ok(SplitArrangementDimensionState { kind: 3, value: 0.0 })),
+        "absoluteDimension:" => match number(0) {
+            Some(v) if v >= 0.0 => Some(Ok(SplitArrangementDimensionState { kind: 1, value: v })),
+            _ => invalid("absolute value must be a non-negative number"),
+        },
+        "fractionalDimension:" => match number(0) {
+            Some(v) if (0.0..=1.0).contains(&v) => Some(Ok(SplitArrangementDimensionState { kind: 2, value: v })),
+            _ => invalid("fractional value must be a number within 0 to 1"),
+        },
+        _ => None,
+    }
+}
+
+fn split_arrangement_dimension_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 316.
+    // Kind and value held real;
+    // wrong types and out-of-range
+    // values raise, old values stay.
+    // No layout is performed.
+    if let Some(parsed) = split_arrangement_dimension_state(selector, args) {
+        return match parsed {
+            Ok(fresh) => {
+                let item = rt.alloc_aux("UISplitArrangementDimension");
+                rt.wave2.split_arrangement_dimensions.insert(item, fresh);
+                Some(Ok(DispatchValue::Object(item)))
+            }
+            Err(message) => Some(Err(UIKitError::InvalidState(message))),
+        };
+    }
+    let state = rt.wave2.split_arrangement_dimensions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.split_arrangement_dimensions.insert(handle, SplitArrangementDimensionState::default());
+            DispatchValue::Object(handle)
+        }
+        "kind" => DispatchValue::Int(state.kind as u64),
+        "value" => DispatchValue::Double(state.value),
+        "copy" | "copyWithZone:" => {
+            let item = rt.alloc_aux("UISplitArrangementDimension");
+            rt.wave2.split_arrangement_dimensions.insert(item, state.clone());
+            DispatchValue::Object(item)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISplitArrangementDimension: kind={} value={}>",
+            state.kind, state.value
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn split_arrangement_dimension_range_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 317.
+    // Dimension objects held real;
+    // nil and wrong types raise,
+    // old values stay. No layout.
+    let state = rt.wave2.split_arrangement_dimension_ranges.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISplitArrangementDimensionRange {what}"
+        ))))
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) if *v != 0 => Some(*v),
+        Some(DispatchArg::Guest(v)) if *v != 0 => Some(*v),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.split_arrangement_dimension_ranges.insert(handle, SplitArrangementDimensionRangeState::default());
+            DispatchValue::Object(handle)
+        }
+        "minimum" => DispatchValue::Object(state.minimum),
+        "setMinimum:" => {
+            let Some(v) = object(0) else {
+                return invalid("minimum must be a non-nil object");
+            };
+            let mut fresh = state.clone(); fresh.minimum = v;
+            rt.wave2.split_arrangement_dimension_ranges.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "preferred" => DispatchValue::Object(state.preferred),
+        "setPreferred:" => {
+            let Some(v) = object(0) else {
+                return invalid("preferred must be a non-nil object");
+            };
+            let mut fresh = state.clone(); fresh.preferred = v;
+            rt.wave2.split_arrangement_dimension_ranges.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "maximum" => DispatchValue::Object(state.maximum),
+        "setMaximum:" => {
+            let Some(v) = object(0) else {
+                return invalid("maximum must be a non-nil object");
+            };
+            let mut fresh = state.clone(); fresh.maximum = v;
+            rt.wave2.split_arrangement_dimension_ranges.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copy" | "copyWithZone:" => {
+            let item = rt.alloc_aux("UISplitArrangementDimensionRange");
+            rt.wave2.split_arrangement_dimension_ranges.insert(item, state.clone());
+            DispatchValue::Object(item)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISplitArrangementDimensionRange: minimum={} preferred={} maximum={}>",
+            state.minimum, state.preferred, state.maximum
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn split_arrangement_view_properties_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 318.
+    // Range objects and priority
+    // held real; nil, wrong types
+    // and out-of-range priority
+    // raise, old values stay.
+    let state = rt.wave2.split_arrangement_view_properties.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISplitArrangementViewProperties {what}"
+        ))))
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) if *v != 0 => Some(*v),
+        Some(DispatchArg::Guest(v)) if *v != 0 => Some(*v),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.split_arrangement_view_properties.insert(handle, SplitArrangementViewPropertiesState::default());
+            DispatchValue::Object(handle)
+        }
+        "width" => DispatchValue::Object(state.width),
+        "setWidth:" => {
+            let Some(v) = object(0) else {
+                return invalid("width must be a non-nil object");
+            };
+            let mut fresh = state.clone(); fresh.width = v;
+            rt.wave2.split_arrangement_view_properties.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "height" => DispatchValue::Object(state.height),
+        "setHeight:" => {
+            let Some(v) = object(0) else {
+                return invalid("height must be a non-nil object");
+            };
+            let mut fresh = state.clone(); fresh.height = v;
+            rt.wave2.split_arrangement_view_properties.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "layoutPriority" => DispatchValue::Double(state.layout_priority),
+        "setLayoutPriority:" => {
+            let v = match args.get(0) {
+                Some(DispatchArg::Number(v)) if v.is_finite() => *v,
+                Some(DispatchArg::Int(v)) => *v as f64,
+                _ => return invalid("layoutPriority must be a number"),
+            };
+            if !(0.0..=1000.0).contains(&v) {
+                return invalid("layoutPriority must be within 0 to 1000");
+            }
+            let mut fresh = state.clone(); fresh.layout_priority = v;
+            rt.wave2.split_arrangement_view_properties.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copy" | "copyWithZone:" => {
+            let item = rt.alloc_aux("UISplitArrangementViewProperties");
+            rt.wave2.split_arrangement_view_properties.insert(item, state.clone());
+            DispatchValue::Object(item)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISplitArrangementViewProperties: width={} height={} layoutPriority={}>",
+            state.width, state.height, state.layout_priority
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn spring_loaded_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 319.
+    // Behavior, effect, handler
+    // and view held real; nil and
+    // wrong types raise, old
+    // values stay. No spring load.
+    let state = rt.wave2.spring_loaded_interactions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISpringLoadedInteraction {what}"
+        ))))
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) if *v != 0 => Some(*v),
+        Some(DispatchArg::Guest(v)) if *v != 0 => Some(*v),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.spring_loaded_interactions.insert(handle, SpringLoadedInteractionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithActivationHandler:" => {
+            let Some(handler) = object(0) else {
+                return invalid("activation handler must be a non-nil object");
+            };
+            rt.wave2.spring_loaded_interactions.insert(handle,
+                SpringLoadedInteractionState { handler, ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        "initWithInteractionBehavior:interactionEffect:activationHandler:" => {
+            let (Some(behavior), Some(effect), Some(handler)) =
+                (object(0), object(1), object(2)) else {
+                return invalid("behavior, effect and activation handler must be non-nil objects");
+            };
+            rt.wave2.spring_loaded_interactions.insert(handle,
+                SpringLoadedInteractionState { behavior, effect, handler, view: 0 });
+            DispatchValue::Object(handle)
+        }
+        "interactionBehavior" => DispatchValue::Object(state.behavior),
+        "interactionEffect" => DispatchValue::Object(state.effect),
+        "activationHandler" => DispatchValue::Object(state.handler),
+        "view" => DispatchValue::Object(state.view),
+        "willMoveToView:" => {
+            let view = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                _ => return invalid("view must be an object or nil"),
+            };
+            let mut fresh = state.clone(); fresh.view = view;
+            rt.wave2.spring_loaded_interactions.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "didMoveToView" => DispatchValue::Object(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISpringLoadedInteraction: behavior={} effect={} handler={} view={}>",
+            state.behavior, state.effect, state.handler, state.view
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -14841,6 +16121,15 @@ pub fn setup_view_state(rt: &mut UIKitRuntime, view: ViewId, class_name: &str) {
             .entry(view.0 as u64)
             .or_insert_with(PopoverBackgroundViewState::default);
     }
+    // UISearchTextField allocs as a view (UITextField
+    // subclass), so its aux state is set up here, not
+    // in setup_aux_state.
+    if rt.class_inherits(class_name, "UISearchTextField") {
+        rt.wave2
+            .search_text_fields
+            .entry(view.0 as u64)
+            .or_insert_with(SearchTextFieldState::default);
+    }
     if rt.class_inherits(class_name, "UIVisualEffectView") {
         if !rt.visual_effect_views.contains_key(&view) {
             let content = rt.alloc_view("UIView").unwrap_or(ViewId(0));
@@ -15737,6 +17026,90 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(SearchTabState::default);
     }
+    if rt.class_inherits(class_name, "UISearchTextField") {
+        rt.wave2
+            .search_text_fields
+            .entry(handle)
+            .or_insert_with(SearchTextFieldState::default);
+    }
+    if rt.class_inherits(class_name, "UISearchToken") {
+        rt.wave2
+            .search_tokens
+            .entry(handle)
+            .or_insert_with(SearchTokenState::default);
+    }
+    if rt.class_inherits(class_name, "UIShadowProperties") {
+        rt.wave2
+            .shadow_properties
+            .entry(handle)
+            .or_insert_with(ShadowPropertiesState::default);
+    }
+    if rt.class_inherits(class_name, "UIShape") {
+        rt.wave2
+            .shapes
+            .entry(handle)
+            .or_insert_with(ShapeState::default);
+    }
+    if rt.class_inherits(class_name, "UIShapeResolutionContext") {
+        rt.wave2
+            .shape_resolution_contexts
+            .entry(handle)
+            .or_insert_with(ShapeResolutionContextState::default);
+    }
+    if rt.class_inherits(class_name, "UISliderTick") {
+        rt.wave2
+            .slider_ticks
+            .entry(handle)
+            .or_insert_with(SliderTickState::default);
+    }
+    if rt.class_inherits(class_name, "UISliderTrackConfiguration") {
+        rt.wave2
+            .slider_track_configurations
+            .entry(handle)
+            .or_insert_with(SliderTrackConfigurationState::default);
+    }
+    if rt.class_inherits(class_name, "UISmartReplySuggestion") {
+        rt.wave2
+            .smart_reply_suggestions
+            .entry(handle)
+            .or_insert_with(SmartReplySuggestionState::default);
+    }
+    if rt.class_inherits(class_name, "UISnapBehavior") {
+        rt.wave2
+            .snap_behaviors
+            .entry(handle)
+            .or_insert_with(SnapBehaviorState::default);
+    }
+    if rt.class_inherits(class_name, "UISplitArrangement") {
+        rt.wave2
+            .split_arrangements
+            .entry(handle)
+            .or_insert_with(SplitArrangementState::default);
+    }
+    if rt.class_inherits(class_name, "UISplitArrangementDimension") {
+        rt.wave2
+            .split_arrangement_dimensions
+            .entry(handle)
+            .or_insert_with(SplitArrangementDimensionState::default);
+    }
+    if rt.class_inherits(class_name, "UISplitArrangementDimensionRange") {
+        rt.wave2
+            .split_arrangement_dimension_ranges
+            .entry(handle)
+            .or_insert_with(SplitArrangementDimensionRangeState::default);
+    }
+    if rt.class_inherits(class_name, "UISplitArrangementViewProperties") {
+        rt.wave2
+            .split_arrangement_view_properties
+            .entry(handle)
+            .or_insert_with(SplitArrangementViewPropertiesState::default);
+    }
+    if rt.class_inherits(class_name, "UISpringLoadedInteraction") {
+        rt.wave2
+            .spring_loaded_interactions
+            .entry(handle)
+            .or_insert_with(SpringLoadedInteractionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -15821,6 +17194,107 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             Some(Err(message)) => Some(Err(UIKitError::InvalidState(message))),
             None => None,
         };
+    }
+    if class_name == "UISearchToken" && selector == "tokenWithIcon:text:" {
+        return match search_token_state(selector, args) {
+            Some(Ok(fresh)) => {
+                let item = rt.alloc_aux("UISearchToken");
+                rt.wave2.search_tokens.insert(item, fresh);
+                Some(Ok(DispatchValue::Object(item)))
+            }
+            Some(Err(message)) => Some(Err(UIKitError::InvalidState(message))),
+            None => None,
+        };
+    }
+    if class_name == "UIShape" {
+        if let Some(parsed) = shape_state(selector, args) {
+            return match parsed {
+                Ok(fresh) => {
+                    let item = rt.alloc_aux("UIShape");
+                    rt.wave2.shapes.insert(item, fresh);
+                    Some(Ok(DispatchValue::Object(item)))
+                }
+                Err(message) => Some(Err(UIKitError::InvalidState(message))),
+            };
+        }
+    }
+    if class_name == "UISliderTick" && selector == "tickWithPosition:title:image:" {
+        return match slider_tick_state(selector, args) {
+            Some(Ok(fresh)) => {
+                let item = rt.alloc_aux("UISliderTick");
+                rt.wave2.slider_ticks.insert(item, fresh);
+                Some(Ok(DispatchValue::Object(item)))
+            }
+            Some(Err(message)) => Some(Err(UIKitError::InvalidState(message))),
+            None => None,
+        };
+    }
+    if class_name == "UISliderTrackConfiguration" && selector == "configurationWithTicks:" {
+        return match slider_track_ticks(args) {
+            Some(ticks) => {
+                let item = rt.alloc_aux("UISliderTrackConfiguration");
+                let mut fresh = SliderTrackConfigurationState::default();
+                fresh.ticks = ticks;
+                rt.wave2.slider_track_configurations.insert(item, fresh);
+                Some(Ok(DispatchValue::Object(item)))
+            }
+            None => Some(Err(UIKitError::InvalidState(
+                "NSInvalidArgumentException: UISliderTrackConfiguration ticks must be an array of ticks".into(),
+            ))),
+        };
+    }
+    if class_name == "UISliderTrackConfiguration" && selector == "configurationWithNumberOfTicks:" {
+        let count = match args.get(0) {
+            Some(DispatchArg::Int(v)) if *v >= 0 => Some(*v),
+            Some(DispatchArg::Number(v)) if v.is_finite() && *v >= 0.0 && v.fract() == 0.0 => Some(*v as i64),
+            _ => None,
+        };
+        return match count {
+            Some(count) => {
+                let mut ticks = Vec::new();
+                for i in 0..count {
+                    let position = if count <= 1 { 0.0 } else { i as f64 / (count - 1) as f64 };
+                    let tick = rt.alloc_aux("UISliderTick");
+                    rt.wave2.slider_ticks.insert(tick, SliderTickState {
+                        position, title: String::new(), image: 0,
+                    });
+                    ticks.push(tick);
+                }
+                let item = rt.alloc_aux("UISliderTrackConfiguration");
+                let mut fresh = SliderTrackConfigurationState::default();
+                fresh.ticks = ticks;
+                rt.wave2.slider_track_configurations.insert(item, fresh);
+                Some(Ok(DispatchValue::Object(item)))
+            }
+            None => Some(Err(UIKitError::InvalidState(
+                "NSInvalidArgumentException: UISliderTrackConfiguration numberOfTicks must be a non-negative integer".into(),
+            ))),
+        };
+    }
+    if class_name == "UISmartReplySuggestion" && selector == "suggestionWithSmartReply:" {
+        return match smart_reply_text(args) {
+            Some(v) => {
+                let item = rt.alloc_aux("UISmartReplySuggestion");
+                rt.wave2.smart_reply_suggestions.insert(item,
+                    SmartReplySuggestionState { smart_reply: v });
+                Some(Ok(DispatchValue::Object(item)))
+            }
+            None => Some(Err(UIKitError::InvalidState(
+                "NSInvalidArgumentException: UISmartReplySuggestion smartReply must be a string or nil".into(),
+            ))),
+        };
+    }
+    if class_name == "UISplitArrangementDimension" {
+        if let Some(parsed) = split_arrangement_dimension_state(selector, args) {
+            return match parsed {
+                Ok(fresh) => {
+                    let item = rt.alloc_aux("UISplitArrangementDimension");
+                    rt.wave2.split_arrangement_dimensions.insert(item, fresh);
+                    Some(Ok(DispatchValue::Object(item)))
+                }
+                Err(message) => Some(Err(UIKitError::InvalidState(message))),
+            };
+        }
     }
     let result = match (class_name, selector) {
         ("UIHoverStyle", "automaticStyle") => {
@@ -17590,6 +19064,76 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.search_text_fields.contains_key(&object) {
+        if let Some(result) = search_text_field_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.search_tokens.contains_key(&object) {
+        if let Some(result) = search_token_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.shadow_properties.contains_key(&object) {
+        if let Some(result) = shadow_properties_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.shapes.contains_key(&object) {
+        if let Some(result) = shape_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.shape_resolution_contexts.contains_key(&object) {
+        if let Some(result) = shape_resolution_context_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.slider_ticks.contains_key(&object) {
+        if let Some(result) = slider_tick_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.slider_track_configurations.contains_key(&object) {
+        if let Some(result) = slider_track_configuration_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.smart_reply_suggestions.contains_key(&object) {
+        if let Some(result) = smart_reply_suggestion_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.snap_behaviors.contains_key(&object) {
+        if let Some(result) = snap_behavior_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.split_arrangements.contains_key(&object) {
+        if let Some(result) = split_arrangement_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.split_arrangement_dimensions.contains_key(&object) {
+        if let Some(result) = split_arrangement_dimension_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.split_arrangement_dimension_ranges.contains_key(&object) {
+        if let Some(result) = split_arrangement_dimension_range_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.split_arrangement_view_properties.contains_key(&object) {
+        if let Some(result) = split_arrangement_view_properties_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.spring_loaded_interactions.contains_key(&object) {
+        if let Some(result) = spring_loaded_interaction_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -17942,6 +19486,48 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.search_tabs.contains_key(&object) {
         return search_tab_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.search_text_fields.contains_key(&object) {
+        return search_text_field_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.search_tokens.contains_key(&object) {
+        return search_token_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.shadow_properties.contains_key(&object) {
+        return shadow_properties_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.shapes.contains_key(&object) {
+        return shape_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.shape_resolution_contexts.contains_key(&object) {
+        return shape_resolution_context_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.slider_ticks.contains_key(&object) {
+        return slider_tick_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.slider_track_configurations.contains_key(&object) {
+        return slider_track_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.smart_reply_suggestions.contains_key(&object) {
+        return smart_reply_suggestion_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.snap_behaviors.contains_key(&object) {
+        return snap_behavior_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.split_arrangements.contains_key(&object) {
+        return split_arrangement_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.split_arrangement_dimensions.contains_key(&object) {
+        return split_arrangement_dimension_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.split_arrangement_dimension_ranges.contains_key(&object) {
+        return split_arrangement_dimension_range_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.split_arrangement_view_properties.contains_key(&object) {
+        return split_arrangement_view_properties_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.spring_loaded_interactions.contains_key(&object) {
+        return spring_loaded_interaction_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -21005,6 +22591,224 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setImage:", "v@:@"),
             ("automaticallyActivatesSearch", "B@:"),
             ("setAutomaticallyActivatesSearch:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISearchTextField" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("tokens", "@@:"),
+            ("setTokens:", "v@:@"),
+            ("searchSuggestions", "@@:"),
+            ("setSearchSuggestions:", "v@:@"),
+            ("tokenBackgroundColor", "@@:"),
+            ("setTokenBackgroundColor:", "v@:@"),
+            ("allowsCopyingTokens", "B@:"),
+            ("setAllowsCopyingTokens:", "v@:B"),
+            ("allowsDeletingTokens", "B@:"),
+            ("setAllowsDeletingTokens:", "v@:B"),
+            ("insertToken:atIndex:", "v@:@q"),
+            ("removeTokenAtIndex:", "v@:q"),
+            ("positionOfTokenAtIndex:", "@@:q"),
+            ("replaceTextualPortionOfRange:withToken:atIndex:", "v@:@@q"),
+            ("tokensInRange:", "@@:@"),
+            ("textualRange", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISearchToken" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithIcon:text:", "@@:@@"),
+            ("tokenWithIcon:text:", "@@:@@"),
+            ("representedObject", "@@:"),
+            ("setRepresentedObject:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIShadowProperties" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("color", "@@:"),
+            ("setColor:", "v@:@"),
+            ("offset", "{CGSize=dd}@:"),
+            ("setOffset:", "v@:{CGSize=dd}"),
+            ("opacity", "d@:"),
+            ("setOpacity:", "v@:d"),
+            ("radius", "d@:"),
+            ("setRadius:", "v@:d"),
+            ("path", "@@:"),
+            ("setPath:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIShape" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("capsuleShape", "@@:"),
+            ("circleShape", "@@:"),
+            ("rectShape", "@@:"),
+            ("rectShapeWithCornerRadius:", "@@:d"),
+            ("rectShapeWithCornerRadius:cornerCurve:", "@@:dq"),
+            ("rectShapeWithCornerRadius:cornerCurve:maskedCorners:", "@@:dqq"),
+            ("fixedRectShapeWithRect:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("fixedRectShapeWithRect:cornerRadius:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}d"),
+            ("fixedRectShapeWithRect:cornerRadius:cornerCurve:maskedCorners:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}dqq"),
+            ("shapeWithBezierPath:", "@@:@"),
+            ("shapeWithProvider:", "@@:@"),
+            ("shapeByApplyingInset:", "@@:d"),
+            ("shapeByApplyingInsets:", "@@:{UIEdgeInsets=dddd}"),
+            ("resolvedShapeInContext:", "@@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIShapeResolutionContext" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContentShape:", "@@:@"),
+            ("contentShape", "@@:"),
+            ("setContentShape:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISliderTick" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithPosition:title:image:", "@@:d@@"),
+            ("tickWithPosition:title:image:", "@@:d@@"),
+            ("position", "d@:"),
+            ("setPosition:", "v@:d"),
+            ("title", "@@:"),
+            ("setTitle:", "v@:@"),
+            ("image", "@@:"),
+            ("setImage:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+                "UISliderTrackConfiguration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTicks:", "@@:@"),
+            ("configurationWithTicks:", "@@:@"),
+            ("configurationWithNumberOfTicks:", "@@:q"),
+            ("ticks", "@@:"),
+            ("setTicks:", "v@:@"),
+            ("allowsTickValuesOnly", "B@:"),
+            ("setAllowsTickValuesOnly:", "v@:B"),
+            ("minimumEnabledValue", "f@:"),
+            ("setMinimumEnabledValue:", "v@:f"),
+            ("maximumEnabledValue", "f@:"),
+            ("setMaximumEnabledValue:", "v@:f"),
+            ("neutralValue", "f@:"),
+            ("setNeutralValue:", "v@:f"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISmartReplySuggestion" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithSmartReply:", "@@:@"),
+            ("suggestionWithSmartReply:", "@@:@"),
+            ("smartReply", "@@:"),
+            ("setSmartReply:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+                "UISnapBehavior" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithItem:snapTo:", "@@:@@"),
+            ("initWithItem:snapToPoint:", "@@:@@"),
+            ("item", "@@:"),
+            ("snapPoint", "{CGPoint=dd}@:"),
+            ("setSnapPoint:", "v@:{CGPoint=dd}"),
+            ("damping", "d@:"),
+            ("setDamping:", "v@:d"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISplitArrangement" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("axes", "q@:"),
+            ("axes:", "@@:q"),
+            ("setAxes:", "v@:q"),
+            ("minimum", "@@:"),
+            ("setMinimum:", "v@:@"),
+            ("preferred", "@@:"),
+            ("setPreferred:", "v@:@"),
+            ("maximum", "@@:"),
+            ("setMaximum:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISplitArrangementDimension" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("automaticDimension", "@@:"),
+            ("intrinsicDimension", "@@:"),
+            ("absoluteDimension:", "@@:d"),
+            ("fractionalDimension:", "@@:d"),
+            ("kind", "q@:"),
+            ("value", "d@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISplitArrangementDimensionRange" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("minimum", "@@:"),
+            ("setMinimum:", "v@:@"),
+            ("preferred", "@@:"),
+            ("setPreferred:", "v@:@"),
+            ("maximum", "@@:"),
+            ("setMaximum:", "v@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISplitArrangementViewProperties" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("width", "@@:"),
+            ("setWidth:", "v@:@"),
+            ("height", "@@:"),
+            ("setHeight:", "v@:@"),
+            ("layoutPriority", "d@:"),
+            ("setLayoutPriority:", "v@:d"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISpringLoadedInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithActivationHandler:", "@@:@"),
+            ("initWithInteractionBehavior:interactionEffect:activationHandler:", "@@:@@@"),
+            ("interactionBehavior", "@@:"),
+            ("interactionEffect", "@@:"),
+            ("activationHandler", "@@:"),
+            ("view", "@@:"),
+            ("willMoveToView:", "v@:@"),
+            ("didMoveToView", "v@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
