@@ -3917,6 +3917,8 @@ impl UIKitRuntime {
             ("UITextItem", Some("NSObject")),
             ("UITextItemMenuPreview", Some("NSObject")),
             ("UITextLoupeSession", Some("NSObject")),
+            ("UITextPlaceholder", Some("NSObject")),
+            ("UITextSearchOptions", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19246,6 +19248,72 @@ mod tests {
 
 
 
+
+
+    #[test]
+    fn text_placeholder_and_search_options_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ph = "UITextPlaceholder";
+        let so = "UITextSearchOptions";
+
+        let w = rt.alloc_aux(ph);
+        rt.setup_aux_state(w, ph);
+        send(&mut rt, ph, "init", w, &[]);
+        assert_eq!(send(&mut rt, ph, "rects", w, &[]),
+            DispatchValue::Objects(vec![]));
+        send(&mut rt, ph, "initWithRects:", w,
+            &[DispatchArg::Objects(vec![111, 222])]);
+        assert_eq!(send(&mut rt, ph, "rects", w, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        match send(&mut rt, ph, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("rects=2"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(ph, "initWithRects:", w,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(ph, "setRects:", w,
+            &[DispatchArg::Objects(vec![9])]).is_err());
+        assert_eq!(send(&mut rt, ph, "rects", w, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        assert_eq!(send(&mut rt, ph, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ph, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, ph, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ph, "rects", w, &[]),
+            DispatchValue::Objects(vec![]));
+
+        let a = rt.alloc_aux(so);
+        rt.setup_aux_state(a, so);
+        send(&mut rt, so, "init", a, &[]);
+        assert_eq!(send(&mut rt, so, "rawValue", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, so, "stringCompareOptions", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, so, "wordMatchMethod", a, &[]), DispatchValue::Int(0));
+        send(&mut rt, so, "initWithRawValue:", a, &[DispatchArg::Int(42)]);
+        assert_eq!(send(&mut rt, so, "rawValue", a, &[]), DispatchValue::Int(42));
+        match send(&mut rt, so, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("rawValue=42"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(so, "initWithRawValue:", a,
+            &[DispatchArg::Int(-1)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(so, "setRawValue:", a,
+            &[DispatchArg::Int(1)]).is_err());
+        assert_eq!(send(&mut rt, so, "rawValue", a, &[]), DispatchValue::Int(42));
+        send(&mut rt, so, "fullWord", a, &[]);
+        assert_eq!(send(&mut rt, so, "wordMatchMethod", a, &[]), DispatchValue::Int(2));
+        send(&mut rt, so, "startsWith", a, &[]);
+        assert_eq!(send(&mut rt, so, "wordMatchMethod", a, &[]), DispatchValue::Int(1));
+        send(&mut rt, so, "contains", a, &[]);
+        assert_eq!(send(&mut rt, so, "wordMatchMethod", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, so, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, so, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, so, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, so, "rawValue", a, &[]), DispatchValue::Int(0));
+    }
 
     #[test]
     fn text_item_menu_preview_and_loupe_session_hold_real_values() {

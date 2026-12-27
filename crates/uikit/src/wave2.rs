@@ -416,6 +416,8 @@ pub struct Wave2State {
     pub text_items: HashMap<u64, TextItemState>,
     pub text_item_menu_previews: HashMap<u64, TextItemMenuPreviewState>,
     pub text_loupe_sessions: HashMap<u64, TextLoupeSessionState>,
+    pub text_placeholders: HashMap<u64, TextPlaceholderState>,
+    pub text_search_options: HashMap<u64, TextSearchOptionsState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4869,6 +4871,27 @@ pub struct TextLoupeSessionState {
     pub caret: [f32; 4],
     pub tracking_caret: bool,
     pub active: bool,
+}
+
+/// A UITextPlaceholder (gate
+/// widening 358). Rect handles
+/// held real; empty by
+/// default, none faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextPlaceholderState {
+    pub rects: Vec<u64>,
+}
+
+/// A UITextSearchOptions (gate
+/// widening 359). Raw value,
+/// string compare options and
+/// word match method held
+/// real; no search faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextSearchOptionsState {
+    pub raw_value: i64,
+    pub string_compare_options: i64,
+    pub word_match_method: i64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10687,6 +10710,10 @@ impl UIKitRuntime {
             Some("UITextItemMenuPreview")
         } else if w.text_loupe_sessions.contains_key(&handle) {
             Some("UITextLoupeSession")
+        } else if w.text_placeholders.contains_key(&handle) {
+            Some("UITextPlaceholder")
+        } else if w.text_search_options.contains_key(&handle) {
+            Some("UITextSearchOptions")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

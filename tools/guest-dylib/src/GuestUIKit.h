@@ -7977,6 +7977,35 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITextPlaceholder : NSObject {
+@public
+    id _rects;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithRects:(id)rects;
+- (id)rects;
+- (NSString *)description;
+@end
+
+@interface UITextSearchOptions : NSObject {
+@public
+    NSInteger _rawValue;
+    NSInteger _stringCompareOptions;
+    NSInteger _wordMatchMethod;
+}
++ (id)contains;
++ (id)startsWith;
++ (id)fullWord;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithRawValue:(NSInteger)rawValue;
+- (NSInteger)rawValue;
+- (NSInteger)stringCompareOptions;
+- (NSInteger)wordMatchMethod;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

@@ -25189,3 +25189,70 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         (int)_trackingCaret, (int)_active];
 }
 @end
+
+@implementation UITextPlaceholder
+- (id)init {
+    self = [super init];
+    if (self) _rects = [NSArray array];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithRects:(id)rects {
+    self = [self init];
+    if (self) _rects = rects ? rects : [NSArray array];
+    return self;
+}
+- (id)rects { return _rects; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextPlaceholder: rects=%lu>",
+        (unsigned long)[_rects count]];
+}
+@end
+
+@implementation UITextSearchOptions
++ (id)gu_optionsWithWordMatch:(NSInteger)method {
+    UITextSearchOptions *item =
+        [[UITextSearchOptions alloc] init];
+    item->_wordMatchMethod = method;
+    return item;
+}
++ (id)contains {
+    return [self gu_optionsWithWordMatch:0];
+}
++ (id)startsWith {
+    return [self gu_optionsWithWordMatch:1];
+}
++ (id)fullWord {
+    return [self gu_optionsWithWordMatch:2];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _rawValue = 0;
+        _stringCompareOptions = 0;
+        _wordMatchMethod = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithRawValue:(NSInteger)rawValue {
+    self = [self init];
+    if (self) _rawValue = rawValue;
+    return self;
+}
+- (NSInteger)rawValue { return _rawValue; }
+- (NSInteger)stringCompareOptions {
+    return _stringCompareOptions;
+}
+- (NSInteger)wordMatchMethod {
+    return _wordMatchMethod;
+}
+// No search faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextSearchOptions: rawValue=%ld stringCompareOptions=%ld wordMatchMethod=%ld>",
+        (long)_rawValue, (long)_stringCompareOptions,
+        (long)_wordMatchMethod];
+}
+@end

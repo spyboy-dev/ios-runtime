@@ -698,3 +698,5 @@ build_one textinteraction GateTextInteractionApp com.example.gate.textinteractio
 build_one textitem GateTextItemApp com.example.gate.textitem
 build_one textitemmenupreview GateTextItemMenuPreviewApp com.example.gate.textitemmenupreview
 build_one textloupesession GateTextLoupeSessionApp com.example.gate.textloupesession
+build_one textplaceholder GateTextPlaceholderApp com.example.gate.textplaceholder
+build_one textsearchoptions GateTextSearchOptionsApp com.example.gate.textsearchoptions
