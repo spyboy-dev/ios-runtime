@@ -37643,6 +37643,177 @@ fn parse_float_prefix(text: &str) -> (f64, usize) {
     (value, i)
 }
 
+/// fseeko/fsetpos seek core: the
+/// 64-bit fseek with real errno
+/// (the legacy fseek arm clamps a
+/// negative SEEK_SET and never
+/// sets errno). whence outside
+/// SEEK_SET/CUR/END or a negative
+/// resulting position is EINVAL,
+/// an unknown FILE EBADF, a
+/// non-seekable FILE (stdin/out/
+/// pipe/socket/dir/symlink)
+/// ESPIPE. SEEK_CUR is relative
+/// to the logical position, so
+/// ungetc pushback is backed out
+/// before the fd moves; a good
+/// seek clears pushback and the
+/// EOF mark, a failed one keeps
+/// both and the position.
+fn file_seek_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    file: u64,
+    offset: i64,
+    whence: i32,
+) -> Result<(), i32> {
+    if !(0..=2).contains(&whence) {
+        return Err(EINVAL);
+    }
+    let fd = file_fd(state, file).ok_or(EBADF)?;
+    let pushback = state
+        .libsys
+        .file_pushback
+        .get(&file)
+        .map(|v| v.len() as i64)
+        .unwrap_or(0);
+    match state.libsys.fds.get_mut(&fd) {
+        Some(Fd::File(file)) => {
+            let pos = match whence {
+                0 => {
+                    if offset < 0 {
+                        return Err(EINVAL);
+                    }
+                    SeekFrom::Start(offset as u64)
+                }
+                1 => SeekFrom::Current(offset - pushback),
+                _ => SeekFrom::End(offset),
+            };
+            file.seek(pos)
+                .map(|_| ())
+                .map_err(|e| errno_of(&e))?;
+        }
+        Some(Fd::Mem(mem)) => {
+            let mem = Rc::clone(mem);
+            let mut mem = mem.borrow_mut();
+            mem.sync(core);
+            let base = match whence {
+                0 => 0,
+                1 => mem.pos as i64 - pushback,
+                _ => mem.len as i64,
+            };
+            let next = base + offset;
+            if next < 0 {
+                return Err(EINVAL);
+            }
+            mem.pos = next as usize;
+        }
+        _ => return Err(ESPIPE),
+    }
+    state.libsys.file_pushback.remove(&file);
+    state.libsys.file_eof.remove(&file);
+    Ok(())
+}
+
+/// fscanf(stream, format, ...):
+/// the sscanf conversion core fed
+/// from the FILE. The remaining
+/// stream (capped at 1 MiB) is
+/// read, converted, and the
+/// unconsumed tail pushed back,
+/// so ftello/fgetc continue
+/// exactly where the conversion
+/// stopped on a file or memory
+/// stream; on a pipe this reads
+/// to EOF first, the stdio
+/// full-buffer shape, and the
+/// tail is still pushed back.
+/// EOF or a read error before any
+/// byte is EOF (-1, errno on an
+/// error), an unknown FILE EOF/
+/// EBADF, a NULL or unmapped
+/// format EOF/EFAULT, a matching
+/// failure 0 with nothing
+/// consumed past skipped
+/// whitespace, input exhausted
+/// mid-format with no assignment
+/// EOF. Input is read as the
+/// UTF-8 guest locale fgetwc
+/// presents.
+fn fscanf_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    sp: u64,
+    x: &[u64],
+) -> Result<i64, i32> {
+    if x[1] == 0 {
+        return Err(EFAULT);
+    }
+    let format = core.read_cstr(x[1]).map_err(|_| EFAULT)?;
+    if file_fd(state, x[0]).is_none() {
+        return Err(EBADF);
+    }
+    let mut buf: Vec<u8> = Vec::new();
+    let mut read_err: Option<i32> = None;
+    while buf.len() < 1 << 20 {
+        let mut chunk = [0u8; 4096];
+        match read_file_bytes_errno(state, x[0], &mut chunk) {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(e) => {
+                read_err = Some(e);
+                break;
+            }
+        }
+    }
+    if buf.is_empty() {
+        return match read_err {
+            Some(e) => Err(e),
+            None => Ok(-1),
+        };
+    }
+    let input = String::from_utf8_lossy(&buf).into_owned();
+    let mut va = VaCursor { addr: sp, index: 0 };
+    let (assigned, consumed) =
+        sscanf_into(core, &input, &format, &mut va);
+    let consumed = consumed.min(buf.len());
+    let tail = buf[consumed..].to_vec();
+    if tail.is_empty() {
+        state.libsys.file_pushback.remove(&x[0]);
+    } else {
+        state.libsys.file_pushback.insert(x[0], tail);
+        state.libsys.file_eof.remove(&x[0]);
+    }
+    if assigned > 0 {
+        return Ok(assigned);
+    }
+    if consumed >= buf.len() {
+        // Input ran out before the
+        // first assignment: EOF, or
+        // the read error behind it,
+        // when the format still had
+        // a conversion to fill.
+        if let Some(e) = read_err {
+            return Err(e);
+        }
+        let mut chars = format.chars();
+        let mut wants = false;
+        while let Some(c) = chars.next() {
+            if c == '%' {
+                match chars.next() {
+                    Some('%') => {}
+                    Some(_) => wants = true,
+                    None => {}
+                }
+            }
+        }
+        if wants {
+            return Ok(-1);
+        }
+    }
+    Ok(0)
+}
+
 fn call_libsys_fn_rest(
     cell: &HleCell,
     core: &mut BridgeCore,
@@ -39544,6 +39715,156 @@ fn call_libsys_fn_rest(
             match fs_snapshot_guest(&mut state, core, index, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::FSCANF => {
+            // fscanf: sscanf conversions
+            // fed from the FILE, tail
+            // pushed back (see
+            // fscanf_guest).
+            let mut state = cell.borrow_mut();
+            match fscanf_guest(&mut state, core, gate.sp, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::FSEEKO => {
+            // fseeko(stream, offset,
+            // whence): 64-bit fseek with
+            // real errno (see
+            // file_seek_guest).
+            let mut state = cell.borrow_mut();
+            match file_seek_guest(
+                &mut state, core, x[0],
+                x[1] as i64, x[2] as i32,
+            ) {
+                Ok(()) => ret_i64(gate, 0),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::FSETPOS => {
+            // fsetpos(stream, pos): the
+            // fgetpos inverse. NULL pos
+            // is EINVAL, an unmapped pos
+            // EFAULT, a negative fpos_t
+            // EINVAL, an unknown FILE
+            // EBADF, a non-seekable FILE
+            // ESPIPE.
+            let mut state = cell.borrow_mut();
+            if x[1] == 0 {
+                fail(core, &mut state, gate, EINVAL);
+            } else {
+                match core.read_u64(x[1]) {
+                    Err(_) => {
+                        fail(core, &mut state, gate, EFAULT)
+                    }
+                    Ok(pos) if (pos as i64) < 0 => {
+                        fail(core, &mut state, gate, EINVAL)
+                    }
+                    Ok(pos) => {
+                        match file_seek_guest(
+                            &mut state, core, x[0],
+                            pos as i64, 0,
+                        ) {
+                            Ok(()) => ret_i64(gate, 0),
+                            Err(e) => {
+                                fail(core, &mut state, gate, e)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        f::FSGETPATH => {
+            // fsgetpath(buf, bufsize,
+            // fsid, obj_id): the guest
+            // volume mints no fsid (statfs
+            // reports f_fsid 0) and no
+            // object ids, so no path can
+            // be resolved and none is
+            // invented. Validation is
+            // real: NULL buf or fsid, or
+            // an unmapped fsid, EFAULT,
+            // a zero bufsize EINVAL; a
+            // valid call is ENOTSUP, the
+            // answer for a filesystem
+            // without object-id lookup.
+            // The buffer is not written.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0
+                || x[2] == 0
+                || core.read_bytes(x[2], 8).is_err()
+            {
+                fail(core, &mut state, gate, EFAULT);
+            } else if x[1] == 0 {
+                fail(core, &mut state, gate, EINVAL);
+            } else {
+                fail(core, &mut state, gate, ENOTSUP);
+            }
+        }
+        f::FTELLO => {
+            // ftello(stream): the 64-bit
+            // ftell, pushback backed
+            // out. An unknown FILE is
+            // -1/EBADF and a non-seekable
+            // FILE -1/ESPIPE (the legacy
+            // ftell arm reports 0 there;
+            // Darwin answers ESPIPE).
+            let mut state = cell.borrow_mut();
+            let Some(fd) = file_fd(&state, x[0]) else {
+                fail(core, &mut state, gate, EBADF);
+                return Ok(());
+            };
+            let pushback = state
+                .libsys
+                .file_pushback
+                .get(&x[0])
+                .map(|v| v.len() as i64)
+                .unwrap_or(0);
+            match state.libsys.fds.get_mut(&fd) {
+                Some(Fd::File(file)) => {
+                    match file.stream_position() {
+                        Ok(pos) => ret_i64(
+                            gate, pos as i64 - pushback),
+                        Err(e) => {
+                            let errno = errno_of(&e);
+                            fail(core, &mut state, gate, errno);
+                        }
+                    }
+                }
+                Some(Fd::Mem(mem)) => {
+                    let pos = mem.borrow().pos as i64;
+                    ret_i64(gate, pos - pushback);
+                }
+                _ => fail(core, &mut state, gate, ESPIPE),
+            }
+        }
+        f::FTIME => {
+            // ftime(tp): struct timeb
+            // { time_t time; unsigned
+            // short millitm; short
+            // timezone; short dstflag }
+            // from the guest wall clock
+            // gettimeofday reads. The
+            // guest zone is UTC (TZ=UTC,
+            // _timezone 0), so timezone
+            // and dstflag are honestly
+            // 0. NULL tp is -1/EFAULT;
+            // otherwise 0.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 {
+                fail(core, &mut state, gate, EFAULT);
+            } else {
+                let (sec, nsec) =
+                    guest_wall_now(&state.libsys);
+                let mut b = [0u8; 16];
+                b[0..8].copy_from_slice(&sec.to_le_bytes());
+                b[8..10].copy_from_slice(
+                    &((nsec / 1_000_000) as u16)
+                        .to_le_bytes(),
+                );
+                put_bytes(core, x[0], &b);
+                ret_i64(gate, 0);
             }
         }
         // --- strings ---
@@ -51126,7 +51447,8 @@ fn call_libsys_fn_census(
             let input = read_cstr_lossy(core, x[0]);
             let format = read_cstr_lossy(core, x[1]);
             let mut va = VaCursor { addr: gate.sp, index: 0 };
-            let assigned = sscanf_into(core, &input, &format, &mut va);
+            let (assigned, _) =
+                sscanf_into(core, &input, &format, &mut va);
             ret_i64(gate, assigned);
         }
         f::GETLINE => {
@@ -53346,7 +53668,12 @@ fn call_libsys_fn_census(
     Ok(())
 }
 
-fn sscanf_into(core: &mut BridgeCore, input: &str, format: &str, va: &mut VaCursor) -> i64 {
+fn sscanf_into(
+    core: &mut BridgeCore,
+    input: &str,
+    format: &str,
+    va: &mut VaCursor,
+) -> (i64, usize) {
     let input_bytes = input.as_bytes();
     let mut pos = 0usize;
     let mut assigned = 0i64;
@@ -53510,9 +53837,9 @@ fn sscanf_into(core: &mut BridgeCore, input: &str, format: &str, va: &mut VaCurs
         }
     }
     if assigned == 0 && pos == 0 {
-        -1
+        (-1, pos)
     } else {
-        assigned
+        (assigned, pos)
     }
 }
 
@@ -80705,7 +81032,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
+        assert_eq!(f::LAST, f::FTIME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -81067,7 +81394,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
+        assert_eq!(f::LAST, f::FTIME);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -81454,7 +81781,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
+        assert_eq!(f::LAST, f::FTIME);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -81811,7 +82138,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
+        assert_eq!(f::LAST, f::FTIME);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -81958,7 +82285,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
+        assert_eq!(f::LAST, f::FTIME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -82166,7 +82493,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FS_SNAPSHOT_REVERT);
+                   f::FTIME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -82464,7 +82791,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FS_SNAPSHOT_REVERT);
+                   f::FTIME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -82876,7 +83203,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FS_SNAPSHOT_REVERT);
+                   f::FTIME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -83169,7 +83496,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
+        assert_eq!(f::LAST, f::FTIME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -83413,7 +83740,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FS_SNAPSHOT_REVERT);
+                   f::FTIME);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -83562,7 +83889,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
+        assert_eq!(f::LAST, f::FTIME);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -83783,7 +84110,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FS_SNAPSHOT_REVERT);
+                   f::FTIME);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -84053,7 +84380,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
+        assert_eq!(f::LAST, f::FTIME);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -84326,7 +84653,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
+        assert_eq!(f::LAST, f::FTIME);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -84603,7 +84930,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
+        assert_eq!(f::LAST, f::FTIME);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -84891,7 +85218,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
+        assert_eq!(f::LAST, f::FTIME);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -85242,7 +85569,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
+        assert_eq!(f::LAST, f::FTIME);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -85680,7 +86007,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
+        assert_eq!(f::LAST, f::FTIME);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -85964,4 +86291,283 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn fscanf_fseeko_fsetpos_fsgetpath_ftello_ftime_guest_round_trip() {
+        // fscanf converts from the
+        // FILE and pushes the tail
+        // back, fseeko/ftello are the
+        // 64-bit seek/tell with real
+        // errno, fsetpos inverts
+        // fgetpos, fsgetpath refuses
+        // ENOTSUP (no fsid/obj_id
+        // namespace), ftime fills
+        // struct timeb from the guest
+        // wall clock. _fseek/_ftell
+        // stay 559/560.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_fscanf", f::FSCANF),
+            ("_fseeko", f::FSEEKO),
+            ("_fsetpos", f::FSETPOS),
+            ("_fsgetpath", f::FSGETPATH),
+            ("_ftello", f::FTELLO),
+            ("_ftime", f::FTIME),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(libsys_fn_for_symbol("_fseek"),
+                   Some(f::FSEEK));
+        assert_eq!(f::FSEEK, 559);
+        assert_eq!(libsys_fn_for_symbol("_ftell"),
+                   Some(f::FTELL));
+        assert_eq!(f::FTELL, 560);
+        assert_eq!(f::LAST, f::FTIME);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call_sp = |core: &mut BridgeCore,
+                       index: u32,
+                       x: [u64; 9],
+                       sp: u64|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 { call_sp(core, index, x, 0) };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        // Real guest sandbox file.
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-fscanf-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("scan.txt"),
+                       b"42 hello 3.5\nrest")
+            .unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let path = write_cstr(&mut core, "/scan.txt");
+        let mode_r = write_cstr(&mut core, "r");
+        let stream = call(
+            &mut core, f::FOPEN,
+            [path, mode_r, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(stream, 0);
+        let stream = stream as u64;
+        // fscanf "%d %s %lf": three
+        // assignments, the tail
+        // "\nrest" pushed back so
+        // ftello is 12 and fgetc
+        // reads the newline.
+        let intp = core.data_alloc(8, 8);
+        let strbuf = core.data_alloc(64, 8);
+        let dblp = core.data_alloc(8, 8);
+        let va = core.data_alloc(24, 8);
+        core.write_u64(va, intp);
+        core.write_u64(va + 8, strbuf);
+        core.write_u64(va + 16, dblp);
+        let fmt = write_cstr(&mut core, "%d %s %lf");
+        assert_eq!(call_sp(
+            &mut core, f::FSCANF,
+            [stream, fmt, 0, 0, 0, 0, 0, 0, 0],
+            va), 3);
+        assert_eq!(core.read_u64(intp).unwrap()
+                   & 0xffff_ffff, 42);
+        assert_eq!(read_cstr_lossy(&core, strbuf),
+                   "hello");
+        assert_eq!(f64::from_bits(
+            core.read_u64(dblp).unwrap()), 3.5);
+        assert_eq!(call(
+            &mut core, f::FTELLO,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 12);
+        assert_eq!(call(
+            &mut core, f::FGETC,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]),
+            b'\n' as i64);
+        // fseeko SEEK_SET/CUR/END,
+        // negative and bad whence
+        // EINVAL with the position
+        // kept, unknown FILE EBADF.
+        assert_eq!(call(
+            &mut core, f::FSEEKO,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::FTELLO,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::FSEEKO,
+            [stream, 3, 1, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::FTELLO,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(call(
+            &mut core, f::FSEEKO,
+            [stream, (-1i64) as u64, 0, 0, 0, 0,
+             0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(
+            &mut core, f::FSEEKO,
+            [stream, 0, 9, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(
+            &mut core, f::FTELLO,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(call(
+            &mut core, f::FSEEKO,
+            [0xdead, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        assert_eq!(call(
+            &mut core, f::FTELLO,
+            [0xdead, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        // fgetpos/fsetpos round trip;
+        // NULL and negative pos
+        // EINVAL, unknown FILE EBADF.
+        let pos = core.data_alloc(8, 8);
+        assert_eq!(call(
+            &mut core, f::FGETPOS,
+            [stream, pos, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(pos).unwrap(), 3);
+        assert_eq!(call(
+            &mut core, f::FSEEKO,
+            [stream, 0, 2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::FTELLO,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 17);
+        assert_eq!(call(
+            &mut core, f::FSETPOS,
+            [stream, pos, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::FTELLO,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(call(
+            &mut core, f::FSETPOS,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        let negpos = core.data_alloc(8, 8);
+        core.write_u64(negpos, (-1i64) as u64);
+        assert_eq!(call(
+            &mut core, f::FSETPOS,
+            [stream, negpos, 0, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(
+            &mut core, f::FSETPOS,
+            [0xdead, pos, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        // Matching failure at
+        // "hello": 0, nothing
+        // consumed. At EOF: -1.
+        // Unknown FILE EBADF, NULL
+        // format EFAULT.
+        let fmt_d = write_cstr(&mut core, "%d");
+        assert_eq!(call_sp(
+            &mut core, f::FSCANF,
+            [stream, fmt_d, 0, 0, 0, 0, 0, 0, 0],
+            va), 0);
+        assert_eq!(call(
+            &mut core, f::FTELLO,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(call(
+            &mut core, f::FSEEKO,
+            [stream, 0, 2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call_sp(
+            &mut core, f::FSCANF,
+            [stream, fmt_d, 0, 0, 0, 0, 0, 0, 0],
+            va), -1);
+        assert_eq!(call_sp(
+            &mut core, f::FSCANF,
+            [0xdead, fmt_d, 0, 0, 0, 0, 0, 0, 0],
+            va), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        assert_eq!(call_sp(
+            &mut core, f::FSCANF,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0],
+            va), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // fsgetpath: valid call
+        // ENOTSUP with the buffer
+        // untouched, NULL buf/fsid
+        // EFAULT, zero bufsize
+        // EINVAL.
+        let buf = core.data_alloc(256, 8);
+        core.write_bytes(buf, &[0xa5u8; 16]).unwrap();
+        let fsid = core.data_alloc(8, 8);
+        core.write_u64(fsid, 0);
+        assert_eq!(call(
+            &mut core, f::FSGETPATH,
+            [buf, 256, fsid, 1, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert_eq!(core.read_bytes(buf, 1).unwrap(),
+                   vec![0xa5]);
+        assert_eq!(call(
+            &mut core, f::FSGETPATH,
+            [0, 256, fsid, 1, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call(
+            &mut core, f::FSGETPATH,
+            [buf, 256, 0, 1, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call(
+            &mut core, f::FSGETPATH,
+            [buf, 0, fsid, 1, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // ftime: time near the host
+        // clock, millitm under 1000,
+        // timezone/dstflag 0 (guest
+        // UTC), NULL EFAULT.
+        let tp = core.data_alloc(16, 8);
+        core.write_bytes(tp, &[0xa5u8; 16]).unwrap();
+        let before = std::time::SystemTime::now()
+            .duration_since(
+                std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        assert_eq!(call(
+            &mut core, f::FTIME,
+            [tp, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let after = std::time::SystemTime::now()
+            .duration_since(
+                std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let sec = core.read_u64(tp).unwrap() as i64;
+        assert!((before - 2..=after + 2).contains(&sec),
+                "{sec} vs {before}..{after}");
+        let tail = core.read_u64(tp + 8).unwrap();
+        assert!(tail & 0xffff < 1000, "{tail:x}");
+        assert_eq!(tail >> 16, 0);
+        assert_eq!(call(
+            &mut core, f::FTIME,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call(
+            &mut core, f::FCLOSE,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
