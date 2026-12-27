@@ -428,6 +428,8 @@ pub struct Wave2State {
     pub update_infos: HashMap<u64, UpdateInfoState>,
     pub update_links: HashMap<u64, UpdateLinkState>,
     pub user_notification_actions: HashMap<u64, UserNotificationActionState>,
+    pub user_notification_categories: HashMap<u64, UserNotificationCategoryState>,
+    pub user_notification_settings: HashMap<u64, UserNotificationSettingsState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -5064,6 +5066,31 @@ pub struct UserNotificationActionState {
     pub destructive: bool,
     pub behavior: i64,
     pub parameters: u64,
+}
+
+/// A UIUserNotificationCategory
+/// (gate widening 370).
+/// Identifier and per-context
+/// actions held real at
+/// immutable defaults; no
+/// notification category faked.
+#[derive(Debug, Clone, Default)]
+pub struct UserNotificationCategoryState {
+    pub identifier: String,
+    pub default_actions: Vec<u64>,
+    pub minimal_actions: Vec<u64>,
+}
+
+/// A UIUserNotificationSettings
+/// (gate widening 371).
+/// Types bitmask and category
+/// set held real; no
+/// notification registration
+/// faked.
+#[derive(Debug, Clone, Default)]
+pub struct UserNotificationSettingsState {
+    pub types: i64,
+    pub categories: Vec<u64>,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10906,6 +10933,10 @@ impl UIKitRuntime {
             Some("UIUpdateLink")
         } else if w.user_notification_actions.contains_key(&handle) {
             Some("UIUserNotificationAction")
+        } else if w.user_notification_categories.contains_key(&handle) {
+            Some("UIUserNotificationCategory")
+        } else if w.user_notification_settings.contains_key(&handle) {
+            Some("UIUserNotificationSettings")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

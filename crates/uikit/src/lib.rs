@@ -3929,6 +3929,8 @@ impl UIKitRuntime {
             ("UIUpdateInfo", Some("NSObject")),
             ("UIUpdateLink", Some("NSObject")),
             ("UIUserNotificationAction", Some("NSObject")),
+            ("UIUserNotificationCategory", Some("NSObject")),
+            ("UIUserNotificationSettings", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19260,6 +19262,89 @@ mod tests {
 
 
 
+
+    #[test]
+    fn user_notification_category_and_settings_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let category = "UIUserNotificationCategory";
+        let settings = "UIUserNotificationSettings";
+
+        let a = rt.alloc_aux(category);
+        rt.setup_aux_state(a, category);
+        send(&mut rt, category, "init", a, &[]);
+        assert_eq!(send(&mut rt, category, "identifier", a, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, category, "actionsForContext:", a,
+            &[DispatchArg::Int(0)]), DispatchValue::Objects(vec![]));
+        assert_eq!(send(&mut rt, category, "actionsForContext:", a,
+            &[DispatchArg::Int(1)]), DispatchValue::Objects(vec![]));
+        assert_eq!(send(&mut rt, category, "actionsFor:", a,
+            &[DispatchArg::Int(0)]), DispatchValue::Objects(vec![]));
+        match send(&mut rt, category, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIUserNotificationCategory"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let acopy = obj(send(&mut rt, category, "copy", a, &[]));
+        assert_ne!(acopy, a);
+        assert_eq!(send(&mut rt, category, "identifier", acopy, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, category, "initWithCoder:", acopy,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, category, "actionsForContext:", acopy,
+            &[DispatchArg::Int(0)]), DispatchValue::Objects(vec![]));
+
+        let b = rt.alloc_aux(settings);
+        rt.setup_aux_state(b, settings);
+        send(&mut rt, settings, "initWithTypes:categories:", b,
+            &[DispatchArg::Int(7),
+             DispatchArg::Objects(vec![a, acopy])]);
+        assert_eq!(send(&mut rt, settings, "types", b, &[]),
+            DispatchValue::Int(7));
+        assert_eq!(send(&mut rt, settings, "categories", b, &[]),
+            DispatchValue::Objects(vec![a, acopy]));
+        match send(&mut rt, settings, "description", b, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIUserNotificationSettings")
+                && d.contains("types=7"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let made = obj(rt.dispatch_class(settings,
+            "settingsForTypes:categories:",
+            &[DispatchArg::Int(1),
+              DispatchArg::Objects(vec![a])]).unwrap());
+        assert_ne!(made, b);
+        assert_eq!(send(&mut rt, settings, "types", made, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, settings, "categories", made, &[]),
+            DispatchValue::Objects(vec![a]));
+        let bcopy = obj(send(&mut rt, settings, "copy", b, &[]));
+        assert_ne!(bcopy, b);
+        assert_eq!(send(&mut rt, settings, "types", bcopy, &[]),
+            DispatchValue::Int(7));
+        send(&mut rt, settings, "initWithForTypes:categories:", bcopy,
+            &[DispatchArg::Int(0), DispatchArg::Objects(vec![])]);
+        assert_eq!(send(&mut rt, settings, "types", bcopy, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, settings, "categories", bcopy, &[]),
+            DispatchValue::Objects(vec![]));
+        send(&mut rt, settings, "init", bcopy, &[]);
+        assert_eq!(send(&mut rt, settings, "types", bcopy, &[]),
+            DispatchValue::Int(0));
+        assert!(rt.dispatch_value(category, "types", a, &[]).is_err());
+        assert!(rt.dispatch_value(settings, "identifier", b, &[]).is_err());
+        assert_eq!(send(&mut rt, settings, "isEqual:", b,
+            &[DispatchArg::Object(b)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, settings, "hash", b, &[]),
+            DispatchValue::Int(b));
+    }
 
     #[test]
     fn update_link_and_user_notification_action_hold_real_values() {

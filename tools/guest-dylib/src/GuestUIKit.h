@@ -8232,6 +8232,34 @@ typedef struct {
 - (NSString *)description;
 @end
 
+@interface UIUserNotificationCategory : NSObject {
+@public
+    NSString *_identifier;
+    id _defaultActions;
+    id _minimalActions;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)identifier;
+- (id)actionsForContext:(NSInteger)context;
+- (id)actionsFor:(NSInteger)context;
+- (NSString *)description;
+@end
+
+@interface UIUserNotificationSettings : NSObject {
+@public
+    NSInteger _types;
+    id _categories;
+}
++ (id)settingsForTypes:(NSInteger)types categories:(id)categories;
+- (id)init;
+- (id)initWithTypes:(NSInteger)types categories:(id)categories;
+- (id)initWithForTypes:(NSInteger)types categories:(id)categories;
+- (NSInteger)types;
+- (id)categories;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

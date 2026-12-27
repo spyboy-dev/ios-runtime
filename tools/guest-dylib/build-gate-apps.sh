@@ -710,3 +710,5 @@ build_one updateactionphase GateUpdateActionPhaseApp com.example.gate.updateacti
 build_one updateinfo GateUpdateInfoApp com.example.gate.updateinfo
 build_one updatelink GateUpdateLinkApp com.example.gate.updatelink
 build_one uiusernotificationaction GateUIUserNotificationActionApp com.example.gate.uiusernotificationaction
+build_one usernotificationcategory GateUserNotificationCategoryApp com.example.gate.usernotificationcategory
+build_one usernotificationsettings GateUserNotificationSettingsApp com.example.gate.usernotificationsettings

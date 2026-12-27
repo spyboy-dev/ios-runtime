@@ -25787,3 +25787,78 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         _identifier, _title, (long)_activationMode];
 }
 @end
+
+@implementation UIUserNotificationCategory
+// Identifier and per-context
+// actions held real at
+// immutable defaults; no
+// notification category faked.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _identifier = nil;
+        _defaultActions = nil;
+        _minimalActions = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)identifier { return _identifier; }
+- (id)actionsForContext:(NSInteger)context {
+    // Context 0 is default,
+    // 1 is minimal.
+    id actions = context == 1
+        ? _minimalActions : _defaultActions;
+    return actions ? actions : [NSArray array];
+}
+- (id)actionsFor:(NSInteger)context {
+    return [self actionsForContext:context];
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIUserNotificationCategory: identifier=%@>",
+        _identifier];
+}
+@end
+
+@implementation UIUserNotificationSettings
+// Types bitmask and category
+// set held real; no
+// notification registration
+// faked.
++ (id)settingsForTypes:(NSInteger)types categories:(id)categories {
+    return [[UIUserNotificationSettings alloc]
+        initWithTypes:types categories:categories];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _types = 0;
+        _categories = nil;
+    }
+    return self;
+}
+- (id)initWithTypes:(NSInteger)types categories:(id)categories {
+    self = [super init];
+    if (self) {
+        _types = types;
+        _categories = categories;
+    }
+    return self;
+}
+- (id)initWithForTypes:(NSInteger)types categories:(id)categories {
+    return [self initWithTypes:types categories:categories];
+}
+- (NSInteger)types { return _types; }
+- (id)categories { return _categories; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIUserNotificationSettings: types=%ld "
+        @"categories=%lu>",
+        (long)_types,
+        (unsigned long)[[self categories] count]];
+}
+@end

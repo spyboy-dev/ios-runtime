@@ -18182,6 +18182,88 @@ fn user_notification_action_dispatch(rt: &mut UIKitRuntime, handle: u64, selecto
     Some(Ok(result))
 }
 
+fn user_notification_category_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 370.
+    // Identifier and per-context
+    // actions held real at
+    // immutable defaults; no
+    // notification category faked.
+    let state = rt.wave2.user_notification_categories.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.user_notification_categories.insert(handle,
+                UserNotificationCategoryState::default());
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIUserNotificationCategory");
+            rt.wave2.user_notification_categories.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "identifier" => {
+            if state.identifier.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.identifier.clone())
+            }
+        }
+        "actionsForContext:" | "actionsFor:" => {
+            // Context 0 is default,
+            // 1 is minimal.
+            if int_arg(args, 0) == 1 {
+                DispatchValue::Objects(state.minimal_actions.clone())
+            } else {
+                DispatchValue::Objects(state.default_actions.clone())
+            }
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIUserNotificationCategory: identifier={:?}>",
+            state.identifier)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn user_notification_settings_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 371.
+    // Types bitmask and category
+    // set held real; no
+    // notification registration
+    // faked.
+    let state = rt.wave2.user_notification_settings.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" => {
+            rt.wave2.user_notification_settings.insert(handle,
+                UserNotificationSettingsState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTypes:categories:" | "initWithForTypes:categories:" => {
+            rt.wave2.user_notification_settings.insert(handle,
+                UserNotificationSettingsState {
+                    types: int_arg(args, 0),
+                    categories: objects_arg(args, 1),
+                });
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIUserNotificationSettings");
+            rt.wave2.user_notification_settings.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "types" => dv_int(state.types),
+        "categories" => DispatchValue::Objects(state.categories.clone()),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIUserNotificationSettings: types={} categories={}>",
+            state.types, state.categories.len())),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -20708,6 +20790,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(UserNotificationActionState::default);
     }
+    if rt.class_inherits(class_name, "UIUserNotificationCategory") {
+        rt.wave2
+            .user_notification_categories
+            .entry(handle)
+            .or_insert_with(UserNotificationCategoryState::default);
+    }
+    if rt.class_inherits(class_name, "UIUserNotificationSettings") {
+        rt.wave2
+            .user_notification_settings
+            .entry(handle)
+            .or_insert_with(UserNotificationSettingsState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -21045,6 +21139,15 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             };
             rt.wave2.update_action_phases.insert(handle,
                 UpdateActionPhaseState { kind });
+            DispatchValue::Object(handle)
+        }
+        ("UIUserNotificationSettings", "settingsForTypes:categories:") => {
+            let handle = rt.alloc_aux("UIUserNotificationSettings");
+            rt.wave2.user_notification_settings.insert(handle,
+                UserNotificationSettingsState {
+                    types: int_arg(args, 0),
+                    categories: objects_arg(args, 1),
+                });
             DispatchValue::Object(handle)
         }
         ("UIUpdateInfo", "currentFor:") => {
@@ -23061,6 +23164,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.user_notification_categories.contains_key(&object) {
+        if let Some(result) = user_notification_category_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.user_notification_settings.contains_key(&object) {
+        if let Some(result) = user_notification_settings_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -23602,6 +23715,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.user_notification_actions.contains_key(&object) {
         return user_notification_action_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.user_notification_categories.contains_key(&object) {
+        return user_notification_category_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.user_notification_settings.contains_key(&object) {
+        return user_notification_settings_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -27607,6 +27726,29 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("destructive", "B@:"),
             ("behavior", "q@:"),
             ("parameters", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIUserNotificationCategory" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("copy", "@@:"),
+            ("identifier", "@@:"),
+            ("actionsForContext:", "@@:q"),
+            ("actionsFor:", "@@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIUserNotificationSettings" => vec![
+            ("settingsForTypes:categories:", "@@:q@"),
+            ("init", "@@:"),
+            ("initWithTypes:categories:", "@@:q@"),
+            ("initWithForTypes:categories:", "@@:q@"),
+            ("copy", "@@:"),
+            ("types", "Q@:"),
+            ("categories", "@@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
