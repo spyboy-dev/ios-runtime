@@ -7980,6 +7980,224 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITextItemMenuPreview : NSObject {
+@public
+    id _view;
+}
++ (id)defaultPreview;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithView:(id)view;
+- (id)view;
+- (NSString *)description;
+@end
+
+@interface UITextLoupeSession : NSObject {
+@public
+    CGPoint _point;
+    id _widget;
+    id _container;
+    CGRect _caretRect;
+    BOOL _trackingCaret;
+    BOOL _active;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)beginAt:(CGPoint)point
+    fromSelectionWidgetView:(id)widget in:(id)container;
+- (void)moveTo:(CGPoint)point
+    withCaretRect:(CGRect)caretRect
+    trackingCaret:(BOOL)trackingCaret;
+- (void)invalidate;
+- (BOOL)isActive;
+- (BOOL)trackingCaret;
+- (NSString *)description;
+@end
+
+@interface UITextPlaceholder : NSObject {
+@public
+    id _rects;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithRects:(id)rects;
+- (id)rects;
+- (NSString *)description;
+@end
+
+@interface UITextSearchOptions : NSObject {
+@public
+    NSInteger _rawValue;
+    NSInteger _stringCompareOptions;
+    NSInteger _wordMatchMethod;
+}
++ (id)contains;
++ (id)startsWith;
++ (id)fullWord;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithRawValue:(NSInteger)rawValue;
+- (NSInteger)rawValue;
+- (NSInteger)stringCompareOptions;
+- (NSInteger)wordMatchMethod;
+- (NSString *)description;
+@end
+
+@interface UITextSearchingFindSession : NSObject {
+@public
+    id _searchableObject;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithSearchableObject:(id)searchableObject;
+- (id)searchableObject;
+- (NSString *)description;
+@end
+
+@interface UITextSelectionDisplayInteraction : NSObject {
+@public
+    id _textInput;
+    id _delegate;
+    BOOL _activated;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTextInput:(id)textInput delegate:(id)delegate;
+- (id)textInput;
+- (id)delegate;
+- (id)cursorView;
+- (id)highlightView;
+- (id)handleViews;
+- (BOOL)isActivated;
+- (void)layoutManagedSubviews;
+- (void)setNeedsSelectionUpdate;
+- (NSString *)description;
+@end
+
+@interface UITitlebar : NSObject {
+@public
+    BOOL _autoHidesToolbarInFullScreen;
+    id _representedURL;
+    NSInteger _separatorStyle;
+    NSInteger _titleVisibility;
+    id _toolbar;
+    NSInteger _toolbarStyle;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)autoHidesToolbarInFullScreen;
+- (void)setAutoHidesToolbarInFullScreen:(BOOL)value;
+- (id)representedURL;
+- (void)setRepresentedURL:(id)value;
+- (NSInteger)separatorStyle;
+- (void)setSeparatorStyle:(NSInteger)value;
+- (NSInteger)titleVisibility;
+- (void)setTitleVisibility:(NSInteger)value;
+- (id)toolbar;
+- (void)setToolbar:(id)value;
+- (NSInteger)toolbarStyle;
+- (void)setToolbarStyle:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface UIToolTipConfiguration : NSObject {
+@public
+    id _toolTip;
+    CGRect _sourceRect;
+}
++ (id)configurationWithToolTip:(id)toolTip;
++ (id)configurationWithToolTip:(id)toolTip inRect:(CGRect)rect;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithToolTip:(id)toolTip;
+- (id)initWithToolTip:(id)toolTip in:(id)view;
+- (id)initWithToolTip:(id)toolTip inRect:(CGRect)rect;
+- (id)toolTip;
+- (CGRect)sourceRect;
+- (NSString *)description;
+@end
+
+@interface UIToolTipInteraction : NSObject {
+@public
+    id _defaultToolTip;
+    id _delegate;
+    BOOL _enabled;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithDefaultToolTip:(id)toolTip;
+- (id)defaultToolTip;
+- (void)setDefaultToolTip:(id)value;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (BOOL)isEnabled;
+- (void)setEnabled:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface UITrackingLayoutGuide : UILayoutGuide {
+@public
+    NSMutableDictionary *_nearEdge;
+    NSMutableDictionary *_awayEdge;
+    NSMutableArray *_awayView;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSArray *)constraintsActiveWhenAwayFrom:(id)view;
+- (NSArray *)constraintsActiveWhenAwayFromEdge:(NSInteger)edge;
+- (NSArray *)constraintsActiveWhenNearEdge:(NSInteger)edge;
+- (void)removeAllTrackedConstraints;
+- (void)setConstraints:(NSArray *)constraints
+    activeWhenAwayFrom:(id)view;
+- (void)setConstraints:(NSArray *)constraints
+    activeWhenAwayFromEdge:(NSInteger)edge;
+- (void)setConstraints:(NSArray *)constraints
+    activeWhenNearEdge:(NSInteger)edge;
+- (NSString *)description;
+@end
+
+@interface UIUpdateActionPhase : NSObject {
+@public
+    NSInteger _kind;
+}
++ (id)beforeEventDispatch;
++ (id)afterEventDispatch;
++ (id)beforeCADisplayLinkDispatch;
++ (id)afterCADisplayLinkDispatch;
++ (id)beforeCATransactionCommit;
++ (id)afterCATransactionCommit;
++ (id)afterUpdateScheduled;
++ (id)afterUpdateComplete;
++ (id)beforeLowLatencyEventDispatch;
++ (id)afterLowLatencyEventDispatch;
++ (id)beforeLowLatencyCATransactionCommit;
++ (id)afterLowLatencyCATransactionCommit;
+- (id)init;
+- (BOOL)isEqual:(id)other;
+- (NSUInteger)hash;
+- (NSString *)description;
+@end
+
+@interface UIUpdateInfo : NSObject {
+@public
+    double _modelTime;
+    double _estimatedPresentationTime;
+    double _completionDeadlineTime;
+    BOOL _immediatePresentationExpected;
+    BOOL _lowLatencyEventDispatchConfirmed;
+    BOOL _performingLowLatencyPhases;
+}
++ (id)currentFor:(id)view;
+- (id)init;
+- (double)modelTime;
+- (double)estimatedPresentationTime;
+- (double)completionDeadlineTime;
+- (BOOL)isImmediatePresentationExpected;
+- (BOOL)isLowLatencyEventDispatchConfirmed;
+- (BOOL)isPerformingLowLatencyPhases;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

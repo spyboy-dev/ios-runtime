@@ -25227,3 +25227,514 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         _preview, _menu];
 }
 @end
+
+@implementation UITextItemMenuPreview
++ (id)defaultPreview {
+    return [[UITextItemMenuPreview alloc] init];
+}
+- (id)init {
+    self = [super init];
+    if (self) _view = nil;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithView:(id)view {
+    self = [self init];
+    if (self) _view = view;
+    return self;
+}
+- (id)view { return _view; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextItemMenuPreview: view=%@>", _view];
+}
+@end
+
+@implementation UITextLoupeSession
+- (void)gu_loupeReset {
+    _point = CGPointMake(0, 0);
+    _widget = nil;
+    _container = nil;
+    _caretRect = CGRectMake(0, 0, 0, 0);
+    _trackingCaret = NO;
+    _active = NO;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_loupeReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)beginAt:(CGPoint)point
+    fromSelectionWidgetView:(id)widget in:(id)container {
+    _point = point;
+    _widget = widget;
+    _container = container;
+    _caretRect = CGRectMake(0, 0, 0, 0);
+    _trackingCaret = NO;
+    _active = YES;
+    return self;
+}
+- (void)moveTo:(CGPoint)point
+    withCaretRect:(CGRect)caretRect
+    trackingCaret:(BOOL)trackingCaret {
+    _point = point;
+    _caretRect = caretRect;
+    _trackingCaret = trackingCaret;
+}
+- (void)invalidate { _active = NO; }
+- (BOOL)isActive { return _active; }
+- (BOOL)trackingCaret { return _trackingCaret; }
+// No loupe shown/faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextLoupeSession: point=%g,%g widget=%@ container=%@ caret=%g,%g,%g,%g tracking=%d active=%d>",
+        _point.x, _point.y, _widget, _container,
+        _caretRect.origin.x, _caretRect.origin.y,
+        _caretRect.size.width, _caretRect.size.height,
+        (int)_trackingCaret, (int)_active];
+}
+@end
+
+@implementation UITextPlaceholder
+- (id)init {
+    self = [super init];
+    if (self) _rects = [NSArray array];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithRects:(id)rects {
+    self = [self init];
+    if (self) _rects = rects ? rects : [NSArray array];
+    return self;
+}
+- (id)rects { return _rects; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextPlaceholder: rects=%lu>",
+        (unsigned long)[_rects count]];
+}
+@end
+
+@implementation UITextSearchOptions
++ (id)gu_optionsWithWordMatch:(NSInteger)method {
+    UITextSearchOptions *item =
+        [[UITextSearchOptions alloc] init];
+    item->_wordMatchMethod = method;
+    return item;
+}
++ (id)contains {
+    return [self gu_optionsWithWordMatch:0];
+}
++ (id)startsWith {
+    return [self gu_optionsWithWordMatch:1];
+}
++ (id)fullWord {
+    return [self gu_optionsWithWordMatch:2];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _rawValue = 0;
+        _stringCompareOptions = 0;
+        _wordMatchMethod = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithRawValue:(NSInteger)rawValue {
+    self = [self init];
+    if (self) _rawValue = rawValue;
+    return self;
+}
+- (NSInteger)rawValue { return _rawValue; }
+- (NSInteger)stringCompareOptions {
+    return _stringCompareOptions;
+}
+- (NSInteger)wordMatchMethod {
+    return _wordMatchMethod;
+}
+// No search faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextSearchOptions: rawValue=%ld stringCompareOptions=%ld wordMatchMethod=%ld>",
+        (long)_rawValue, (long)_stringCompareOptions,
+        (long)_wordMatchMethod];
+}
+@end
+
+@implementation UITextSearchingFindSession
+- (id)init {
+    self = [super init];
+    if (self) _searchableObject = nil;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithSearchableObject:(id)searchableObject {
+    self = [self init];
+    if (self) _searchableObject = searchableObject;
+    return self;
+}
+- (id)searchableObject { return _searchableObject; }
+// No search faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextSearchingFindSession: searchableObject=%@>",
+        _searchableObject];
+}
+@end
+
+@implementation UITextSelectionDisplayInteraction
+- (id)init {
+    self = [super init];
+    if (self) {
+        _textInput = nil;
+        _delegate = nil;
+        _activated = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTextInput:(id)textInput delegate:(id)delegate {
+    self = [self init];
+    if (self) {
+        _textInput = textInput;
+        _delegate = delegate;
+    }
+    return self;
+}
+- (id)textInput { return _textInput; }
+- (id)delegate { return _delegate; }
+- (id)cursorView { return nil; }
+- (id)highlightView { return nil; }
+- (id)handleViews { return [NSArray array]; }
+- (BOOL)isActivated { return _activated; }
+- (void)layoutManagedSubviews {}
+- (void)setNeedsSelectionUpdate {}
+// No selection display faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextSelectionDisplayInteraction: textInput=%@ delegate=%@ activated=%d>",
+        _textInput, _delegate, (int)_activated];
+}
+@end
+
+@implementation UITitlebar
+- (id)init {
+    self = [super init];
+    if (self) {
+        _autoHidesToolbarInFullScreen = NO;
+        _representedURL = nil;
+        _separatorStyle = 0;
+        _titleVisibility = 0;
+        _toolbar = nil;
+        _toolbarStyle = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (BOOL)autoHidesToolbarInFullScreen {
+    return _autoHidesToolbarInFullScreen;
+}
+- (void)setAutoHidesToolbarInFullScreen:(BOOL)value {
+    _autoHidesToolbarInFullScreen = value;
+}
+- (id)representedURL { return _representedURL; }
+- (void)setRepresentedURL:(id)value { _representedURL = value; }
+- (NSInteger)separatorStyle { return _separatorStyle; }
+- (void)setSeparatorStyle:(NSInteger)value {
+    _separatorStyle = value;
+}
+- (NSInteger)titleVisibility { return _titleVisibility; }
+- (void)setTitleVisibility:(NSInteger)value {
+    _titleVisibility = value;
+}
+- (id)toolbar { return _toolbar; }
+- (void)setToolbar:(id)value { _toolbar = value; }
+- (NSInteger)toolbarStyle { return _toolbarStyle; }
+- (void)setToolbarStyle:(NSInteger)value {
+    _toolbarStyle = value;
+}
+// No titlebar shown/faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITitlebar: autoHides=%d representedURL=%@ separatorStyle=%ld titleVisibility=%ld toolbar=%@ toolbarStyle=%ld>",
+        (int)_autoHidesToolbarInFullScreen, _representedURL,
+        (long)_separatorStyle, (long)_titleVisibility,
+        _toolbar, (long)_toolbarStyle];
+}
+@end
+
+@implementation UIToolTipConfiguration
++ (id)configurationWithToolTip:(id)toolTip {
+    return [[UIToolTipConfiguration alloc]
+        initWithToolTip:toolTip];
+}
++ (id)configurationWithToolTip:(id)toolTip
+        inRect:(CGRect)rect {
+    return [[UIToolTipConfiguration alloc]
+        initWithToolTip:toolTip inRect:rect];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _toolTip = nil;
+        _sourceRect = CGRectMake(0, 0, 0, 0);
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithToolTip:(id)toolTip {
+    self = [self init];
+    if (self) _toolTip = toolTip;
+    return self;
+}
+- (id)initWithToolTip:(id)toolTip in:(id)view {
+    return [self initWithToolTip:toolTip];
+}
+- (id)initWithToolTip:(id)toolTip inRect:(CGRect)rect {
+    self = [self initWithToolTip:toolTip];
+    if (self) _sourceRect = rect;
+    return self;
+}
+- (id)toolTip { return _toolTip; }
+- (CGRect)sourceRect { return _sourceRect; }
+// No tool tip shown/faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIToolTipConfiguration: toolTip=%@ sourceRect=%g,%g,%g,%g>",
+        _toolTip, _sourceRect.origin.x, _sourceRect.origin.y,
+        _sourceRect.size.width, _sourceRect.size.height];
+}
+@end
+
+@implementation UIToolTipInteraction
+- (id)init {
+    self = [super init];
+    if (self) {
+        _defaultToolTip = nil;
+        _delegate = nil;
+        _enabled = YES;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithDefaultToolTip:(id)toolTip {
+    self = [self init];
+    if (self) _defaultToolTip = toolTip;
+    return self;
+}
+- (id)defaultToolTip { return _defaultToolTip; }
+- (void)setDefaultToolTip:(id)value { _defaultToolTip = value; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (BOOL)isEnabled { return _enabled; }
+- (void)setEnabled:(BOOL)value { _enabled = value; }
+// No tool tip shown/faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIToolTipInteraction: defaultToolTip=%@ delegate=%@ enabled=%d>",
+        _defaultToolTip, _delegate, (int)_enabled];
+}
+@end
+
+@implementation UITrackingLayoutGuide
+- (id)init {
+    self = [super init];
+    if (self) {
+        _nearEdge = [[NSMutableDictionary alloc] init];
+        _awayEdge = [[NSMutableDictionary alloc] init];
+        _awayView = [[NSMutableArray alloc] init];
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSArray *)constraintsActiveWhenAwayFrom:(id)view {
+    for (NSArray *pair in _awayView) {
+        if ([pair objectAtIndex:0] == view)
+            return [pair objectAtIndex:1];
+    }
+    return [NSArray array];
+}
+- (NSArray *)constraintsActiveWhenAwayFromEdge:(NSInteger)edge {
+    NSArray *found = [_awayEdge objectForKey:
+        [NSNumber numberWithInteger:edge]];
+    return found ? found : [NSArray array];
+}
+- (NSArray *)constraintsActiveWhenNearEdge:(NSInteger)edge {
+    NSArray *found = [_nearEdge objectForKey:
+        [NSNumber numberWithInteger:edge]];
+    return found ? found : [NSArray array];
+}
+- (void)removeAllTrackedConstraints {
+    [_nearEdge removeAllObjects];
+    [_awayEdge removeAllObjects];
+    [_awayView removeAllObjects];
+}
+- (void)setConstraints:(NSArray *)constraints
+    activeWhenAwayFrom:(id)view {
+    for (NSUInteger i = 0; i < [_awayView count]; i++) {
+        if ([[_awayView objectAtIndex:i] objectAtIndex:0] == view) {
+            [_awayView replaceObjectAtIndex:i withObject:
+                [NSArray arrayWithObjects:view, constraints, nil]];
+            return;
+        }
+    }
+    [_awayView addObject:
+        [NSArray arrayWithObjects:view, constraints, nil]];
+}
+- (void)setConstraints:(NSArray *)constraints
+    activeWhenAwayFromEdge:(NSInteger)edge {
+    [_awayEdge setObject:constraints forKey:
+        [NSNumber numberWithInteger:edge]];
+}
+- (void)setConstraints:(NSArray *)constraints
+    activeWhenNearEdge:(NSInteger)edge {
+    [_nearEdge setObject:constraints forKey:
+        [NSNumber numberWithInteger:edge]];
+}
+// No layout tracking faked.
+- (NSString *)description {
+    NSUInteger tracked = 0;
+    for (NSArray *values in [_nearEdge allValues])
+        tracked += [values count];
+    for (NSArray *values in [_awayEdge allValues])
+        tracked += [values count];
+    for (NSArray *pair in _awayView)
+        tracked += [[pair objectAtIndex:1] count];
+    return [NSString stringWithFormat:
+        @"<UITrackingLayoutGuide: tracked=%lu>",
+        (unsigned long)tracked];
+}
+@end
+
+@implementation UIUpdateActionPhase
++ (id)phaseWithKind:(NSInteger)kind {
+    static id phases[13];
+    if (!phases[kind]) {
+        UIUpdateActionPhase *phase =
+            [[UIUpdateActionPhase alloc] init];
+        phase->_kind = kind;
+        phases[kind] = phase;
+    }
+    return phases[kind];
+}
++ (id)beforeEventDispatch {
+    return [self phaseWithKind:1];
+}
++ (id)afterEventDispatch {
+    return [self phaseWithKind:2];
+}
++ (id)beforeCADisplayLinkDispatch {
+    return [self phaseWithKind:3];
+}
++ (id)afterCADisplayLinkDispatch {
+    return [self phaseWithKind:4];
+}
++ (id)beforeCATransactionCommit {
+    return [self phaseWithKind:5];
+}
++ (id)afterCATransactionCommit {
+    return [self phaseWithKind:6];
+}
++ (id)afterUpdateScheduled {
+    return [self phaseWithKind:7];
+}
++ (id)afterUpdateComplete {
+    return [self phaseWithKind:8];
+}
++ (id)beforeLowLatencyEventDispatch {
+    return [self phaseWithKind:9];
+}
++ (id)afterLowLatencyEventDispatch {
+    return [self phaseWithKind:10];
+}
++ (id)beforeLowLatencyCATransactionCommit {
+    return [self phaseWithKind:11];
+}
++ (id)afterLowLatencyCATransactionCommit {
+    return [self phaseWithKind:12];
+}
+- (id)init {
+    self = [super init];
+    if (self) _kind = 0;
+    return self;
+}
+- (BOOL)isEqual:(id)other {
+    return [other isKindOfClass:
+        [UIUpdateActionPhase class]] &&
+        ((UIUpdateActionPhase *)other)->_kind == _kind;
+}
+- (NSUInteger)hash {
+    return (NSUInteger)_kind;
+}
+// Phase identity held real; no
+// update scheduling faked.
+- (NSString *)description {
+    static NSString *names[13] = {
+        @"unspecified",
+        @"beforeEventDispatch",
+        @"afterEventDispatch",
+        @"beforeCADisplayLinkDispatch",
+        @"afterCADisplayLinkDispatch",
+        @"beforeCATransactionCommit",
+        @"afterCATransactionCommit",
+        @"afterUpdateScheduled",
+        @"afterUpdateComplete",
+        @"beforeLowLatencyEventDispatch",
+        @"afterLowLatencyEventDispatch",
+        @"beforeLowLatencyCATransactionCommit",
+        @"afterLowLatencyCATransactionCommit",
+    };
+    NSInteger kind = _kind;
+    if (kind < 0 || kind > 12) kind = 0;
+    return [NSString stringWithFormat:
+        @"<UIUpdateActionPhase: %@>", names[kind]];
+}
+@end
+
+@implementation UIUpdateInfo
+// No update is running in the
+// guest, so there is no current
+// info; no timing faked.
++ (id)currentFor:(id)view {
+    (void)view;
+    return nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _modelTime = 0;
+        _estimatedPresentationTime = 0;
+        _completionDeadlineTime = 0;
+        _immediatePresentationExpected = NO;
+        _lowLatencyEventDispatchConfirmed = NO;
+        _performingLowLatencyPhases = NO;
+    }
+    return self;
+}
+- (double)modelTime { return _modelTime; }
+- (double)estimatedPresentationTime {
+    return _estimatedPresentationTime;
+}
+- (double)completionDeadlineTime {
+    return _completionDeadlineTime;
+}
+- (BOOL)isImmediatePresentationExpected {
+    return _immediatePresentationExpected;
+}
+- (BOOL)isLowLatencyEventDispatchConfirmed {
+    return _lowLatencyEventDispatchConfirmed;
+}
+- (BOOL)isPerformingLowLatencyPhases {
+    return _performingLowLatencyPhases;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIUpdateInfo: modelTime=%f "
+        @"estimatedPresentationTime=%f "
+        @"completionDeadlineTime=%f>",
+        _modelTime, _estimatedPresentationTime,
+        _completionDeadlineTime];
+}
+@end

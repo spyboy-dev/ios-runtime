@@ -3912,6 +3912,18 @@ impl UIKitRuntime {
             ("UITextInputPasswordRules", Some("NSObject")),
             ("UITextInteraction", Some("NSObject")),
             ("UITextItem", Some("NSObject")),
+            ("UITextItemMenuPreview", Some("NSObject")),
+            ("UITextLoupeSession", Some("NSObject")),
+            ("UITextPlaceholder", Some("NSObject")),
+            ("UITextSearchOptions", Some("NSObject")),
+            ("UITextSearchingFindSession", Some("NSObject")),
+            ("UITextSelectionDisplayInteraction", Some("NSObject")),
+            ("UITitlebar", Some("NSObject")),
+            ("UIToolTipConfiguration", Some("NSObject")),
+            ("UIToolTipInteraction", Some("NSObject")),
+            ("UITrackingLayoutGuide", Some("UILayoutGuide")),
+            ("UIUpdateActionPhase", Some("NSObject")),
+            ("UIUpdateInfo", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19240,6 +19252,438 @@ mod tests {
 
 
 
+
+
+
+
+    #[test]
+    fn update_action_phase_and_update_info_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let phase = "UIUpdateActionPhase";
+        let info = "UIUpdateInfo";
+
+        let after = obj(rt.dispatch_class(phase, "afterEventDispatch", &[]).unwrap());
+        let after2 = obj(rt.dispatch_class(phase, "afterEventDispatch", &[]).unwrap());
+        let before = obj(rt.dispatch_class(phase, "beforeEventDispatch", &[]).unwrap());
+        let complete = obj(rt.dispatch_class(phase, "afterUpdateComplete", &[]).unwrap());
+        assert_ne!(after, before);
+        assert_eq!(send(&mut rt, phase, "isEqual:", after,
+            &[DispatchArg::Object(after2)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, phase, "isEqual:", after,
+            &[DispatchArg::Object(before)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, phase, "isEqual:", after,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, phase, "hash", after, &[]),
+            send(&mut rt, phase, "hash", after2, &[]));
+        assert_ne!(send(&mut rt, phase, "hash", after, &[]),
+            send(&mut rt, phase, "hash", before, &[]));
+        match send(&mut rt, phase, "description", complete, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIUpdateActionPhase")
+                && d.contains("afterUpdateComplete"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let pcopy = obj(send(&mut rt, phase, "copy", after, &[]));
+        assert_ne!(pcopy, after);
+        assert_eq!(send(&mut rt, phase, "isEqual:", pcopy,
+            &[DispatchArg::Object(after)]), DispatchValue::Int(1));
+        send(&mut rt, phase, "init", pcopy, &[]);
+        assert_eq!(send(&mut rt, phase, "isEqual:", pcopy,
+            &[DispatchArg::Object(after)]), DispatchValue::Int(0));
+
+        assert_eq!(rt.dispatch_class(info, "currentFor:",
+            &[DispatchArg::Object(0)]).unwrap(), DispatchValue::Object(0));
+        let a = rt.alloc_aux(info);
+        rt.setup_aux_state(a, info);
+        send(&mut rt, info, "init", a, &[]);
+        assert_eq!(send(&mut rt, info, "modelTime", a, &[]),
+            DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, info, "estimatedPresentationTime", a, &[]),
+            DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, info, "completionDeadlineTime", a, &[]),
+            DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, info, "isImmediatePresentationExpected", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, info, "isLowLatencyEventDispatchConfirmed", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, info, "isPerformingLowLatencyPhases", a, &[]),
+            DispatchValue::Int(0));
+        match send(&mut rt, info, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("UIUpdateInfo"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let icopy = obj(send(&mut rt, info, "copy", a, &[]));
+        assert_ne!(icopy, a);
+        assert_eq!(send(&mut rt, info, "modelTime", icopy, &[]),
+            DispatchValue::Double(0.0));
+        assert!(rt.dispatch_value(phase, "modelTime", after, &[]).is_err());
+        assert!(rt.dispatch_value(info, "afterEventDispatch", a, &[]).is_err());
+        assert_eq!(send(&mut rt, info, "isEqual:", a,
+            &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, info, "hash", a, &[]),
+            DispatchValue::Int(a));
+    }
+
+    #[test]
+    fn tooltip_interaction_and_tracking_layout_guide_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ti = "UIToolTipInteraction";
+        let tg = "UITrackingLayoutGuide";
+
+        let w = rt.alloc_aux(ti);
+        rt.setup_aux_state(w, ti);
+        send(&mut rt, ti, "init", w, &[]);
+        assert_eq!(send(&mut rt, ti, "defaultToolTip", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ti, "delegate", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ti, "isEnabled", w, &[]), DispatchValue::Int(1));
+        send(&mut rt, ti, "initWithDefaultToolTip:", w, &[DispatchArg::Object(111)]);
+        assert_eq!(send(&mut rt, ti, "defaultToolTip", w, &[]), DispatchValue::Object(111));
+        send(&mut rt, ti, "setDefaultToolTip:", w, &[DispatchArg::Object(222)]);
+        send(&mut rt, ti, "setDelegate:", w, &[DispatchArg::Object(333)]);
+        send(&mut rt, ti, "setEnabled:", w, &[DispatchArg::Int(0)]);
+        assert_eq!(send(&mut rt, ti, "defaultToolTip", w, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, ti, "delegate", w, &[]), DispatchValue::Object(333));
+        assert_eq!(send(&mut rt, ti, "isEnabled", w, &[]), DispatchValue::Int(0));
+        match send(&mut rt, ti, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("defaultToolTip=222"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(ti, "setDelegate:", w,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert_eq!(send(&mut rt, ti, "delegate", w, &[]), DispatchValue::Object(333));
+        assert_eq!(send(&mut rt, ti, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ti, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, ti, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ti, "defaultToolTip", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ti, "isEnabled", w, &[]), DispatchValue::Int(1));
+
+        let a = rt.alloc_aux(tg);
+        rt.setup_aux_state(a, tg);
+        send(&mut rt, tg, "init", a, &[]);
+        assert_eq!(send(&mut rt, tg, "constraintsActiveWhenNearEdge:", a,
+            &[DispatchArg::Int(1)]), DispatchValue::Objects(vec![]));
+        send(&mut rt, tg, "setConstraints:activeWhenNearEdge:", a,
+            &[DispatchArg::Objects(vec![11, 12]), DispatchArg::Int(1)]);
+        send(&mut rt, tg, "setConstraints:activeWhenAwayFromEdge:", a,
+            &[DispatchArg::Objects(vec![13]), DispatchArg::Int(2)]);
+        send(&mut rt, tg, "setConstraints:activeWhenAwayFrom:", a,
+            &[DispatchArg::Objects(vec![14, 15]), DispatchArg::Object(99)]);
+        assert_eq!(send(&mut rt, tg, "constraintsActiveWhenNearEdge:", a,
+            &[DispatchArg::Int(1)]), DispatchValue::Objects(vec![11, 12]));
+        assert_eq!(send(&mut rt, tg, "constraintsActiveWhenAwayFromEdge:", a,
+            &[DispatchArg::Int(2)]), DispatchValue::Objects(vec![13]));
+        assert_eq!(send(&mut rt, tg, "constraintsActiveWhenAwayFrom:", a,
+            &[DispatchArg::Object(99)]), DispatchValue::Objects(vec![14, 15]));
+        assert_eq!(send(&mut rt, tg, "constraintsActiveWhenNearEdge:", a,
+            &[DispatchArg::Int(4)]), DispatchValue::Objects(vec![]));
+        match send(&mut rt, tg, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("tracked=5"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(tg, "setConstraints:activeWhenNearEdge:", a,
+            &[DispatchArg::Text("x".into()), DispatchArg::Int(1)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert_eq!(send(&mut rt, tg, "constraintsActiveWhenNearEdge:", a,
+            &[DispatchArg::Int(1)]), DispatchValue::Objects(vec![11, 12]));
+        send(&mut rt, tg, "removeAllTrackedConstraints", a, &[]);
+        assert_eq!(send(&mut rt, tg, "constraintsActiveWhenNearEdge:", a,
+            &[DispatchArg::Int(1)]), DispatchValue::Objects(vec![]));
+        assert_eq!(send(&mut rt, tg, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tg, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, tg, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tg, "constraintsActiveWhenAwayFrom:", a,
+            &[DispatchArg::Object(99)]), DispatchValue::Objects(vec![]));
+    }
+
+    #[test]
+    fn titlebar_and_tooltip_configuration_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let tb = "UITitlebar";
+        let tc = "UIToolTipConfiguration";
+
+        let w = rt.alloc_aux(tb);
+        rt.setup_aux_state(w, tb);
+        send(&mut rt, tb, "init", w, &[]);
+        assert_eq!(send(&mut rt, tb, "autoHidesToolbarInFullScreen", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tb, "representedURL", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tb, "separatorStyle", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tb, "titleVisibility", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tb, "toolbar", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tb, "toolbarStyle", w, &[]), DispatchValue::Int(0));
+        send(&mut rt, tb, "setAutoHidesToolbarInFullScreen:", w, &[DispatchArg::Int(1)]);
+        send(&mut rt, tb, "setRepresentedURL:", w, &[DispatchArg::Object(111)]);
+        send(&mut rt, tb, "setSeparatorStyle:", w, &[DispatchArg::Int(2)]);
+        send(&mut rt, tb, "setTitleVisibility:", w, &[DispatchArg::Int(1)]);
+        send(&mut rt, tb, "setToolbar:", w, &[DispatchArg::Object(222)]);
+        send(&mut rt, tb, "setToolbarStyle:", w, &[DispatchArg::Int(3)]);
+        assert_eq!(send(&mut rt, tb, "autoHidesToolbarInFullScreen", w, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tb, "representedURL", w, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, tb, "separatorStyle", w, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, tb, "titleVisibility", w, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tb, "toolbar", w, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, tb, "toolbarStyle", w, &[]), DispatchValue::Int(3));
+        match send(&mut rt, tb, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("toolbar=222"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(tb, "setToolbar:", w,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert_eq!(send(&mut rt, tb, "toolbar", w, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, tb, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tb, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, tb, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tb, "toolbar", w, &[]), DispatchValue::Object(0));
+
+        let a = rt.alloc_aux(tc);
+        rt.setup_aux_state(a, tc);
+        send(&mut rt, tc, "init", a, &[]);
+        assert_eq!(send(&mut rt, tc, "toolTip", a, &[]), DispatchValue::Object(0));
+        send(&mut rt, tc, "initWithToolTip:inRect:", a,
+            &[DispatchArg::Object(333),
+              DispatchArg::Rect(CGRect::new(1.0, 2.0, 30.0, 40.0))]);
+        assert_eq!(send(&mut rt, tc, "toolTip", a, &[]), DispatchValue::Object(333));
+        assert_eq!(send(&mut rt, tc, "sourceRect", a, &[]),
+            DispatchValue::Rect(CGRect::new(1.0, 2.0, 30.0, 40.0)));
+        match send(&mut rt, tc, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("toolTip=333"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(tc, "initWithToolTip:", a,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(tc, "setToolTip:", a,
+            &[DispatchArg::Object(9)]).is_err());
+        assert_eq!(send(&mut rt, tc, "toolTip", a, &[]), DispatchValue::Object(333));
+        send(&mut rt, tc, "configurationWithToolTip:", a, &[DispatchArg::Object(444)]);
+        assert_eq!(send(&mut rt, tc, "toolTip", a, &[]), DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, tc, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tc, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, tc, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tc, "toolTip", a, &[]), DispatchValue::Object(0));
+    }
+
+    #[test]
+    fn text_searching_find_session_and_selection_display_interaction_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let fs = "UITextSearchingFindSession";
+        let sd = "UITextSelectionDisplayInteraction";
+
+        let w = rt.alloc_aux(fs);
+        rt.setup_aux_state(w, fs);
+        send(&mut rt, fs, "init", w, &[]);
+        assert_eq!(send(&mut rt, fs, "searchableObject", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, fs, "initWithSearchableObject:", w, &[DispatchArg::Object(111)]);
+        assert_eq!(send(&mut rt, fs, "searchableObject", w, &[]), DispatchValue::Object(111));
+        match send(&mut rt, fs, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("searchableObject=111"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(fs, "initWithSearchableObject:", w,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(fs, "setSearchableObject:", w,
+            &[DispatchArg::Object(9)]).is_err());
+        assert_eq!(send(&mut rt, fs, "searchableObject", w, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, fs, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, fs, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, fs, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, fs, "searchableObject", w, &[]), DispatchValue::Object(0));
+
+        let a = rt.alloc_aux(sd);
+        rt.setup_aux_state(a, sd);
+        send(&mut rt, sd, "init", a, &[]);
+        assert_eq!(send(&mut rt, sd, "textInput", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sd, "delegate", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sd, "isActivated", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sd, "cursorView", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sd, "highlightView", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sd, "handleViews", a, &[]),
+            DispatchValue::Objects(vec![]));
+        send(&mut rt, sd, "initWithTextInput:delegate:", a,
+            &[DispatchArg::Object(222), DispatchArg::Object(333)]);
+        assert_eq!(send(&mut rt, sd, "textInput", a, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, sd, "delegate", a, &[]), DispatchValue::Object(333));
+        send(&mut rt, sd, "layoutManagedSubviews", a, &[]);
+        send(&mut rt, sd, "setNeedsSelectionUpdate", a, &[]);
+        assert_eq!(send(&mut rt, sd, "isActivated", a, &[]), DispatchValue::Int(0));
+        match send(&mut rt, sd, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("textInput=222"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(sd, "initWithTextInput:delegate:", a,
+            &[DispatchArg::Text("x".into()), DispatchArg::Object(1)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(sd, "setTextInput:", a,
+            &[DispatchArg::Object(9)]).is_err());
+        assert_eq!(send(&mut rt, sd, "textInput", a, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, sd, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sd, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, sd, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, sd, "textInput", a, &[]), DispatchValue::Object(0));
+    }
+
+    #[test]
+    fn text_placeholder_and_search_options_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ph = "UITextPlaceholder";
+        let so = "UITextSearchOptions";
+
+        let w = rt.alloc_aux(ph);
+        rt.setup_aux_state(w, ph);
+        send(&mut rt, ph, "init", w, &[]);
+        assert_eq!(send(&mut rt, ph, "rects", w, &[]),
+            DispatchValue::Objects(vec![]));
+        send(&mut rt, ph, "initWithRects:", w,
+            &[DispatchArg::Objects(vec![111, 222])]);
+        assert_eq!(send(&mut rt, ph, "rects", w, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        match send(&mut rt, ph, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("rects=2"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(ph, "initWithRects:", w,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(ph, "setRects:", w,
+            &[DispatchArg::Objects(vec![9])]).is_err());
+        assert_eq!(send(&mut rt, ph, "rects", w, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        assert_eq!(send(&mut rt, ph, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ph, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, ph, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ph, "rects", w, &[]),
+            DispatchValue::Objects(vec![]));
+
+        let a = rt.alloc_aux(so);
+        rt.setup_aux_state(a, so);
+        send(&mut rt, so, "init", a, &[]);
+        assert_eq!(send(&mut rt, so, "rawValue", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, so, "stringCompareOptions", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, so, "wordMatchMethod", a, &[]), DispatchValue::Int(0));
+        send(&mut rt, so, "initWithRawValue:", a, &[DispatchArg::Int(42)]);
+        assert_eq!(send(&mut rt, so, "rawValue", a, &[]), DispatchValue::Int(42));
+        match send(&mut rt, so, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("rawValue=42"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(so, "initWithRawValue:", a,
+            &[DispatchArg::Int(-1)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(so, "setRawValue:", a,
+            &[DispatchArg::Int(1)]).is_err());
+        assert_eq!(send(&mut rt, so, "rawValue", a, &[]), DispatchValue::Int(42));
+        send(&mut rt, so, "fullWord", a, &[]);
+        assert_eq!(send(&mut rt, so, "wordMatchMethod", a, &[]), DispatchValue::Int(2));
+        send(&mut rt, so, "startsWith", a, &[]);
+        assert_eq!(send(&mut rt, so, "wordMatchMethod", a, &[]), DispatchValue::Int(1));
+        send(&mut rt, so, "contains", a, &[]);
+        assert_eq!(send(&mut rt, so, "wordMatchMethod", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, so, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, so, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, so, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, so, "rawValue", a, &[]), DispatchValue::Int(0));
+    }
+
+    #[test]
+    fn text_item_menu_preview_and_loupe_session_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let mp = "UITextItemMenuPreview";
+        let ls = "UITextLoupeSession";
+
+        let w = rt.alloc_aux(mp);
+        rt.setup_aux_state(w, mp);
+        send(&mut rt, mp, "init", w, &[]);
+        assert_eq!(send(&mut rt, mp, "view", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, mp, "initWithView:", w, &[DispatchArg::Object(111)]);
+        assert_eq!(send(&mut rt, mp, "view", w, &[]), DispatchValue::Object(111));
+        match send(&mut rt, mp, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("view=111"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(mp, "initWithView:", w,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(mp, "setView:", w,
+            &[DispatchArg::Object(9)]).is_err());
+        assert_eq!(send(&mut rt, mp, "view", w, &[]), DispatchValue::Object(111));
+        send(&mut rt, mp, "defaultPreview", w, &[]);
+        assert_eq!(send(&mut rt, mp, "view", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, mp, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, mp, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, mp, "initWithView:", w, &[DispatchArg::Object(222)]);
+        send(&mut rt, mp, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, mp, "view", w, &[]), DispatchValue::Object(0));
+
+        let a = rt.alloc_aux(ls);
+        rt.setup_aux_state(a, ls);
+        send(&mut rt, ls, "init", a, &[]);
+        assert_eq!(send(&mut rt, ls, "isActive", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ls, "trackingCaret", a, &[]), DispatchValue::Int(0));
+        send(&mut rt, ls, "beginAt:fromSelectionWidgetView:in:", a,
+            &[DispatchArg::Point(CGPoint::new(10.0, 20.0)),
+              DispatchArg::Object(333), DispatchArg::Object(444)]);
+        assert_eq!(send(&mut rt, ls, "isActive", a, &[]), DispatchValue::Int(1));
+        match send(&mut rt, ls, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("point=10,20") && d.contains("widget=333")
+                    && d.contains("container=444") && d.contains("active=1"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        send(&mut rt, ls, "moveTo:withCaretRect:trackingCaret:", a,
+            &[DispatchArg::Point(CGPoint::new(30.0, 40.0)),
+              DispatchArg::Rect(CGRect::new(1.0, 2.0, 3.0, 4.0)),
+              DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, ls, "trackingCaret", a, &[]), DispatchValue::Int(1));
+        match send(&mut rt, ls, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("point=30,40") && d.contains("caret=1,2,3,4"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(ls, "beginAt:fromSelectionWidgetView:in:", a,
+            &[DispatchArg::Object(1), DispatchArg::Object(2),
+              DispatchArg::Object(3)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(ls, "moveTo:withCaretRect:trackingCaret:", a,
+            &[DispatchArg::Point(CGPoint::new(f32::NAN, 0.0)),
+              DispatchArg::Rect(CGRect::new(0.0, 0.0, 0.0, 0.0)),
+              DispatchArg::Bool(false)]).is_err());
+        assert!(rt.dispatch_value(ls, "setTrackingCaret:", a,
+            &[DispatchArg::Bool(true)]).is_err());
+        match send(&mut rt, ls, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("point=30,40"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        send(&mut rt, ls, "invalidate", a, &[]);
+        assert_eq!(send(&mut rt, ls, "isActive", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ls, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ls, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, ls, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ls, "isActive", a, &[]), DispatchValue::Int(0));
+    }
 
     #[test]
     fn text_interaction_and_item_hold_real_values() {

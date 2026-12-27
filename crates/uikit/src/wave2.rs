@@ -414,6 +414,18 @@ pub struct Wave2State {
     pub text_input_password_rules: HashMap<u64, TextInputPasswordRulesState>,
     pub text_interactions: HashMap<u64, TextInteractionState>,
     pub text_items: HashMap<u64, TextItemState>,
+    pub text_item_menu_previews: HashMap<u64, TextItemMenuPreviewState>,
+    pub text_loupe_sessions: HashMap<u64, TextLoupeSessionState>,
+    pub text_placeholders: HashMap<u64, TextPlaceholderState>,
+    pub text_search_options: HashMap<u64, TextSearchOptionsState>,
+    pub text_searching_find_sessions: HashMap<u64, TextSearchingFindSessionState>,
+    pub text_selection_display_interactions: HashMap<u64, TextSelectionDisplayInteractionState>,
+    pub titlebars: HashMap<u64, TitlebarState>,
+    pub tooltip_configurations: HashMap<u64, ToolTipConfigurationState>,
+    pub tooltip_interactions: HashMap<u64, ToolTipInteractionState>,
+    pub tracking_layout_guides: HashMap<u64, TrackingLayoutGuideState>,
+    pub update_action_phases: HashMap<u64, UpdateActionPhaseState>,
+    pub update_infos: HashMap<u64, UpdateInfoState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4842,6 +4854,154 @@ pub struct TextInteractionState {
 pub struct TextItemState {
     pub preview: u64,
     pub menu: u64,
+}
+
+/// A UITextItemMenuPreview (gate
+/// widening 356). View held
+/// real; default preview has
+/// no view, none faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextItemMenuPreviewState {
+    pub view: u64,
+}
+
+/// A UITextLoupeSession (gate
+/// widening 357). Point, widget,
+/// container, caret rect,
+/// tracking and active held
+/// real; no loupe shown faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextLoupeSessionState {
+    pub point_x: f32,
+    pub point_y: f32,
+    pub widget: u64,
+    pub container: u64,
+    pub caret: [f32; 4],
+    pub tracking_caret: bool,
+    pub active: bool,
+}
+
+/// A UITextPlaceholder (gate
+/// widening 358). Rect handles
+/// held real; empty by
+/// default, none faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextPlaceholderState {
+    pub rects: Vec<u64>,
+}
+
+/// A UITextSearchOptions (gate
+/// widening 359). Raw value,
+/// string compare options and
+/// word match method held
+/// real; no search faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextSearchOptionsState {
+    pub raw_value: i64,
+    pub string_compare_options: i64,
+    pub word_match_method: i64,
+}
+
+/// A UITextSearchingFindSession
+/// (gate widening 360).
+/// Searchable object held
+/// real; no search faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextSearchingFindSessionState {
+    pub searchable_object: u64,
+}
+
+/// A UITextSelectionDisplayInteraction
+/// (gate widening 361). Text
+/// input, delegate and
+/// activated held real;
+/// cursor/highlight/handle
+/// views empty, no selection
+/// display faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextSelectionDisplayInteractionState {
+    pub text_input: u64,
+    pub delegate: u64,
+    pub activated: bool,
+}
+
+/// A UITitlebar (gate
+/// widening 362). Auto-hide,
+/// represented URL, separator
+/// style, title visibility,
+/// toolbar and toolbar style
+/// held real; no titlebar
+/// shown faked.
+#[derive(Debug, Clone, Default)]
+pub struct TitlebarState {
+    pub auto_hides_toolbar: bool,
+    pub represented_url: u64,
+    pub separator_style: i64,
+    pub title_visibility: i64,
+    pub toolbar: u64,
+    pub toolbar_style: i64,
+}
+
+/// A UIToolTipConfiguration
+/// (gate widening 363).
+/// Tool tip and source rect
+/// held real; no tool tip
+/// shown faked.
+#[derive(Debug, Clone, Default)]
+pub struct ToolTipConfigurationState {
+    pub tool_tip: u64,
+    pub source_rect: [f32; 4],
+}
+
+
+/// A UIToolTipInteraction
+/// (gate widening 364).
+/// Default tool tip, delegate
+/// and enabled held real; no
+/// tool tip shown faked.
+#[derive(Debug, Clone, Default)]
+pub struct ToolTipInteractionState {
+    pub default_tool_tip: u64,
+    pub delegate: u64,
+    pub enabled: bool,
+}
+
+/// A UITrackingLayoutGuide
+/// (gate widening 365).
+/// Tracked constraints per
+/// near edge, away edge and
+/// away view held real; no
+/// layout tracking faked.
+#[derive(Debug, Clone, Default)]
+pub struct TrackingLayoutGuideState {
+    pub near_edge: Vec<(i64, Vec<u64>)>,
+    pub away_edge: Vec<(i64, Vec<u64>)>,
+    pub away_view: Vec<(u64, Vec<u64>)>,
+}
+
+/// A UIUpdateActionPhase
+/// (gate widening 366).
+/// Phase kind held real;
+/// no update scheduling faked.
+#[derive(Debug, Clone, Default)]
+pub struct UpdateActionPhaseState {
+    pub kind: i64,
+}
+
+/// A UIUpdateInfo
+/// (gate widening 367).
+/// Model/presentation/deadline
+/// times and flags held real
+/// at zero/false; no current
+/// update or timing faked.
+#[derive(Debug, Clone, Default)]
+pub struct UpdateInfoState {
+    pub model_time: f64,
+    pub estimated_presentation_time: f64,
+    pub completion_deadline_time: f64,
+    pub immediate_presentation_expected: bool,
+    pub low_latency_event_dispatch_confirmed: bool,
+    pub performing_low_latency_phases: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10662,6 +10822,30 @@ impl UIKitRuntime {
             Some("UITextInteraction")
         } else if w.text_items.contains_key(&handle) {
             Some("UITextItem")
+        } else if w.text_item_menu_previews.contains_key(&handle) {
+            Some("UITextItemMenuPreview")
+        } else if w.text_loupe_sessions.contains_key(&handle) {
+            Some("UITextLoupeSession")
+        } else if w.text_placeholders.contains_key(&handle) {
+            Some("UITextPlaceholder")
+        } else if w.text_search_options.contains_key(&handle) {
+            Some("UITextSearchOptions")
+        } else if w.text_searching_find_sessions.contains_key(&handle) {
+            Some("UITextSearchingFindSession")
+        } else if w.text_selection_display_interactions.contains_key(&handle) {
+            Some("UITextSelectionDisplayInteraction")
+        } else if w.titlebars.contains_key(&handle) {
+            Some("UITitlebar")
+        } else if w.tooltip_configurations.contains_key(&handle) {
+            Some("UIToolTipConfiguration")
+        } else if w.tooltip_interactions.contains_key(&handle) {
+            Some("UIToolTipInteraction")
+        } else if w.tracking_layout_guides.contains_key(&handle) {
+            Some("UITrackingLayoutGuide")
+        } else if w.update_action_phases.contains_key(&handle) {
+            Some("UIUpdateActionPhase")
+        } else if w.update_infos.contains_key(&handle) {
+            Some("UIUpdateInfo")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

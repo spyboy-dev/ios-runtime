@@ -17291,6 +17291,732 @@ fn text_item_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: 
     Some(Ok(result))
 }
 
+fn text_item_menu_preview_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 356.
+    // View held real; wrong
+    // types raise
+    // NSInvalidArgumentException,
+    // old values stay. Default
+    // preview has no view faked.
+    let state = rt.wave2.text_item_menu_previews.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextItemMenuPreview {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" | "defaultPreview" => {
+            rt.wave2.text_item_menu_previews.insert(handle, TextItemMenuPreviewState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithView:" => {
+            let Some(v) = object(0) else {
+                return invalid("view must be an object")
+            };
+            rt.wave2.text_item_menu_previews.insert(handle, TextItemMenuPreviewState { view: v });
+            DispatchValue::Object(handle)
+        }
+        "view" => DispatchValue::Object(state.view),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextItemMenuPreview: view={}>", state.view)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_loupe_session_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 357.
+    // Point, widget, container,
+    // caret, tracking and active
+    // held real; wrong types
+    // raise NSInvalidArgument-
+    // Exception, old values
+    // stay. No loupe faked.
+    let state = rt.wave2.text_loupe_sessions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextLoupeSession {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let point = |i: usize| -> Option<CGPoint> {
+        match args.get(i) {
+            Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => Some(*p),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_loupe_sessions.insert(handle, TextLoupeSessionState::default());
+            DispatchValue::Object(handle)
+        }
+        "beginAt:fromSelectionWidgetView:in:" => {
+            let (Some(p), Some(w), Some(c)) = (point(0), object(1), object(2)) else {
+                return invalid("point/widget/container invalid")
+            };
+            rt.wave2.text_loupe_sessions.insert(handle, TextLoupeSessionState {
+                point_x: p.x, point_y: p.y, widget: w, container: c,
+                caret: [0.0; 4], tracking_caret: false, active: true });
+            DispatchValue::Object(handle)
+        }
+        "moveTo:withCaretRect:trackingCaret:" => {
+            let rect = match args.get(1) {
+                Some(DispatchArg::Rect(r)) if r.origin.x.is_finite()
+                    && r.origin.y.is_finite() && r.size.width.is_finite()
+                    && r.size.height.is_finite() => Some(*r),
+                _ => None,
+            };
+            let tracking = match args.get(2) {
+                Some(DispatchArg::Bool(v)) => Some(*v),
+                Some(DispatchArg::Int(v)) => Some(*v != 0),
+                _ => None,
+            };
+            let (Some(p), Some(r), Some(t)) = (point(0), rect, tracking) else {
+                return invalid("point/caret/tracking invalid")
+            };
+            let mut fresh = state.clone();
+            fresh.point_x = p.x; fresh.point_y = p.y;
+            fresh.caret = [r.origin.x, r.origin.y, r.size.width, r.size.height];
+            fresh.tracking_caret = t;
+            rt.wave2.text_loupe_sessions.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "invalidate" => {
+            let mut fresh = state.clone(); fresh.active = false;
+            rt.wave2.text_loupe_sessions.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isActive" => dv_int(i64::from(state.active)),
+        "trackingCaret" => dv_int(i64::from(state.tracking_caret)),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextLoupeSession: point={},{} widget={} container={} caret={},{},{},{} tracking={} active={}>",
+            state.point_x, state.point_y, state.widget, state.container,
+            state.caret[0], state.caret[1], state.caret[2], state.caret[3],
+            i64::from(state.tracking_caret), i64::from(state.active))),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_placeholder_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 358.
+    // Rect handles held real;
+    // wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. No rects
+    // faked when empty.
+    let state = rt.wave2.text_placeholders.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextPlaceholder {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_placeholders.insert(handle, TextPlaceholderState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithRects:" => {
+            let rects = match args.first() {
+                Some(DispatchArg::Objects(v)) => Some(v.clone()),
+                Some(DispatchArg::Object(v)) if *v == 0 => Some(Vec::new()),
+                Some(DispatchArg::Object(v)) => Some(vec![*v]),
+                Some(DispatchArg::Guest(v)) => Some(vec![*v]),
+                _ => None,
+            };
+            let Some(rects) = rects else {
+                return invalid("rects must be objects")
+            };
+            rt.wave2.text_placeholders.insert(handle, TextPlaceholderState { rects });
+            DispatchValue::Object(handle)
+        }
+        "rects" => DispatchValue::Objects(state.rects.clone()),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextPlaceholder: rects={}>", state.rects.len())),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_search_options_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 359.
+    // Raw value, compare options
+    // and word match method held
+    // real; wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. Contains/
+    // startsWith/fullWord set
+    // word match 0/1/2. No
+    // search faked.
+    let state = rt.wave2.text_search_options.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextSearchOptions {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_search_options.insert(handle, TextSearchOptionsState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithRawValue:" => {
+            let raw = match args.first() {
+                Some(DispatchArg::Int(v)) if *v >= 0 => Some(*v),
+                _ => None,
+            };
+            let Some(raw) = raw else {
+                return invalid("rawValue must be a non-negative integer")
+            };
+            let mut fresh = state.clone(); fresh.raw_value = raw;
+            rt.wave2.text_search_options.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "contains" | "startsWith" | "fullWord" => {
+            let mut fresh = state.clone();
+            fresh.word_match_method = match selector {
+                "startsWith" => 1,
+                "fullWord" => 2,
+                _ => 0,
+            };
+            rt.wave2.text_search_options.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "rawValue" => dv_int(state.raw_value),
+        "stringCompareOptions" => dv_int(state.string_compare_options),
+        "wordMatchMethod" => dv_int(state.word_match_method),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextSearchOptions: rawValue={} stringCompareOptions={} wordMatchMethod={}>",
+            state.raw_value, state.string_compare_options, state.word_match_method)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_searching_find_session_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 360.
+    // Searchable object held
+    // real; wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. No
+    // search faked.
+    let state = rt.wave2.text_searching_find_sessions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextSearchingFindSession {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_searching_find_sessions.insert(handle, TextSearchingFindSessionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithSearchableObject:" => {
+            let obj = match args.first() {
+                Some(DispatchArg::Object(v)) => Some(*v),
+                Some(DispatchArg::Guest(v)) => Some(*v),
+                _ => None,
+            };
+            let Some(obj) = obj else {
+                return invalid("searchableObject must be an object")
+            };
+            rt.wave2.text_searching_find_sessions.insert(handle,
+                TextSearchingFindSessionState { searchable_object: obj });
+            DispatchValue::Object(handle)
+        }
+        "searchableObject" => DispatchValue::Object(state.searchable_object),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextSearchingFindSession: searchableObject={}>",
+            state.searchable_object)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_selection_display_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 361.
+    // Text input, delegate and
+    // activated held real;
+    // wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. Cursor,
+    // highlight and handle
+    // views empty; layout and
+    // update are no-ops, no
+    // selection display faked.
+    let state = rt.wave2.text_selection_display_interactions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextSelectionDisplayInteraction {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_selection_display_interactions.insert(handle, TextSelectionDisplayInteractionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTextInput:delegate:" => {
+            let obj = |i: usize| match args.get(i) {
+                Some(DispatchArg::Object(v)) => Some(*v),
+                Some(DispatchArg::Guest(v)) => Some(*v),
+                _ => None,
+            };
+            let (Some(text_input), Some(delegate)) = (obj(0), obj(1)) else {
+                return invalid("textInput and delegate must be objects")
+            };
+            rt.wave2.text_selection_display_interactions.insert(handle,
+                TextSelectionDisplayInteractionState { text_input, delegate, activated: false });
+            DispatchValue::Object(handle)
+        }
+        "textInput" => DispatchValue::Object(state.text_input),
+        "delegate" => DispatchValue::Object(state.delegate),
+        "cursorView" | "highlightView" => DispatchValue::Object(0),
+        "handleViews" => DispatchValue::Objects(vec![]),
+        "isActivated" => dv_int(i64::from(state.activated)),
+        "layoutManagedSubviews" | "setNeedsSelectionUpdate" => DispatchValue::Void,
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextSelectionDisplayInteraction: textInput={} delegate={} activated={}>",
+            state.text_input, state.delegate, i64::from(state.activated))),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn titlebar_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 362.
+    // Auto-hide, URL, styles,
+    // visibility and toolbar
+    // held real; wrong types
+    // raise
+    // NSInvalidArgumentException,
+    // old values stay. No
+    // titlebar shown faked.
+    let state = rt.wave2.titlebars.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITitlebar {what}"
+        ))))
+    };
+    let int_arg = |i: usize| match args.get(i) {
+        Some(DispatchArg::Int(v)) => Some(*v),
+        _ => None,
+    };
+    let obj_arg = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.titlebars.insert(handle, TitlebarState::default());
+            DispatchValue::Object(handle)
+        }
+        "setAutoHidesToolbarInFullScreen:" => {
+            let Some(v) = int_arg(0) else { return invalid("autoHidesToolbarInFullScreen must be a boolean") };
+            let mut fresh = state.clone(); fresh.auto_hides_toolbar = v != 0;
+            rt.wave2.titlebars.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setRepresentedURL:" => {
+            let Some(v) = obj_arg(0) else { return invalid("representedURL must be an object") };
+            let mut fresh = state.clone(); fresh.represented_url = v;
+            rt.wave2.titlebars.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setSeparatorStyle:" => {
+            let Some(v) = int_arg(0) else { return invalid("separatorStyle must be an integer") };
+            let mut fresh = state.clone(); fresh.separator_style = v;
+            rt.wave2.titlebars.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setTitleVisibility:" => {
+            let Some(v) = int_arg(0) else { return invalid("titleVisibility must be an integer") };
+            let mut fresh = state.clone(); fresh.title_visibility = v;
+            rt.wave2.titlebars.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setToolbar:" => {
+            let Some(v) = obj_arg(0) else { return invalid("toolbar must be an object") };
+            let mut fresh = state.clone(); fresh.toolbar = v;
+            rt.wave2.titlebars.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setToolbarStyle:" => {
+            let Some(v) = int_arg(0) else { return invalid("toolbarStyle must be an integer") };
+            let mut fresh = state.clone(); fresh.toolbar_style = v;
+            rt.wave2.titlebars.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "autoHidesToolbarInFullScreen" => dv_int(i64::from(state.auto_hides_toolbar)),
+        "representedURL" => DispatchValue::Object(state.represented_url),
+        "separatorStyle" => dv_int(state.separator_style),
+        "titleVisibility" => dv_int(state.title_visibility),
+        "toolbar" => DispatchValue::Object(state.toolbar),
+        "toolbarStyle" => dv_int(state.toolbar_style),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITitlebar: autoHides={} representedURL={} separatorStyle={} titleVisibility={} toolbar={} toolbarStyle={}>",
+            i64::from(state.auto_hides_toolbar), state.represented_url,
+            state.separator_style, state.title_visibility,
+            state.toolbar, state.toolbar_style)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn tooltip_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 363.
+    // Tool tip and source rect
+    // held real; wrong types
+    // raise
+    // NSInvalidArgumentException,
+    // old values stay. No tool
+    // tip shown faked.
+    let state = rt.wave2.tooltip_configurations.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIToolTipConfiguration {what}"
+        ))))
+    };
+    let obj_arg = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.tooltip_configurations.insert(handle, ToolTipConfigurationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithToolTip:" | "configurationWithToolTip:" => {
+            let Some(v) = obj_arg(0) else { return invalid("toolTip must be an object") };
+            rt.wave2.tooltip_configurations.insert(handle,
+                ToolTipConfigurationState { tool_tip: v, source_rect: [0.0; 4] });
+            DispatchValue::Object(handle)
+        }
+        "initWithToolTip:in:" => {
+            let (Some(v), Some(_)) = (obj_arg(0), obj_arg(1)) else {
+                return invalid("toolTip and view must be objects")
+            };
+            rt.wave2.tooltip_configurations.insert(handle,
+                ToolTipConfigurationState { tool_tip: v, source_rect: [0.0; 4] });
+            DispatchValue::Object(handle)
+        }
+        "initWithToolTip:inRect:" | "configurationWithToolTip:inRect:" => {
+            let rect = match args.get(1) {
+                Some(DispatchArg::Rect(r)) => Some([r.origin.x, r.origin.y, r.size.width, r.size.height]),
+                _ => None,
+            };
+            let (Some(v), Some(source_rect)) = (obj_arg(0), rect) else {
+                return invalid("toolTip must be an object and rect a rect")
+            };
+            rt.wave2.tooltip_configurations.insert(handle,
+                ToolTipConfigurationState { tool_tip: v, source_rect });
+            DispatchValue::Object(handle)
+        }
+        "toolTip" => DispatchValue::Object(state.tool_tip),
+        "sourceRect" => DispatchValue::Rect(CGRect::new(
+            state.source_rect[0], state.source_rect[1],
+            state.source_rect[2], state.source_rect[3])),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIToolTipConfiguration: toolTip={} sourceRect={},{},{},{}>",
+            state.tool_tip, state.source_rect[0], state.source_rect[1],
+            state.source_rect[2], state.source_rect[3])),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+
+fn tooltip_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 364.
+    // Default tool tip,
+    // delegate and enabled held
+    // real; wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. No tool
+    // tip shown faked.
+    let state = rt.wave2.tooltip_interactions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIToolTipInteraction {what}"
+        ))))
+    };
+    let int_arg = |i: usize| match args.get(i) {
+        Some(DispatchArg::Int(v)) => Some(*v),
+        Some(DispatchArg::Bool(v)) => Some(i64::from(*v)),
+        _ => None,
+    };
+    let obj_arg = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    let fresh_enabled = ToolTipInteractionState { enabled: true, ..Default::default() };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.tooltip_interactions.insert(handle, fresh_enabled);
+            DispatchValue::Object(handle)
+        }
+        "initWithDefaultToolTip:" => {
+            let Some(v) = obj_arg(0) else { return invalid("defaultToolTip must be an object") };
+            rt.wave2.tooltip_interactions.insert(handle,
+                ToolTipInteractionState { default_tool_tip: v, delegate: 0, enabled: true });
+            DispatchValue::Object(handle)
+        }
+        "setDefaultToolTip:" => {
+            let Some(v) = obj_arg(0) else { return invalid("defaultToolTip must be an object") };
+            let mut fresh = state.clone(); fresh.default_tool_tip = v;
+            rt.wave2.tooltip_interactions.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setDelegate:" => {
+            let Some(v) = obj_arg(0) else { return invalid("delegate must be an object") };
+            let mut fresh = state.clone(); fresh.delegate = v;
+            rt.wave2.tooltip_interactions.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setEnabled:" => {
+            let Some(v) = int_arg(0) else { return invalid("enabled must be a boolean") };
+            let mut fresh = state.clone(); fresh.enabled = v != 0;
+            rt.wave2.tooltip_interactions.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "defaultToolTip" => DispatchValue::Object(state.default_tool_tip),
+        "delegate" => DispatchValue::Object(state.delegate),
+        "isEnabled" | "enabled" => dv_int(i64::from(state.enabled)),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIToolTipInteraction: defaultToolTip={} delegate={} enabled={}>",
+            state.default_tool_tip, state.delegate,
+            i64::from(state.enabled))),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn tracking_layout_guide_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 365.
+    // Tracked constraints per
+    // near edge, away edge and
+    // away view held real; wrong
+    // types raise
+    // NSInvalidArgumentException,
+    // old values stay. No layout
+    // tracking faked.
+    let state = rt.wave2.tracking_layout_guides.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITrackingLayoutGuide {what}"
+        ))))
+    };
+    let int_arg = |i: usize| match args.get(i) {
+        Some(DispatchArg::Int(v)) => Some(*v),
+        _ => None,
+    };
+    let obj_arg = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    let objs_arg = |i: usize| match args.get(i) {
+        Some(DispatchArg::Objects(v)) => Some(v.clone()),
+        Some(DispatchArg::Object(0)) => Some(Vec::new()),
+        _ => None,
+    };
+    fn set_bucket<K: PartialEq>(bucket: &mut Vec<(K, Vec<u64>)>, key: K, values: Vec<u64>) {
+        if let Some(slot) = bucket.iter_mut().find(|(k, _)| *k == key) {
+            slot.1 = values;
+        } else {
+            bucket.push((key, values));
+        }
+    }
+    fn get_bucket<K: PartialEq>(bucket: &[(K, Vec<u64>)], key: &K) -> Vec<u64> {
+        bucket.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).unwrap_or_default()
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.tracking_layout_guides.insert(handle, TrackingLayoutGuideState::default());
+            DispatchValue::Object(handle)
+        }
+        "setConstraints:activeWhenNearEdge:" => {
+            let (Some(values), Some(edge)) = (objs_arg(0), int_arg(1)) else {
+                return invalid("constraints must be an array and edge an integer")
+            };
+            let mut fresh = state.clone();
+            set_bucket(&mut fresh.near_edge, edge, values);
+            rt.wave2.tracking_layout_guides.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setConstraints:activeWhenAwayFromEdge:" => {
+            let (Some(values), Some(edge)) = (objs_arg(0), int_arg(1)) else {
+                return invalid("constraints must be an array and edge an integer")
+            };
+            let mut fresh = state.clone();
+            set_bucket(&mut fresh.away_edge, edge, values);
+            rt.wave2.tracking_layout_guides.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setConstraints:activeWhenAwayFrom:" => {
+            let (Some(values), Some(view)) = (objs_arg(0), obj_arg(1)) else {
+                return invalid("constraints must be an array and view an object")
+            };
+            let mut fresh = state.clone();
+            set_bucket(&mut fresh.away_view, view, values);
+            rt.wave2.tracking_layout_guides.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "constraintsActiveWhenNearEdge:" => {
+            let Some(edge) = int_arg(0) else { return invalid("edge must be an integer") };
+            DispatchValue::Objects(get_bucket(&state.near_edge, &edge))
+        }
+        "constraintsActiveWhenAwayFromEdge:" => {
+            let Some(edge) = int_arg(0) else { return invalid("edge must be an integer") };
+            DispatchValue::Objects(get_bucket(&state.away_edge, &edge))
+        }
+        "constraintsActiveWhenAwayFrom:" => {
+            let Some(view) = obj_arg(0) else { return invalid("view must be an object") };
+            DispatchValue::Objects(get_bucket(&state.away_view, &view))
+        }
+        "removeAllTrackedConstraints" => {
+            rt.wave2.tracking_layout_guides.insert(handle, TrackingLayoutGuideState::default());
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => {
+            let tracked: usize = state.near_edge.iter().chain(state.away_edge.iter())
+                .map(|(_, v)| v.len()).sum::<usize>()
+                + state.away_view.iter().map(|(_, v)| v.len()).sum::<usize>();
+            DispatchValue::Text(format!(
+                "<UITrackingLayoutGuide: tracked={tracked}>"))
+        }
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn update_action_phase_name(kind: i64) -> &'static str {
+    match kind {
+        1 => "beforeEventDispatch",
+        2 => "afterEventDispatch",
+        3 => "beforeCADisplayLinkDispatch",
+        4 => "afterCADisplayLinkDispatch",
+        5 => "beforeCATransactionCommit",
+        6 => "afterCATransactionCommit",
+        7 => "afterUpdateScheduled",
+        8 => "afterUpdateComplete",
+        9 => "beforeLowLatencyEventDispatch",
+        10 => "afterLowLatencyEventDispatch",
+        11 => "beforeLowLatencyCATransactionCommit",
+        12 => "afterLowLatencyCATransactionCommit",
+        _ => "unspecified",
+    }
+}
+
+fn update_action_phase_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 366.
+    // Phase kind held real with
+    // kind equality and hash;
+    // no update scheduling faked.
+    let state = rt.wave2.update_action_phases.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" => {
+            rt.wave2.update_action_phases.insert(handle, UpdateActionPhaseState::default());
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIUpdateActionPhase");
+            rt.wave2.update_action_phases.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "isEqual:" => {
+            let other = object_arg(args, 0);
+            let equal = other == handle
+                || rt.wave2.update_action_phases.get(&other)
+                    .map(|s| s.kind == state.kind).unwrap_or(false);
+            dv_int(i64::from(equal))
+        }
+        "hash" => DispatchValue::Int(state.kind.max(0) as u64),
+        "description" => DispatchValue::Text(format!(
+            "<UIUpdateActionPhase: {}>",
+            update_action_phase_name(state.kind))),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn update_info_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 367.
+    // Times and flags held real
+    // at zero/false; no current
+    // update or timing faked.
+    let state = rt.wave2.update_infos.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" => {
+            rt.wave2.update_infos.insert(handle, UpdateInfoState::default());
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIUpdateInfo");
+            rt.wave2.update_infos.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "modelTime" => DispatchValue::Double(state.model_time),
+        "estimatedPresentationTime" => {
+            DispatchValue::Double(state.estimated_presentation_time)
+        }
+        "completionDeadlineTime" => {
+            DispatchValue::Double(state.completion_deadline_time)
+        }
+        "isImmediatePresentationExpected" => {
+            dv_int(i64::from(state.immediate_presentation_expected))
+        }
+        "isLowLatencyEventDispatchConfirmed" => {
+            dv_int(i64::from(state.low_latency_event_dispatch_confirmed))
+        }
+        "isPerformingLowLatencyPhases" => {
+            dv_int(i64::from(state.performing_low_latency_phases))
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIUpdateInfo: modelTime={} estimatedPresentationTime={} completionDeadlineTime={}>",
+            state.model_time, state.estimated_presentation_time,
+            state.completion_deadline_time)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -19753,6 +20479,78 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TextItemState::default);
     }
+    if rt.class_inherits(class_name, "UITextItemMenuPreview") {
+        rt.wave2
+            .text_item_menu_previews
+            .entry(handle)
+            .or_insert_with(TextItemMenuPreviewState::default);
+    }
+    if rt.class_inherits(class_name, "UITextLoupeSession") {
+        rt.wave2
+            .text_loupe_sessions
+            .entry(handle)
+            .or_insert_with(TextLoupeSessionState::default);
+    }
+    if rt.class_inherits(class_name, "UITextPlaceholder") {
+        rt.wave2
+            .text_placeholders
+            .entry(handle)
+            .or_insert_with(TextPlaceholderState::default);
+    }
+    if rt.class_inherits(class_name, "UITextSearchOptions") {
+        rt.wave2
+            .text_search_options
+            .entry(handle)
+            .or_insert_with(TextSearchOptionsState::default);
+    }
+    if rt.class_inherits(class_name, "UITextSearchingFindSession") {
+        rt.wave2
+            .text_searching_find_sessions
+            .entry(handle)
+            .or_insert_with(TextSearchingFindSessionState::default);
+    }
+    if rt.class_inherits(class_name, "UITextSelectionDisplayInteraction") {
+        rt.wave2
+            .text_selection_display_interactions
+            .entry(handle)
+            .or_insert_with(TextSelectionDisplayInteractionState::default);
+    }
+    if rt.class_inherits(class_name, "UITitlebar") {
+        rt.wave2
+            .titlebars
+            .entry(handle)
+            .or_insert_with(TitlebarState::default);
+    }
+    if rt.class_inherits(class_name, "UIToolTipConfiguration") {
+        rt.wave2
+            .tooltip_configurations
+            .entry(handle)
+            .or_insert_with(ToolTipConfigurationState::default);
+    }
+    if rt.class_inherits(class_name, "UIToolTipInteraction") {
+        rt.wave2
+            .tooltip_interactions
+            .entry(handle)
+            .or_insert_with(|| ToolTipInteractionState { enabled: true, ..Default::default() });
+    }
+    if rt.class_inherits(class_name, "UITrackingLayoutGuide") {
+        rt.wave2
+            .tracking_layout_guides
+            .entry(handle)
+            .or_insert_with(TrackingLayoutGuideState::default);
+    }
+    if rt.class_inherits(class_name, "UIUpdateActionPhase") {
+        rt.wave2
+            .update_action_phases
+            .entry(handle)
+            .or_insert_with(UpdateActionPhaseState::default);
+    }
+    if rt.class_inherits(class_name, "UIUpdateInfo") {
+        rt.wave2
+            .update_infos
+            .entry(handle)
+            .or_insert_with(UpdateInfoState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -20059,6 +20857,44 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             rt.wave2.scene_destruction_conditions.insert(handle,
                 SceneDestructionConditionState { kind });
             DispatchValue::Object(handle)
+        }
+        ("UIUpdateActionPhase", "beforeEventDispatch")
+        | ("UIUpdateActionPhase", "afterEventDispatch")
+        | ("UIUpdateActionPhase", "beforeCADisplayLinkDispatch")
+        | ("UIUpdateActionPhase", "afterCADisplayLinkDispatch")
+        | ("UIUpdateActionPhase", "beforeCATransactionCommit")
+        | ("UIUpdateActionPhase", "afterCATransactionCommit")
+        | ("UIUpdateActionPhase", "afterUpdateScheduled")
+        | ("UIUpdateActionPhase", "afterUpdateComplete")
+        | ("UIUpdateActionPhase", "beforeLowLatencyEventDispatch")
+        | ("UIUpdateActionPhase", "afterLowLatencyEventDispatch")
+        | ("UIUpdateActionPhase", "beforeLowLatencyCATransactionCommit")
+        | ("UIUpdateActionPhase", "afterLowLatencyCATransactionCommit") => {
+            let handle = rt.alloc_aux("UIUpdateActionPhase");
+            let kind = match selector {
+                "beforeEventDispatch" => 1,
+                "afterEventDispatch" => 2,
+                "beforeCADisplayLinkDispatch" => 3,
+                "afterCADisplayLinkDispatch" => 4,
+                "beforeCATransactionCommit" => 5,
+                "afterCATransactionCommit" => 6,
+                "afterUpdateScheduled" => 7,
+                "afterUpdateComplete" => 8,
+                "beforeLowLatencyEventDispatch" => 9,
+                "afterLowLatencyEventDispatch" => 10,
+                "beforeLowLatencyCATransactionCommit" => 11,
+                "afterLowLatencyCATransactionCommit" => 12,
+                _ => 0,
+            };
+            rt.wave2.update_action_phases.insert(handle,
+                UpdateActionPhaseState { kind });
+            DispatchValue::Object(handle)
+        }
+        ("UIUpdateInfo", "currentFor:") => {
+            // No update is running, so
+            // there is no current info;
+            // no timing faked.
+            DispatchValue::Object(0)
         }
         ("UIContextMenuSystem", "shared") => {
             if rt.wave2.context_menu_system_shared == 0 {
@@ -21998,6 +22834,66 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.text_item_menu_previews.contains_key(&object) {
+        if let Some(result) = text_item_menu_preview_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_loupe_sessions.contains_key(&object) {
+        if let Some(result) = text_loupe_session_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_placeholders.contains_key(&object) {
+        if let Some(result) = text_placeholder_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_search_options.contains_key(&object) {
+        if let Some(result) = text_search_options_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_searching_find_sessions.contains_key(&object) {
+        if let Some(result) = text_searching_find_session_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_selection_display_interactions.contains_key(&object) {
+        if let Some(result) = text_selection_display_interaction_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.titlebars.contains_key(&object) {
+        if let Some(result) = titlebar_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.tooltip_configurations.contains_key(&object) {
+        if let Some(result) = tooltip_configuration_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.tooltip_interactions.contains_key(&object) {
+        if let Some(result) = tooltip_interaction_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.tracking_layout_guides.contains_key(&object) {
+        if let Some(result) = tracking_layout_guide_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.update_action_phases.contains_key(&object) {
+        if let Some(result) = update_action_phase_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.update_infos.contains_key(&object) {
+        if let Some(result) = update_info_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -22497,6 +23393,42 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.text_items.contains_key(&object) {
         return text_item_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_item_menu_previews.contains_key(&object) {
+        return text_item_menu_preview_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_loupe_sessions.contains_key(&object) {
+        return text_loupe_session_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_placeholders.contains_key(&object) {
+        return text_placeholder_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_search_options.contains_key(&object) {
+        return text_search_options_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_searching_find_sessions.contains_key(&object) {
+        return text_searching_find_session_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_selection_display_interactions.contains_key(&object) {
+        return text_selection_display_interaction_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.titlebars.contains_key(&object) {
+        return titlebar_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.tooltip_configurations.contains_key(&object) {
+        return tooltip_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.tooltip_interactions.contains_key(&object) {
+        return tooltip_interaction_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.tracking_layout_guides.contains_key(&object) {
+        return tracking_layout_guide_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.update_action_phases.contains_key(&object) {
+        return update_action_phase_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.update_infos.contains_key(&object) {
+        return update_info_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -26293,6 +27225,170 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("range", "@@:"),
             ("tagIdentifier", "@@:"),
             ("textAttachment", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextItemMenuPreview" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithView:", "@@:@"),
+            ("defaultPreview", "@@:"),
+            ("view", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextLoupeSession" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("beginAt:fromSelectionWidgetView:in:", "@@:{CGPoint=dd}@@"),
+            ("moveTo:withCaretRect:trackingCaret:", "v@:{CGPoint=dd}{CGRect={CGPoint=dd}{CGSize=dd}}B"),
+            ("invalidate", "v@:"),
+            ("isActive", "B@:"),
+            ("trackingCaret", "B@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextPlaceholder" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithRects:", "@@:@"),
+            ("rects", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextSearchOptions" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithRawValue:", "@@:q"),
+            ("contains", "@@:"),
+            ("startsWith", "@@:"),
+            ("fullWord", "@@:"),
+            ("rawValue", "q@:"),
+            ("stringCompareOptions", "q@:"),
+            ("wordMatchMethod", "q@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextSearchingFindSession" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithSearchableObject:", "@@:@"),
+            ("searchableObject", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextSelectionDisplayInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTextInput:delegate:", "@@:@@"),
+            ("textInput", "@@:"),
+            ("delegate", "@@:"),
+            ("cursorView", "@@:"),
+            ("highlightView", "@@:"),
+            ("handleViews", "@@:"),
+            ("isActivated", "B@:"),
+            ("layoutManagedSubviews", "v@:"),
+            ("setNeedsSelectionUpdate", "v@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITitlebar" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("autoHidesToolbarInFullScreen", "B@:"),
+            ("setAutoHidesToolbarInFullScreen:", "v@:B"),
+            ("representedURL", "@@:"),
+            ("setRepresentedURL:", "v@:@"),
+            ("separatorStyle", "q@:"),
+            ("setSeparatorStyle:", "v@:q"),
+            ("titleVisibility", "q@:"),
+            ("setTitleVisibility:", "v@:q"),
+            ("toolbar", "@@:"),
+            ("setToolbar:", "v@:@"),
+            ("toolbarStyle", "q@:"),
+            ("setToolbarStyle:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIToolTipConfiguration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithToolTip:", "@@:@"),
+            ("initWithToolTip:in:", "@@:@@"),
+            ("initWithToolTip:inRect:", "@@:@{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("configurationWithToolTip:", "@@:@"),
+            ("configurationWithToolTip:inRect:", "@@:@{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("toolTip", "@@:"),
+            ("sourceRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIToolTipInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithDefaultToolTip:", "@@:@"),
+            ("defaultToolTip", "@@:"),
+            ("setDefaultToolTip:", "v@:@"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("isEnabled", "B@:"),
+            ("setEnabled:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITrackingLayoutGuide" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("constraintsActiveWhenAwayFrom:", "@@:@"),
+            ("constraintsActiveWhenAwayFromEdge:", "@@:q"),
+            ("constraintsActiveWhenNearEdge:", "@@:q"),
+            ("removeAllTrackedConstraints", "v@:"),
+            ("setConstraints:activeWhenAwayFrom:", "v@:@@"),
+            ("setConstraints:activeWhenAwayFromEdge:", "v@:@q"),
+            ("setConstraints:activeWhenNearEdge:", "v@:@q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIUpdateActionPhase" => vec![
+            ("beforeEventDispatch", "@@:"),
+            ("afterEventDispatch", "@@:"),
+            ("beforeCADisplayLinkDispatch", "@@:"),
+            ("afterCADisplayLinkDispatch", "@@:"),
+            ("beforeCATransactionCommit", "@@:"),
+            ("afterCATransactionCommit", "@@:"),
+            ("afterUpdateScheduled", "@@:"),
+            ("afterUpdateComplete", "@@:"),
+            ("beforeLowLatencyEventDispatch", "@@:"),
+            ("afterLowLatencyEventDispatch", "@@:"),
+            ("beforeLowLatencyCATransactionCommit", "@@:"),
+            ("afterLowLatencyCATransactionCommit", "@@:"),
+            ("init", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIUpdateInfo" => vec![
+            ("currentFor:", "@@:@"),
+            ("init", "@@:"),
+            ("copy", "@@:"),
+            ("modelTime", "d@:"),
+            ("estimatedPresentationTime", "d@:"),
+            ("completionDeadlineTime", "d@:"),
+            ("isImmediatePresentationExpected", "B@:"),
+            ("isLowLatencyEventDispatchConfirmed", "B@:"),
+            ("isPerformingLowLatencyPhases", "B@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
