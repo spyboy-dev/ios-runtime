@@ -22487,3 +22487,150 @@ static BOOL guestWidenFinite(double v) {
         (int)_pencilInputExpected];
 }
 @end
+
+@implementation UIScrollEdgeEffect
+- (id)init {
+    self = [super init];
+    if (self) {
+        _style = 0;
+        _isHidden = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)automatic { return 0; }
+- (NSInteger)soft { return 1; }
+- (NSInteger)hard { return 2; }
+- (NSInteger)style { return _style; }
+- (void)setStyle:(NSInteger)value { _style = value; }
+- (BOOL)isHidden { return _isHidden; }
+- (BOOL)hidden { return _isHidden; }
+- (void)setHidden:(BOOL)value { _isHidden = value; }
+- (void)setIsHidden:(BOOL)value { _isHidden = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIScrollEdgeEffect: style=%ld isHidden=%d>",
+        (long)_style, (int)_isHidden];
+}
+@end
+
+@implementation UIScrollEdgeElementContainerInteraction
+- (id)init {
+    self = [super init];
+    if (self) {
+        _scrollView = nil;
+        _edge = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithScrollView:(id)scrollView edge:(NSUInteger)edge {
+    self = [self init];
+    if (self) {
+        _scrollView = scrollView;
+        _edge = edge;
+    }
+    return self;
+}
+- (id)scrollView { return _scrollView; }
+- (NSUInteger)edge { return _edge; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIScrollEdgeElementContainerInteraction: scrollView=%@ edge=%lu>",
+        _scrollView, (unsigned long)_edge];
+}
+@end
+
+@implementation UISearchContainerViewController
+- (id)init {
+    self = [super init];
+    if (self) {
+        _searchController = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithNibName:(NSString *)nibName
+               bundle:(NSBundle *)bundle {
+    self = [super initWithNibName:nibName bundle:bundle];
+    if (self) {
+        _searchController = nil;
+    }
+    return self;
+}
+- (id)initWithSearchController:(id)searchController {
+    self = [self init];
+    if (self) {
+        _searchController = searchController;
+    }
+    return self;
+}
+- (id)searchController { return _searchController; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISearchContainerViewController: searchController=%@>",
+        _searchController];
+}
+@end
+
+@implementation UISearchDisplayController
+- (id)init {
+    self = [super init];
+    if (self) {
+        _searchBar = nil;
+        _searchContentsController = nil;
+        _delegate = nil;
+        _searchResultsDataSource = nil;
+        _searchResultsDelegate = nil;
+        _searchResultsTitle = nil;
+        _isActive = NO;
+        _displaysSearchBarInNavigationBar = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithSearchBar:(id)searchBar
+     contentsController:(id)contentsController {
+    self = [self init];
+    if (self) {
+        _searchBar = searchBar;
+        _searchContentsController = contentsController;
+    }
+    return self;
+}
+- (id)searchBar { return _searchBar; }
+- (id)searchContentsController { return _searchContentsController; }
+- (id)navigationItem { return nil; }
+- (id)searchResultsTableView { return nil; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate { _delegate = delegate; }
+- (id)searchResultsDataSource { return _searchResultsDataSource; }
+- (void)setSearchResultsDataSource:(id)dataSource {
+    _searchResultsDataSource = dataSource;
+}
+- (id)searchResultsDelegate { return _searchResultsDelegate; }
+- (void)setSearchResultsDelegate:(id)delegate {
+    _searchResultsDelegate = delegate;
+}
+- (NSString *)searchResultsTitle { return _searchResultsTitle; }
+- (void)setSearchResultsTitle:(NSString *)title {
+    _searchResultsTitle = title;
+}
+- (BOOL)isActive { return _isActive; }
+- (BOOL)active { return _isActive; }
+- (void)setActive:(BOOL)active { _isActive = active; }
+- (void)setActive:(BOOL)active animated:(BOOL)animated {
+    _isActive = active;
+}
+- (BOOL)displaysSearchBarInNavigationBar {
+    return _displaysSearchBarInNavigationBar;
+}
+- (void)setDisplaysSearchBarInNavigationBar:(BOOL)displays {
+    _displaysSearchBarInNavigationBar = displays;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISearchDisplayController: searchBar=%@ isActive=%d searchResultsTitle=%@>",
+        _searchBar, (int)_isActive, _searchResultsTitle];
+}
+@end

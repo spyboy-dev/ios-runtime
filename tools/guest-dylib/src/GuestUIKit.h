@@ -6792,6 +6792,88 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UIScrollEdgeEffect : NSObject {
+@public
+    NSInteger _style;
+    BOOL _isHidden;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)automatic;
+- (NSInteger)soft;
+- (NSInteger)hard;
+- (NSInteger)style;
+- (void)setStyle:(NSInteger)value;
+- (BOOL)isHidden;
+- (BOOL)hidden;
+- (void)setHidden:(BOOL)value;
+- (void)setIsHidden:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface UIScrollEdgeElementContainerInteraction : NSObject {
+@public
+    id _scrollView;
+    NSUInteger _edge;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithScrollView:(id)scrollView edge:(NSUInteger)edge;
+- (id)scrollView;
+- (NSUInteger)edge;
+- (NSString *)description;
+@end
+
+@interface UISearchContainerViewController
+    : UIViewController {
+@public
+    id _searchController;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithNibName:(NSString *)nibName
+               bundle:(NSBundle *)bundle;
+- (id)initWithSearchController:(id)searchController;
+- (id)searchController;
+- (NSString *)description;
+@end
+
+@interface UISearchDisplayController : NSObject {
+@public
+    id _searchBar;
+    id _searchContentsController;
+    id _delegate;
+    id _searchResultsDataSource;
+    id _searchResultsDelegate;
+    NSString *_searchResultsTitle;
+    BOOL _isActive;
+    BOOL _displaysSearchBarInNavigationBar;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithSearchBar:(id)searchBar
+     contentsController:(id)contentsController;
+- (id)searchBar;
+- (id)searchContentsController;
+- (id)navigationItem;
+- (id)searchResultsTableView;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (id)searchResultsDataSource;
+- (void)setSearchResultsDataSource:(id)dataSource;
+- (id)searchResultsDelegate;
+- (void)setSearchResultsDelegate:(id)delegate;
+- (NSString *)searchResultsTitle;
+- (void)setSearchResultsTitle:(NSString *)title;
+- (BOOL)isActive;
+- (BOOL)active;
+- (void)setActive:(BOOL)active;
+- (void)setActive:(BOOL)active animated:(BOOL)animated;
+- (BOOL)displaysSearchBarInNavigationBar;
+- (void)setDisplaysSearchBarInNavigationBar:(BOOL)displays;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
