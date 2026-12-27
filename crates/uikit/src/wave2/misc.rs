@@ -14967,6 +14967,126 @@ fn status_bar_manager_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &st
     Some(Ok(result))
 }
 
+fn storyboard_popover_segue_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 322.
+    // Identifier, source and
+    // destination held real; the
+    // popover controller is nil
+    // because no popover is
+    // presented or faked. Wrong
+    // types and nil endpoints
+    // raise, old values stay.
+    let state = rt.wave2.storyboard_popover_segue.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIStoryboardPopoverSegue {what}"
+        ))))
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) if *v != 0 => Some(*v),
+        Some(DispatchArg::Guest(v)) if *v != 0 => Some(*v),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.storyboard_popover_segue.insert(handle, StoryboardPopoverSegueState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithIdentifier:source:destination:" => {
+            let identifier = match args.get(0) {
+                Some(DispatchArg::Text(v)) => Some(v.clone()),
+                Some(DispatchArg::Object(0)) | Some(DispatchArg::None) => None,
+                _ => return invalid("identifier must be a string or nil"),
+            };
+            let (Some(source), Some(destination)) = (object(1), object(2)) else {
+                return invalid("source and destination must be non-nil objects");
+            };
+            rt.wave2.storyboard_popover_segue.insert(handle,
+                StoryboardPopoverSegueState { identifier, source, destination, performs: 0 });
+            DispatchValue::Object(handle)
+        }
+        "identifier" => match &state.identifier {
+            Some(v) => DispatchValue::Text(v.clone()),
+            None => DispatchValue::Object(0),
+        },
+        "source" | "sourceViewController" => DispatchValue::Object(state.source),
+        "destination" | "destinationViewController" => DispatchValue::Object(state.destination),
+        "popoverController" => DispatchValue::Object(0),
+        "perform" => {
+            let mut fresh = state.clone();
+            fresh.performs = fresh.performs.saturating_add(1);
+            rt.wave2.storyboard_popover_segue.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIStoryboardPopoverSegue: identifier={} source={} destination={} popover=0 performs={}>",
+            state.identifier.as_deref().unwrap_or("(null)"),
+            state.source, state.destination, state.performs
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn storyboard_unwind_segue_source_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 323.
+    // Source, sender and unwind
+    // action name held real; nil
+    // source, wrong types and an
+    // empty action raise, old
+    // values stay. No unwind is
+    // performed or faked.
+    let state = rt.wave2.storyboard_unwind_segue_sources.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIStoryboardUnwindSegueSource {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.storyboard_unwind_segue_sources.insert(handle, StoryboardUnwindSegueSourceState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithSource:sender:unwindAction:" => {
+            let source = match args.get(0) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("source must be a non-nil object"),
+            };
+            let sender = match args.get(1) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                Some(DispatchArg::None) => 0,
+                _ => return invalid("sender must be an object or nil"),
+            };
+            let action = match args.get(2) {
+                Some(DispatchArg::Text(v)) if !v.is_empty() => v.clone(),
+                _ => return invalid("unwind action must be a non-empty selector name"),
+            };
+            rt.wave2.storyboard_unwind_segue_sources.insert(handle,
+                StoryboardUnwindSegueSourceState { source, sender, unwind_action: Some(action) });
+            DispatchValue::Object(handle)
+        }
+        "source" | "sourceViewController" => DispatchValue::Object(state.source),
+        "sender" => DispatchValue::Object(state.sender),
+        "unwindAction" => match &state.unwind_action {
+            Some(v) => DispatchValue::Text(v.clone()),
+            None => DispatchValue::Object(0),
+        },
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIStoryboardUnwindSegueSource: source={} sender={} action={}>",
+            state.source, state.sender,
+            state.unwind_action.as_deref().unwrap_or("(null)")
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -17205,6 +17325,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(StatusBarManagerState::default);
     }
+    if rt.class_inherits(class_name, "UIStoryboardPopoverSegue") {
+        rt.wave2
+            .storyboard_popover_segue
+            .entry(handle)
+            .or_insert_with(StoryboardPopoverSegueState::default);
+    }
+    if rt.class_inherits(class_name, "UIStoryboardUnwindSegueSource") {
+        rt.wave2
+            .storyboard_unwind_segue_sources
+            .entry(handle)
+            .or_insert_with(StoryboardUnwindSegueSourceState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -19239,6 +19371,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.storyboard_popover_segue.contains_key(&object) {
+        if let Some(result) = storyboard_popover_segue_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.storyboard_unwind_segue_sources.contains_key(&object) {
+        if let Some(result) = storyboard_unwind_segue_source_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -19639,6 +19781,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.status_bar_managers.contains_key(&object) {
         return status_bar_manager_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.storyboard_popover_segue.contains_key(&object) {
+        return storyboard_popover_segue_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.storyboard_unwind_segue_sources.contains_key(&object) {
+        return storyboard_unwind_segue_source_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -22944,6 +23092,33 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("statusBarStyle", "q@:"),
             ("isStatusBarHidden", "B@:"),
             ("statusBarHidden", "B@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIStoryboardPopoverSegue" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithIdentifier:source:destination:", "@@:@@@"),
+            ("identifier", "@@:"),
+            ("source", "@@:"),
+            ("sourceViewController", "@@:"),
+            ("destination", "@@:"),
+            ("destinationViewController", "@@:"),
+            ("popoverController", "@@:"),
+            ("perform", "v@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIStoryboardUnwindSegueSource" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithSource:sender:unwindAction:", "@@:@@:"),
+            ("source", "@@:"),
+            ("sourceViewController", "@@:"),
+            ("sender", "@@:"),
+            ("unwindAction", ":@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

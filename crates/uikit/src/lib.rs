@@ -3881,6 +3881,8 @@ impl UIKitRuntime {
             ("UISpringLoadedInteraction", Some("NSObject")),
             ("UIStandardTextCursorView", Some("UIView")),
             ("UIStatusBarManager", Some("NSObject")),
+            ("UIStoryboardPopoverSegue", Some("UIStoryboardSegue")),
+            ("UIStoryboardUnwindSegueSource", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18965,6 +18967,142 @@ mod tests {
         assert_eq!(send(&mut rt, range, "isEqual:", w,
             &[DispatchArg::Object(0)]), DispatchValue::Int(0));
         assert_eq!(send(&mut rt, range, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn popover_segue_and_unwind_source_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let pop = "UIStoryboardPopoverSegue";
+        let unwind = "UIStoryboardUnwindSegueSource";
+
+        let c = rt.alloc_aux(pop);
+        rt.setup_aux_state(c, pop);
+        send(&mut rt, pop, "init", c, &[]);
+        assert_eq!(send(&mut rt, pop, "identifier", c, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, pop, "source", c, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, pop, "destination", c, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, pop, "popoverController", c, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, pop, "initWithIdentifier:source:destination:", c,
+            &[DispatchArg::Text("showPop".into()),
+              DispatchArg::Object(111), DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, pop, "identifier", c, &[]),
+            DispatchValue::Text("showPop".into()));
+        assert_eq!(send(&mut rt, pop, "source", c, &[]),
+            DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, pop, "sourceViewController", c, &[]),
+            DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, pop, "destination", c, &[]),
+            DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, pop, "destinationViewController", c, &[]),
+            DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, pop, "popoverController", c, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, pop, "perform", c, &[]);
+        send(&mut rt, pop, "perform", c, &[]);
+        match send(&mut rt, pop, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("identifier=showPop") && d.contains("performs=2")
+                    && d.contains("popover=0"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(pop, "initWithIdentifier:source:destination:", c,
+            &[DispatchArg::Int(3), DispatchArg::Object(111),
+              DispatchArg::Object(222)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(pop, "initWithIdentifier:source:destination:", c,
+            &[DispatchArg::Text("x".into()), DispatchArg::Object(0),
+              DispatchArg::Object(222)]).is_err());
+        assert!(rt.dispatch_value(pop, "initWithIdentifier:source:destination:", c,
+            &[DispatchArg::Text("x".into()), DispatchArg::Object(111),
+              DispatchArg::Object(0)]).is_err());
+        assert_eq!(send(&mut rt, pop, "identifier", c, &[]),
+            DispatchValue::Text("showPop".into()));
+        assert_eq!(send(&mut rt, pop, "source", c, &[]),
+            DispatchValue::Object(111));
+        // Read-only: no popover setter leaks in.
+        assert!(rt.dispatch_value(pop, "setPopoverController:", c,
+            &[DispatchArg::Object(333)]).is_err());
+        send(&mut rt, pop, "init", c, &[]);
+        assert_eq!(send(&mut rt, pop, "identifier", c, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, pop, "initWithCoder:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pop, "source", c, &[]),
+            DispatchValue::Object(0));
+
+        let w = rt.alloc_aux(unwind);
+        rt.setup_aux_state(w, unwind);
+        send(&mut rt, unwind, "init", w, &[]);
+        assert_eq!(send(&mut rt, unwind, "source", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, unwind, "sender", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, unwind, "unwindAction", w, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, unwind, "initWithSource:sender:unwindAction:", w,
+            &[DispatchArg::Object(444), DispatchArg::Object(555),
+              DispatchArg::Text("unwindToHome:".into())]);
+        assert_eq!(send(&mut rt, unwind, "source", w, &[]),
+            DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, unwind, "sourceViewController", w, &[]),
+            DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, unwind, "sender", w, &[]),
+            DispatchValue::Object(555));
+        assert_eq!(send(&mut rt, unwind, "unwindAction", w, &[]),
+            DispatchValue::Text("unwindToHome:".into()));
+        match send(&mut rt, unwind, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("source=444") && d.contains("sender=555")
+                    && d.contains("action=unwindToHome:"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(unwind, "initWithSource:sender:unwindAction:", w,
+            &[DispatchArg::Object(0), DispatchArg::Object(555),
+              DispatchArg::Text("x:".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(unwind, "initWithSource:sender:unwindAction:", w,
+            &[DispatchArg::Object(444), DispatchArg::Text("s".into()),
+              DispatchArg::Text("x:".into())]).is_err());
+        assert!(rt.dispatch_value(unwind, "initWithSource:sender:unwindAction:", w,
+            &[DispatchArg::Object(444), DispatchArg::Object(555),
+              DispatchArg::Text("".into())]).is_err());
+        assert!(rt.dispatch_value(unwind, "initWithSource:sender:unwindAction:", w,
+            &[DispatchArg::Object(444), DispatchArg::Object(555),
+              DispatchArg::Int(7)]).is_err());
+        assert_eq!(send(&mut rt, unwind, "source", w, &[]),
+            DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, unwind, "unwindAction", w, &[]),
+            DispatchValue::Text("unwindToHome:".into()));
+        // Nil sender is real and allowed.
+        send(&mut rt, unwind, "initWithSource:sender:unwindAction:", w,
+            &[DispatchArg::Object(444), DispatchArg::Object(0),
+              DispatchArg::Text("unwindToHome:".into())]);
+        assert_eq!(send(&mut rt, unwind, "sender", w, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, unwind, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, unwind, "source", w, &[]),
+            DispatchValue::Object(0));
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(pop, "sender", c, &[]).is_err());
+        assert!(rt.dispatch_value(pop, "unwindAction", c, &[]).is_err());
+        assert!(rt.dispatch_value(unwind, "popoverController", w, &[]).is_err());
+        assert!(rt.dispatch_value(unwind, "perform", w, &[]).is_err());
+        assert_eq!(send(&mut rt, pop, "isEqual:", c,
+            &[DispatchArg::Object(c)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pop, "isEqual:", c,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, pop, "hash", c, &[]), DispatchValue::Int(c));
+        assert_eq!(send(&mut rt, unwind, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, unwind, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, unwind, "hash", w, &[]), DispatchValue::Int(w));
     }
 
     #[test]

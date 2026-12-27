@@ -379,6 +379,8 @@ pub struct Wave2State {
     pub spring_loaded_interactions: HashMap<u64, SpringLoadedInteractionState>,
     pub standard_text_cursor_views: HashMap<u64, StandardTextCursorViewState>,
     pub status_bar_managers: HashMap<u64, StatusBarManagerState>,
+    pub storyboard_popover_segue: HashMap<u64, StoryboardPopoverSegueState>,
+    pub storyboard_unwind_segue_sources: HashMap<u64, StoryboardUnwindSegueSourceState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4312,6 +4314,32 @@ pub struct StatusBarManagerState {
     pub frame: CGRect,
     pub style: i64,
     pub hidden: bool,
+}
+
+/// A UIStoryboardPopoverSegue
+/// (gate widening 322).
+/// Identifier, source and
+/// destination held real; the
+/// popover controller stays nil,
+/// no popover is presented.
+#[derive(Debug, Clone, Default)]
+pub struct StoryboardPopoverSegueState {
+    pub identifier: Option<String>,
+    pub source: u64,
+    pub destination: u64,
+    pub performs: u64,
+}
+
+/// A UIStoryboardUnwindSegueSource
+/// (gate widening 323).
+/// Source, sender and unwind
+/// action name held real; no
+/// unwind is performed.
+#[derive(Debug, Clone, Default)]
+pub struct StoryboardUnwindSegueSourceState {
+    pub source: u64,
+    pub sender: u64,
+    pub unwind_action: Option<String>,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10058,6 +10086,10 @@ impl UIKitRuntime {
             Some("UIStandardTextCursorView")
         } else if w.status_bar_managers.contains_key(&handle) {
             Some("UIStatusBarManager")
+        } else if w.storyboard_popover_segue.contains_key(&handle) {
+            Some("UIStoryboardPopoverSegue")
+        } else if w.storyboard_unwind_segue_sources.contains_key(&handle) {
+            Some("UIStoryboardUnwindSegueSource")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
