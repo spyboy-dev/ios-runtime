@@ -6792,6 +6792,168 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UIScrollEdgeEffect : NSObject {
+@public
+    NSInteger _style;
+    BOOL _isHidden;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)automatic;
+- (NSInteger)soft;
+- (NSInteger)hard;
+- (NSInteger)style;
+- (void)setStyle:(NSInteger)value;
+- (BOOL)isHidden;
+- (BOOL)hidden;
+- (void)setHidden:(BOOL)value;
+- (void)setIsHidden:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface UIScrollEdgeElementContainerInteraction : NSObject {
+@public
+    id _scrollView;
+    NSUInteger _edge;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithScrollView:(id)scrollView edge:(NSUInteger)edge;
+- (id)scrollView;
+- (NSUInteger)edge;
+- (NSString *)description;
+@end
+
+@interface UISearchContainerViewController
+    : UIViewController {
+@public
+    id _searchController;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithNibName:(NSString *)nibName
+               bundle:(NSBundle *)bundle;
+- (id)initWithSearchController:(id)searchController;
+- (id)searchController;
+- (NSString *)description;
+@end
+
+@interface UISearchDisplayController : NSObject {
+@public
+    id _searchBar;
+    id _searchContentsController;
+    id _delegate;
+    id _searchResultsDataSource;
+    id _searchResultsDelegate;
+    NSString *_searchResultsTitle;
+    BOOL _isActive;
+    BOOL _displaysSearchBarInNavigationBar;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithSearchBar:(id)searchBar
+     contentsController:(id)contentsController;
+- (id)searchBar;
+- (id)searchContentsController;
+- (id)navigationItem;
+- (id)searchResultsTableView;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (id)searchResultsDataSource;
+- (void)setSearchResultsDataSource:(id)dataSource;
+- (id)searchResultsDelegate;
+- (void)setSearchResultsDelegate:(id)delegate;
+- (NSString *)searchResultsTitle;
+- (void)setSearchResultsTitle:(NSString *)title;
+- (BOOL)isActive;
+- (BOOL)active;
+- (void)setActive:(BOOL)active;
+- (void)setActive:(BOOL)active animated:(BOOL)animated;
+- (BOOL)displaysSearchBarInNavigationBar;
+- (void)setDisplaysSearchBarInNavigationBar:(BOOL)displays;
+- (NSString *)description;
+@end
+
+@interface UISearchSuggestionItem : NSObject {
+@public
+    NSString *_localizedSuggestion;
+    NSAttributedString *_localizedAttributedSuggestion;
+    NSString *_localizedDescription;
+    id _iconImage;
+    id _representedObject;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithLocalizedSuggestion:(NSString *)suggestion;
+- (id)initWithLocalizedSuggestion:(NSString *)suggestion
+             localizedDescription:(NSString *)description;
+- (id)initWithLocalizedSuggestion:(NSString *)suggestion
+             localizedDescription:(NSString *)description
+                        iconImage:(id)iconImage;
+- (id)initWithLocalizedAttributedSuggestion:
+    (NSAttributedString *)suggestion;
+- (id)initWithLocalizedAttributedSuggestion:
+    (NSAttributedString *)suggestion
+             localizedDescription:(NSString *)description;
+- (id)initWithLocalizedAttributedSuggestion:
+    (NSAttributedString *)suggestion
+             localizedDescription:(NSString *)description
+                        iconImage:(id)iconImage;
++ (id)suggestionWithLocalizedSuggestion:(NSString *)suggestion;
++ (id)suggestionWithLocalizedSuggestion:(NSString *)suggestion
+                      descriptionString:(NSString *)description;
++ (id)suggestionWithLocalizedSuggestion:(NSString *)suggestion
+                      descriptionString:(NSString *)description
+                              iconImage:(id)iconImage;
++ (id)suggestionWithLocalizedAttributedSuggestion:
+    (NSAttributedString *)suggestion;
++ (id)suggestionWithLocalizedAttributedSuggestion:
+    (NSAttributedString *)suggestion
+                      descriptionString:(NSString *)description;
++ (id)suggestionWithLocalizedAttributedSuggestion:
+    (NSAttributedString *)suggestion
+                      descriptionString:(NSString *)description
+                              iconImage:(id)iconImage;
+- (NSString *)localizedSuggestion;
+- (NSAttributedString *)localizedAttributedSuggestion;
+- (NSString *)localizedDescription;
+- (id)iconImage;
+- (id)representedObject;
+- (void)setRepresentedObject:(id)representedObject;
+- (NSString *)description;
+@end
+
+// UISearchTab is a UITab subclass
+// on iOS; UITab itself is not
+// gated yet, so the guest class
+// stands on NSObject and holds
+// the inherited identifier,
+// title and image itself.
+@interface UISearchTab : NSObject {
+@public
+    NSString *_identifier;
+    NSString *_title;
+    id _image;
+    id _viewControllerProvider;
+    BOOL _automaticallyActivatesSearch;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithViewControllerProvider:(id)provider;
+- (id)initWithTitle:(NSString *)title
+              image:(id)image
+         identifier:(NSString *)identifier
+viewControllerProvider:(id)provider;
+- (NSString *)identifier;
+- (NSString *)title;
+- (void)setTitle:(NSString *)title;
+- (id)image;
+- (void)setImage:(id)image;
+- (BOOL)automaticallyActivatesSearch;
+- (void)setAutomaticallyActivatesSearch:(BOOL)activates;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
