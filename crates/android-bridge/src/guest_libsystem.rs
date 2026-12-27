@@ -5465,7 +5465,24 @@ pub mod libsys_fn {
     pub const FS_SNAPSHOT_MOUNT: u32 = 2118;
     pub const FS_SNAPSHOT_RENAME: u32 = 2119;
     pub const FS_SNAPSHOT_REVERT: u32 = 2120;
-    pub const LAST: u32 = 2120;
+    // Next named family in registry
+    // order past fs_snapshot_revert,
+    // re-verified registry-only and
+    // unwired (fsctl/fseek/
+    // fsetattrlist/fsetxattr/fstat/
+    // fsync/fsync_volume_np/ftell/
+    // ftruncate already wired):
+    // fscanf, fseeko, fsetpos,
+    // fsgetpath, ftello, ftime.
+    // Handler follow next; nothing
+    // faked.
+    pub const FSCANF: u32 = 2121;
+    pub const FSEEKO: u32 = 2122;
+    pub const FSETPOS: u32 = 2123;
+    pub const FSGETPATH: u32 = 2124;
+    pub const FTELLO: u32 = 2125;
+    pub const FTIME: u32 = 2126;
+    pub const LAST: u32 = 2126;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6850,6 +6867,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_fs_snapshot_mount" => f::FS_SNAPSHOT_MOUNT,
         "_fs_snapshot_rename" => f::FS_SNAPSHOT_RENAME,
         "_fs_snapshot_revert" => f::FS_SNAPSHOT_REVERT,
+        "_fscanf" => f::FSCANF,
+        "_fseeko" => f::FSEEKO,
+        "_fsetpos" => f::FSETPOS,
+        "_fsgetpath" => f::FSGETPATH,
+        "_ftello" => f::FTELLO,
+        "_ftime" => f::FTIME,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
