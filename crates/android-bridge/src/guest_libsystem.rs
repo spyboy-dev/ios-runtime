@@ -51567,6 +51567,157 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+
+        f::MPOOL_NEW => {
+            // mpool_new(cache, pgcookie,
+            // pgin, pgout): a page pool
+            // handle. Pages are in-memory
+            // zeroed 4096-byte buffers by
+            // page number; there is no
+            // backing file and the page
+            // in/out callbacks are never
+            // run, stated plainly (same
+            // line as mpool_filter).
+            let mut state = cell.borrow_mut();
+            let handle = core.data_alloc(32, 8);
+            state.libsys.mpools.insert(handle,
+                MpoolObject {
+                    pages: HashMap::new(),
+                    dirty: HashSet::new(),
+                    filter_in: 0,
+                    filter_out: 0,
+                    path: None,
+                });
+            ret(gate, handle);
+        }
+        f::MPOOL_OPEN => {
+            // mpool_open(mp, path, flags,
+            // mode, cachesize): record the
+            // backing path name; nothing is
+            // read from or written to it
+            // (in-memory model, MPOOL_NEW).
+            // Null path is anonymous.
+            // Unknown handle EINVAL.
+            let path = if x[1] == 0 {
+                None
+            } else {
+                Some(read_cstr_lossy(core, x[1]))
+            };
+            let mut state = cell.borrow_mut();
+            match state.libsys.mpools.get_mut(&x[0]) {
+                Some(pool) => {
+                    pool.path = path;
+                    ret(gate, 0);
+                }
+                None => {
+                    state.libsys
+                        .set_errno(core, EINVAL);
+                    ret_i64(gate, -1);
+                }
+            }
+        }
+        f::MPOOL_GET => {
+            // mpool_get(mp, pgno, flags):
+            // the page buffer for pgno,
+            // allocated zeroed on first
+            // touch and the same pointer
+            // after, so guest writes read
+            // back. Unknown handle NULL
+            // with EINVAL.
+            let mut state = cell.borrow_mut();
+            let existing = state.libsys.mpools
+                .get(&x[0])
+                .and_then(|pool| {
+                    pool.pages.get(&x[1]).copied()
+                });
+            match existing {
+                Some(page) => ret(gate, page),
+                None => {
+                    if state.libsys.mpools
+                        .contains_key(&x[0])
+                    {
+                        let page =
+                            core.data_alloc(4096, 8);
+                        put_bytes(core, page,
+                            &[0u8; 4096]);
+                        if let Some(pool) = state
+                            .libsys.mpools.get_mut(&x[0])
+                        {
+                            pool.pages
+                                .insert(x[1], page);
+                        }
+                        ret(gate, page);
+                    } else {
+                        state.libsys
+                            .set_errno(core, EINVAL);
+                        ret(gate, 0);
+                    }
+                }
+            }
+        }
+        f::MPOOL_PUT => {
+            // mpool_put(mp, page, flags):
+            // release a page from mpool_get;
+            // MPOOL_DIRTY (0x01) marks it
+            // for the next sync. The buffer
+            // stays cached either way.
+            // Unknown pool or page EINVAL.
+            let mut state = cell.borrow_mut();
+            let found = state.libsys.mpools
+                .get(&x[0])
+                .and_then(|pool| {
+                    pool.pages.iter()
+                        .find(|(_, page)| {
+                            **page == x[1]
+                        })
+                        .map(|(pgno, _)| *pgno)
+                });
+            match found {
+                Some(pgno) => {
+                    if x[2] & 1 != 0 {
+                        if let Some(pool) = state
+                            .libsys.mpools.get_mut(&x[0])
+                        {
+                            pool.dirty.insert(pgno);
+                        }
+                    }
+                    ret(gate, 0);
+                }
+                None => {
+                    state.libsys
+                        .set_errno(core, EINVAL);
+                    ret_i64(gate, -1);
+                }
+            }
+        }
+        f::MPOOL_STAT => {
+            // mpool_stat(mp): void, prints
+            // pool statistics on Darwin.
+            // Nothing is printed here and
+            // no state moves; an unknown
+            // handle is ignored.
+            ret(gate, 0);
+        }
+        f::MPOOL_SYNC => {
+            // mpool_sync(mp): flush dirty
+            // pages. In-memory pages are
+            // already where mpool_get reads
+            // them, so sync clears the
+            // dirty set and succeeds.
+            // Unknown handle EINVAL.
+            let mut state = cell.borrow_mut();
+            match state.libsys.mpools.get_mut(&x[0]) {
+                Some(pool) => {
+                    pool.dirty.clear();
+                    ret(gate, 0);
+                }
+                None => {
+                    state.libsys
+                        .set_errno(core, EINVAL);
+                    ret_i64(gate, -1);
+                }
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -89503,7 +89654,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_FILTER);
+                   f::MPOOL_SYNC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89801,7 +89952,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_FILTER);
+                   f::MPOOL_SYNC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90213,7 +90364,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_FILTER);
+                   f::MPOOL_SYNC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90750,7 +90901,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_FILTER);
+                   f::MPOOL_SYNC);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91120,7 +91271,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_FILTER);
+                   f::MPOOL_SYNC);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95591,7 +95742,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_FILTER);
+                   f::MPOOL_SYNC);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97434,7 +97585,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_FILTER);
+                   f::MPOOL_SYNC);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97794,7 +97945,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_FILTER);
+                   f::MPOOL_SYNC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98209,7 +98360,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_FILTER);
+                   f::MPOOL_SYNC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98330,7 +98481,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::MPOOL_FILTER);
+            f::MPOOL_SYNC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98428,7 +98579,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_FILTER);
+                   f::MPOOL_SYNC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98613,7 +98764,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_FILTER);
+                   f::MPOOL_SYNC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98737,7 +98888,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_FILTER);
+                   f::MPOOL_SYNC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98859,7 +99010,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_FILTER);
+                   f::MPOOL_SYNC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98992,7 +99143,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_FILTER);
+                   f::MPOOL_SYNC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99180,6 +99331,98 @@ mod tests {
         assert_eq!(call(&mut core, f::MPOOL_FILTER,
             [0x1234, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
         assert_eq!(errno(&mut core), EINVAL);
+    }
+
+
+    #[test]
+    fn mpool_get_mpool_new_mpool_open_mpool_put_mpool_stat_mpool_sync_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_mpool_get", f::MPOOL_GET),
+            ("_mpool_new", f::MPOOL_NEW),
+            ("_mpool_open", f::MPOOL_OPEN),
+            ("_mpool_put", f::MPOOL_PUT),
+            ("_mpool_stat", f::MPOOL_STAT),
+            ("_mpool_sync", f::MPOOL_SYNC),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::MPOOL_SYNC);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            let addr = call(core, f::ERROR_FN,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+            i32::from_le_bytes(core
+                .read_bytes(addr, 4).unwrap()
+                .try_into().unwrap())
+        };
+        let mp = call(&mut core, f::MPOOL_NEW,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(mp != 0);
+        let out = core.data_alloc(256, 8);
+        core.write_bytes(out, b"pool.db\0").unwrap();
+        assert_eq!(call(&mut core, f::MPOOL_OPEN,
+            [mp, out, 0, 0o644, 0, 0, 0, 0, 0]), 0);
+        // Page 7: zeroed first touch, same
+        // pointer after, writes read back.
+        let page = call(&mut core, f::MPOOL_GET,
+            [mp, 7, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(page != 0);
+        assert_eq!(core.read_bytes(page, 16).unwrap(),
+                   vec![0u8; 16]);
+        core.write_bytes(page, b"page-seven\0")
+            .unwrap();
+        assert_eq!(call(&mut core, f::MPOOL_PUT,
+            [mp, page, 1, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::MPOOL_SYNC,
+            [mp, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let again = call(&mut core, f::MPOOL_GET,
+            [mp, 7, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_eq!(again, page);
+        assert_eq!(core.read_bytes(page, 10).unwrap(),
+                   b"page-seven");
+        // Different page, different buffer.
+        let other = call(&mut core, f::MPOOL_GET,
+            [mp, 8, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(other != 0 && other != page);
+        // Filter records, stat is a void
+        // no-op, close drops the pool and
+        // later calls judge EINVAL.
+        assert_eq!(call(&mut core, f::MPOOL_FILTER,
+            [mp, 0x1111, 0x2222, 0, 0, 0, 0, 0, 0]),
+            0);
+        call(&mut core, f::MPOOL_STAT,
+            [mp, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, f::MPOOL_PUT,
+            [mp, 0x1234, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::MPOOL_CLOSE,
+            [mp, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::MPOOL_GET,
+            [mp, 7, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::MPOOL_SYNC,
+            [mp, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(call(&mut core, f::MPOOL_OPEN,
+            [mp, out, 0, 0, 0, 0, 0, 0, 0]), -1);
     }
 
 }
