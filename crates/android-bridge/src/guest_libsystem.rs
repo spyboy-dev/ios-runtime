@@ -6174,7 +6174,24 @@ pub mod libsys_fn {
     pub const NFSSVC: u32 = 2352;
     pub const NOTIFY_CANCEL: u32 = 2353;
     pub const NOTIFY_CHECK: u32 = 2354;
-    pub const LAST: u32 = 2354;
+        // Next named family in registry
+    // order past notify_check,
+    // re-verified registry-only and
+    // unwired: notify_get_state,
+    // notify_is_valid_token,
+    // notify_post,
+    // notify_register_check,
+    // notify_register_dispatch,
+    // notify_register_file_descriptor.
+    // Handlers follow next; nothing
+    // faked.
+    pub const NOTIFY_GET_STATE: u32 = 2355;
+    pub const NOTIFY_IS_VALID_TOKEN: u32 = 2356;
+    pub const NOTIFY_POST: u32 = 2357;
+    pub const NOTIFY_REGISTER_CHECK: u32 = 2358;
+    pub const NOTIFY_REGISTER_DISPATCH: u32 = 2359;
+    pub const NOTIFY_REGISTER_FILE_DESCRIPTOR: u32 = 2360;
+    pub const LAST: u32 = 2360;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7882,6 +7899,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_nfssvc" => f::NFSSVC,
         "_notify_cancel" => f::NOTIFY_CANCEL,
         "_notify_check" => f::NOTIFY_CHECK,
+        "_notify_get_state" => f::NOTIFY_GET_STATE,
+        "_notify_is_valid_token" => f::NOTIFY_IS_VALID_TOKEN,
+        "_notify_post" => f::NOTIFY_POST,
+        "_notify_register_check" => f::NOTIFY_REGISTER_CHECK,
+        "_notify_register_dispatch" => f::NOTIFY_REGISTER_DISPATCH,
+        "_notify_register_file_descriptor" => f::NOTIFY_REGISTER_FILE_DESCRIPTOR,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
