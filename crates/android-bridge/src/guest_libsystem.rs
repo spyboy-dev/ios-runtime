@@ -6116,7 +6116,21 @@ pub mod libsys_fn {
     pub const MOUNT: u32 = 2328;
     pub const MPOOL_CLOSE: u32 = 2329;
     pub const MPOOL_FILTER: u32 = 2330;
-    pub const LAST: u32 = 2330;
+        // Next named family in registry
+    // order past mpool_filter,
+    // re-verified registry-only and
+    // unwired:
+    // mpool_get, mpool_new, mpool_open,
+    // mpool_put, mpool_stat, mpool_sync.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MPOOL_GET: u32 = 2331;
+    pub const MPOOL_NEW: u32 = 2332;
+    pub const MPOOL_OPEN: u32 = 2333;
+    pub const MPOOL_PUT: u32 = 2334;
+    pub const MPOOL_STAT: u32 = 2335;
+    pub const MPOOL_SYNC: u32 = 2336;
+    pub const LAST: u32 = 2336;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7800,6 +7814,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mount" => f::MOUNT,
         "_mpool_close" => f::MPOOL_CLOSE,
         "_mpool_filter" => f::MPOOL_FILTER,
+        "_mpool_get" => f::MPOOL_GET,
+        "_mpool_new" => f::MPOOL_NEW,
+        "_mpool_open" => f::MPOOL_OPEN,
+        "_mpool_put" => f::MPOOL_PUT,
+        "_mpool_stat" => f::MPOOL_STAT,
+        "_mpool_sync" => f::MPOOL_SYNC,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
