@@ -6267,7 +6267,29 @@ pub mod libsys_fn {
     pub const OBJC_ATOMIC_COMPARE_AND_SWAP_PTR_BARRIER: u32 = 2382;
     pub const OBJC_CLEAR_STACK: u32 = 2383;
     pub const OBJC_COLLECT: u32 = 2384;
-    pub const LAST: u32 = 2384;
+        // Next named family in registry
+    // order past objc_collect,
+    // re-verified registry-only and
+    // unwired: objc_collectableZone,
+    // objc_collectingEnabled,
+    // objc_collecting_enabled,
+    // objc_copyClassList,
+    // objc_copyClassNamesForImage,
+    // objc_copyImageNames
+    // (objc_constructInstance between
+    // objc_collecting_enabled and
+    // objc_copyClassList is already
+    // wired as an objc-runtime
+    // RUNTIME_FN, skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJC_COLLECTABLE_ZONE: u32 = 2385;
+    pub const OBJC_COLLECTING_ENABLED: u32 = 2386;
+    pub const OBJC_COLLECTING_ENABLED_LEGACY: u32 = 2387;
+    pub const OBJC_COPY_CLASS_LIST: u32 = 2388;
+    pub const OBJC_COPY_CLASS_NAMES_FOR_IMAGE: u32 = 2389;
+    pub const OBJC_COPY_IMAGE_NAMES: u32 = 2390;
+    pub const LAST: u32 = 2390;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8005,6 +8027,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_objc_atomicCompareAndSwapPtrBarrier" => f::OBJC_ATOMIC_COMPARE_AND_SWAP_PTR_BARRIER,
         "_objc_clear_stack" => f::OBJC_CLEAR_STACK,
         "_objc_collect" => f::OBJC_COLLECT,
+        "_objc_collectableZone" => f::OBJC_COLLECTABLE_ZONE,
+        "_objc_collectingEnabled" => f::OBJC_COLLECTING_ENABLED,
+        "_objc_collecting_enabled" => f::OBJC_COLLECTING_ENABLED_LEGACY,
+        "_objc_copyClassList" => f::OBJC_COPY_CLASS_LIST,
+        "_objc_copyClassNamesForImage" => f::OBJC_COPY_CLASS_NAMES_FOR_IMAGE,
+        "_objc_copyImageNames" => f::OBJC_COPY_IMAGE_NAMES,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
