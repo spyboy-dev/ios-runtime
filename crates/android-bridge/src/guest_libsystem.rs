@@ -6404,7 +6404,28 @@ pub mod libsys_fn {
     pub const OBJC_START_COLLECTOR_THREAD: u32 = 2418;
     pub const OBJC_START_COLLECTOR_THREAD_LEGACY: u32 = 2419;
     pub const OBJC_UNREGISTER_THREAD_WITH_COLLECTOR: u32 = 2420;
-    pub const LAST: u32 = 2420;
+        // Next named family in registry
+    // order past
+    // objc_unregisterThreadWithCollector,
+    // re-verified registry-only and
+    // unwired: objc_unretainedObject,
+    // objc_unretainedPointer,
+    // object_copy, object_copyFromZone,
+    // object_getIndexedIvars,
+    // object_getInstanceVariable
+    // (object_dispose, object_getClass
+    // and object_getClassName between
+    // them are already wired in
+    // objc-runtime, skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJC_UNRETAINED_OBJECT: u32 = 2421;
+    pub const OBJC_UNRETAINED_POINTER: u32 = 2422;
+    pub const OBJECT_COPY: u32 = 2423;
+    pub const OBJECT_COPY_FROM_ZONE: u32 = 2424;
+    pub const OBJECT_GET_INDEXED_IVARS: u32 = 2425;
+    pub const OBJECT_GET_INSTANCE_VARIABLE: u32 = 2426;
+    pub const LAST: u32 = 2426;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8178,6 +8199,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_objc_startCollectorThread" => f::OBJC_START_COLLECTOR_THREAD,
         "_objc_start_collector_thread" => f::OBJC_START_COLLECTOR_THREAD_LEGACY,
         "_objc_unregisterThreadWithCollector" => f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR,
+        "_objc_unretainedObject" => f::OBJC_UNRETAINED_OBJECT,
+        "_objc_unretainedPointer" => f::OBJC_UNRETAINED_POINTER,
+        "_object_copy" => f::OBJECT_COPY,
+        "_object_copyFromZone" => f::OBJECT_COPY_FROM_ZONE,
+        "_object_getIndexedIvars" => f::OBJECT_GET_INDEXED_IVARS,
+        "_object_getInstanceVariable" => f::OBJECT_GET_INSTANCE_VARIABLE,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
