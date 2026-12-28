@@ -92,7 +92,7 @@ pub use xctest::{
     XCTStorageMetric, XCTestRun,
 };
 pub use iad_os::{ADClient, OSLog, OSObject};
-pub use arkit::{ARAnchor, ARBody2D, ARCamera, ARCollaborationData, ARConfiguration, ARDepthData, ARFaceGeometry, ARFrame};
+pub use arkit::{ARAnchor, ARBody2D, ARCamera, ARCollaborationData, ARConfiguration, ARDepthData, ARFaceGeometry, ARFrame, ARGeoTrackingStatus, ARGeometryElement};
 pub use video_subscriber::{
     VSUserAccountManager,
     VSSubscriptionRegistrationCenter, VSUserAccount,

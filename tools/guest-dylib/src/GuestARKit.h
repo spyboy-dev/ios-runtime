@@ -112,4 +112,32 @@
 - (NSString *)description;
 @end
 
+@interface ARGeoTrackingStatus : NSObject {
+@public
+    NSInteger _state;
+    NSInteger _accuracy;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)state;
+- (void)setState:(NSInteger)value;
+- (NSInteger)accuracy;
+- (void)setAccuracy:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface ARGeometryElement : NSObject {
+@public
+    NSInteger _count;
+    NSInteger _bytesPerIndex;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)count;
+- (void)setCount:(NSInteger)value;
+- (NSInteger)bytesPerIndex;
+- (void)setBytesPerIndex:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif

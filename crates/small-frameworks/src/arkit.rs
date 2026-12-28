@@ -191,6 +191,55 @@ impl ARFrame {
     }
 }
 
+/// An `ARGeoTrackingStatus`: state and accuracy held real
+/// as set. No geo tracking runs and no location is read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ARGeoTrackingStatus {
+    state: i64,
+    accuracy: i64,
+}
+
+impl ARGeoTrackingStatus {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_state(&mut self, value: i64) {
+        self.state = value;
+    }
+    pub fn state(&self) -> i64 { self.state }
+    pub fn set_accuracy(&mut self, value: i64) {
+        self.accuracy = value;
+    }
+    pub fn accuracy(&self) -> i64 { self.accuracy }
+    pub fn description(&self) -> String {
+        format!("<ARGeoTrackingStatus: state={}>",
+            self.state)
+    }
+}
+
+/// An `ARGeometryElement`: count and bytes-per-index held real
+/// as set. No mesh is built and no buffer is allocated.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ARGeometryElement {
+    count: i64,
+    bytes_per_index: i64,
+}
+
+impl ARGeometryElement {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_count(&mut self, value: i64) {
+        self.count = value;
+    }
+    pub fn count(&self) -> i64 { self.count }
+    pub fn set_bytes_per_index(&mut self, value: i64) {
+        self.bytes_per_index = value;
+    }
+    pub fn bytes_per_index(&self) -> i64 {
+        self.bytes_per_index
+    }
+    pub fn description(&self) -> String {
+        format!("<ARGeometryElement: count={}>", self.count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,5 +323,26 @@ mod tests {
         frame.set_world_mapping_status(2);
         assert_eq!(frame.world_mapping_status(), 2);
         assert!(frame.description().contains("ARFrame"));
+    }
+
+    #[test]
+    fn geo_tracking_status_and_geometry_element_hold_real_values() {
+        let mut status = ARGeoTrackingStatus::new();
+        assert_eq!(status.state(), 0);
+        assert_eq!(status.accuracy(), 0);
+        status.set_state(3);
+        assert_eq!(status.state(), 3);
+        status.set_accuracy(2);
+        assert_eq!(status.accuracy(), 2);
+        assert!(status.description().contains("ARGeoTrackingStatus"));
+
+        let mut element = ARGeometryElement::new();
+        assert_eq!(element.count(), 0);
+        assert_eq!(element.bytes_per_index(), 0);
+        element.set_count(2304);
+        assert_eq!(element.count(), 2304);
+        element.set_bytes_per_index(4);
+        assert_eq!(element.bytes_per_index(), 4);
+        assert!(element.description().contains("ARGeometryElement"));
     }
 }

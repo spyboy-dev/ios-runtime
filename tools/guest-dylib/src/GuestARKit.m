@@ -194,3 +194,55 @@
         @"<ARFrame: timestamp=%f>", _timestamp];
 }
 @end
+
+@implementation ARGeoTrackingStatus
+// State and accuracy held real. No geo tracking runs.
+- (id)init {
+    self = [super init];
+    if (self) { _state = 0; _accuracy = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)state { return _state; }
+- (void)setState:(NSInteger)value {
+    _state = value;
+}
+- (NSInteger)accuracy { return _accuracy; }
+- (void)setAccuracy:(NSInteger)value {
+    _accuracy = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARGeoTrackingStatus: state=%ld>",
+        (long)_state];
+}
+@end
+
+@implementation ARGeometryElement
+// Count and bytes-per-index held real. No mesh built.
+- (id)init {
+    self = [super init];
+    if (self) { _count = 0; _bytesPerIndex = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)count { return _count; }
+- (void)setCount:(NSInteger)value {
+    _count = value;
+}
+- (NSInteger)bytesPerIndex { return _bytesPerIndex; }
+- (void)setBytesPerIndex:(NSInteger)value {
+    _bytesPerIndex = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARGeometryElement: count=%ld>",
+        (long)_count];
+}
+@end

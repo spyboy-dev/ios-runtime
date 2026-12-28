@@ -875,3 +875,5 @@ build_one arconfiguration GateARConfigurationApp com.example.gate.arconfiguratio
 build_one ardepthdata GateARDepthDataApp com.example.gate.ardepthdata arm64 "-framework ARKit"
 build_one arfacegeometry GateARFaceGeometryApp com.example.gate.arfacegeometry arm64 "-framework ARKit"
 build_one arframe GateARFrameApp com.example.gate.arframe arm64 "-framework ARKit"
+build_one argeotrackingstatus GateARGeoTrackingStatusApp com.example.gate.argeotrackingstatus arm64 "-framework ARKit"
+build_one argeometryelement GateARGeometryElementApp com.example.gate.argeometryelement arm64 "-framework ARKit"
