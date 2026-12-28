@@ -6514,7 +6514,22 @@ pub mod libsys_fn {
     pub const POSIX_SPAWN_FILE_ACTIONS_ADDDUP2: u32 = 2454;
     pub const POSIX_SPAWN_FILE_ACTIONS_ADDFCHDIR_NP: u32 = 2455;
     pub const POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP: u32 = 2456;
-    pub const LAST: u32 = 2456;
+    // Next named family in registry
+    // order past file-actions
+    // addinherit_np, re-verified
+    // registry-only and unwired:
+    // addopen, file-actions
+    // destroy/init, spawnattr
+    // destroy/getarchpref_np/
+    // getbinpref_np. Handlers
+    // follow next; nothing faked.
+    pub const POSIX_SPAWN_FILE_ACTIONS_ADDOPEN: u32 = 2457;
+    pub const POSIX_SPAWN_FILE_ACTIONS_DESTROY: u32 = 2458;
+    pub const POSIX_SPAWN_FILE_ACTIONS_INIT: u32 = 2459;
+    pub const POSIX_SPAWNATTR_DESTROY: u32 = 2460;
+    pub const POSIX_SPAWNATTR_GETARCHPREF_NP: u32 = 2461;
+    pub const POSIX_SPAWNATTR_GETBINPREF_NP: u32 = 2462;
+    pub const LAST: u32 = 2462;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8324,6 +8339,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_posix_spawn_file_actions_adddup2" => f::POSIX_SPAWN_FILE_ACTIONS_ADDDUP2,
         "_posix_spawn_file_actions_addfchdir_np" => f::POSIX_SPAWN_FILE_ACTIONS_ADDFCHDIR_NP,
         "_posix_spawn_file_actions_addinherit_np" => f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP,
+        "_posix_spawn_file_actions_addopen" => f::POSIX_SPAWN_FILE_ACTIONS_ADDOPEN,
+        "_posix_spawn_file_actions_destroy" => f::POSIX_SPAWN_FILE_ACTIONS_DESTROY,
+        "_posix_spawn_file_actions_init" => f::POSIX_SPAWN_FILE_ACTIONS_INIT,
+        "_posix_spawnattr_destroy" => f::POSIX_SPAWNATTR_DESTROY,
+        "_posix_spawnattr_getarchpref_np" => f::POSIX_SPAWNATTR_GETARCHPREF_NP,
+        "_posix_spawnattr_getbinpref_np" => f::POSIX_SPAWNATTR_GETBINPREF_NP,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
