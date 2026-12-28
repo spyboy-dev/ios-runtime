@@ -852,3 +852,5 @@ build_one xctsourcecodelocation GateXCTSourceCodeLocationApp com.example.gate.xc
 build_one xctsourcecodesymbolinfo GateXCTSourceCodeSymbolInfoApp com.example.gate.xctsourcecodesymbolinfo arm64 "-framework XCTest"
 build_one xctwaiter GateXCTWaiterApp com.example.gate.xctwaiter arm64 "-framework XCTest"
 build_one xctest GateXCTestApp com.example.gate.xctest arm64 "-framework XCTest"
+build_one xctestexpectation GateXCTestExpectationApp com.example.gate.xctestexpectation arm64 "-framework XCTest"
+build_one xctestobservationcenter GateXCTestObservationCenterApp com.example.gate.xctestobservationcenter arm64 "-framework XCTest"

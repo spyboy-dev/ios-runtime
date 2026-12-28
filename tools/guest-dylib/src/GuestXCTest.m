@@ -449,3 +449,53 @@
         @"<XCTest: test_case_count=%lu>", (unsigned long)_testCaseCount];
 }
 @end
+
+@implementation XCTestExpectation
+// Expected fulfillment count (default 1) and inverted flag held real. No expectation is fulfilled or waited on.
+- (id)init {
+    self = [super init];
+    if (self) { _expectedFulfillmentCount = 1; _inverted = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)expectedFulfillmentCount { return _expectedFulfillmentCount; }
+- (void)setExpectedFulfillmentCount:(NSUInteger)value {
+    _expectedFulfillmentCount = value;
+}
+- (BOOL)isInverted { return _inverted; }
+- (void)setInverted:(BOOL)value {
+    _inverted = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTestExpectation: expected_fulfillment_count=%lu>", (unsigned long)_expectedFulfillmentCount];
+}
+@end
+
+@implementation XCTestObservationCenter
+// Observer count and shared count held real. No observer is notified.
+- (id)init {
+    self = [super init];
+    if (self) { _observerCount = 0; _sharedCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)observerCount { return _observerCount; }
+- (void)setObserverCount:(NSUInteger)value {
+    _observerCount = value;
+}
+- (NSUInteger)sharedCount { return _sharedCount; }
+- (void)setSharedCount:(NSUInteger)value {
+    _sharedCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTestObservationCenter: observer_count=%lu>", (unsigned long)_observerCount];
+}
+@end

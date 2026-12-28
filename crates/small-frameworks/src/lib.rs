@@ -85,6 +85,7 @@ pub use xctest::{
     XCTSourceCodeContext, XCTSourceCodeFrame,
     XCTSourceCodeLocation, XCTSourceCodeSymbolInfo,
     XCTWaiter, XCTest,
+    XCTestExpectation, XCTestObservationCenter,
 };
 pub use video_subscriber::{
     VSUserAccountManager,

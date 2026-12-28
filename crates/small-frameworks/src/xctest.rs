@@ -399,6 +399,54 @@ impl XCTest {
     }
 }
 
+/// A `XCTestExpectation`: expected fulfillment count (default 1) and inverted flag held real as set. No expectation is fulfilled or waited on.
+#[derive(Debug, Clone, PartialEq, Eq, )]
+pub struct XCTestExpectation {
+    expected_fulfillment_count: usize,
+    inverted: bool,
+}
+
+impl Default for XCTestExpectation {
+    fn default() -> Self { Self { expected_fulfillment_count: 1, inverted: false } }
+}
+
+impl XCTestExpectation {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_expected_fulfillment_count(&mut self, value: usize) {
+        self.expected_fulfillment_count = value;
+    }
+    pub fn expected_fulfillment_count(&self) -> usize { self.expected_fulfillment_count }
+    pub fn set_inverted(&mut self, value: bool) {
+        self.inverted = value;
+    }
+    pub fn is_inverted(&self) -> bool { self.inverted }
+    pub fn description(&self) -> String {
+        format!("<XCTestExpectation: expected_fulfillment_count={}>", self.expected_fulfillment_count)
+    }
+}
+
+/// A `XCTestObservationCenter`: observer count and shared count held real as set. No observer is notified.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct XCTestObservationCenter {
+    observer_count: usize,
+    shared_count: usize,
+}
+
+impl XCTestObservationCenter {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_observer_count(&mut self, value: usize) {
+        self.observer_count = value;
+    }
+    pub fn observer_count(&self) -> usize { self.observer_count }
+    pub fn set_shared_count(&mut self, value: usize) {
+        self.shared_count = value;
+    }
+    pub fn shared_count(&self) -> usize { self.shared_count }
+    pub fn description(&self) -> String {
+        format!("<XCTestObservationCenter: observer_count={}>", self.observer_count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -590,5 +638,26 @@ mod tests {
         test.set_run_count(1);
         assert_eq!(test.run_count(), 1);
         assert!(test.description().contains("XCTest"));
+    }
+
+    #[test]
+    fn expectation_and_observation_center_hold_real_values() {
+        let mut expectation = XCTestExpectation::new();
+        assert_eq!(expectation.expected_fulfillment_count(), 1);
+        assert!(!expectation.is_inverted());
+        expectation.set_expected_fulfillment_count(3);
+        assert_eq!(expectation.expected_fulfillment_count(), 3);
+        expectation.set_inverted(true);
+        assert!(expectation.is_inverted());
+        assert!(expectation.description().contains("XCTestExpectation"));
+
+        let mut center = XCTestObservationCenter::new();
+        assert_eq!(center.observer_count(), 0);
+        assert_eq!(center.shared_count(), 0);
+        center.set_observer_count(2);
+        assert_eq!(center.observer_count(), 2);
+        center.set_shared_count(1);
+        assert_eq!(center.shared_count(), 1);
+        assert!(center.description().contains("XCTestObservationCenter"));
     }
 }

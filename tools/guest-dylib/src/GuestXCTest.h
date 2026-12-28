@@ -254,4 +254,32 @@
 - (NSString *)description;
 @end
 
+@interface XCTestExpectation : NSObject {
+@public
+    NSUInteger _expectedFulfillmentCount;
+    BOOL _inverted;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)expectedFulfillmentCount;
+- (void)setExpectedFulfillmentCount:(NSUInteger)value;
+- (BOOL)isInverted;
+- (void)setInverted:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface XCTestObservationCenter : NSObject {
+@public
+    NSUInteger _observerCount;
+    NSUInteger _sharedCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)observerCount;
+- (void)setObserverCount:(NSUInteger)value;
+- (NSUInteger)sharedCount;
+- (void)setSharedCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
 #endif
