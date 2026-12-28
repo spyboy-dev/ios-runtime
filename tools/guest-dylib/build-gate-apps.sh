@@ -750,3 +750,5 @@ build_one notificationserviceextension GateNotificationServiceExtensionApp com.e
 build_one notificationsettings GateNotificationSettingsApp com.example.gate.notificationsettings arm64 "-framework UserNotifications"
 build_one notificationsound GateNotificationSoundApp com.example.gate.notificationsound arm64 "-framework UserNotifications"
 build_one pushnotificationtrigger GatePushNotificationTriggerApp com.example.gate.pushnotificationtrigger arm64 "-framework UserNotifications"
+build_one textinputnotificationaction GateTextInputNotificationActionApp com.example.gate.textinputnotificationaction arm64 "-framework UserNotifications"
+build_one textinputnotificationresponse GateTextInputNotificationResponseApp com.example.gate.textinputnotificationresponse arm64 "-framework UserNotifications"

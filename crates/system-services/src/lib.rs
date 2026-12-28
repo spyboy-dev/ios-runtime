@@ -43,6 +43,8 @@ pub use user_notifications::{
     UNNotificationServiceExtension, UNNotificationSettings,
     UNNotificationSound, UNNotificationTrigger,
     UNPushNotificationTrigger,
+    UNTextInputNotificationAction,
+    UNTextInputNotificationResponse,
 };
 pub use visits::{CLVisit, CLVisitMonitor};
 pub use nfc::{NdefRecord, NdefRecordKind, NfcSessionState, NfcTag, NfcTagReaderSession};

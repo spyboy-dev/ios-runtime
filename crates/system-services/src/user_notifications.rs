@@ -767,6 +767,107 @@ impl UNPushNotificationTrigger {
     }
 }
 
+
+/// A `UNTextInputNotificationAction`: identifier, title,
+/// options, text-input button title and placeholder held
+/// real as supplied. No action is presented and no text
+/// input is shown or collected.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UNTextInputNotificationAction {
+    action: UNNotificationAction,
+    text_input_button_title: Option<String>,
+    text_input_placeholder: Option<String>,
+}
+
+impl UNTextInputNotificationAction {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn with_identifier_title_options_text_input(
+        identifier: &str,
+        title: &str,
+        options: u64,
+        text_input_button_title: Option<&str>,
+        text_input_placeholder: Option<&str>,
+    ) -> Self {
+        Self {
+            action: UNNotificationAction::with_identifier_title_options(
+                identifier, title, options,
+            ),
+            text_input_button_title:
+                text_input_button_title.map(str::to_string),
+            text_input_placeholder:
+                text_input_placeholder.map(str::to_string),
+        }
+    }
+
+    pub fn identifier(&self) -> &str { self.action.identifier() }
+    pub fn title(&self) -> &str { self.action.title() }
+    pub fn options(&self) -> u64 { self.action.options() }
+    pub fn text_input_button_title(&self) -> Option<&str> {
+        self.text_input_button_title.as_deref()
+    }
+    pub fn text_input_placeholder(&self) -> Option<&str> {
+        self.text_input_placeholder.as_deref()
+    }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNTextInputNotificationAction: identifier={} \
+             button={:?} placeholder={:?}>",
+            self.identifier(),
+            self.text_input_button_title,
+            self.text_input_placeholder
+        )
+    }
+}
+
+/// A `UNTextInputNotificationResponse`: the notification's
+/// request identifier, action identifier and user-entered
+/// text held real when present. A fresh value has none of
+/// them, no target scene is invented, and no response is
+/// delivered.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UNTextInputNotificationResponse {
+    response: UNNotificationResponse,
+    user_text: Option<String>,
+}
+
+impl UNTextInputNotificationResponse {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn with_notification_action_user_text(
+        notification_request_identifier: Option<&str>,
+        action_identifier: Option<&str>,
+        user_text: Option<&str>,
+    ) -> Self {
+        Self {
+            response: UNNotificationResponse::with_notification_and_action(
+                notification_request_identifier, action_identifier,
+            ),
+            user_text: user_text.map(str::to_string),
+        }
+    }
+
+    pub fn notification_request_identifier(&self) -> Option<&str> {
+        self.response.notification_request_identifier()
+    }
+    pub fn action_identifier(&self) -> Option<&str> {
+        self.response.action_identifier()
+    }
+    pub fn target_scene(&self) -> Option<&str> { None }
+    pub fn user_text(&self) -> Option<&str> {
+        self.user_text.as_deref()
+    }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNTextInputNotificationResponse: action={:?} \
+             user_text={:?}>",
+            self.action_identifier(), self.user_text
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1014,5 +1115,44 @@ mod tests {
         assert!(push
             .description()
             .contains("UNPushNotificationTrigger"));
+    }
+
+    #[test]
+    fn text_input_action_and_response_hold_real_values() {
+        let action =
+            UNTextInputNotificationAction::with_identifier_title_options_text_input(
+                "reply", "Reply", 1, Some("Send"), Some("Type here"),
+            );
+        assert_eq!(action.identifier(), "reply");
+        assert_eq!(action.title(), "Reply");
+        assert_eq!(action.options(), 1);
+        assert_eq!(action.text_input_button_title(), Some("Send"));
+        assert_eq!(action.text_input_placeholder(), Some("Type here"));
+        assert!(action
+            .description()
+            .contains("UNTextInputNotificationAction"));
+        let fresh = UNTextInputNotificationAction::new();
+        assert_eq!(fresh.identifier(), "");
+        assert_eq!(fresh.text_input_button_title(), None);
+        assert_eq!(fresh.text_input_placeholder(), None);
+
+        let response =
+            UNTextInputNotificationResponse::with_notification_action_user_text(
+                Some("req-1"), Some("reply"), Some("hello"),
+            );
+        assert_eq!(
+            response.notification_request_identifier(),
+            Some("req-1")
+        );
+        assert_eq!(response.action_identifier(), Some("reply"));
+        assert_eq!(response.user_text(), Some("hello"));
+        assert_eq!(response.target_scene(), None);
+        assert!(response
+            .description()
+            .contains("UNTextInputNotificationResponse"));
+        let fresh = UNTextInputNotificationResponse::new();
+        assert_eq!(fresh.notification_request_identifier(), None);
+        assert_eq!(fresh.action_identifier(), None);
+        assert_eq!(fresh.user_text(), None);
     }
 }

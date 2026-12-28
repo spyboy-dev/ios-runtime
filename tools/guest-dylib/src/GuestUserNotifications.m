@@ -657,3 +657,112 @@ hiddenPreviewsBodyPlaceholder:(NSString *)placeholder
         (int)_repeats];
 }
 @end
+
+@implementation UNTextInputNotificationAction
+// Identifier, title, options, icon, text-input button
+// title and placeholder held real as supplied; no action
+// is presented and no text input is shown or collected.
++ (UNTextInputNotificationAction *)
+    actionWithIdentifier:(NSString *)identifier
+                   title:(NSString *)title
+                 options:(NSUInteger)options
+    textInputButtonTitle:(NSString *)textInputButtonTitle
+textInputPlaceholder:(NSString *)textInputPlaceholder {
+    return [[UNTextInputNotificationAction alloc]
+        initWithIdentifier:identifier title:title
+        options:options
+        textInputButtonTitle:textInputButtonTitle
+        textInputPlaceholder:textInputPlaceholder];
+}
++ (UNTextInputNotificationAction *)
+    actionWithIdentifier:(NSString *)identifier
+                   title:(NSString *)title
+                 options:(NSUInteger)options
+                    icon:(id)icon
+    textInputButtonTitle:(NSString *)textInputButtonTitle
+textInputPlaceholder:(NSString *)textInputPlaceholder {
+    return [[UNTextInputNotificationAction alloc]
+        initWithIdentifier:identifier title:title
+        options:options icon:icon
+        textInputButtonTitle:textInputButtonTitle
+        textInputPlaceholder:textInputPlaceholder];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _textInputButtonTitle = nil;
+        _textInputPlaceholder = nil;
+        _icon = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)initWithIdentifier:(NSString *)identifier
+                   title:(NSString *)title
+                 options:(NSUInteger)options
+    textInputButtonTitle:(NSString *)textInputButtonTitle
+textInputPlaceholder:(NSString *)textInputPlaceholder {
+    return [self initWithIdentifier:identifier title:title
+        options:options icon:nil
+        textInputButtonTitle:textInputButtonTitle
+        textInputPlaceholder:textInputPlaceholder];
+}
+- (id)initWithIdentifier:(NSString *)identifier
+                   title:(NSString *)title
+                 options:(NSUInteger)options
+                    icon:(id)icon
+    textInputButtonTitle:(NSString *)textInputButtonTitle
+textInputPlaceholder:(NSString *)textInputPlaceholder {
+    self = [super init];
+    if (self) {
+        _identifier = identifier;
+        _title = title;
+        _options = options;
+        _icon = icon;
+        _textInputButtonTitle = textInputButtonTitle;
+        _textInputPlaceholder = textInputPlaceholder;
+    }
+    return self;
+}
+- (NSString *)textInputButtonTitle {
+    return _textInputButtonTitle;
+}
+- (NSString *)textInputPlaceholder {
+    return _textInputPlaceholder;
+}
+- (id)icon { return _icon; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UNTextInputNotificationAction: identifier=%@ "
+        @"button=%@ placeholder=%@>",
+        _identifier, _textInputButtonTitle,
+        _textInputPlaceholder];
+}
+@end
+
+@implementation UNTextInputNotificationResponse
+// A response is created by the system on delivery; a
+// fresh value honestly has no notification, action,
+// target scene or user text, and none is invented.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _userText = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)userText { return _userText; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UNTextInputNotificationResponse: action=%@ "
+        @"userText=%@>",
+        _actionIdentifier, _userText];
+}
+@end
