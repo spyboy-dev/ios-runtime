@@ -6067,7 +6067,28 @@ pub mod libsys_fn {
     pub const METHOD_COPY_RETURN_TYPE: u32 = 2310;
     pub const METHOD_GET_ARGUMENT_TYPE: u32 = 2311;
     pub const METHOD_GET_DESCRIPTION: u32 = 2312;
-    pub const LAST: u32 = 2312;
+    // Next named family in registry
+    // order past method_getDescription,
+    // re-verified registry-only and
+    // unwired (method_getImplementation,
+    // method_getName,
+    // method_getTypeEncoding and
+    // method_setImplementation already
+    // wired in objc-runtime direct):
+    // method_getNumberOfArguments,
+    // method_getReturnType,
+    // method_invoke,
+    // method_invoke_stret, mig_allocate,
+    // mig_dealloc_reply_port.
+    // Handlers follow next; nothing
+    // faked.
+    pub const METHOD_GET_NUMBER_OF_ARGUMENTS: u32 = 2313;
+    pub const METHOD_GET_RETURN_TYPE: u32 = 2314;
+    pub const METHOD_INVOKE: u32 = 2315;
+    pub const METHOD_INVOKE_STRET: u32 = 2316;
+    pub const MIG_ALLOCATE: u32 = 2317;
+    pub const MIG_DEALLOC_REPLY_PORT: u32 = 2318;
+    pub const LAST: u32 = 2318;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7729,6 +7750,16 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::METHOD_GET_ARGUMENT_TYPE,
         "_method_getDescription" =>
             f::METHOD_GET_DESCRIPTION,
+        "_method_getNumberOfArguments" =>
+            f::METHOD_GET_NUMBER_OF_ARGUMENTS,
+        "_method_getReturnType" =>
+            f::METHOD_GET_RETURN_TYPE,
+        "_method_invoke" => f::METHOD_INVOKE,
+        "_method_invoke_stret" =>
+            f::METHOD_INVOKE_STRET,
+        "_mig_allocate" => f::MIG_ALLOCATE,
+        "_mig_dealloc_reply_port" =>
+            f::MIG_DEALLOC_REPLY_PORT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
