@@ -6314,7 +6314,29 @@ pub mod libsys_fn {
     pub const OBJC_EXCEPTION_THROW: u32 = 2394;
     pub const OBJC_FINALIZE_ON_MAIN_THREAD: u32 = 2395;
     pub const OBJC_GET_CLASS_LIST: u32 = 2396;
-    pub const LAST: u32 = 2396;
+        // Next named family in registry
+    // order past objc_getClassList,
+    // re-verified registry-only and
+    // unwired: objc_getFutureClass,
+    // objc_getRequiredClass,
+    // objc_is_finalized, objc_loadWeak,
+    // objc_memmove_collectable,
+    // objc_msgSend_fp2ret
+    // (objc_getMetaClass,
+    // objc_getProtocol, objc_lookUpClass,
+    // objc_msgSend, objc_msgSendSuper
+    // and objc_msgSendSuper_stret
+    // between them are already wired,
+    // skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJC_GET_FUTURE_CLASS: u32 = 2397;
+    pub const OBJC_GET_REQUIRED_CLASS: u32 = 2398;
+    pub const OBJC_IS_FINALIZED: u32 = 2399;
+    pub const OBJC_LOAD_WEAK: u32 = 2400;
+    pub const OBJC_MEMMOVE_COLLECTABLE: u32 = 2401;
+    pub const OBJC_MSGSEND_FP2RET: u32 = 2402;
+    pub const LAST: u32 = 2402;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8064,6 +8086,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_objc_exception_throw" => f::OBJC_EXCEPTION_THROW,
         "_objc_finalizeOnMainThread" => f::OBJC_FINALIZE_ON_MAIN_THREAD,
         "_objc_getClassList" => f::OBJC_GET_CLASS_LIST,
+        "_objc_getFutureClass" => f::OBJC_GET_FUTURE_CLASS,
+        "_objc_getRequiredClass" => f::OBJC_GET_REQUIRED_CLASS,
+        "_objc_is_finalized" => f::OBJC_IS_FINALIZED,
+        "_objc_loadWeak" => f::OBJC_LOAD_WEAK,
+        "_objc_memmove_collectable" => f::OBJC_MEMMOVE_COLLECTABLE,
+        "_objc_msgSend_fp2ret" => f::OBJC_MSGSEND_FP2RET,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
