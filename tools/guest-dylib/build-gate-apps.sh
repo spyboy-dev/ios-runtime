@@ -854,3 +854,5 @@ build_one xctwaiter GateXCTWaiterApp com.example.gate.xctwaiter arm64 "-framewor
 build_one xctest GateXCTestApp com.example.gate.xctest arm64 "-framework XCTest"
 build_one xctestexpectation GateXCTestExpectationApp com.example.gate.xctestexpectation arm64 "-framework XCTest"
 build_one xctestobservationcenter GateXCTestObservationCenterApp com.example.gate.xctestobservationcenter arm64 "-framework XCTest"
+build_one xctestobserver GateXCTestObserverApp com.example.gate.xctestobserver arm64 "-framework XCTest"
+build_one xctestprobe GateXCTestProbeApp com.example.gate.xctestprobe arm64 "-framework XCTest"

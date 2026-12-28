@@ -447,6 +447,50 @@ impl XCTestObservationCenter {
     }
 }
 
+/// A `XCTestObserver`: observing flag and event count held real as set. No test is observed or notified.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct XCTestObserver {
+    observing: bool,
+    event_count: usize,
+}
+
+impl XCTestObserver {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_observing(&mut self, value: bool) {
+        self.observing = value;
+    }
+    pub fn is_observing(&self) -> bool { self.observing }
+    pub fn set_event_count(&mut self, value: usize) {
+        self.event_count = value;
+    }
+    pub fn event_count(&self) -> usize { self.event_count }
+    pub fn description(&self) -> String {
+        format!("<XCTestObserver: event_count={}>", self.event_count)
+    }
+}
+
+/// A `XCTestProbe`: testing flag and probe count held real as set. No test bundle is probed; the testing flag is held as set, not detected.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct XCTestProbe {
+    testing: bool,
+    probe_count: usize,
+}
+
+impl XCTestProbe {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_testing(&mut self, value: bool) {
+        self.testing = value;
+    }
+    pub fn is_testing(&self) -> bool { self.testing }
+    pub fn set_probe_count(&mut self, value: usize) {
+        self.probe_count = value;
+    }
+    pub fn probe_count(&self) -> usize { self.probe_count }
+    pub fn description(&self) -> String {
+        format!("<XCTestProbe: probe_count={}>", self.probe_count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -659,5 +703,26 @@ mod tests {
         center.set_shared_count(1);
         assert_eq!(center.shared_count(), 1);
         assert!(center.description().contains("XCTestObservationCenter"));
+    }
+
+    #[test]
+    fn observer_and_probe_hold_real_values() {
+        let mut observer = XCTestObserver::new();
+        assert!(!observer.is_observing());
+        assert_eq!(observer.event_count(), 0);
+        observer.set_observing(true);
+        assert!(observer.is_observing());
+        observer.set_event_count(4);
+        assert_eq!(observer.event_count(), 4);
+        assert!(observer.description().contains("XCTestObserver"));
+
+        let mut probe = XCTestProbe::new();
+        assert!(!probe.is_testing());
+        assert_eq!(probe.probe_count(), 0);
+        probe.set_testing(true);
+        assert!(probe.is_testing());
+        probe.set_probe_count(2);
+        assert_eq!(probe.probe_count(), 2);
+        assert!(probe.description().contains("XCTestProbe"));
     }
 }

@@ -499,3 +499,53 @@
         @"<XCTestObservationCenter: observer_count=%lu>", (unsigned long)_observerCount];
 }
 @end
+
+@implementation XCTestObserver
+// Observing flag and event count held real. No test is observed or notified.
+- (id)init {
+    self = [super init];
+    if (self) { _observing = NO; _eventCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)isObserving { return _observing; }
+- (void)setObserving:(BOOL)value {
+    _observing = value;
+}
+- (NSUInteger)eventCount { return _eventCount; }
+- (void)setEventCount:(NSUInteger)value {
+    _eventCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTestObserver: event_count=%lu>", (unsigned long)_eventCount];
+}
+@end
+
+@implementation XCTestProbe
+// Testing flag and probe count held real. No test bundle is probed; the testing flag is held as set, not detected.
+- (id)init {
+    self = [super init];
+    if (self) { _testing = NO; _probeCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)isTesting { return _testing; }
+- (void)setTesting:(BOOL)value {
+    _testing = value;
+}
+- (NSUInteger)probeCount { return _probeCount; }
+- (void)setProbeCount:(NSUInteger)value {
+    _probeCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTestProbe: probe_count=%lu>", (unsigned long)_probeCount];
+}
+@end

@@ -282,4 +282,32 @@
 - (NSString *)description;
 @end
 
+@interface XCTestObserver : NSObject {
+@public
+    BOOL _observing;
+    NSUInteger _eventCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isObserving;
+- (void)setObserving:(BOOL)value;
+- (NSUInteger)eventCount;
+- (void)setEventCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface XCTestProbe : NSObject {
+@public
+    BOOL _testing;
+    NSUInteger _probeCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isTesting;
+- (void)setTesting:(BOOL)value;
+- (NSUInteger)probeCount;
+- (void)setProbeCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
 #endif
