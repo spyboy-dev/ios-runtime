@@ -2615,6 +2615,10 @@ fn app_gate() {
             });
             // Relaunch against the same sandbox: persisted
             // defaults must come back. No clean_sandbox here.
+            // Shard guard: the relaunch depends on the
+            // gate-defaults Save above, so it runs only in
+            // the shard that ran gate-defaults.
+            if gate_only("gate-defaults") {
             let mut problems: Vec<String> = Vec::new();
             match android_bridge::hle_dispatch::launch_real_ipa_session_with_system(
                 &ipa,
@@ -2677,6 +2681,7 @@ fn app_gate() {
                     detail: format!("launch error: {e:?}"),
                     hard: true,
                 }),
+            }
             }
         }
     }

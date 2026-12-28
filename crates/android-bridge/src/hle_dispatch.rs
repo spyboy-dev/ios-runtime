@@ -3581,6 +3581,24 @@ fn call_guest_imp(
     Ok(result)
 }
 
+/// Member count when a struct type encoding is a
+/// homogeneous floating-point aggregate of 2-4 float or
+/// double members ({ARFloat3=fff}, {ARSize=dd}); `None`
+/// for anything else (nested, integer, or larger structs
+/// travel by reference instead).
+fn hfa_members(return_type: &str) -> Option<usize> {
+    let inner = return_type.strip_prefix('{')?;
+    let (_, fields) = inner.split_once('=')?;
+    let fields = fields.strip_suffix('}')?;
+    if (2..=4).contains(&fields.len())
+        && fields.chars().all(|c| c == 'f' || c == 'd')
+    {
+        Some(fields.len())
+    } else {
+        None
+    }
+}
+
 /// Convert a guest IMP's return registers to a dispatch
 /// result by the method type encoding's return type.
 fn convert_guest_return(
@@ -3628,6 +3646,25 @@ fn convert_guest_return(
                     buffer_at(5),
                 ),
                 "NSRange" | "_NSRange" => MsgSendResult::Pair(ret.x0, ret.x1),
+                // Generic HFA struct (ARFloat3 {fff}, ARSize
+                // {dd}, simd-style vectors): members travel
+                // in v0-v3. Answer through the Rect lane,
+                // which writes v0-v3 verbatim; float members
+                // ride as their raw bits in the low half.
+                // Falling through to Value(x0) dropped the
+                // members (gate-arraycastquery/arreferenceimage/
+                // arvideoformat/arworldmap Run checks).
+                _ if hfa_members(&return_type).is_some() => {
+                    let members = hfa_members(&return_type).unwrap();
+                    let lane = |i: usize| -> f64 {
+                        if i < members {
+                            f64::from_bits(ret.v[i] as u64)
+                        } else {
+                            0.0
+                        }
+                    };
+                    MsgSendResult::Rect(lane(0), lane(1), lane(2), lane(3))
+                }
                 _ if stret_dest != 0 => MsgSendResult::StructWritten,
                 _ => MsgSendResult::Value(ret.x0),
             }
