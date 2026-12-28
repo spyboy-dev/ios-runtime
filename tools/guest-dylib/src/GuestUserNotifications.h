@@ -17,6 +17,8 @@
 
 @class NSDate;
 @class NSDateComponents;
+@class NSNumber;
+@class CLRegion;
 
 @interface UNNotificationTrigger : NSObject {
 @public
@@ -40,6 +42,46 @@
 - (NSDateComponents *)dateComponents;
 - (NSDate *)nextTriggerDate;
 - (NSString *)description;
+@end
+
+@interface UNLocationNotificationTrigger : UNNotificationTrigger {
+@public
+    CLRegion *_region;
+}
++ (UNLocationNotificationTrigger *)
+    triggerWithRegion:(CLRegion *)region repeats:(BOOL)repeats;
+- (id)initWithRegion:(CLRegion *)region repeats:(BOOL)repeats;
+- (CLRegion *)region;
+- (NSString *)description;
+@end
+
+@interface UNNotificationContent : NSObject {
+@public
+    NSString *_title;
+    NSString *_subtitle;
+    NSString *_body;
+    NSNumber *_badge;
+    NSString *_threadIdentifier;
+    NSString *_categoryIdentifier;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)title;
+- (NSString *)subtitle;
+- (NSString *)body;
+- (NSNumber *)badge;
+- (NSString *)threadIdentifier;
+- (NSString *)categoryIdentifier;
+- (NSString *)description;
+@end
+
+@interface UNMutableNotificationContent : UNNotificationContent
+- (void)setTitle:(NSString *)title;
+- (void)setSubtitle:(NSString *)subtitle;
+- (void)setBody:(NSString *)body;
+- (void)setBadge:(NSNumber *)badge;
+- (void)setThreadIdentifier:(NSString *)identifier;
+- (void)setCategoryIdentifier:(NSString *)identifier;
 @end
 
 #endif

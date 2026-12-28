@@ -33,7 +33,9 @@ pub use nfc3::NFCNDEFReaderSession;
 pub use geocoder::{CLGeocoder, CLPlacemark};
 pub use ndef::{NFCNDEFMessage, NFCNDEFPayload, NFCNDEFRecord, NFCNDEFTag, NFCTypeNameFormat, NdefError};
 pub use user_notifications::{
-    DateMatchingComponents, UNCalendarNotificationTrigger, UNNotificationTrigger,
+    DateMatchingComponents, UNCalendarNotificationTrigger,
+    UNLocationNotificationTrigger, UNMutableNotificationContent,
+    UNNotificationContent, UNNotificationTrigger,
 };
 pub use visits::{CLVisit, CLVisitMonitor};
 pub use nfc::{NdefRecord, NdefRecordKind, NfcSessionState, NfcTag, NfcTagReaderSession};

@@ -87,6 +87,126 @@ impl UNCalendarNotificationTrigger {
     }
 }
 
+/// A `UNLocationNotificationTrigger`: region identifier and
+/// repeats held real. No location monitoring is started and
+/// no entry/exit event is faked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UNLocationNotificationTrigger {
+    trigger: UNNotificationTrigger,
+    region_identifier: String,
+}
+
+impl UNLocationNotificationTrigger {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_region(region_identifier: &str, repeats: bool) -> Self {
+        Self {
+            trigger: UNNotificationTrigger { repeats },
+            region_identifier: region_identifier.to_string(),
+        }
+    }
+
+    pub fn repeats(&self) -> bool {
+        self.trigger.repeats()
+    }
+
+    pub fn region_identifier(&self) -> &str {
+        &self.region_identifier
+    }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNLocationNotificationTrigger: repeats={} region={}>",
+            self.repeats(),
+            self.region_identifier
+        )
+    }
+}
+
+/// A `UNNotificationContent`: title/subtitle/body/badge held
+/// real, read-only once built. Nothing is delivered.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UNNotificationContent {
+    title: String,
+    subtitle: String,
+    body: String,
+    badge: Option<i64>,
+    thread_identifier: String,
+    category_identifier: String,
+}
+
+impl UNNotificationContent {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn title(&self) -> &str { &self.title }
+    pub fn subtitle(&self) -> &str { &self.subtitle }
+    pub fn body(&self) -> &str { &self.body }
+    pub fn badge(&self) -> Option<i64> { self.badge }
+    pub fn thread_identifier(&self) -> &str { &self.thread_identifier }
+    pub fn category_identifier(&self) -> &str { &self.category_identifier }
+
+    pub fn description(&self) -> String {
+        format!("<UNNotificationContent: title={}>", self.title)
+    }
+}
+
+/// A `UNMutableNotificationContent`: same fields, settable.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UNMutableNotificationContent {
+    content: UNNotificationContent,
+}
+
+impl UNMutableNotificationContent {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn title(&self) -> &str { self.content.title() }
+    pub fn set_title(&mut self, title: &str) {
+        self.content.title = title.to_string();
+    }
+    pub fn subtitle(&self) -> &str { self.content.subtitle() }
+    pub fn set_subtitle(&mut self, subtitle: &str) {
+        self.content.subtitle = subtitle.to_string();
+    }
+    pub fn body(&self) -> &str { self.content.body() }
+    pub fn set_body(&mut self, body: &str) {
+        self.content.body = body.to_string();
+    }
+    pub fn badge(&self) -> Option<i64> { self.content.badge() }
+    pub fn set_badge(&mut self, badge: Option<i64>) {
+        self.content.badge = badge;
+    }
+    pub fn thread_identifier(&self) -> &str {
+        self.content.thread_identifier()
+    }
+    pub fn set_thread_identifier(&mut self, identifier: &str) {
+        self.content.thread_identifier = identifier.to_string();
+    }
+    pub fn category_identifier(&self) -> &str {
+        self.content.category_identifier()
+    }
+    pub fn set_category_identifier(&mut self, identifier: &str) {
+        self.content.category_identifier = identifier.to_string();
+    }
+
+    /// Immutable snapshot, as `copy` yields on Apple platforms.
+    pub fn snapshot(&self) -> UNNotificationContent {
+        self.content.clone()
+    }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNMutableNotificationContent: title={}>",
+            self.content.title
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,5 +239,40 @@ mod tests {
         );
         assert!(!once.repeats());
         assert_eq!(once.date_components(), DateMatchingComponents::default());
+    }
+    #[test]
+    fn location_trigger_and_mutable_content_hold_real_values() {
+        let trigger =
+            UNLocationNotificationTrigger::with_region("home", true);
+        assert!(trigger.repeats());
+        assert_eq!(trigger.region_identifier(), "home");
+        assert!(trigger
+            .description()
+            .contains("UNLocationNotificationTrigger"));
+        let once = UNLocationNotificationTrigger::new();
+        assert!(!once.repeats());
+        assert_eq!(once.region_identifier(), "");
+
+        let mut content = UNMutableNotificationContent::new();
+        assert_eq!(content.title(), "");
+        assert_eq!(content.badge(), None);
+        content.set_title("Hi");
+        content.set_subtitle("Sub");
+        content.set_body("Body text");
+        content.set_badge(Some(3));
+        content.set_thread_identifier("thread-1");
+        content.set_category_identifier("cat-1");
+        assert_eq!(content.title(), "Hi");
+        assert_eq!(content.subtitle(), "Sub");
+        assert_eq!(content.body(), "Body text");
+        assert_eq!(content.badge(), Some(3));
+        assert_eq!(content.thread_identifier(), "thread-1");
+        assert_eq!(content.category_identifier(), "cat-1");
+        let snap = content.snapshot();
+        assert_eq!(snap.title(), "Hi");
+        assert_eq!(snap.badge(), Some(3));
+        content.set_badge(None);
+        assert_eq!(content.badge(), None);
+        assert_eq!(snap.badge(), Some(3));
     }
 }

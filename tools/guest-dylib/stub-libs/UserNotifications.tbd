@@ -4,5 +4,5 @@ targets: [ arm64-ios ]
 install-name: '/System/Library/Frameworks/UserNotifications.framework/UserNotifications'
 exports:
   - targets: [ arm64-ios ]
-    symbols: [ _OBJC_CLASS_$_UNNotificationTrigger, _OBJC_METACLASS_$_UNNotificationTrigger, _OBJC_CLASS_$_UNCalendarNotificationTrigger, _OBJC_METACLASS_$_UNCalendarNotificationTrigger ]
+    symbols: [ _OBJC_CLASS_$_UNNotificationTrigger, _OBJC_METACLASS_$_UNNotificationTrigger, _OBJC_CLASS_$_UNCalendarNotificationTrigger, _OBJC_METACLASS_$_UNCalendarNotificationTrigger, _OBJC_CLASS_$_UNLocationNotificationTrigger, _OBJC_METACLASS_$_UNLocationNotificationTrigger, _OBJC_CLASS_$_UNNotificationContent, _OBJC_METACLASS_$_UNNotificationContent, _OBJC_CLASS_$_UNMutableNotificationContent, _OBJC_METACLASS_$_UNMutableNotificationContent ]
 ...
