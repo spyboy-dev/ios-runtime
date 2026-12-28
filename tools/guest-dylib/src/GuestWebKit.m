@@ -1111,3 +1111,53 @@ static char gw_string_buffer[1024];
         @"<WKPreviewElementInfo: link_length=%lu>", (unsigned long)_linkLength];
 }
 @end
+
+@implementation WKScriptMessage
+// Name and body lengths held real. No message is delivered.
+- (id)init {
+    self = [super init];
+    if (self) { _nameLength = 0; _bodyLength = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)nameLength { return _nameLength; }
+- (void)setNameLength:(NSUInteger)value {
+    _nameLength = value;
+}
+- (NSUInteger)bodyLength { return _bodyLength; }
+- (void)setBodyLength:(NSUInteger)value {
+    _bodyLength = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKScriptMessage: name_length=%lu>", (unsigned long)_nameLength];
+}
+@end
+
+@implementation WKSecurityOrigin
+// Host length and port held real. No origin is resolved.
+- (id)init {
+    self = [super init];
+    if (self) { _hostLength = 0; _port = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)hostLength { return _hostLength; }
+- (void)setHostLength:(NSUInteger)value {
+    _hostLength = value;
+}
+- (NSInteger)port { return _port; }
+- (void)setPort:(NSInteger)value {
+    _port = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKSecurityOrigin: host_length=%lu>", (unsigned long)_hostLength];
+}
+@end

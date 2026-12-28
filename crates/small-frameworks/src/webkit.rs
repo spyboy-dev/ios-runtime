@@ -411,6 +411,50 @@ impl WKPreviewElementInfo {
     }
 }
 
+/// A `WKScriptMessage`: name and body lengths held real as set. No message is delivered.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKScriptMessage {
+    name_length: usize,
+    body_length: usize,
+}
+
+impl WKScriptMessage {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_name_length(&mut self, value: usize) {
+        self.name_length = value;
+    }
+    pub fn name_length(&self) -> usize { self.name_length }
+    pub fn set_body_length(&mut self, value: usize) {
+        self.body_length = value;
+    }
+    pub fn body_length(&self) -> usize { self.body_length }
+    pub fn description(&self) -> String {
+        format!("<WKScriptMessage: name_length={}>", self.name_length)
+    }
+}
+
+/// A `WKSecurityOrigin`: host length and port held real as set. No origin is resolved.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKSecurityOrigin {
+    host_length: usize,
+    port: i64,
+}
+
+impl WKSecurityOrigin {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_host_length(&mut self, value: usize) {
+        self.host_length = value;
+    }
+    pub fn host_length(&self) -> usize { self.host_length }
+    pub fn set_port(&mut self, value: i64) {
+        self.port = value;
+    }
+    pub fn port(&self) -> i64 { self.port }
+    pub fn description(&self) -> String {
+        format!("<WKSecurityOrigin: host_length={}>", self.host_length)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -605,5 +649,26 @@ mod tests {
         info.set_has_image(true);
         assert_eq!(info.has_image(), true);
         assert!(info.description().contains("WKPreviewElementInfo"));
+    }
+
+    #[test]
+    fn script_message_and_security_origin_hold_real_values() {
+        let mut message = WKScriptMessage::new();
+        assert_eq!(message.name_length(), 0);
+        assert_eq!(message.body_length(), 0);
+        message.set_name_length(7);
+        assert_eq!(message.name_length(), 7);
+        message.set_body_length(42);
+        assert_eq!(message.body_length(), 42);
+        assert!(message.description().contains("WKScriptMessage"));
+
+        let mut origin = WKSecurityOrigin::new();
+        assert_eq!(origin.host_length(), 0);
+        assert_eq!(origin.port(), 0);
+        origin.set_host_length(11);
+        assert_eq!(origin.host_length(), 11);
+        origin.set_port(443);
+        assert_eq!(origin.port(), 443);
+        assert!(origin.description().contains("WKSecurityOrigin"));
     }
 }

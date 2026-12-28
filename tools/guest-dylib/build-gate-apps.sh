@@ -814,3 +814,5 @@ build_one wknavigationresponse GateWKNavigationResponseApp com.example.gate.wkna
 build_one wkopenpanelparameters GateWKOpenPanelParametersApp com.example.gate.wkopenpanelparameters arm64 "-framework WebKit"
 build_one wkpdfconfiguration GateWKPDFConfigurationApp com.example.gate.wkpdfconfiguration arm64 "-framework WebKit"
 build_one wkpreviewelementinfo GateWKPreviewElementInfoApp com.example.gate.wkpreviewelementinfo arm64 "-framework WebKit"
+build_one wkscriptmessage GateWKScriptMessageApp com.example.gate.wkscriptmessage arm64 "-framework WebKit"
+build_one wksecurityorigin GateWKSecurityOriginApp com.example.gate.wksecurityorigin arm64 "-framework WebKit"

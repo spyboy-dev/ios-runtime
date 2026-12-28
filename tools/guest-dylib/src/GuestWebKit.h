@@ -518,4 +518,32 @@ enum {
 - (NSString *)description;
 @end
 
+@interface WKScriptMessage : NSObject {
+@public
+    NSUInteger _nameLength;
+    NSUInteger _bodyLength;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)nameLength;
+- (void)setNameLength:(NSUInteger)value;
+- (NSUInteger)bodyLength;
+- (void)setBodyLength:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WKSecurityOrigin : NSObject {
+@public
+    NSUInteger _hostLength;
+    NSInteger _port;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)hostLength;
+- (void)setHostLength:(NSUInteger)value;
+- (NSInteger)port;
+- (void)setPort:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif
