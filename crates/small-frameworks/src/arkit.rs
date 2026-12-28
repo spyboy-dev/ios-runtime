@@ -240,6 +240,54 @@ impl ARGeometryElement {
     }
 }
 
+/// An `ARGeometrySource`: count and components-per-vector held
+/// real as set. No mesh is built and no buffer is allocated.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ARGeometrySource {
+    count: i64,
+    components_per_vector: i64,
+}
+
+impl ARGeometrySource {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_count(&mut self, value: i64) {
+        self.count = value;
+    }
+    pub fn count(&self) -> i64 { self.count }
+    pub fn set_components_per_vector(&mut self, value: i64) {
+        self.components_per_vector = value;
+    }
+    pub fn components_per_vector(&self) -> i64 {
+        self.components_per_vector
+    }
+    pub fn description(&self) -> String {
+        format!("<ARGeometrySource: count={}>", self.count)
+    }
+}
+
+/// An `ARHitTestResult`: type and distance held real as set.
+/// No hit test runs and no ray is cast.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ARHitTestResult {
+    result_type: i64,
+    distance: f64,
+}
+
+impl ARHitTestResult {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_result_type(&mut self, value: i64) {
+        self.result_type = value;
+    }
+    pub fn result_type(&self) -> i64 { self.result_type }
+    pub fn set_distance(&mut self, value: f64) {
+        self.distance = value;
+    }
+    pub fn distance(&self) -> f64 { self.distance }
+    pub fn description(&self) -> String {
+        format!("<ARHitTestResult: type={}>", self.result_type)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,5 +392,26 @@ mod tests {
         element.set_bytes_per_index(4);
         assert_eq!(element.bytes_per_index(), 4);
         assert!(element.description().contains("ARGeometryElement"));
+    }
+
+    #[test]
+    fn geometry_source_and_hit_test_result_hold_real_values() {
+        let mut source = ARGeometrySource::new();
+        assert_eq!(source.count(), 0);
+        assert_eq!(source.components_per_vector(), 0);
+        source.set_count(1225);
+        assert_eq!(source.count(), 1225);
+        source.set_components_per_vector(3);
+        assert_eq!(source.components_per_vector(), 3);
+        assert!(source.description().contains("ARGeometrySource"));
+
+        let mut result = ARHitTestResult::new();
+        assert_eq!(result.result_type(), 0);
+        assert_eq!(result.distance(), 0.0);
+        result.set_result_type(4);
+        assert_eq!(result.result_type(), 4);
+        result.set_distance(1.75);
+        assert_eq!(result.distance(), 1.75);
+        assert!(result.description().contains("ARHitTestResult"));
     }
 }

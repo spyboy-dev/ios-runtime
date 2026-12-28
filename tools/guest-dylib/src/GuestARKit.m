@@ -246,3 +246,57 @@
         (long)_count];
 }
 @end
+
+@implementation ARGeometrySource
+// Count and components-per-vector held real. No mesh built.
+- (id)init {
+    self = [super init];
+    if (self) { _count = 0; _componentsPerVector = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)count { return _count; }
+- (void)setCount:(NSInteger)value {
+    _count = value;
+}
+- (NSInteger)componentsPerVector {
+    return _componentsPerVector;
+}
+- (void)setComponentsPerVector:(NSInteger)value {
+    _componentsPerVector = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARGeometrySource: count=%ld>",
+        (long)_count];
+}
+@end
+
+@implementation ARHitTestResult
+// Type and distance held real. No hit test runs.
+- (id)init {
+    self = [super init];
+    if (self) { _type = 0; _distance = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)type { return _type; }
+- (void)setType:(NSInteger)value {
+    _type = value;
+}
+- (double)distance { return _distance; }
+- (void)setDistance:(double)value {
+    _distance = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARHitTestResult: type=%ld>",
+        (long)_type];
+}
+@end

@@ -140,4 +140,33 @@
 - (NSString *)description;
 @end
 
+
+@interface ARGeometrySource : NSObject {
+@public
+    NSInteger _count;
+    NSInteger _componentsPerVector;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)count;
+- (void)setCount:(NSInteger)value;
+- (NSInteger)componentsPerVector;
+- (void)setComponentsPerVector:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface ARHitTestResult : NSObject {
+@public
+    NSInteger _type;
+    double _distance;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)type;
+- (void)setType:(NSInteger)value;
+- (double)distance;
+- (void)setDistance:(double)value;
+- (NSString *)description;
+@end
+
 #endif
