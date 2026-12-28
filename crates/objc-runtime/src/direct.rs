@@ -6092,6 +6092,19 @@ impl BridgeCore {
         self.retain(obj)
     }
 
+    /// objc_read_weak: like weak_load_retained
+    /// without the retain; a dead slot is
+    /// zeroed and answers nil.
+    pub fn weak_read(&mut self, slot: u64) -> u64 {
+        let obj = self.read_ptr(slot).unwrap_or(0);
+        if obj == 0 || !self.is_live(obj) {
+            self.write_u64(slot, 0);
+            self.weak_slots.remove(&slot);
+            return 0;
+        }
+        obj
+    }
+
     pub fn weak_copy(&mut self, dest: u64, src: u64) {
         let obj = self.read_ptr(src).unwrap_or(0);
         self.write_u64(dest, obj);
@@ -6120,6 +6133,24 @@ impl BridgeCore {
             self.retain(value);
             if let Some(old) = self.associated.insert((obj, key), value) {
                 self.release(old);
+            }
+        }
+    }
+
+    /// objc_removeAssociatedObjects: drop every
+    /// association on obj, releasing values.
+    pub fn associated_remove_all(&mut self, obj: u64) {
+        let keys: Vec<u64> = self
+            .associated
+            .keys()
+            .filter(|(owner, _)| *owner == obj)
+            .map(|(_, key)| *key)
+            .collect();
+        for key in keys {
+            if let Some(value) =
+                self.associated.remove(&(obj, key))
+            {
+                self.release(value);
             }
         }
     }

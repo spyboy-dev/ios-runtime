@@ -53806,6 +53806,94 @@ fn call_libsys_fn_tail(
                         "objc_msgSend_fp2ret".into()));
             }
         }
+        f::OBJC_MSGSEND_FPRET => {
+            // objc_msgSend_fpret(receiver,
+            // sel, ...): FP-returning
+            // dispatch. Guest imports
+            // resolve to the real MSGSEND
+            // stub in objc-runtime
+            // stub_for_symbol, so this
+            // libsys index is only reached
+            // directly: a nil receiver
+            // answers 0.0 in v0 (real nil
+            // semantics); a non-nil
+            // receiver cannot be dispatched
+            // from this C-fn gate and ends
+            // the session with a named
+            // error instead of a faked 0.0.
+            if x[0] == 0 {
+                gate.v[0] = 0;
+                ret(gate, 0);
+            } else {
+                return Err(
+                    BridgeError::InvalidState(
+                        "objc_msgSend_fpret".into()));
+            }
+        }
+        f::OBJC_READ_WEAK => {
+            // objc_read_weak(&slot): the
+            // weak object with no retain or
+            // autorelease, or nil (slot
+            // zeroed) once it has
+            // deallocated, the weak_read
+            // machinery. A null slot
+            // address is nil.
+            if x[0] == 0 {
+                ret(gate, 0);
+            } else {
+                ret(gate, core.weak_read(x[0]));
+            }
+        }
+        f::OBJC_REGISTER_THREAD_WITH_COLLECTOR => {
+            // objc_registerThreadWith-
+            // Collector(): GC-era thread
+            // registration. No collector
+            // runs in this runtime, so
+            // there is nothing to register
+            // with and the void call is a
+            // stated no-op, never a faked
+            // GC.
+            ret(gate, 0);
+        }
+        f::OBJC_REMOVE_ASSOCIATED_OBJECTS => {
+            // objc_removeAssociatedObjects(
+            // obj): drop every association
+            // on obj, releasing the values,
+            // for real. Nil is a no-op.
+            if x[0] != 0 {
+                core.associated_remove_all(x[0]);
+            }
+            ret(gate, 0);
+        }
+        f::OBJC_REMOVE_EXCEPTION_HANDLER => {
+            // objc_removeExceptionHandler(
+            // fn): drop every recorded
+            // handler pair with that fn,
+            // the counterpart of
+            // objc_addExceptionHandler.
+            // Handlers are still never
+            // invoked (stated limit there);
+            // an unknown or null fn removes
+            // nothing. Void return.
+            let mut state = cell.borrow_mut();
+            if x[0] != 0 {
+                state.libsys
+                    .objc_exception_handlers
+                    .retain(|(handler, _)| {
+                        *handler != x[0]
+                    });
+            }
+            ret(gate, 0);
+        }
+        f::OBJC_RETAINED_OBJECT => {
+            // objc_retainedObject(ptr):
+            // CFBridgingRetain, retain the
+            // object and answer it. Nil
+            // answers nil; class objects
+            // and other immortals retain
+            // as no-ops in core.retain.
+            ret(gate, core.retain(x[0]));
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -91742,7 +91830,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_MSGSEND_FP2RET);
+                   f::OBJC_RETAINED_OBJECT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -92040,7 +92128,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_MSGSEND_FP2RET);
+                   f::OBJC_RETAINED_OBJECT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -92452,7 +92540,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_MSGSEND_FP2RET);
+                   f::OBJC_RETAINED_OBJECT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -92989,7 +93077,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_MSGSEND_FP2RET);
+                   f::OBJC_RETAINED_OBJECT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93359,7 +93447,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_MSGSEND_FP2RET);
+                   f::OBJC_RETAINED_OBJECT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97830,7 +97918,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_MSGSEND_FP2RET);
+                   f::OBJC_RETAINED_OBJECT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99673,7 +99761,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_MSGSEND_FP2RET);
+                   f::OBJC_RETAINED_OBJECT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -100033,7 +100121,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_MSGSEND_FP2RET);
+                   f::OBJC_RETAINED_OBJECT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100448,7 +100536,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_MSGSEND_FP2RET);
+                   f::OBJC_RETAINED_OBJECT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100569,7 +100657,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_MSGSEND_FP2RET);
+            f::OBJC_RETAINED_OBJECT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100667,7 +100755,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_MSGSEND_FP2RET);
+                   f::OBJC_RETAINED_OBJECT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100852,7 +100940,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_MSGSEND_FP2RET);
+                   f::OBJC_RETAINED_OBJECT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100976,7 +101064,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_MSGSEND_FP2RET);
+                   f::OBJC_RETAINED_OBJECT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101098,7 +101186,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_MSGSEND_FP2RET);
+                   f::OBJC_RETAINED_OBJECT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101231,7 +101319,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_MSGSEND_FP2RET);
+                   f::OBJC_RETAINED_OBJECT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101759,7 +101847,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_MSGSEND_FP2RET);
+        assert_eq!(f::LAST, f::OBJC_RETAINED_OBJECT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101893,7 +101981,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_MSGSEND_FP2RET);
+            f::OBJC_RETAINED_OBJECT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102086,7 +102174,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_MSGSEND_FP2RET);
+        assert_eq!(f::LAST, f::OBJC_RETAINED_OBJECT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102294,7 +102382,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_MSGSEND_FP2RET);
+        assert_eq!(f::LAST, f::OBJC_RETAINED_OBJECT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102451,7 +102539,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_MSGSEND_FP2RET);
+            f::OBJC_RETAINED_OBJECT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102559,7 +102647,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_MSGSEND_FP2RET);
+            f::OBJC_RETAINED_OBJECT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102655,7 +102743,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_MSGSEND_FP2RET);
+            f::OBJC_RETAINED_OBJECT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102819,7 +102907,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_MSGSEND_FP2RET);
+            f::OBJC_RETAINED_OBJECT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103128,7 +103216,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_MSGSEND_FP2RET);
+            f::OBJC_RETAINED_OBJECT);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -103281,6 +103369,166 @@ mod tests {
             &cell, &mut core,
             f::OBJC_MSGSEND_FP2RET, &mut gate)
             .is_err());
+    }
+
+    #[test]
+    fn objc_msgsend_fpret_read_weak_register_thread_with_collector_remove_associated_objects_remove_exception_handler_retained_object_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_objc_msgSend_fpret",
+             f::OBJC_MSGSEND_FPRET),
+            ("_objc_read_weak",
+             f::OBJC_READ_WEAK),
+            ("_objc_registerThreadWithCollector",
+             f::OBJC_REGISTER_THREAD_WITH_COLLECTOR),
+            ("_objc_removeAssociatedObjects",
+             f::OBJC_REMOVE_ASSOCIATED_OBJECTS),
+            ("_objc_removeExceptionHandler",
+             f::OBJC_REMOVE_EXCEPTION_HANDLER),
+            ("_objc_retainedObject",
+             f::OBJC_RETAINED_OBJECT),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::OBJC_RETAINED_OBJECT);
+        assert_eq!(
+            objc_runtime::direct::stub_for_symbol(
+                "_objc_msgSend_fpret"),
+            Some((objc_runtime::direct::kind::MSGSEND, 0)));
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let nsobject = core
+            .class_object("NSObject").unwrap();
+        // msgSend_fpret via the libsys
+        // index: nil receiver zeroes v0;
+        // non-nil is a named error here
+        // (guest imports take MSGSEND).
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::OBJC_MSGSEND_FPRET as u64,
+            x: [0, 0x1234, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [7; 8], sp: 0, lr: 0,
+        };
+        call_libsys_fn(&cell, &mut core,
+            f::OBJC_MSGSEND_FPRET, &mut gate)
+            .unwrap();
+        assert_eq!(gate.v[0], 0);
+        assert_eq!(gate.x[0], 0);
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::OBJC_MSGSEND_FPRET as u64,
+            x: [nsobject, 0x1234, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: 0, lr: 0,
+        };
+        assert!(call_libsys_fn(
+            &cell, &mut core,
+            f::OBJC_MSGSEND_FPRET, &mut gate)
+            .is_err());
+        // read_weak: live slot answers
+        // the object, dead slot nil and
+        // zeroed, null slot nil.
+        let slot = core.data_alloc(8, 8);
+        core.weak_init(slot, nsobject);
+        assert_eq!(call(&mut core,
+            f::OBJC_READ_WEAK,
+            [slot, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64, nsobject);
+        let dead_slot = core.data_alloc(8, 8);
+        core.write_u64(dead_slot, 0xdead);
+        assert_eq!(call(&mut core,
+            f::OBJC_READ_WEAK,
+            [dead_slot, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(
+            core.read_u64(dead_slot).unwrap(), 0);
+        assert_eq!(call(&mut core,
+            f::OBJC_READ_WEAK,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // registerThreadWithCollector:
+        // stated GC no-op.
+        assert_eq!(call(&mut core,
+            f::OBJC_REGISTER_THREAD_WITH_COLLECTOR,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // removeAssociatedObjects: real
+        // associations on the owner drop,
+        // other owners keep theirs, nil
+        // is a no-op.
+        let owner = core.data_alloc(8, 8);
+        let other = core.data_alloc(8, 8);
+        core.associated_set(owner, 0x1111, nsobject);
+        core.associated_set(owner, 0x2222, nsobject);
+        core.associated_set(other, 0x1111, nsobject);
+        assert_eq!(
+            core.associated_get(owner, 0x1111),
+            nsobject);
+        assert_eq!(call(&mut core,
+            f::OBJC_REMOVE_ASSOCIATED_OBJECTS,
+            [owner, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(
+            core.associated_get(owner, 0x1111), 0);
+        assert_eq!(
+            core.associated_get(owner, 0x2222), 0);
+        assert_eq!(
+            core.associated_get(other, 0x1111),
+            nsobject);
+        assert_eq!(call(&mut core,
+            f::OBJC_REMOVE_ASSOCIATED_OBJECTS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // removeExceptionHandler: drops
+        // pairs with that fn only;
+        // unknown and null fns remove
+        // nothing.
+        call(&mut core,
+            f::OBJC_ADD_EXCEPTION_HANDLER,
+            [0x1234, 0x5678, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core,
+            f::OBJC_ADD_EXCEPTION_HANDLER,
+            [0x1234, 0x9abc, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core,
+            f::OBJC_ADD_EXCEPTION_HANDLER,
+            [0x7777, 0x5678, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core,
+            f::OBJC_REMOVE_EXCEPTION_HANDLER,
+            [0x9999, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_exception_handlers.len(), 3);
+        assert_eq!(call(&mut core,
+            f::OBJC_REMOVE_EXCEPTION_HANDLER,
+            [0x1234, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_exception_handlers,
+            vec![(0x7777, 0x5678)]);
+        assert_eq!(call(&mut core,
+            f::OBJC_REMOVE_EXCEPTION_HANDLER,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_exception_handlers.len(), 1);
+        // retainedObject: answers the
+        // object itself, nil for nil.
+        assert_eq!(call(&mut core,
+            f::OBJC_RETAINED_OBJECT,
+            [nsobject, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64, nsobject);
+        assert_eq!(call(&mut core,
+            f::OBJC_RETAINED_OBJECT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
     }
 
 }
