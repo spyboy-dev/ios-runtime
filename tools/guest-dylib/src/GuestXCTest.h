@@ -310,4 +310,32 @@
 - (NSString *)description;
 @end
 
+@interface XCTStorageMetric : NSObject {
+@public
+    NSUInteger _sampleCount;
+    NSInteger _peakBytes;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)sampleCount;
+- (void)setSampleCount:(NSUInteger)value;
+- (NSInteger)peakBytes;
+- (void)setPeakBytes:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface XCTestRun : NSObject {
+@public
+    NSUInteger _executionCount;
+    NSUInteger _failureCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)executionCount;
+- (void)setExecutionCount:(NSUInteger)value;
+- (NSUInteger)failureCount;
+- (void)setFailureCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
 #endif

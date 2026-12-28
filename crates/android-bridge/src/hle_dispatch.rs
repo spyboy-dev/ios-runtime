@@ -1483,6 +1483,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "XCTestObservationCenter" => "NSObject",
         "XCTestObserver" => "NSObject",
         "XCTestProbe" => "NSObject",
+        "XCTStorageMetric" => "NSObject",
+        "XCTestRun" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

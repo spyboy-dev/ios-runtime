@@ -87,6 +87,7 @@ pub use xctest::{
     XCTWaiter, XCTest,
     XCTestExpectation, XCTestObservationCenter,
     XCTestObserver, XCTestProbe,
+    XCTStorageMetric, XCTestRun,
 };
 pub use video_subscriber::{
     VSUserAccountManager,

@@ -549,3 +549,53 @@
         @"<XCTestProbe: probe_count=%lu>", (unsigned long)_probeCount];
 }
 @end
+
+@implementation XCTStorageMetric
+// Sample count and peak bytes held real. No storage is measured.
+- (id)init {
+    self = [super init];
+    if (self) { _sampleCount = 0; _peakBytes = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)sampleCount { return _sampleCount; }
+- (void)setSampleCount:(NSUInteger)value {
+    _sampleCount = value;
+}
+- (NSInteger)peakBytes { return _peakBytes; }
+- (void)setPeakBytes:(NSInteger)value {
+    _peakBytes = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTStorageMetric: sample_count=%lu>", (unsigned long)_sampleCount];
+}
+@end
+
+@implementation XCTestRun
+// Execution count and failure count held real. No test is run or recorded.
+- (id)init {
+    self = [super init];
+    if (self) { _executionCount = 0; _failureCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)executionCount { return _executionCount; }
+- (void)setExecutionCount:(NSUInteger)value {
+    _executionCount = value;
+}
+- (NSUInteger)failureCount { return _failureCount; }
+- (void)setFailureCount:(NSUInteger)value {
+    _failureCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTestRun: execution_count=%lu>", (unsigned long)_executionCount];
+}
+@end

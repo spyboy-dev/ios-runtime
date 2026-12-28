@@ -491,6 +491,50 @@ impl XCTestProbe {
     }
 }
 
+/// A `XCTStorageMetric`: sample count and peak bytes held real as set. No storage is measured.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct XCTStorageMetric {
+    sample_count: usize,
+    peak_bytes: i64,
+}
+
+impl XCTStorageMetric {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_sample_count(&mut self, value: usize) {
+        self.sample_count = value;
+    }
+    pub fn sample_count(&self) -> usize { self.sample_count }
+    pub fn set_peak_bytes(&mut self, value: i64) {
+        self.peak_bytes = value;
+    }
+    pub fn peak_bytes(&self) -> i64 { self.peak_bytes }
+    pub fn description(&self) -> String {
+        format!("<XCTStorageMetric: sample_count={}>", self.sample_count)
+    }
+}
+
+/// A `XCTestRun`: execution count and failure count held real as set. No test is run or recorded.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct XCTestRun {
+    execution_count: usize,
+    failure_count: usize,
+}
+
+impl XCTestRun {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_execution_count(&mut self, value: usize) {
+        self.execution_count = value;
+    }
+    pub fn execution_count(&self) -> usize { self.execution_count }
+    pub fn set_failure_count(&mut self, value: usize) {
+        self.failure_count = value;
+    }
+    pub fn failure_count(&self) -> usize { self.failure_count }
+    pub fn description(&self) -> String {
+        format!("<XCTestRun: execution_count={}>", self.execution_count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -724,5 +768,26 @@ mod tests {
         probe.set_probe_count(2);
         assert_eq!(probe.probe_count(), 2);
         assert!(probe.description().contains("XCTestProbe"));
+    }
+
+    #[test]
+    fn storage_metric_and_run_hold_real_values() {
+        let mut metric = XCTStorageMetric::new();
+        assert_eq!(metric.sample_count(), 0);
+        assert_eq!(metric.peak_bytes(), 0);
+        metric.set_sample_count(3);
+        assert_eq!(metric.sample_count(), 3);
+        metric.set_peak_bytes(4096);
+        assert_eq!(metric.peak_bytes(), 4096);
+        assert!(metric.description().contains("XCTStorageMetric"));
+
+        let mut run = XCTestRun::new();
+        assert_eq!(run.execution_count(), 0);
+        assert_eq!(run.failure_count(), 0);
+        run.set_execution_count(5);
+        assert_eq!(run.execution_count(), 5);
+        run.set_failure_count(1);
+        assert_eq!(run.failure_count(), 1);
+        assert!(run.description().contains("XCTestRun"));
     }
 }
