@@ -49796,6 +49796,166 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::MACH_PORT_GUARD_WITH_FLAGS
+        | f::MACH_PORT_SWAP_GUARD => {
+            // guard_with_flags(task, name,
+            // guard, flags): flags bit 0 is
+            // strict, bit 1 immovable-receive
+            // (recorded as strict only; the
+            // guard table is shared with
+            // mach_port_guard/unguard, so the
+            // guard is enforced the same).
+            // swap_guard(task, name, old, new)
+            // replaces a matching guard.
+            // Unknown flag bits, guarding a
+            // guarded port, and swapping an
+            // unguarded/wrong-guard port are
+            // KERN_INVALID_ARGUMENT; receive
+            // right required as for guard.
+            let (task, name) = (x[0] as u32, x[1] as u32);
+            let mut state = cell.borrow_mut();
+            let libsys = &mut state.libsys;
+            let kr: u32 = if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16
+            } else {
+                match libsys.mach_ipc.port_type(name) {
+                    Err(kr) => kr,
+                    Ok(ty) if ty & 0x0002_0000 == 0 => 17,
+                    Ok(_) => {
+                        if index
+                            == f::MACH_PORT_GUARD_WITH_FLAGS
+                        {
+                            if x[3] > 3
+                                || libsys.port_guards
+                                    .contains_key(&name)
+                            {
+                                4
+                            } else {
+                                libsys.port_guards.insert(
+                                    name,
+                                    (x[2], x[3] & 1 != 0));
+                                0
+                            }
+                        } else {
+                            match libsys.port_guards
+                                .get(&name)
+                            {
+                                Some(&(guard, strict))
+                                    if guard == x[2] =>
+                                {
+                                    libsys.port_guards.insert(
+                                        name, (x[3], strict));
+                                    0
+                                }
+                                _ => 4,
+                            }
+                        }
+                    }
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_PORT_IS_CONNECTION_FOR_SERVICE => {
+            // mach_port_is_connection_for_
+            // service(task, name, service,
+            // &is_connection): no launchd
+            // service registry exists, so a
+            // live port is honestly
+            // KERN_NOT_SUPPORTED; the answer
+            // is never faked false.
+            let (task, name) = (x[0] as u32, x[1] as u32);
+            let kr: u32 = if x[2] == 0 || x[3] == 0 {
+                4
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16
+            } else if cell.borrow().libsys.mach_ipc
+                .port_type(name).is_err()
+            {
+                15
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_PORT_KERNEL_OBJECT => {
+            // mach_port_kernel_object(task,
+            // name, &object_type,
+            // &object_addr): the kobject
+            // spelling without description;
+            // same table, no kernel address
+            // handed out.
+            let (task, name, typep, addrp) =
+                (x[0] as u32, x[1] as u32, x[2], x[3]);
+            let found = {
+                let state = cell.borrow();
+                kobject_of(&state.libsys, name)
+            };
+            let kr: u32 = if typep == 0 || addrp == 0 {
+                4
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16
+            } else if let Some((ty, _)) = found {
+                put_bytes(core, typep, &ty.to_le_bytes());
+                put_bytes(core, addrp, &0u64.to_le_bytes());
+                0
+            } else {
+                15
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_PORT_SPACE_INFO => {
+            // mach_port_space_info(task,
+            // &table_info, &table_cnt,
+            // &tree_info, &tree_cnt): the
+            // table/tree arrays are not
+            // modeled (space_basic_info
+            // carries the real counts), so
+            // valid calls are honestly
+            // KERN_NOT_SUPPORTED.
+            let task = x[0] as u32;
+            let kr: u32 = if x[1..5].contains(&0) {
+                4
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_VOUCHER_ATTR_COMMAND => {
+            // mach_voucher_attr_command(task,
+            // voucher, key, command,
+            // in_content, in_size,
+            // out_content, &out_size): no
+            // voucher attribute managers are
+            // registered, so a live voucher
+            // is honestly
+            // KERN_NOT_SUPPORTED and no
+            // attribute content is faked.
+            let (task, voucher) = (x[0] as u32, x[1] as u32);
+            let kr: u32 = if x[7] == 0 {
+                4
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16
+            } else if cell.borrow().libsys.mach_ipc
+                .port_type(voucher).is_err()
+            {
+                15
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -86271,7 +86431,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86633,7 +86793,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -87020,7 +87180,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -87377,7 +87537,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -87524,7 +87684,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87732,7 +87892,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_PORT_GET_SERVICE_PORT_INFO);
+                   f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88030,7 +88190,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_PORT_GET_SERVICE_PORT_INFO);
+                   f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88442,7 +88602,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_PORT_GET_SERVICE_PORT_INFO);
+                   f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88735,7 +88895,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88979,7 +89139,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_PORT_GET_SERVICE_PORT_INFO);
+                   f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89128,7 +89288,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89349,7 +89509,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_PORT_GET_SERVICE_PORT_INFO);
+                   f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89619,7 +89779,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89892,7 +90052,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90169,7 +90329,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90457,7 +90617,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90808,7 +90968,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91246,7 +91406,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91564,7 +91724,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91838,7 +91998,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92140,7 +92300,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92504,7 +92664,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92796,7 +92956,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93076,7 +93236,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93316,7 +93476,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -93598,7 +93758,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93820,7 +93980,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_PORT_GET_SERVICE_PORT_INFO);
+                   f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94049,7 +94209,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94259,7 +94419,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94492,7 +94652,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94691,7 +94851,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94797,7 +94957,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94877,7 +95037,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94975,7 +95135,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95117,7 +95277,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95296,7 +95456,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95401,7 +95561,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95504,7 +95664,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95663,7 +95823,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_PORT_GET_SERVICE_PORT_INFO);
+                   f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95863,7 +96023,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_PORT_GET_SERVICE_PORT_INFO);
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96023,7 +96183,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_PORT_GET_SERVICE_PORT_INFO);
+                   f::MACH_VOUCHER_ATTR_COMMAND);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96115,5 +96275,134 @@ mod tests {
         assert_eq!(call(&mut core,
             f::MACH_PORT_GET_SERVICE_PORT_INFO,
             [9999, root, 0, a, a + 64, 0, 0, 0, 0]), 16);
+    }
+    #[test]
+    fn mach_port_guard_with_flags_mach_port_is_connection_for_service_mach_port_kernel_object_mach_port_space_info_mach_port_swap_guard_mach_voucher_attr_command_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_mach_port_guard_with_flags",
+             f::MACH_PORT_GUARD_WITH_FLAGS),
+            ("_mach_port_is_connection_for_service",
+             f::MACH_PORT_IS_CONNECTION_FOR_SERVICE),
+            ("_mach_port_kernel_object",
+             f::MACH_PORT_KERNEL_OBJECT),
+            ("_mach_port_space_info",
+             f::MACH_PORT_SPACE_INFO),
+            ("_mach_port_swap_guard",
+             f::MACH_PORT_SWAP_GUARD),
+            ("_mach_voucher_attr_command",
+             f::MACH_VOUCHER_ATTR_COMMAND),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let task = u64::from(
+            darwin_kernel::mach_ipc::TASK_SELF_PORT);
+        let out = core.data_alloc(1024, 8);
+        let read32 = |core: &BridgeCore, at: u64| -> u32 {
+            u32::from_le_bytes(core.read_bytes(at, 4)
+                .unwrap().try_into().unwrap())
+        };
+        assert_eq!(call(&mut core, f::MACH_PORT_ALLOCATE,
+            [task, 1, out, 0, 0, 0, 0, 0, 0]), 0);
+        let port = u64::from(read32(&core, out));
+        assert!(port != 0);
+        // Guard with flags, swap to a new
+        // guard, unguard with the new one;
+        // wrong/unknown judged throughout.
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_GUARD_WITH_FLAGS,
+            [task, port, 0x1111, 1, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_GUARD_WITH_FLAGS,
+            [task, port, 0x2222, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_SWAP_GUARD,
+            [task, port, 0x9999, 0x2222, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_SWAP_GUARD,
+            [task, port, 0x1111, 0x2222, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::MACH_PORT_UNGUARD,
+            [task, port, 0x1111, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core, f::MACH_PORT_UNGUARD,
+            [task, port, 0x2222, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_GUARD_WITH_FLAGS,
+            [task, port, 0x3333, 9, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_GUARD_WITH_FLAGS,
+            [task, 9999, 0x3333, 0, 0, 0, 0, 0, 0]), 15);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_SWAP_GUARD,
+            [9999, port, 0, 1, 0, 0, 0, 0, 0]), 16);
+        // Connection-for-service: live
+        // honest NOT_SUPPORTED.
+        let svc = out + 256;
+        core.write_bytes(svc, b"com.example.svc\0")
+            .unwrap();
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_IS_CONNECTION_FOR_SERVICE,
+            [task, port, svc, out + 64, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_IS_CONNECTION_FOR_SERVICE,
+            [task, 9999, svc, out + 64, 0, 0, 0, 0, 0]), 15);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_IS_CONNECTION_FOR_SERVICE,
+            [task, port, 0, out + 64, 0, 0, 0, 0, 0]), 4);
+        // Kernel object: task port is
+        // IKOT_TASK (1), addr stays 0.
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_KERNEL_OBJECT,
+            [task, task, out + 64, out + 72, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(read32(&core, out + 64), 1);
+        assert_eq!(core.read_u64(out + 72).unwrap(), 0);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_KERNEL_OBJECT,
+            [task, 9999, out + 64, out + 72, 0, 0, 0, 0, 0]),
+            15);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_KERNEL_OBJECT,
+            [task, task, 0, out + 72, 0, 0, 0, 0, 0]), 4);
+        // Space info + voucher command:
+        // valid honest NOT_SUPPORTED.
+        let a = out + 512;
+        assert_eq!(call(&mut core, f::MACH_PORT_SPACE_INFO,
+            [task, a, a + 8, a + 16, a + 24, 0, 0, 0, 0]),
+            46);
+        assert_eq!(call(&mut core, f::MACH_PORT_SPACE_INFO,
+            [task, 0, a, a, a, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core, f::MACH_PORT_SPACE_INFO,
+            [9999, a, a, a, a, 0, 0, 0, 0]), 16);
+        assert_eq!(call(&mut core,
+            f::MACH_VOUCHER_ATTR_COMMAND,
+            [task, port, 1, 0, a, 0, a + 64, a + 128, 0]),
+            46);
+        assert_eq!(call(&mut core,
+            f::MACH_VOUCHER_ATTR_COMMAND,
+            [task, 9999, 1, 0, a, 0, a + 64, a + 128, 0]),
+            15);
+        assert_eq!(call(&mut core,
+            f::MACH_VOUCHER_ATTR_COMMAND,
+            [task, port, 1, 0, a, 0, a + 64, 0, 0]), 4);
     }
 }
