@@ -6378,7 +6378,33 @@ pub mod libsys_fn {
     pub const OBJC_SET_EXCEPTION_MATCHER: u32 = 2412;
     pub const OBJC_SET_EXCEPTION_PREPROCESSOR: u32 = 2413;
     pub const OBJC_SET_FORWARD_HANDLER: u32 = 2414;
-    pub const LAST: u32 = 2414;
+        // Next named family in registry
+    // order past objc_setForwardHandler,
+    // re-verified registry-only and
+    // unwired: objc_setUncaughtExceptionHandler,
+    // objc_set_collection_ratio,
+    // objc_set_collection_threshold,
+    // objc_startCollectorThread,
+    // objc_start_collector_thread,
+    // objc_unregisterThreadWithCollector
+    // (objc_setHook_getClass,
+    // objc_setHook_getImageName and
+    // objc_setHook_lazyClassNamer
+    // between them are already wired
+    // SET_HOOK in objc-runtime, and
+    // objc_storeWeak, objc_sync_enter,
+    // objc_sync_exit and objc_terminate
+    // after them are already wired,
+    // skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJC_SET_UNCAUGHT_EXCEPTION_HANDLER: u32 = 2415;
+    pub const OBJC_SET_COLLECTION_RATIO_LEGACY: u32 = 2416;
+    pub const OBJC_SET_COLLECTION_THRESHOLD_LEGACY: u32 = 2417;
+    pub const OBJC_START_COLLECTOR_THREAD: u32 = 2418;
+    pub const OBJC_START_COLLECTOR_THREAD_LEGACY: u32 = 2419;
+    pub const OBJC_UNREGISTER_THREAD_WITH_COLLECTOR: u32 = 2420;
+    pub const LAST: u32 = 2420;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8146,6 +8172,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_objc_setExceptionMatcher" => f::OBJC_SET_EXCEPTION_MATCHER,
         "_objc_setExceptionPreprocessor" => f::OBJC_SET_EXCEPTION_PREPROCESSOR,
         "_objc_setForwardHandler" => f::OBJC_SET_FORWARD_HANDLER,
+        "_objc_setUncaughtExceptionHandler" => f::OBJC_SET_UNCAUGHT_EXCEPTION_HANDLER,
+        "_objc_set_collection_ratio" => f::OBJC_SET_COLLECTION_RATIO_LEGACY,
+        "_objc_set_collection_threshold" => f::OBJC_SET_COLLECTION_THRESHOLD_LEGACY,
+        "_objc_startCollectorThread" => f::OBJC_START_COLLECTOR_THREAD,
+        "_objc_start_collector_thread" => f::OBJC_START_COLLECTOR_THREAD_LEGACY,
+        "_objc_unregisterThreadWithCollector" => f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
