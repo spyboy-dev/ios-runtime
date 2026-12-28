@@ -6023,7 +6023,26 @@ pub mod libsys_fn {
     pub const MALLOC_ZONE_STATISTICS: u32 = 2298;
     pub const MALLOC_ZONE_UNREGISTER: u32 = 2299;
     pub const MALLOC_ZONE_VALLOC: u32 = 2300;
-    pub const LAST: u32 = 2300;
+    // Next named family in registry
+    // order past malloc_zone_valloc,
+    // re-verified registry-only and
+    // unwired (mblen/mbr_* modelled
+    // identities/mb*/mem* base forms
+    // already wired):
+    // mbr_check_service_membership,
+    // mbr_sid_to_string,
+    // mbr_string_to_sid, memmove_sse_np,
+    // memset_pattern16_sse_np,
+    // memset_pattern4_sse_np.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MBR_CHECK_SERVICE_MEMBERSHIP: u32 = 2301;
+    pub const MBR_SID_TO_STRING: u32 = 2302;
+    pub const MBR_STRING_TO_SID: u32 = 2303;
+    pub const MEMMOVE_SSE_NP: u32 = 2304;
+    pub const MEMSET_PATTERN16_SSE_NP: u32 = 2305;
+    pub const MEMSET_PATTERN4_SSE_NP: u32 = 2306;
+    pub const LAST: u32 = 2306;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7663,6 +7682,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::MALLOC_ZONE_UNREGISTER,
         "_malloc_zone_valloc" =>
             f::MALLOC_ZONE_VALLOC,
+        "_mbr_check_service_membership" =>
+            f::MBR_CHECK_SERVICE_MEMBERSHIP,
+        "_mbr_sid_to_string" =>
+            f::MBR_SID_TO_STRING,
+        "_mbr_string_to_sid" =>
+            f::MBR_STRING_TO_SID,
+        "_memmove_sse_np" => f::MEMMOVE_SSE_NP,
+        "_memset_pattern16_sse_np" =>
+            f::MEMSET_PATTERN16_SSE_NP,
+        "_memset_pattern4_sse_np" =>
+            f::MEMSET_PATTERN4_SSE_NP,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
