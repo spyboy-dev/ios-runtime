@@ -8475,6 +8475,25 @@ impl MemFile {
 /// end, so EOF (last writer gone) and EPIPE (last reader
 /// gone) are observable instead of every empty read
 /// looking like EOF.
+/// One notify_register_* registration:
+/// its name, whether a post is waiting
+/// for notify_check, the pipe a
+/// file-descriptor registration is
+/// delivered through, and the
+/// (queue, handler) a dispatch
+/// registration recorded. Dispatch
+/// handlers are never invoked (no
+/// guest callback delivery from this
+/// bridge yet); a post only sets the
+/// pending flag, stated plainly.
+#[allow(dead_code)]
+struct NotifyToken {
+    name: String,
+    pending: bool,
+    pipe: Option<u64>,
+    dispatch: Option<(u64, u64)>,
+}
+
 struct PipeBuf {
     buf: VecDeque<u8>,
     readers: usize,
@@ -9845,7 +9864,9 @@ pub struct LibSysState {
     msg_keys: HashMap<i32, i32>,
     next_msg_id: i32,
     printf_domains: HashMap<u64, HashMap<i32, u64>>,
-    notify_tokens: HashMap<i32, bool>,
+    notify_tokens: HashMap<i32, NotifyToken>,
+    next_notify_token: i32,
+    notify_states: HashMap<String, u64>,
     /// regcomp(3) compiled patterns by guest
     /// regex_t address; regfree drops the entry.
     regex_compiled: HashMap<u64, CompiledRegex>,
@@ -10342,6 +10363,8 @@ impl LibSysState {
             next_msg_id: 1,
             printf_domains: HashMap::new(),
             notify_tokens: HashMap::new(),
+            next_notify_token: 1,
+            notify_states: HashMap::new(),
             regex_compiled: HashMap::new(),
             sched_policy: 1,
             sched_priority: 31,
@@ -52213,8 +52236,8 @@ fn call_libsys_fn_tail(
             // notify_cancel(token): drop a
             // registered token, answering
             // NOTIFY_STATUS_OK (0). Unknown
-            // tokens (no notify_register_*
-            // has minted one yet) answer
+            // or already-cancelled tokens
+            // answer
             // NOTIFY_STATUS_INVALID_TOKEN
             // (2), the notify.h values.
             let mut state = cell.borrow_mut();
@@ -52245,9 +52268,9 @@ fn call_libsys_fn_tail(
                 match state.libsys.notify_tokens
                     .get_mut(&(x[0] as i32))
                 {
-                    Some(flag) => {
-                        let value = *flag as i32;
-                        *flag = false;
+                    Some(entry) => {
+                        let value = entry.pending as i32;
+                        entry.pending = false;
                         let _ = core.write_bytes(
                             x[1],
                             &value.to_le_bytes());
@@ -52255,6 +52278,252 @@ fn call_libsys_fn_tail(
                     }
                     None => 2,
                 }
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_GET_STATE => {
+            // notify_get_state(token,
+            // &state64): write the 64-bit
+            // state registered for the
+            // token's name (0 until a
+            // notify_set_state lands),
+            // answering NOTIFY_STATUS_OK
+            // (0). Null out answers
+            // NOTIFY_STATUS_NULL_INPUT
+            // (10); unknown token answers
+            // NOTIFY_STATUS_INVALID_TOKEN
+            // (2) and writes nothing.
+            let state = cell.borrow();
+            let status = if x[1] == 0 {
+                10
+            } else {
+                match state.libsys.notify_tokens
+                    .get(&(x[0] as i32))
+                {
+                    Some(entry) => {
+                        let value = state.libsys
+                            .notify_states
+                            .get(&entry.name)
+                            .copied().unwrap_or(0);
+                        let _ = core.write_bytes(
+                            x[1],
+                            &value.to_le_bytes());
+                        0
+                    }
+                    None => 2,
+                }
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_IS_VALID_TOKEN => {
+            // notify_is_valid_token(token):
+            // true only for a live
+            // registered token.
+            let state = cell.borrow();
+            ret(gate, state.libsys.notify_tokens
+                .contains_key(&(x[0] as i32)) as u64);
+        }
+        f::NOTIFY_POST => {
+            // notify_post(name): mark every
+            // token registered for the name
+            // pending and deliver the token
+            // int to file-descriptor
+            // registrations through their
+            // pipe. Posting a name with no
+            // registrants still answers
+            // NOTIFY_STATUS_OK (0); a null
+            // or empty name answers
+            // NOTIFY_STATUS_INVALID_NAME
+            // (1). Dispatch handlers are
+            // not invoked (stated limit on
+            // NotifyToken); their pending
+            // flag is set for notify_check.
+            let name = if x[0] == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, x[0])
+            };
+            let mut state = cell.borrow_mut();
+            let status = if name.is_empty() {
+                1
+            } else {
+                let mut deliveries = Vec::new();
+                for (token, entry) in state.libsys
+                    .notify_tokens.iter_mut()
+                {
+                    if entry.name == name {
+                        entry.pending = true;
+                        if let Some(pipe) = entry.pipe {
+                            deliveries.push((*token, pipe));
+                        }
+                    }
+                }
+                for (token, pipe) in deliveries {
+                    if let Some(buf) = state.libsys
+                        .pipes.get_mut(&pipe)
+                    {
+                        buf.buf.extend(
+                            token.to_le_bytes());
+                    }
+                }
+                0
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_REGISTER_CHECK => {
+            // notify_register_check(name,
+            // &token): mint a token whose
+            // first notify_check answers 1
+            // (the initial-state check),
+            // then tracks notify_post.
+            // Null/empty name answers
+            // NOTIFY_STATUS_INVALID_NAME
+            // (1); null out answers
+            // NOTIFY_STATUS_NULL_INPUT
+            // (10).
+            let name = if x[0] == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, x[0])
+            };
+            let mut state = cell.borrow_mut();
+            let status = if name.is_empty() {
+                1
+            } else if x[1] == 0 {
+                10
+            } else {
+                let token = state.libsys
+                    .next_notify_token;
+                state.libsys.next_notify_token += 1;
+                state.libsys.notify_tokens.insert(
+                    token, NotifyToken {
+                        name, pending: true,
+                        pipe: None, dispatch: None,
+                    });
+                let _ = core.write_bytes(x[1],
+                    &token.to_le_bytes());
+                0
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_REGISTER_DISPATCH => {
+            // notify_register_dispatch(name,
+            // &token, queue, handler): mint
+            // a token recording the queue
+            // and handler. Stated limit:
+            // the handler is never invoked
+            // (no guest callback delivery
+            // from this bridge yet); a post
+            // sets the pending flag, so
+            // notify_check/cancel/get_state
+            // round-trip for real. Null
+            // handler answers
+            // NOTIFY_STATUS_INVALID_REQUEST
+            // (6); name/out as above.
+            let name = if x[0] == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, x[0])
+            };
+            let mut state = cell.borrow_mut();
+            let status = if name.is_empty() {
+                1
+            } else if x[1] == 0 {
+                10
+            } else if x[3] == 0 {
+                6
+            } else {
+                let token = state.libsys
+                    .next_notify_token;
+                state.libsys.next_notify_token += 1;
+                state.libsys.notify_tokens.insert(
+                    token, NotifyToken {
+                        name, pending: false,
+                        pipe: None,
+                        dispatch: Some((x[2], x[3])),
+                    });
+                let _ = core.write_bytes(x[1],
+                    &token.to_le_bytes());
+                0
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_REGISTER_FILE_DESCRIPTOR => {
+            // notify_register_file_descriptor
+            // (name, &fd, flags, &token):
+            // mint a token delivered through
+            // a real guest pipe: each post
+            // writes the token int to the
+            // fd. NOTIFY_REUSE (1) reuses
+            // the pipe write end already in
+            // *fd (anything else answers
+            // NOTIFY_STATUS_INVALID_FILE
+            // (4)); unknown flag bits answer
+            // NOTIFY_STATUS_INVALID_REQUEST
+            // (6); name/null outs as above.
+            let name = if x[0] == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, x[0])
+            };
+            let flags = x[2] as i32;
+            let mut state = cell.borrow_mut();
+            let status = if name.is_empty() {
+                1
+            } else if x[1] == 0 || x[3] == 0 {
+                10
+            } else if flags & !1 != 0 {
+                6
+            } else if flags == 1 {
+                let reused = i32::from_le_bytes(
+                    core.read_bytes(x[1], 4)
+                        .unwrap_or_default()
+                        .try_into()
+                        .unwrap_or([0; 4]));
+                match state.libsys.fds.get(&reused) {
+                    Some(Fd::PipeWrite(pipe)) => {
+                        let pipe = *pipe;
+                        let token = state.libsys
+                            .next_notify_token;
+                        state.libsys
+                            .next_notify_token += 1;
+                        state.libsys.notify_tokens
+                            .insert(token, NotifyToken {
+                                name, pending: false,
+                                pipe: Some(pipe),
+                                dispatch: None,
+                            });
+                        let _ = core.write_bytes(
+                            x[3],
+                            &token.to_le_bytes());
+                        0
+                    }
+                    _ => 4,
+                }
+            } else {
+                let pipe = state.libsys.next_pipe;
+                state.libsys.next_pipe += 1;
+                state.libsys.pipes.insert(pipe,
+                    PipeBuf {
+                        buf: VecDeque::new(),
+                        readers: 1, writers: 1,
+                    });
+                let fd = state.libsys
+                    .alloc_fd(Fd::PipeRead(pipe));
+                let token = state.libsys
+                    .next_notify_token;
+                state.libsys.next_notify_token += 1;
+                state.libsys.notify_tokens.insert(
+                    token, NotifyToken {
+                        name, pending: false,
+                        pipe: Some(pipe),
+                        dispatch: None,
+                    });
+                let _ = core.write_bytes(x[1],
+                    &fd.to_le_bytes());
+                let _ = core.write_bytes(x[3],
+                    &token.to_le_bytes());
+                0
             };
             ret_i64(gate, status);
         }
@@ -90194,7 +90463,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_CHECK);
+                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90492,7 +90761,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_CHECK);
+                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90904,7 +91173,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_CHECK);
+                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -91441,7 +91710,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_CHECK);
+                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91811,7 +92080,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_CHECK);
+                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96282,7 +96551,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_CHECK);
+                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -98125,7 +98394,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_CHECK);
+                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -98485,7 +98754,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_CHECK);
+                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98900,7 +99169,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_CHECK);
+                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99021,7 +99290,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::NOTIFY_CHECK);
+            f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99119,7 +99388,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_CHECK);
+                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99304,7 +99573,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_CHECK);
+                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99428,7 +99697,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_CHECK);
+                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99550,7 +99819,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_CHECK);
+                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99683,7 +99952,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_CHECK);
+                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100211,7 +100480,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::NOTIFY_CHECK);
+        assert_eq!(f::LAST, f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100319,6 +100588,203 @@ mod tests {
             .try_into().unwrap()), -1);
         assert_eq!(call(&mut core, f::NOTIFY_CHECK,
             [7, 0, 0, 0, 0, 0, 0, 0, 0]), 10);
+    }
+
+
+    #[test]
+    fn notify_get_state_is_valid_post_register_check_dispatch_file_descriptor_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_notify_get_state",
+             f::NOTIFY_GET_STATE),
+            ("_notify_is_valid_token",
+             f::NOTIFY_IS_VALID_TOKEN),
+            ("_notify_post", f::NOTIFY_POST),
+            ("_notify_register_check",
+             f::NOTIFY_REGISTER_CHECK),
+            ("_notify_register_dispatch",
+             f::NOTIFY_REGISTER_DISPATCH),
+            ("_notify_register_file_descriptor",
+             f::NOTIFY_REGISTER_FILE_DESCRIPTOR),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let cstr = |core: &mut BridgeCore,
+                    text: &str| -> u64 {
+            let addr = core.data_alloc(
+                text.len() + 1, 1);
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(addr, &bytes).unwrap();
+            addr
+        };
+        let read_i32 = |core: &mut BridgeCore,
+                        addr: u64| -> i32 {
+            i32::from_le_bytes(core
+                .read_bytes(addr, 4).unwrap()
+                .try_into().unwrap())
+        };
+        let name_a = cstr(&mut core, "com.example.a");
+        let name_b = cstr(&mut core, "com.example.b");
+        let name_c = cstr(&mut core, "com.example.c");
+        let empty = cstr(&mut core, "");
+        let slot = core.data_alloc(8, 8);
+        let check_slot = core.data_alloc(4, 4);
+        // register_check mints a valid
+        // token; first check is the
+        // initial 1, then 0 until a post.
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_CHECK,
+            [name_a, slot, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let token_a = read_i32(&mut core, slot);
+        assert!(token_a > 0);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_IS_VALID_TOKEN,
+            [token_a as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_IS_VALID_TOKEN,
+            [9999, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [token_a as u64, check_slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_i32(&mut core, check_slot), 1);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [token_a as u64, check_slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_i32(&mut core, check_slot), 0);
+        // Post to another name does not
+        // wake it; post to its name does.
+        assert_eq!(call(&mut core, f::NOTIFY_POST,
+            [name_b, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [token_a as u64, check_slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_i32(&mut core, check_slot), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_POST,
+            [name_a, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [token_a as u64, check_slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_i32(&mut core, check_slot), 1);
+        // get_state: 0 before any
+        // set_state; unknown 2, null 10.
+        core.write_bytes(slot,
+            &(-1i64).to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core,
+            f::NOTIFY_GET_STATE,
+            [token_a as u64, slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i64::from_le_bytes(core
+            .read_bytes(slot, 8).unwrap()
+            .try_into().unwrap()), 0);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_GET_STATE,
+            [9999, slot, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_GET_STATE,
+            [token_a as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            10);
+        // register_dispatch mints a real
+        // token; handler delivery is the
+        // stated limit, pending/check and
+        // cancel round-trip.
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_DISPATCH,
+            [name_b, slot, 0x1234, 0x5678,
+             0, 0, 0, 0, 0]), 0);
+        let token_b = read_i32(&mut core, slot);
+        assert!(token_b > 0 && token_b != token_a);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [token_b as u64, check_slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_i32(&mut core, check_slot), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_POST,
+            [name_b, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [token_b as u64, check_slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_i32(&mut core, check_slot), 1);
+        assert_eq!(call(&mut core, f::NOTIFY_CANCEL,
+            [token_b as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_IS_VALID_TOKEN,
+            [token_b as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // register_file_descriptor: a post
+        // really writes the token int to
+        // the fd, read back exact.
+        let fd_slot = core.data_alloc(4, 4);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_FILE_DESCRIPTOR,
+            [name_c, fd_slot, 0, slot,
+             0, 0, 0, 0, 0]), 0);
+        let fd = read_i32(&mut core, fd_slot);
+        let token_c = read_i32(&mut core, slot);
+        assert!(fd >= 3 && token_c > 0);
+        assert_eq!(call(&mut core, f::NOTIFY_POST,
+            [name_c, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let buf = core.data_alloc(4, 4);
+        assert_eq!(call(&mut core, f::READ,
+            [fd as u64, buf, 4, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(read_i32(&mut core, buf), token_c);
+        assert_eq!(call(&mut core, f::NOTIFY_CANCEL,
+            [token_c as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        // Error values: invalid name 1,
+        // null input 10, invalid request
+        // 6, invalid file 4.
+        assert_eq!(call(&mut core, f::NOTIFY_POST,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, f::NOTIFY_POST,
+            [empty, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_CHECK,
+            [0, slot, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_CHECK,
+            [name_a, 0, 0, 0, 0, 0, 0, 0, 0]), 10);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_DISPATCH,
+            [name_b, slot, 0x1234, 0,
+             0, 0, 0, 0, 0]), 6);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_FILE_DESCRIPTOR,
+            [name_c, fd_slot, 8, slot,
+             0, 0, 0, 0, 0]), 6);
+        core.write_bytes(fd_slot,
+            &9999i32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_FILE_DESCRIPTOR,
+            [name_c, fd_slot, 1, slot,
+             0, 0, 0, 0, 0]), 4);
+        // Cancel the check token for real.
+        assert_eq!(call(&mut core, f::NOTIFY_CANCEL,
+            [token_a as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core, f::NOTIFY_CANCEL,
+            [token_a as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            2);
     }
 
 }
