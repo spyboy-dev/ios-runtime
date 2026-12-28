@@ -6644,7 +6644,35 @@ pub mod libsys_fn {
     pub const PROPERTY_COPY_ATTRIBUTE_VALUE: u32 = 2496;
     pub const PROPERTY_GET_ATTRIBUTES: u32 = 2497;
     pub const PROPERTY_GET_NAME: u32 = 2498;
-    pub const LAST: u32 = 2498;
+    // Next in registry order past
+    // property_getName, re-verified
+    // registry-only and unwired
+    // (not in guest_libsystem, not in
+    // objc-runtime direct):
+    // protocol_addProperty,
+    // protocol_copyMethodDescriptionList,
+    // protocol_copyPropertyList,
+    // protocol_copyPropertyList2,
+    // protocol_copyProtocolList,
+    // protocol_getMethodDescription.
+    // Skipped already wired in
+    // objc-runtime between them:
+    // protocol_addMethodDescription,
+    // protocol_addProtocol,
+    // protocol_conformsToProtocol
+    // (protocol_getName,
+    // protocol_getProperty,
+    // protocol_isEqual, pselect,
+    // psignal, psort* follow).
+    // Handlers follow next; nothing
+    // faked.
+    pub const PROTOCOL_ADD_PROPERTY: u32 = 2499;
+    pub const PROTOCOL_COPY_METHOD_DESCRIPTION_LIST: u32 = 2500;
+    pub const PROTOCOL_COPY_PROPERTY_LIST: u32 = 2501;
+    pub const PROTOCOL_COPY_PROPERTY_LIST2: u32 = 2502;
+    pub const PROTOCOL_COPY_PROTOCOL_LIST: u32 = 2503;
+    pub const PROTOCOL_GET_METHOD_DESCRIPTION: u32 = 2504;
+    pub const LAST: u32 = 2504;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8503,6 +8531,18 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_property_getAttributes" =>
             f::PROPERTY_GET_ATTRIBUTES,
         "_property_getName" => f::PROPERTY_GET_NAME,
+        "_protocol_addProperty" =>
+            f::PROTOCOL_ADD_PROPERTY,
+        "_protocol_copyMethodDescriptionList" =>
+            f::PROTOCOL_COPY_METHOD_DESCRIPTION_LIST,
+        "_protocol_copyPropertyList" =>
+            f::PROTOCOL_COPY_PROPERTY_LIST,
+        "_protocol_copyPropertyList2" =>
+            f::PROTOCOL_COPY_PROPERTY_LIST2,
+        "_protocol_copyProtocolList" =>
+            f::PROTOCOL_COPY_PROTOCOL_LIST,
+        "_protocol_getMethodDescription" =>
+            f::PROTOCOL_GET_METHOD_DESCRIPTION,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
