@@ -9266,6 +9266,20 @@ struct FilesecObject {
 /// buf_addr is the static result buffer
 /// catgets copies into, 0 until first use.
 /// See CATOPEN.
+/// One mpool page pool: bridge-held
+/// behind the MPOOL handle mpool_new
+/// hands out. Pages are in-memory
+/// zeroed buffers by page number;
+/// dirty tracks MPOOL_DIRTY puts.
+/// See MPOOL_NEW.
+struct MpoolObject {
+    pages: HashMap<u64, u64>,
+    dirty: HashSet<u64>,
+    filter_in: u64,
+    filter_out: u64,
+    path: Option<String>,
+}
+
 struct CatalogObject {
     sets: Vec<(i32, Vec<(i32, String)>)>,
     buf_addr: u64,
@@ -9721,6 +9735,7 @@ pub struct LibSysState {
     /// APPEND and globfree free exactly what glob
     /// allocated.
     glob_allocs: HashMap<u64, (u64, Vec<u64>, u64)>,
+    mpools: HashMap<u64, MpoolObject>,
     /// regcomp(3) compiled patterns by guest
     /// regex_t address; regfree drops the entry.
     regex_compiled: HashMap<u64, CompiledRegex>,
@@ -10211,6 +10226,7 @@ impl LibSysState {
             asctime_addr: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
+            mpools: HashMap::new(),
             regex_compiled: HashMap::new(),
             sched_policy: 1,
             sched_priority: 31,
@@ -51400,6 +51416,137 @@ fn call_libsys_fn_tail(
                 ret(gate, copied as u64);
             }
         }
+
+        f::MKDIRX_NP | f::MKFIFOX_NP => {
+            // mkdirx_np(path, filesec) and
+            // mkfifox_np(path, filesec): the
+            // filesec form of mkdir/mkfifo.
+            // Creation is real in the guest
+            // sandbox (default mode); the
+            // filesec properties are not
+            // applied, stated plainly.
+            // Null path EFAULT, empty
+            // ENOENT, system tree EROFS.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            let path = read_cstr_lossy(core, x[0]);
+            if path.is_empty() {
+                fail(core, &mut state, gate, ENOENT);
+                return Ok(());
+            }
+            let (host, under_system) = match state
+                .libsys.resolve_path_checked(&path, false)
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    fail(core, &mut state, gate, e);
+                    return Ok(());
+                }
+            };
+            if under_system {
+                fail(core, &mut state, gate, EROFS);
+                return Ok(());
+            }
+            let result = if index == f::MKDIRX_NP {
+                std::fs::create_dir(&host)
+                    .map_err(|e| errno_of(&e))
+            } else {
+                match std::ffi::CString::new(
+                    host.as_os_str().as_encoded_bytes())
+                {
+                    Ok(cpath) => {
+                        let rc = unsafe {
+                            libc::mkfifo(cpath.as_ptr(),
+                                0o666 as libc::mode_t)
+                        };
+                        if rc == 0 {
+                            Ok(())
+                        } else {
+                            Err(errno_of(
+                                &std::io::Error::
+                                    last_os_error()))
+                        }
+                    }
+                    Err(_) => Err(EINVAL),
+                }
+            };
+            match result {
+                Ok(()) => ret(gate, 0),
+                Err(e) => {
+                    fail(core, &mut state, gate, e)
+                }
+            }
+        }
+        f::MODFL => {
+            // modfl(x, &iptr): long double
+            // is double on arm64 Darwin, so
+            // this is modf exactly: fraction
+            // in v0, integral part stored.
+            let a = arg_f64(gate, 0);
+            if x[0] != 0 {
+                put_bytes(core, x[0],
+                    &a.trunc().to_le_bytes());
+            }
+            ret_f64(gate, a.fract());
+        }
+        f::MOUNT => {
+            // mount(type, dir, flags, data):
+            // mounting is privileged and
+            // the guest sandbox has no mount
+            // table to change, so EPERM
+            // rather than a faked mount.
+            // Null type/dir judged EFAULT
+            // first.
+            let errno = if x[0] == 0 || x[1] == 0 {
+                EFAULT
+            } else {
+                EPERM
+            };
+            let mut state = cell.borrow_mut();
+            state.libsys.set_errno(core, errno);
+            ret_i64(gate, -1);
+        }
+        f::MPOOL_CLOSE => {
+            // mpool_close(mp): drop the
+            // in-memory page pool (see
+            // MPOOL_NEW for the model).
+            // Unknown handle EINVAL.
+            let mut state = cell.borrow_mut();
+            if state.libsys.mpools.remove(&x[0])
+                .is_some()
+            {
+                ret(gate, 0);
+            } else {
+                state.libsys.set_errno(core, EINVAL);
+                ret_i64(gate, -1);
+            }
+        }
+        f::MPOOL_FILTER => {
+            // mpool_filter(mp, pgin, pgout):
+            // record the page filter
+            // callbacks on the pool. They
+            // are never run: pages are
+            // in-memory and unbacked, so no
+            // page-in/out event exists to
+            // filter, stated plainly.
+            // Unknown handle EINVAL.
+            let mut state = cell.borrow_mut();
+            match state.libsys.mpools.get_mut(&x[0]) {
+                Some(pool) => {
+                    pool.filter_in = x[1];
+                    pool.filter_out = x[2];
+                    ret(gate, 0);
+                }
+                None => {
+                    state.libsys
+                        .set_errno(core, EINVAL);
+                    ret_i64(gate, -1);
+                }
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -89336,7 +89483,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_STRNCPY_ZEROFILL);
+                   f::MPOOL_FILTER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89634,7 +89781,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_STRNCPY_ZEROFILL);
+                   f::MPOOL_FILTER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90046,7 +90193,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_STRNCPY_ZEROFILL);
+                   f::MPOOL_FILTER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90583,7 +90730,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_STRNCPY_ZEROFILL);
+                   f::MPOOL_FILTER);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90953,7 +91100,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_STRNCPY_ZEROFILL);
+                   f::MPOOL_FILTER);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95424,7 +95571,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_STRNCPY_ZEROFILL);
+                   f::MPOOL_FILTER);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97267,7 +97414,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_STRNCPY_ZEROFILL);
+                   f::MPOOL_FILTER);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97627,7 +97774,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_STRNCPY_ZEROFILL);
+                   f::MPOOL_FILTER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98042,7 +98189,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_STRNCPY_ZEROFILL);
+                   f::MPOOL_FILTER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98163,7 +98310,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::MIG_STRNCPY_ZEROFILL);
+            f::MPOOL_FILTER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98261,7 +98408,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_STRNCPY_ZEROFILL);
+                   f::MPOOL_FILTER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98446,7 +98593,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_STRNCPY_ZEROFILL);
+                   f::MPOOL_FILTER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98570,7 +98717,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_STRNCPY_ZEROFILL);
+                   f::MPOOL_FILTER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98692,7 +98839,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_STRNCPY_ZEROFILL);
+                   f::MPOOL_FILTER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98825,7 +98972,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_STRNCPY_ZEROFILL);
+                   f::MPOOL_FILTER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98907,6 +99054,112 @@ mod tests {
         assert_eq!(call(&mut core,
             f::MIG_STRNCPY_ZEROFILL,
             [dst, src, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
+
+    #[test]
+    fn mkdirx_np_mkfifox_np_modfl_mount_mpool_close_mpool_filter_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_mkdirx_np", f::MKDIRX_NP),
+            ("_mkfifox_np", f::MKFIFOX_NP),
+            ("_modfl", f::MODFL),
+            ("_mount", f::MOUNT),
+            ("_mpool_close", f::MPOOL_CLOSE),
+            ("_mpool_filter", f::MPOOL_FILTER),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::MPOOL_FILTER);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            let addr = call(core, f::ERROR_FN,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+            i32::from_le_bytes(core
+                .read_bytes(addr, 4).unwrap()
+                .try_into().unwrap())
+        };
+        let root = std::env::temp_dir().join(
+            format!("ios-runtime-mkdirx-test-{}",
+                    std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let out = core.data_alloc(1024, 8);
+        let dir = out;
+        core.write_bytes(dir, b"made\0").unwrap();
+        assert_eq!(call(&mut core, f::MKDIRX_NP,
+            [dir, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert!(root.join("made").is_dir());
+        // Second create: EEXIST.
+        assert_eq!(call(&mut core, f::MKDIRX_NP,
+            [dir, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EEXIST);
+        let fifo = out + 64;
+        core.write_bytes(fifo, b"pipe\0").unwrap();
+        assert_eq!(call(&mut core, f::MKFIFOX_NP,
+            [fifo, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert!(root.join("pipe").exists());
+        assert_eq!(call(&mut core, f::MKDIRX_NP,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        let _ = std::fs::remove_dir_all(&root);
+        // modfl: fraction in v0, integral
+        // stored; negative keeps sign.
+        let iptr = out + 128;
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::MODFL as u64,
+            x: [iptr, 0, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0,
+            v: [(-2.75f64).to_bits() as u128,
+                0, 0, 0, 0, 0, 0, 0],
+            sp: 0, lr: 0,
+        };
+        call_libsys_fn(&cell, &mut core,
+            f::MODFL, &mut gate).unwrap();
+        assert_eq!(f64::from_bits(gate.v[0] as u64),
+                   -0.75);
+        assert_eq!(f64::from_le_bytes(core
+            .read_bytes(iptr, 8).unwrap()
+            .try_into().unwrap()), -2.0);
+        // mount: EPERM, null EFAULT.
+        let ty = out + 192;
+        core.write_bytes(ty, b"hfs\0").unwrap();
+        assert_eq!(call(&mut core, f::MOUNT,
+            [ty, dir, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EPERM);
+        assert_eq!(call(&mut core, f::MOUNT,
+            [0, dir, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // mpool close/filter on unknown
+        // handles: EINVAL (real pool
+        // round trip is the next batch).
+        assert_eq!(call(&mut core, f::MPOOL_CLOSE,
+            [0x1234, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::MPOOL_FILTER,
+            [0x1234, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
     }
 
 }
