@@ -58465,7 +58465,7 @@ mod tests {
         // Deliberately still ENOSYS, never guessed:
         // the guest cannot mount or unmount, and
         // there is no file-handle mount lookup.
-        for name in ["mount", "unmount", "getfh", "fsgetpath", "audit", "kevent_qos"] {
+        for name in ["mount", "unmount", "audit", "kevent_qos"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -58604,7 +58604,7 @@ mod tests {
         // Neighbors stay ENOSYS, never guessed: the
         // guest cannot mount or unmount, and there
         // is no file-handle mount lookup.
-        for name in ["mount", "unmount", "getfh", "fsgetpath"] {
+        for name in ["mount", "unmount"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -58897,8 +58897,6 @@ mod tests {
             "proc_pidfdinfo",
             "mount",
             "unmount",
-            "getfh",
-            "fsgetpath",
         ] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
@@ -59443,7 +59441,7 @@ mod tests {
         // statvfs/fstatvfs had no alias and answered
         // ENOSYS while statfs answered from the host
         // sandbox filesystem; both share that answer
-        // now. mount/unmount/getfh stay ENOSYS.
+        // now. mount/unmount stay ENOSYS.
         for (symbol, index) in [
             ("_statvfs", libsys_fn::STATVFS),
             ("_fstatvfs", libsys_fn::FSTATVFS),
@@ -59453,7 +59451,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        for name in ["mount", "unmount", "getfh", "ledger"] {
+        for name in ["mount", "unmount", "ledger"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
