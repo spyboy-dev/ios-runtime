@@ -267,6 +267,50 @@ impl XCTPerformanceMeasurementTimestamp {
     }
 }
 
+/// A `XCTSourceCodeContext`: call stack count and location count held real as set. No call stack is captured.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct XCTSourceCodeContext {
+    call_stack_count: usize,
+    location_count: usize,
+}
+
+impl XCTSourceCodeContext {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_call_stack_count(&mut self, value: usize) {
+        self.call_stack_count = value;
+    }
+    pub fn call_stack_count(&self) -> usize { self.call_stack_count }
+    pub fn set_location_count(&mut self, value: usize) {
+        self.location_count = value;
+    }
+    pub fn location_count(&self) -> usize { self.location_count }
+    pub fn description(&self) -> String {
+        format!("<XCTSourceCodeContext: call_stack_count={}>", self.call_stack_count)
+    }
+}
+
+/// A `XCTSourceCodeFrame`: frame index and symbol count held real as set. No frame is captured.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct XCTSourceCodeFrame {
+    frame_index: i64,
+    symbol_count: usize,
+}
+
+impl XCTSourceCodeFrame {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_frame_index(&mut self, value: i64) {
+        self.frame_index = value;
+    }
+    pub fn frame_index(&self) -> i64 { self.frame_index }
+    pub fn set_symbol_count(&mut self, value: usize) {
+        self.symbol_count = value;
+    }
+    pub fn symbol_count(&self) -> usize { self.symbol_count }
+    pub fn description(&self) -> String {
+        format!("<XCTSourceCodeFrame: frame_index={}>", self.frame_index)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,5 +439,26 @@ mod tests {
         timestamp.set_seconds(2.5);
         assert_eq!(timestamp.seconds(), 2.5);
         assert!(timestamp.description().contains("XCTPerformanceMeasurementTimestamp"));
+    }
+
+    #[test]
+    fn source_code_context_and_frame_hold_real_values() {
+        let mut context = XCTSourceCodeContext::new();
+        assert_eq!(context.call_stack_count(), 0);
+        assert_eq!(context.location_count(), 0);
+        context.set_call_stack_count(12);
+        assert_eq!(context.call_stack_count(), 12);
+        context.set_location_count(1);
+        assert_eq!(context.location_count(), 1);
+        assert!(context.description().contains("XCTSourceCodeContext"));
+
+        let mut frame = XCTSourceCodeFrame::new();
+        assert_eq!(frame.frame_index(), 0);
+        assert_eq!(frame.symbol_count(), 0);
+        frame.set_frame_index(2);
+        assert_eq!(frame.frame_index(), 2);
+        frame.set_symbol_count(1);
+        assert_eq!(frame.symbol_count(), 1);
+        assert!(frame.description().contains("XCTSourceCodeFrame"));
     }
 }

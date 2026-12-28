@@ -299,3 +299,53 @@
         @"<XCTPerformanceMeasurementTimestamp: sequence=%ld>", (long)_sequence];
 }
 @end
+
+@implementation XCTSourceCodeContext
+// Call stack count and location count held real. No call stack is captured.
+- (id)init {
+    self = [super init];
+    if (self) { _callStackCount = 0; _locationCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)callStackCount { return _callStackCount; }
+- (void)setCallStackCount:(NSUInteger)value {
+    _callStackCount = value;
+}
+- (NSUInteger)locationCount { return _locationCount; }
+- (void)setLocationCount:(NSUInteger)value {
+    _locationCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTSourceCodeContext: call_stack_count=%lu>", (unsigned long)_callStackCount];
+}
+@end
+
+@implementation XCTSourceCodeFrame
+// Frame index and symbol count held real. No frame is captured.
+- (id)init {
+    self = [super init];
+    if (self) { _frameIndex = 0; _symbolCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)frameIndex { return _frameIndex; }
+- (void)setFrameIndex:(NSInteger)value {
+    _frameIndex = value;
+}
+- (NSUInteger)symbolCount { return _symbolCount; }
+- (void)setSymbolCount:(NSUInteger)value {
+    _symbolCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTSourceCodeFrame: frame_index=%ld>", (long)_frameIndex];
+}
+@end

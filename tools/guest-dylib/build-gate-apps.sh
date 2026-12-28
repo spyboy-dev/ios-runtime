@@ -846,3 +846,5 @@ build_one xctmemorymetric GateXCTMemoryMetricApp com.example.gate.xctmemorymetri
 build_one xctossignpostmetric GateXCTOSSignpostMetricApp com.example.gate.xctossignpostmetric arm64 "-framework XCTest"
 build_one xctperformancemeasurement GateXCTPerformanceMeasurementApp com.example.gate.xctperformancemeasurement arm64 "-framework XCTest"
 build_one xctperformancemeasurementtimestamp GateXCTPerformanceMeasurementTimestampApp com.example.gate.xctperformancemeasurementtimestamp arm64 "-framework XCTest"
+build_one xctsourcecodecontext GateXCTSourceCodeContextApp com.example.gate.xctsourcecodecontext arm64 "-framework XCTest"
+build_one xctsourcecodeframe GateXCTSourceCodeFrameApp com.example.gate.xctsourcecodeframe arm64 "-framework XCTest"

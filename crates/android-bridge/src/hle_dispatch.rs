@@ -1473,6 +1473,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "XCTOSSignpostMetric" => "NSObject",
         "XCTPerformanceMeasurement" => "NSObject",
         "XCTPerformanceMeasurementTimestamp" => "NSObject",
+        "XCTSourceCodeContext" => "NSObject",
+        "XCTSourceCodeFrame" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

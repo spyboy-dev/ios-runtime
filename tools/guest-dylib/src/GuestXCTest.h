@@ -170,4 +170,32 @@
 - (NSString *)description;
 @end
 
+@interface XCTSourceCodeContext : NSObject {
+@public
+    NSUInteger _callStackCount;
+    NSUInteger _locationCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)callStackCount;
+- (void)setCallStackCount:(NSUInteger)value;
+- (NSUInteger)locationCount;
+- (void)setLocationCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface XCTSourceCodeFrame : NSObject {
+@public
+    NSInteger _frameIndex;
+    NSUInteger _symbolCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)frameIndex;
+- (void)setFrameIndex:(NSInteger)value;
+- (NSUInteger)symbolCount;
+- (void)setSymbolCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
 #endif
