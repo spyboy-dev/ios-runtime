@@ -50859,7 +50859,8 @@ fn call_libsys_fn_tail(
             ret(gate, x[0]);
         }
         f::MEMSET_PATTERN16_SSE_NP
-        | f::MEMSET_PATTERN4_SSE_NP => {
+        | f::MEMSET_PATTERN4_SSE_NP
+        | f::MEMSET_PATTERN8_SSE_NP => {
             // SSE spellings of the pattern
             // fills: tile the pattern over
             // the destination, void.
@@ -50867,6 +50868,10 @@ fn call_libsys_fn_tail(
                 == f::MEMSET_PATTERN16_SSE_NP
             {
                 16
+            } else if index
+                == f::MEMSET_PATTERN8_SSE_NP
+            {
+                8
             } else {
                 4
             };
@@ -50881,6 +50886,231 @@ fn call_libsys_fn_tail(
                 put_bytes(core, x[0], &buf);
             }
             ret(gate, 0);
+        }
+        f::MEMSET_SSE_NP => {
+            // SSE spelling of memset: fill
+            // with the byte, return the
+            // destination.
+            let buf = vec![x[1] as u8; x[2] as usize];
+            put_bytes(core, x[0], &buf);
+            ret(gate, x[0]);
+        }
+        f::METHOD_COPY_ARGUMENT_TYPE
+        | f::METHOD_COPY_RETURN_TYPE
+        | f::METHOD_GET_ARGUMENT_TYPE
+        | f::METHOD_GET_DESCRIPTION => {
+            // Method slot layout matches
+            // objc-runtime direct: +0 SEL,
+            // +8 type-encoding cstr, +16 IMP.
+            // Tokens are return type first,
+            // then arguments (0=self @,
+            // 1=_cmd :, 2=first explicit);
+            // offsets in the encoding are
+            // skipped. Copy forms answer a
+            // heap cstr the guest frees, or
+            // NULL for a null method, a
+            // missing encoding, or an index
+            // past the last argument.
+            let types_ptr = if x[0] == 0 {
+                0
+            } else {
+                core.read_u64(x[0] + 8)
+                    .unwrap_or(0)
+            };
+            let encoding = if types_ptr == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, types_ptr)
+            };
+            let tokens: Vec<String> = {
+                let b = encoding.as_bytes();
+                let mut out = Vec::new();
+                let mut i = 0usize;
+                while i < b.len() {
+                    if b[i].is_ascii_digit() {
+                        i += 1;
+                        continue;
+                    }
+                    let start = i;
+                    while i < b.len()
+                        && matches!(b[i],
+                            b'r' | b'n' | b'N'
+                            | b'o' | b'O' | b'R'
+                            | b'V')
+                    {
+                        i += 1;
+                    }
+                    if i >= b.len() {
+                        break;
+                    }
+                    match b[i] {
+                        b'{' | b'(' | b'[' => {
+                            let close = match b[i] {
+                                b'{' => b'}',
+                                b'(' => b')',
+                                _ => b']',
+                            };
+                            let open = b[i];
+                            let mut depth = 0i32;
+                            while i < b.len() {
+                                if b[i] == b'"' {
+                                    i += 1;
+                                    while i < b.len()
+                                        && b[i] != b'"'
+                                    {
+                                        i += 1;
+                                    }
+                                } else if b[i] == open {
+                                    depth += 1;
+                                } else if b[i] == close {
+                                    depth -= 1;
+                                    if depth == 0 {
+                                        i += 1;
+                                        break;
+                                    }
+                                }
+                                i += 1;
+                            }
+                        }
+                        b'^' => {
+                            // Pointer: the pointee
+                            // type is part of the
+                            // same token; rescan
+                            // it as a nested type
+                            // by falling through
+                            // one more round.
+                            i += 1;
+                            if i < b.len()
+                                && matches!(b[i],
+                                    b'{' | b'(' | b'[')
+                            {
+                                let close =
+                                    match b[i] {
+                                        b'{' => b'}',
+                                        b'(' => b')',
+                                        _ => b']',
+                                    };
+                                let open = b[i];
+                                let mut depth = 0i32;
+                                while i < b.len() {
+                                    if b[i] == open {
+                                        depth += 1;
+                                    } else if b[i]
+                                        == close
+                                    {
+                                        depth -= 1;
+                                        if depth == 0 {
+                                            i += 1;
+                                            break;
+                                        }
+                                    }
+                                    i += 1;
+                                }
+                            } else if i < b.len() {
+                                i += 1;
+                            }
+                        }
+                        b'b' => {
+                            i += 1;
+                            while i < b.len()
+                                && b[i]
+                                    .is_ascii_digit()
+                            {
+                                i += 1;
+                            }
+                        }
+                        b'@' => {
+                            i += 1;
+                            if i < b.len()
+                                && b[i] == b'"'
+                            {
+                                i += 1;
+                                while i < b.len()
+                                    && b[i] != b'"'
+                                {
+                                    i += 1;
+                                }
+                                if i < b.len() {
+                                    i += 1;
+                                }
+                            } else if i < b.len()
+                                && b[i] == b'?'
+                            {
+                                i += 1;
+                            }
+                        }
+                        _ => {
+                            i += 1;
+                        }
+                    }
+                    out.push(encoding[start..i]
+                        .to_string());
+                }
+                out
+            };
+            if index == f::METHOD_GET_DESCRIPTION {
+                // objc_method_description
+                // {SEL name; char *types;} in
+                // arena storage the guest
+                // must not free; NULL method
+                // answers NULL.
+                if x[0] == 0 {
+                    ret(gate, 0);
+                } else {
+                    let sel = core.read_u64(x[0])
+                        .unwrap_or(0);
+                    let desc =
+                        core.data_alloc(16, 8);
+                    core.write_bytes(desc,
+                        &sel.to_le_bytes()).ok();
+                    core.write_bytes(desc + 8,
+                        &types_ptr.to_le_bytes())
+                        .ok();
+                    ret(gate, desc);
+                }
+            } else if index
+                == f::METHOD_GET_ARGUMENT_TYPE
+            {
+                // (method, index, dst, len):
+                // truncated copy, NUL-ended;
+                // out of range or null method
+                // leaves an empty string.
+                let token = tokens
+                    .get(x[1] as usize + 1)
+                    .map(String::as_str)
+                    .unwrap_or("");
+                if x[2] != 0 && x[3] > 0 {
+                    write_cstr(core, x[2], token,
+                        x[3] as usize);
+                }
+                ret(gate, 0);
+            } else {
+                let token = if index
+                    == f::METHOD_COPY_RETURN_TYPE
+                {
+                    tokens.first()
+                } else {
+                    tokens.get(x[1] as usize + 1)
+                };
+                match token {
+                    Some(token) => {
+                        let mut state =
+                            cell.borrow_mut();
+                        let addr = state.libsys
+                            .heap_alloc(core,
+                                token.len() as u64
+                                    + 1,
+                                16);
+                        if addr != 0 {
+                            write_cstr(core, addr,
+                                token,
+                                token.len() + 1);
+                        }
+                        ret(gate, addr);
+                    }
+                    None => ret(gate, 0),
+                }
+            }
         }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
@@ -87357,7 +87587,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87719,7 +87949,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -88106,7 +88336,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -88463,7 +88693,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -88610,7 +88840,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88818,7 +89048,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MEMSET_PATTERN4_SSE_NP);
+                   f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89116,7 +89346,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MEMSET_PATTERN4_SSE_NP);
+                   f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89528,7 +89758,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MEMSET_PATTERN4_SSE_NP);
+                   f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89821,7 +90051,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90065,7 +90295,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MEMSET_PATTERN4_SSE_NP);
+                   f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90214,7 +90444,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90435,7 +90665,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MEMSET_PATTERN4_SSE_NP);
+                   f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90705,7 +90935,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90978,7 +91208,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91255,7 +91485,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91543,7 +91773,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91894,7 +92124,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92332,7 +92562,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92650,7 +92880,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92924,7 +93154,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93226,7 +93456,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93590,7 +93820,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93882,7 +94112,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94162,7 +94392,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94402,7 +94632,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -94684,7 +94914,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94906,7 +95136,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MEMSET_PATTERN4_SSE_NP);
+                   f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95135,7 +95365,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95345,7 +95575,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95578,7 +95808,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95777,7 +96007,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95883,7 +96113,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95963,7 +96193,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96061,7 +96291,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96203,7 +96433,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96382,7 +96612,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96487,7 +96717,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96590,7 +96820,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96749,7 +96979,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MEMSET_PATTERN4_SSE_NP);
+                   f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96949,7 +97179,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97109,7 +97339,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MEMSET_PATTERN4_SSE_NP);
+                   f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97225,7 +97455,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97353,7 +97583,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97441,7 +97671,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97524,7 +97754,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MEMSET_PATTERN4_SSE_NP);
+                   f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97645,7 +97875,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::MEMSET_PATTERN4_SSE_NP);
+            f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97743,7 +97973,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MEMSET_PATTERN4_SSE_NP);
+                   f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97833,7 +98063,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MEMSET_PATTERN4_SSE_NP);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97928,7 +98158,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MEMSET_PATTERN4_SSE_NP);
+                   f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98027,5 +98257,128 @@ mod tests {
             [dst, pat, 20, 0, 0, 0, 0, 0, 0]);
         assert_eq!(core.read_bytes(dst, 20).unwrap(),
                    b"0123456789abcdef0123");
+    }
+
+    #[test]
+    fn memset_pattern8_sse_np_memset_sse_np_method_copy_argument_type_method_copy_return_type_method_get_argument_type_method_get_description_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_memset_pattern8_sse_np",
+             f::MEMSET_PATTERN8_SSE_NP),
+            ("_memset_sse_np", f::MEMSET_SSE_NP),
+            ("_method_copyArgumentType",
+             f::METHOD_COPY_ARGUMENT_TYPE),
+            ("_method_copyReturnType",
+             f::METHOD_COPY_RETURN_TYPE),
+            ("_method_getArgumentType",
+             f::METHOD_GET_ARGUMENT_TYPE),
+            ("_method_getDescription",
+             f::METHOD_GET_DESCRIPTION),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::METHOD_GET_DESCRIPTION);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let out = core.data_alloc(1024, 8);
+        // SSE pattern8 tiles, SSE memset
+        // fills and returns destination.
+        let pat = out;
+        core.write_bytes(pat, b"ABCDEFGH").unwrap();
+        let dst = out + 64;
+        call(&mut core, f::MEMSET_PATTERN8_SSE_NP,
+            [dst, pat, 20, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(dst, 20).unwrap(),
+                   b"ABCDEFGHABCDEFGHABCD");
+        assert_eq!(call(&mut core, f::MEMSET_SSE_NP,
+            [dst, 0x5a, 5, 0, 0, 0, 0, 0, 0]),
+            dst as i64);
+        assert_eq!(core.read_bytes(dst, 5).unwrap(),
+                   b"ZZZZZ");
+        // Method slot: SEL, types, IMP.
+        // Encoding: struct return, self,
+        // _cmd, int, pointer-to-struct.
+        let sel = out + 128;
+        core.write_bytes(sel, b"doThing:with:\0")
+            .unwrap();
+        let types = out + 192;
+        core.write_bytes(types,
+            b"{CGPoint=dd}40@0:8i16^{CGSize=dd}24\0")
+            .unwrap();
+        let method = out + 320;
+        core.write_bytes(method,
+            &sel.to_le_bytes()).unwrap();
+        core.write_bytes(method + 8,
+            &types.to_le_bytes()).unwrap();
+        core.write_bytes(method + 16,
+            &0x1234u64.to_le_bytes()).unwrap();
+        let read_back = |core: &BridgeCore,
+                         addr: i64| -> Vec<u8> {
+            assert!(addr != 0);
+            core.read_cstr(addr as u64)
+                .unwrap().into_bytes()
+        };
+        let ret_ty = call(&mut core,
+            f::METHOD_COPY_RETURN_TYPE,
+            [method, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(read_back(&core, ret_ty),
+                   b"{CGPoint=dd}");
+        for (idx, want) in [(0u64, &b"@"[..]),
+                            (1, b":"),
+                            (2, b"i"),
+                            (3, b"^{CGSize=dd}")] {
+            let got = call(&mut core,
+                f::METHOD_COPY_ARGUMENT_TYPE,
+                [method, idx, 0, 0, 0, 0, 0, 0, 0]);
+            assert_eq!(read_back(&core, got), want,
+                       "arg {idx}");
+        }
+        // Past the end and null method: NULL.
+        assert_eq!(call(&mut core,
+            f::METHOD_COPY_ARGUMENT_TYPE,
+            [method, 4, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::METHOD_COPY_RETURN_TYPE,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // getArgumentType truncates with NUL.
+        let buf = out + 448;
+        core.write_bytes(buf, b"xxxxxxxx").unwrap();
+        call(&mut core, f::METHOD_GET_ARGUMENT_TYPE,
+            [method, 3, buf, 5, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(buf, 5).unwrap(),
+                   b"^{CG\0");
+        call(&mut core, f::METHOD_GET_ARGUMENT_TYPE,
+            [method, 9, buf, 5, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(buf, 2).unwrap(),
+                   b"\0{");
+        // Description mirrors the slot.
+        let desc = call(&mut core,
+            f::METHOD_GET_DESCRIPTION,
+            [method, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(desc != 0);
+        assert_eq!(core.read_u64(desc).unwrap(), sel);
+        assert_eq!(core.read_u64(desc + 8).unwrap(),
+                   types);
+        assert_eq!(call(&mut core,
+            f::METHOD_GET_DESCRIPTION,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
     }
 }
