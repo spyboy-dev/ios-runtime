@@ -330,6 +330,64 @@ impl AVAudioSessionCapability {
     }
 }
 
+
+/// An `AVAudioSessionChannelDescription`: channel label, channel name handle, channel number and owning port UID handle held real as set. No channel is described from hardware.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioSessionChannelDescription {
+    channel_label: i64,
+    channel_name: u64,
+    channel_number: i64,
+    owning_port_uid: u64,
+}
+
+impl AVAudioSessionChannelDescription {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_channel_label(&mut self, value: i64) { self.channel_label = value; }
+    pub fn channel_label(&self) -> i64 { self.channel_label }
+    pub fn set_channel_name(&mut self, value: u64) { self.channel_name = value; }
+    pub fn channel_name(&self) -> u64 { self.channel_name }
+    pub fn set_channel_number(&mut self, value: i64) { self.channel_number = value; }
+    pub fn channel_number(&self) -> i64 { self.channel_number }
+    pub fn set_owning_port_uid(&mut self, value: u64) { self.owning_port_uid = value; }
+    pub fn owning_port_uid(&self) -> u64 { self.owning_port_uid }
+    pub fn description(&self) -> String {
+        format!("<AVAudioSessionChannelDescription: channelNumber={}>", self.channel_number)
+    }
+}
+
+/// An `AVAudioSessionDataSourceDescription`: data source ID and name handles, location, orientation, preferred and selected polar patterns and supported polar patterns handle held real as set. No data source is queried from hardware.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioSessionDataSourceDescription {
+    data_source_id: u64,
+    data_source_name: u64,
+    location: i64,
+    orientation: i64,
+    preferred_polar_pattern: i64,
+    selected_polar_pattern: i64,
+    supported_polar_patterns: u64,
+}
+
+impl AVAudioSessionDataSourceDescription {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_data_source_id(&mut self, value: u64) { self.data_source_id = value; }
+    pub fn data_source_id(&self) -> u64 { self.data_source_id }
+    pub fn set_data_source_name(&mut self, value: u64) { self.data_source_name = value; }
+    pub fn data_source_name(&self) -> u64 { self.data_source_name }
+    pub fn set_location(&mut self, value: i64) { self.location = value; }
+    pub fn location(&self) -> i64 { self.location }
+    pub fn set_orientation(&mut self, value: i64) { self.orientation = value; }
+    pub fn orientation(&self) -> i64 { self.orientation }
+    pub fn set_preferred_polar_pattern(&mut self, value: i64) -> bool { self.preferred_polar_pattern = value; true }
+    pub fn preferred_polar_pattern(&self) -> i64 { self.preferred_polar_pattern }
+    pub fn set_selected_polar_pattern(&mut self, value: i64) { self.selected_polar_pattern = value; }
+    pub fn selected_polar_pattern(&self) -> i64 { self.selected_polar_pattern }
+    pub fn set_supported_polar_patterns(&mut self, value: u64) { self.supported_polar_patterns = value; }
+    pub fn supported_polar_patterns(&self) -> u64 { self.supported_polar_patterns }
+    pub fn description(&self) -> String {
+        format!("<AVAudioSessionDataSourceDescription: location={}>", self.location)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -560,6 +618,48 @@ mod tests {
         assert_eq!(other.supported(), true);
         assert_eq!(other.is_supported(), true);
         assert!(other.description().contains("AVAudioSessionCapability"));
+    }
+
+    #[test]
+    fn audio_session_channel_description_and_audio_session_data_source_description_hold_real_values() {
+        let mut subject = AVAudioSessionChannelDescription::new();
+        assert_eq!(subject.channel_label(), 0);
+        assert_eq!(subject.channel_name(), 0);
+        assert_eq!(subject.channel_number(), 0);
+        assert_eq!(subject.owning_port_uid(), 0);
+        subject.set_channel_label(7);
+        assert_eq!(subject.channel_label(), 7);
+        subject.set_channel_name(11);
+        assert_eq!(subject.channel_name(), 11);
+        subject.set_channel_number(2);
+        assert_eq!(subject.channel_number(), 2);
+        subject.set_owning_port_uid(21);
+        assert_eq!(subject.owning_port_uid(), 21);
+        assert!(subject.description().contains("AVAudioSessionChannelDescription"));
+
+        let mut other = AVAudioSessionDataSourceDescription::new();
+        assert_eq!(other.data_source_id(), 0);
+        assert_eq!(other.data_source_name(), 0);
+        assert_eq!(other.location(), 0);
+        assert_eq!(other.orientation(), 0);
+        assert_eq!(other.preferred_polar_pattern(), 0);
+        assert_eq!(other.selected_polar_pattern(), 0);
+        assert_eq!(other.supported_polar_patterns(), 0);
+        other.set_data_source_id(31);
+        assert_eq!(other.data_source_id(), 31);
+        other.set_data_source_name(41);
+        assert_eq!(other.data_source_name(), 41);
+        other.set_location(3);
+        assert_eq!(other.location(), 3);
+        other.set_orientation(4);
+        assert_eq!(other.orientation(), 4);
+        assert_eq!(other.set_preferred_polar_pattern(5), true);
+        assert_eq!(other.preferred_polar_pattern(), 5);
+        other.set_selected_polar_pattern(6);
+        assert_eq!(other.selected_polar_pattern(), 6);
+        other.set_supported_polar_patterns(51);
+        assert_eq!(other.supported_polar_patterns(), 51);
+        assert!(other.description().contains("AVAudioSessionDataSourceDescription"));
     }
 
 }

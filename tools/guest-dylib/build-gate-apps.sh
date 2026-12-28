@@ -913,3 +913,5 @@ build_one avaudiorecorder GateAVAudioRecorderApp com.example.gate.avaudiorecorde
 build_one avaudioroutingarbiter GateAVAudioRoutingArbiterApp com.example.gate.avaudioroutingarbiter arm64 "-framework AVFAudio"
 build_one avaudiosequencer GateAVAudioSequencerApp com.example.gate.avaudiosequencer arm64 "-framework AVFAudio"
 build_one avaudiosessioncapability GateAVAudioSessionCapabilityApp com.example.gate.avaudiosessioncapability arm64 "-framework AVFAudio"
+build_one avaudiosessionchanneldescription GateAVAudioSessionChannelDescriptionApp com.example.gate.avaudiosessionchanneldescription arm64 "-framework AVFAudio"
+build_one avaudiosessiondatasourcedescription GateAVAudioSessionDataSourceDescriptionApp com.example.gate.avaudiosessiondatasourcedescription arm64 "-framework AVFAudio"

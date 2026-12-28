@@ -410,3 +410,77 @@
         @"<AVAudioSessionCapability: enabled=%d>", _enabled];
 }
 @end
+
+@implementation AVAudioSessionChannelDescription
+// Values held real as set. No channel is described from hardware.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _channelLabel = 0;
+        _channelName = nil;
+        _channelNumber = 0;
+        _owningPortUID = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)channelLabel { return _channelLabel; }
+- (void)setChannelLabel:(NSInteger)value { _channelLabel = value; }
+- (id)channelName { return _channelName; }
+- (void)setChannelName:(id)value { _channelName = value; }
+- (NSInteger)channelNumber { return _channelNumber; }
+- (void)setChannelNumber:(NSInteger)value { _channelNumber = value; }
+- (id)owningPortUID { return _owningPortUID; }
+- (void)setOwningPortUID:(id)value { _owningPortUID = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<AVAudioSessionChannelDescription: channelNumber=%ld>", (long)_channelNumber];
+}
+@end
+
+@implementation AVAudioSessionDataSourceDescription
+// Values held real as set. No data source is queried from hardware.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _dataSourceID = nil;
+        _dataSourceName = nil;
+        _location = 0;
+        _orientation = 0;
+        _preferredPolarPattern = 0;
+        _selectedPolarPattern = 0;
+        _supportedPolarPatterns = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)dataSourceID { return _dataSourceID; }
+- (void)setDataSourceID:(id)value { _dataSourceID = value; }
+- (id)dataSourceName { return _dataSourceName; }
+- (void)setDataSourceName:(id)value { _dataSourceName = value; }
+- (NSInteger)location { return _location; }
+- (void)setLocation:(NSInteger)value { _location = value; }
+- (NSInteger)orientation { return _orientation; }
+- (void)setOrientation:(NSInteger)value { _orientation = value; }
+- (NSInteger)preferredPolarPattern { return _preferredPolarPattern; }
+- (void)setPreferredPolarPattern:(NSInteger)value { _preferredPolarPattern = value; }
+- (BOOL)setPreferredPolarPattern:(NSInteger)value error:(id *)error {
+    (void)error;
+    _preferredPolarPattern = value;
+    return YES;
+}
+- (NSInteger)selectedPolarPattern { return _selectedPolarPattern; }
+- (void)setSelectedPolarPattern:(NSInteger)value { _selectedPolarPattern = value; }
+- (id)supportedPolarPatterns { return _supportedPolarPatterns; }
+- (void)setSupportedPolarPatterns:(id)value { _supportedPolarPatterns = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<AVAudioSessionDataSourceDescription: location=%ld>", (long)_location];
+}
+@end

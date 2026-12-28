@@ -261,4 +261,54 @@
 - (NSString *)description;
 @end
 
+@interface AVAudioSessionChannelDescription : NSObject {
+@public
+    NSInteger _channelLabel;
+    id _channelName;
+    NSInteger _channelNumber;
+    id _owningPortUID;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)channelLabel;
+- (void)setChannelLabel:(NSInteger)value;
+- (id)channelName;
+- (void)setChannelName:(id)value;
+- (NSInteger)channelNumber;
+- (void)setChannelNumber:(NSInteger)value;
+- (id)owningPortUID;
+- (void)setOwningPortUID:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAudioSessionDataSourceDescription : NSObject {
+@public
+    id _dataSourceID;
+    id _dataSourceName;
+    NSInteger _location;
+    NSInteger _orientation;
+    NSInteger _preferredPolarPattern;
+    NSInteger _selectedPolarPattern;
+    id _supportedPolarPatterns;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)dataSourceID;
+- (void)setDataSourceID:(id)value;
+- (id)dataSourceName;
+- (void)setDataSourceName:(id)value;
+- (NSInteger)location;
+- (void)setLocation:(NSInteger)value;
+- (NSInteger)orientation;
+- (void)setOrientation:(NSInteger)value;
+- (NSInteger)preferredPolarPattern;
+- (void)setPreferredPolarPattern:(NSInteger)value;
+- (BOOL)setPreferredPolarPattern:(NSInteger)value error:(id *)error;
+- (NSInteger)selectedPolarPattern;
+- (void)setSelectedPolarPattern:(NSInteger)value;
+- (id)supportedPolarPatterns;
+- (void)setSupportedPolarPatterns:(id)value;
+- (NSString *)description;
+@end
+
 #endif

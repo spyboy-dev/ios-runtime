@@ -1532,6 +1532,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVAudioRoutingArbiter" => "NSObject",
         "AVAudioSequencer" => "NSObject",
         "AVAudioSessionCapability" => "NSObject",
+        "AVAudioSessionChannelDescription" => "NSObject",
+        "AVAudioSessionDataSourceDescription" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",
