@@ -6246,7 +6246,28 @@ pub mod libsys_fn {
     pub const OBJC_ASSIGN_WEAK: u32 = 2376;
     pub const OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL: u32 = 2377;
     pub const OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER: u32 = 2378;
-    pub const LAST: u32 = 2378;
+        // Next named family in registry
+    // order past
+    // objc_atomicCompareAndSwapGlobalBarrier,
+    // re-verified registry-only and
+    // unwired:
+    // objc_atomicCompareAndSwapInstanceVariable,
+    // objc_atomicCompareAndSwapInstanceVariableBarrier,
+    // objc_atomicCompareAndSwapPtr,
+    // objc_atomicCompareAndSwapPtrBarrier,
+    // objc_clear_stack, objc_collect
+    // (objc_begin_catch between the CAS
+    // family and objc_clear_stack is
+    // already wired, skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJC_ATOMIC_COMPARE_AND_SWAP_INSTANCE_VARIABLE: u32 = 2379;
+    pub const OBJC_ATOMIC_COMPARE_AND_SWAP_INSTANCE_VARIABLE_BARRIER: u32 = 2380;
+    pub const OBJC_ATOMIC_COMPARE_AND_SWAP_PTR: u32 = 2381;
+    pub const OBJC_ATOMIC_COMPARE_AND_SWAP_PTR_BARRIER: u32 = 2382;
+    pub const OBJC_CLEAR_STACK: u32 = 2383;
+    pub const OBJC_COLLECT: u32 = 2384;
+    pub const LAST: u32 = 2384;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7978,6 +7999,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_objc_assign_weak" => f::OBJC_ASSIGN_WEAK,
         "_objc_atomicCompareAndSwapGlobal" => f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL,
         "_objc_atomicCompareAndSwapGlobalBarrier" => f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER,
+        "_objc_atomicCompareAndSwapInstanceVariable" => f::OBJC_ATOMIC_COMPARE_AND_SWAP_INSTANCE_VARIABLE,
+        "_objc_atomicCompareAndSwapInstanceVariableBarrier" => f::OBJC_ATOMIC_COMPARE_AND_SWAP_INSTANCE_VARIABLE_BARRIER,
+        "_objc_atomicCompareAndSwapPtr" => f::OBJC_ATOMIC_COMPARE_AND_SWAP_PTR,
+        "_objc_atomicCompareAndSwapPtrBarrier" => f::OBJC_ATOMIC_COMPARE_AND_SWAP_PTR_BARRIER,
+        "_objc_clear_stack" => f::OBJC_CLEAR_STACK,
+        "_objc_collect" => f::OBJC_COLLECT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
