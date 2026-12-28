@@ -5660,7 +5660,26 @@ pub mod libsys_fn {
     pub const HOST_SECURITY_SET_TASK_TOKEN: u32 = 2178;
     pub const HOST_SET_MULTIUSER_CONFIG_FLAGS: u32 = 2179;
     pub const HOST_SET_SPECIAL_PORT: u32 = 2180;
-    pub const LAST: u32 = 2180;
+    // Next named family in registry
+    // order past host_set_special_
+    // port, re-verified registry-only
+    // and unwired (host_statistics/
+    // host_statistics64/hsearch/
+    // hstrerror/htonl/htons/hypot/
+    // hypotf already wired; hypotl
+    // left for its own slice):
+    // host_swap_exception_ports,
+    // host_virtual_physical_table_
+    // info, ident, ilogb, ilogbf,
+    // ilogbl. Handlers follow next;
+    // nothing faked.
+    pub const HOST_SWAP_EXCEPTION_PORTS: u32 = 2181;
+    pub const HOST_VIRTUAL_PHYSICAL_TABLE_INFO: u32 = 2182;
+    pub const IDENT: u32 = 2183;
+    pub const ILOGB: u32 = 2184;
+    pub const ILOGBF: u32 = 2185;
+    pub const ILOGBL: u32 = 2186;
+    pub const LAST: u32 = 2186;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7123,6 +7142,14 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::HOST_SET_MULTIUSER_CONFIG_FLAGS,
         "_host_set_special_port" =>
             f::HOST_SET_SPECIAL_PORT,
+        "_host_swap_exception_ports" =>
+            f::HOST_SWAP_EXCEPTION_PORTS,
+        "_host_virtual_physical_table_info" =>
+            f::HOST_VIRTUAL_PHYSICAL_TABLE_INFO,
+        "_ident" => f::IDENT,
+        "_ilogb" => f::ILOGB,
+        "_ilogbf" => f::ILOGBF,
+        "_ilogbl" => f::ILOGBL,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
