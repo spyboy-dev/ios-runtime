@@ -1395,6 +1395,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "VSAccountManager" => "NSObject",
         "VSAccountManagerResult" => "NSObject",
         "VSAccountMetadata" => "NSObject",
+        "VSAccountMetadataRequest" => "NSObject",
+        "VSAccountProviderResponse" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

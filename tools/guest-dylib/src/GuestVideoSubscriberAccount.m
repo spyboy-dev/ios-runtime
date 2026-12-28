@@ -133,3 +133,95 @@
         _accountProviderIdentifier];
 }
 @end
+
+@implementation VSAccountMetadataRequest
+// Channel, title and option flags held real as set.
+// The request is never sent and no authentication is
+// presented here.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _channelIdentifier = @"";
+        _localizedVideoTitle = @"";
+        _forceAuthentication = NO;
+        _interruptionAllowed = NO;
+        _includeAccountProviderIdentifier = NO;
+        _includeAuthenticationExpirationDate = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)channelIdentifier {
+    return _channelIdentifier;
+}
+- (void)setChannelIdentifier:(NSString *)identifier {
+    _channelIdentifier = identifier;
+}
+- (NSString *)localizedVideoTitle {
+    return _localizedVideoTitle;
+}
+- (void)setLocalizedVideoTitle:(NSString *)title {
+    _localizedVideoTitle = title;
+}
+- (BOOL)forceAuthentication { return _forceAuthentication; }
+- (void)setForceAuthentication:(BOOL)force {
+    _forceAuthentication = force;
+}
+- (BOOL)interruptionAllowed { return _interruptionAllowed; }
+- (void)setInterruptionAllowed:(BOOL)allowed {
+    _interruptionAllowed = allowed;
+}
+- (BOOL)includeAccountProviderIdentifier {
+    return _includeAccountProviderIdentifier;
+}
+- (void)setIncludeAccountProviderIdentifier:(BOOL)include {
+    _includeAccountProviderIdentifier = include;
+}
+- (BOOL)includeAuthenticationExpirationDate {
+    return _includeAuthenticationExpirationDate;
+}
+- (void)setIncludeAuthenticationExpirationDate:(BOOL)include {
+    _includeAuthenticationExpirationDate = include;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VSAccountMetadataRequest: channel=%@>",
+        _channelIdentifier];
+}
+@end
+
+@implementation VSAccountProviderResponse
+// Scheme, body and status held real as supplied; no
+// provider response is fetched or authenticated here.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _authenticationScheme = @"";
+        _body = @"";
+        _status = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)authenticationScheme {
+    return _authenticationScheme;
+}
+- (void)setAuthenticationScheme:(NSString *)scheme {
+    _authenticationScheme = scheme;
+}
+- (NSString *)body { return _body; }
+- (void)setBody:(NSString *)body { _body = body; }
+- (NSInteger)status { return _status; }
+- (void)setStatus:(NSInteger)status { _status = status; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VSAccountProviderResponse: status=%ld>",
+        (long)_status];
+}
+@end

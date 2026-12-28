@@ -75,4 +75,45 @@
 - (id)verificationData;
 - (NSString *)description;
 @end
+@interface VSAccountMetadataRequest : NSObject {
+@public
+    NSString *_channelIdentifier;
+    NSString *_localizedVideoTitle;
+    BOOL _forceAuthentication;
+    BOOL _interruptionAllowed;
+    BOOL _includeAccountProviderIdentifier;
+    BOOL _includeAuthenticationExpirationDate;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)channelIdentifier;
+- (void)setChannelIdentifier:(NSString *)identifier;
+- (NSString *)localizedVideoTitle;
+- (void)setLocalizedVideoTitle:(NSString *)title;
+- (BOOL)forceAuthentication;
+- (void)setForceAuthentication:(BOOL)force;
+- (BOOL)interruptionAllowed;
+- (void)setInterruptionAllowed:(BOOL)allowed;
+- (BOOL)includeAccountProviderIdentifier;
+- (void)setIncludeAccountProviderIdentifier:(BOOL)include;
+- (BOOL)includeAuthenticationExpirationDate;
+- (void)setIncludeAuthenticationExpirationDate:(BOOL)include;
+- (NSString *)description;
+@end
+@interface VSAccountProviderResponse : NSObject {
+@public
+    NSString *_authenticationScheme;
+    NSString *_body;
+    NSInteger _status;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)authenticationScheme;
+- (void)setAuthenticationScheme:(NSString *)scheme;
+- (NSString *)body;
+- (void)setBody:(NSString *)body;
+- (NSInteger)status;
+- (void)setStatus:(NSInteger)status;
+- (NSString *)description;
+@end
 #endif

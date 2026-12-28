@@ -134,6 +134,104 @@ impl VSAccountMetadata {
     }
 }
 
+
+/// A `VSAccountMetadataRequest`: channel, title and
+/// option flags held real as set. The request is never
+/// sent and no authentication is presented.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VSAccountMetadataRequest {
+    channel_identifier: String,
+    localized_video_title: String,
+    force_authentication: bool,
+    interruption_allowed: bool,
+    include_account_provider_identifier: bool,
+    include_authentication_expiration_date: bool,
+}
+
+impl VSAccountMetadataRequest {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_channel_identifier(&mut self, id: &str) {
+        self.channel_identifier = id.to_string();
+    }
+    pub fn channel_identifier(&self) -> &str {
+        &self.channel_identifier
+    }
+    pub fn set_localized_video_title(&mut self, title: &str) {
+        self.localized_video_title = title.to_string();
+    }
+    pub fn localized_video_title(&self) -> &str {
+        &self.localized_video_title
+    }
+    pub fn set_force_authentication(&mut self, force: bool) {
+        self.force_authentication = force;
+    }
+    pub fn force_authentication(&self) -> bool {
+        self.force_authentication
+    }
+    pub fn set_interruption_allowed(&mut self, allowed: bool) {
+        self.interruption_allowed = allowed;
+    }
+    pub fn interruption_allowed(&self) -> bool {
+        self.interruption_allowed
+    }
+    pub fn set_include_account_provider_identifier(
+        &mut self, include: bool,
+    ) {
+        self.include_account_provider_identifier = include;
+    }
+    pub fn include_account_provider_identifier(&self) -> bool {
+        self.include_account_provider_identifier
+    }
+    pub fn set_include_authentication_expiration_date(
+        &mut self, include: bool,
+    ) {
+        self.include_authentication_expiration_date = include;
+    }
+    pub fn include_authentication_expiration_date(&self) -> bool {
+        self.include_authentication_expiration_date
+    }
+    pub fn description(&self) -> String {
+        format!(
+            "<VSAccountMetadataRequest: channel={}>",
+            self.channel_identifier
+        )
+    }
+}
+
+/// A `VSAccountProviderResponse`: scheme, body and
+/// status held real as supplied; no provider response
+/// is fetched or authenticated.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VSAccountProviderResponse {
+    authentication_scheme: String,
+    body: String,
+    status: i64,
+}
+
+impl VSAccountProviderResponse {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_authentication_scheme(&mut self, scheme: &str) {
+        self.authentication_scheme = scheme.to_string();
+    }
+    pub fn authentication_scheme(&self) -> &str {
+        &self.authentication_scheme
+    }
+    pub fn set_body(&mut self, body: &str) {
+        self.body = body.to_string();
+    }
+    pub fn body(&self) -> &str { &self.body }
+    pub fn set_status(&mut self, status: i64) {
+        self.status = status;
+    }
+    pub fn status(&self) -> i64 { self.status }
+    pub fn description(&self) -> String {
+        format!(
+            "<VSAccountProviderResponse: status={}>",
+            self.status
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,5 +287,36 @@ mod tests {
         assert!(metadata
             .description()
             .contains("VSAccountMetadata"));
+    }
+
+    #[test]
+    fn metadata_request_and_provider_response_hold_real_values() {
+        let mut request = VSAccountMetadataRequest::new();
+        assert_eq!(request.channel_identifier(), "");
+        assert!(!request.force_authentication());
+        request.set_channel_identifier("chan.1");
+        request.set_localized_video_title("Example Show");
+        request.set_force_authentication(true);
+        request.set_include_account_provider_identifier(true);
+        assert_eq!(request.channel_identifier(), "chan.1");
+        assert_eq!(request.localized_video_title(), "Example Show");
+        assert!(request.force_authentication());
+        assert!(request.include_account_provider_identifier());
+        assert!(!request.include_authentication_expiration_date());
+        assert!(request
+            .description()
+            .contains("VSAccountMetadataRequest"));
+
+        let mut response = VSAccountProviderResponse::new();
+        assert_eq!(response.status(), 0);
+        response.set_authentication_scheme("saml");
+        response.set_body("<response/>");
+        response.set_status(200);
+        assert_eq!(response.authentication_scheme(), "saml");
+        assert_eq!(response.body(), "<response/>");
+        assert_eq!(response.status(), 200);
+        assert!(response
+            .description()
+            .contains("VSAccountProviderResponse"));
     }
 }
