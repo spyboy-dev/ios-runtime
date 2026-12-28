@@ -5225,6 +5225,18 @@ impl BridgeCore {
         self.protocols.get(name).copied().unwrap_or(0)
     }
 
+    /// Registered protocols, name-sorted, for
+    /// objc_copyProtocolList.
+    pub fn protocol_list(&self) -> Vec<(String, u64)> {
+        let mut list: Vec<(String, u64)> = self
+            .protocols
+            .iter()
+            .map(|(name, addr)| (name.clone(), *addr))
+            .collect();
+        list.sort();
+        list
+    }
+
     /// objc_allocateProtocol.
     pub fn allocate_protocol(&mut self, name: &str) -> u64 {
         if self.protocols.contains_key(name) {

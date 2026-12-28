@@ -53424,6 +53424,215 @@ fn call_libsys_fn_tail(
             }
             ret(gate, array);
         }
+        f::OBJC_COPY_PROTOCOL_LIST => {
+            // objc_copyProtocolList(&count):
+            // malloc'd array of every
+            // registered protocol, count in
+            // *outCount when non-null. Real
+            // list from the protocol
+            // registry (name-sorted for
+            // determinism, nil-terminated);
+            // the array is arena-backed, so
+            // guest free() does not reclaim
+            // it (stated limit).
+            let addrs: Vec<u64> = core
+                .protocol_list()
+                .iter()
+                .map(|(_, addr)| *addr)
+                .collect();
+            let array = core.data_alloc(
+                (addrs.len() + 1) * 8, 8);
+            for (i, addr) in
+                addrs.iter().enumerate()
+            {
+                core.write_u64(
+                    array + (i as u64) * 8,
+                    *addr);
+            }
+            core.write_u64(
+                array + (addrs.len() as u64) * 8,
+                0);
+            if x[0] != 0 {
+                core.write_u32(
+                    x[0], addrs.len() as u32);
+            }
+            ret(gate, array);
+        }
+        f::OBJC_DUPLICATE_CLASS => {
+            // objc_duplicateClass(original,
+            // name, extraBytes): a new class
+            // under name with original's
+            // superclass, or nil when
+            // original is unknown or the
+            // name is empty/taken. Methods
+            // and protocols of original are
+            // not copied (stated limit).
+            let name =
+                read_cstr_lossy(core, x[1]);
+            let original = core
+                .class_name_of_addr(x[0]);
+            let dup = match original {
+                Some(original)
+                    if !name.is_empty() =>
+                {
+                    let superclass = core
+                        .superclass_name(&original)
+                        .map(|s| s.to_string());
+                    let super_addr = superclass
+                        .as_deref()
+                        .and_then(|s| {
+                            core.class_object(s)
+                        })
+                        .unwrap_or(0);
+                    core.allocate_class_pair(
+                        super_addr, &name, x[2])
+                }
+                _ => 0,
+            };
+            ret(gate, dup);
+        }
+        f::OBJC_ENUMERATE_CLASSES => {
+            // objc_enumerateClasses(image,
+            // namePrefix, conformingTo,
+            // subclassing, handler): call
+            // handler(cls, &stop) for every
+            // registered class matching the
+            // non-null filters, name-sorted,
+            // until stop is set. Per-image
+            // class attribution is not
+            // tracked, so a non-null image
+            // enumerates nothing (stated
+            // limit, as
+            // objc_copyClassNamesForImage).
+            // A null handler enumerates
+            // nothing.
+            if x[0] == 0 && x[4] != 0 {
+                let prefix =
+                    read_cstr_lossy(core, x[1]);
+                let subclassing = core
+                    .class_name_of_addr(x[3]);
+                let mut names =
+                    core.class_names();
+                names.sort();
+                let stop = core.data_alloc(1, 1);
+                for name in names {
+                    if !prefix.is_empty()
+                        && !name
+                            .starts_with(&prefix)
+                    {
+                        continue;
+                    }
+                    let Some(cls) =
+                        core.class_object(&name)
+                    else {
+                        continue;
+                    };
+                    if x[2] != 0
+                        && !core.class_conforms(
+                            cls, x[2])
+                    {
+                        continue;
+                    }
+                    if let Some(target) =
+                        &subclassing
+                    {
+                        // Strict subclass: the
+                        // target itself is not
+                        // enumerated.
+                        let mut current = core
+                            .superclass_name(&name)
+                            .map(|s| {
+                                s.to_string()
+                            });
+                        let mut matched = false;
+                        while let Some(cur) =
+                            current
+                        {
+                            if cur == *target {
+                                matched = true;
+                                break;
+                            }
+                            current = core
+                                .superclass_name(
+                                    &cur)
+                                .map(|s| {
+                                    s.to_string()
+                                });
+                        }
+                        if !matched {
+                            continue;
+                        }
+                    } else if x[3] != 0 {
+                        continue;
+                    }
+                    let _ = core.write_bytes(
+                        stop, &[0]);
+                    core.call_guest_block(
+                        x[4], &[cls, stop], &[])?;
+                    let stopped = core
+                        .read_bytes(stop, 1)
+                        .map(|b| b[0] != 0)
+                        .unwrap_or(false);
+                    if stopped {
+                        break;
+                    }
+                }
+            }
+            ret(gate, 0);
+        }
+        f::OBJC_EXCEPTION_THROW => {
+            // objc_exception_throw(exception)
+            // never returns: with no guest
+            // unwind across the bridge it
+            // ends the session, exactly as
+            // objc_exception_rethrow does.
+            return Err(BridgeError::InvalidState(
+                "objc_exception_throw".into()));
+        }
+        f::OBJC_FINALIZE_ON_MAIN_THREAD => {
+            // objc_finalizeOnMainThread(cls):
+            // GC-era request to finalize
+            // instances of cls on the main
+            // thread. No collector or
+            // finalizer queue runs in this
+            // runtime, so the void call is
+            // a stated no-op, never a faked
+            // finalization.
+            ret(gate, 0);
+        }
+        f::OBJC_GET_CLASS_LIST => {
+            // objc_getClassList(buffer,
+            // bufferCount): fill buffer with
+            // up to bufferCount registered
+            // classes (name-sorted for
+            // determinism) and answer the
+            // total registered count; a
+            // null buffer or non-positive
+            // count fills nothing and still
+            // answers the total.
+            let mut names = core.class_names();
+            names.sort();
+            let addrs: Vec<u64> = names
+                .iter()
+                .filter_map(|name| {
+                    core.class_object(name)
+                })
+                .collect();
+            if x[0] != 0 && (x[1] as i64) > 0 {
+                let fill = (x[1] as usize)
+                    .min(addrs.len());
+                for (i, addr) in addrs
+                    .iter()
+                    .take(fill)
+                    .enumerate()
+                {
+                    core.write_u64(
+                        x[0] + (i as u64) * 8,
+                        *addr);
+                }
+            }
+            ret(gate, addrs.len() as u64);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -91360,7 +91569,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COPY_IMAGE_NAMES);
+                   f::OBJC_GET_CLASS_LIST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -91658,7 +91867,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COPY_IMAGE_NAMES);
+                   f::OBJC_GET_CLASS_LIST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -92070,7 +92279,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COPY_IMAGE_NAMES);
+                   f::OBJC_GET_CLASS_LIST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -92607,7 +92816,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COPY_IMAGE_NAMES);
+                   f::OBJC_GET_CLASS_LIST);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92977,7 +93186,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COPY_IMAGE_NAMES);
+                   f::OBJC_GET_CLASS_LIST);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97448,7 +97657,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COPY_IMAGE_NAMES);
+                   f::OBJC_GET_CLASS_LIST);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99291,7 +99500,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COPY_IMAGE_NAMES);
+                   f::OBJC_GET_CLASS_LIST);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99651,7 +99860,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COPY_IMAGE_NAMES);
+                   f::OBJC_GET_CLASS_LIST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100066,7 +100275,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COPY_IMAGE_NAMES);
+                   f::OBJC_GET_CLASS_LIST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100187,7 +100396,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_COPY_IMAGE_NAMES);
+            f::OBJC_GET_CLASS_LIST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100285,7 +100494,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COPY_IMAGE_NAMES);
+                   f::OBJC_GET_CLASS_LIST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100470,7 +100679,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COPY_IMAGE_NAMES);
+                   f::OBJC_GET_CLASS_LIST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100594,7 +100803,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COPY_IMAGE_NAMES);
+                   f::OBJC_GET_CLASS_LIST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100716,7 +100925,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COPY_IMAGE_NAMES);
+                   f::OBJC_GET_CLASS_LIST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100849,7 +101058,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COPY_IMAGE_NAMES);
+                   f::OBJC_GET_CLASS_LIST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101377,7 +101586,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_COPY_IMAGE_NAMES);
+        assert_eq!(f::LAST, f::OBJC_GET_CLASS_LIST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101511,7 +101720,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_COPY_IMAGE_NAMES);
+            f::OBJC_GET_CLASS_LIST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101704,7 +101913,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_COPY_IMAGE_NAMES);
+        assert_eq!(f::LAST, f::OBJC_GET_CLASS_LIST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101912,7 +102121,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_COPY_IMAGE_NAMES);
+        assert_eq!(f::LAST, f::OBJC_GET_CLASS_LIST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102069,7 +102278,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_COPY_IMAGE_NAMES);
+            f::OBJC_GET_CLASS_LIST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102177,7 +102386,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_COPY_IMAGE_NAMES);
+            f::OBJC_GET_CLASS_LIST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102273,7 +102482,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_COPY_IMAGE_NAMES);
+            f::OBJC_GET_CLASS_LIST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102411,6 +102620,315 @@ mod tests {
                 count_at(&mut core, count_slot),
                 0);
         }
+    }
+
+    #[test]
+    fn objc_copy_protocol_list_duplicate_class_enumerate_classes_exception_throw_finalize_on_main_thread_get_class_list_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_objc_copyProtocolList",
+             f::OBJC_COPY_PROTOCOL_LIST),
+            ("_objc_duplicateClass",
+             f::OBJC_DUPLICATE_CLASS),
+            ("_objc_enumerateClasses",
+             f::OBJC_ENUMERATE_CLASSES),
+            ("_objc_exception_throw",
+             f::OBJC_EXCEPTION_THROW),
+            ("_objc_finalizeOnMainThread",
+             f::OBJC_FINALIZE_ON_MAIN_THREAD),
+            ("_objc_getClassList",
+             f::OBJC_GET_CLASS_LIST),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::OBJC_GET_CLASS_LIST);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let word = |core: &mut BridgeCore,
+                    at: u64| -> u64 {
+            u64::from_le_bytes(core
+                .read_bytes(at, 8).unwrap()
+                .try_into().unwrap())
+        };
+        let count_at = |core: &mut BridgeCore,
+                        at: u64| -> u32 {
+            u32::from_le_bytes(core
+                .read_bytes(at, 4).unwrap()
+                .try_into().unwrap())
+        };
+        // copyProtocolList: real registry
+        // list, count matches the
+        // nil-terminated entries and the
+        // probe protocol is present; a
+        // null outCount still answers.
+        let proto =
+            core.allocate_protocol("ZZEnumProto");
+        assert_ne!(proto, 0);
+        core.register_protocol(proto);
+        let count_slot = core.data_alloc(4, 4);
+        core.write_bytes(count_slot,
+            &99u32.to_le_bytes()).unwrap();
+        let list = call(&mut core,
+            f::OBJC_COPY_PROTOCOL_LIST,
+            [count_slot, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert_ne!(list, 0);
+        let count = count_at(&mut core, count_slot);
+        assert!(count >= 1);
+        let mut seen_proto = false;
+        for i in 0..count as u64 {
+            let entry =
+                word(&mut core, list + i * 8);
+            assert_ne!(entry, 0);
+            seen_proto |= entry == proto;
+        }
+        assert!(seen_proto);
+        assert_eq!(word(&mut core,
+            list + count as u64 * 8), 0);
+        assert_ne!(call(&mut core,
+            f::OBJC_COPY_PROTOCOL_LIST,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // enumerateClasses: guest handler
+        // block counts calls and records
+        // the last class; a stop variant
+        // sets *stop. Probe guest
+        // execution first; count asserts
+        // only count when it really ran.
+        let cls_a = core.register_hle_class(
+            "ZZEnumA", Some("NSObject"));
+        let cls_b = core.register_hle_class(
+            "ZZEnumB", Some("NSObject"));
+        assert_ne!(cls_a, 0);
+        assert_ne!(cls_b, 0);
+        assert!(core.class_add_protocol(cls_a, proto));
+        let capture = core.data_alloc(16, 8);
+        core.write_u64(capture, 0);
+        core.write_u64(capture + 8, 0);
+        let load = |reg: u32| -> [u32; 4] {
+            [0xd280_0000
+                 | ((capture & 0xffff) as u32) << 5
+                 | reg,
+             0xf2a0_0000
+                 | (((capture >> 16) & 0xffff)
+                     as u32) << 5 | reg,
+             0xf2c0_0000
+                 | (((capture >> 32) & 0xffff)
+                     as u32) << 5 | reg,
+             0xf2e0_0000
+                 | (((capture >> 48) & 0xffff)
+                     as u32) << 5 | reg]
+        };
+        let mk = |core: &mut BridgeCore,
+                  words: &[u32]| {
+            let addr = core.data_alloc(64, 8);
+            for (i, w) in words.iter().enumerate() {
+                core.write_bytes(
+                    addr + (i * 4) as u64,
+                    &w.to_le_bytes()).unwrap();
+            }
+            addr
+        };
+        // invoke(block, cls, stop): count++
+        // and last = cls (x3 = capture).
+        let mut blk_words = load(3).to_vec();
+        blk_words.extend([
+            0xf940_0064, // ldr x4, [x3]
+            0x9100_0484, // add x4, x4, #1
+            0xf900_0064, // str x4, [x3]
+            0xf900_0461, // str x1, [x3, #8]
+            0xd65f_03c0, // ret
+        ]);
+        let invoke = mk(&mut core, &blk_words);
+        let block = core.data_alloc(32, 8);
+        core.write_u64(block + 16, invoke);
+        // Stop variant also sets *stop = 1.
+        let mut stop_words = load(3).to_vec();
+        stop_words.extend([
+            0xf940_0064, 0x9100_0484,
+            0xf900_0064, 0xf900_0461,
+            0x5280_0024, // mov w4, #1
+            0x3900_0044, // strb w4, [x2]
+            0xd65f_03c0,
+        ]);
+        let stop_invoke = mk(&mut core, &stop_words);
+        let stop_block = core.data_alloc(32, 8);
+        core.write_u64(stop_block + 16, stop_invoke);
+        let guest_runs = core
+            .call_guest_block(block, &[0x1234, 0], &[])
+            .is_ok()
+            && core.read_u64(capture).unwrap() == 1
+            && core.read_u64(capture + 8).unwrap()
+                == 0x1234;
+        let reset = |core: &mut BridgeCore| {
+            core.write_u64(capture, 0);
+            core.write_u64(capture + 8, 0);
+        };
+        let prefix = write_cstr(&mut core, "ZZEnum");
+        let nsobject = core
+            .class_object("NSObject").unwrap();
+        // Prefix filter: exactly the two
+        // probe classes, last is ZZEnumB
+        // in name order.
+        reset(&mut core);
+        if guest_runs {
+            assert_eq!(call(&mut core,
+                f::OBJC_ENUMERATE_CLASSES,
+                [0, prefix, 0, 0, block,
+                 0, 0, 0, 0]), 0);
+        }
+        if guest_runs {
+            assert_eq!(
+                core.read_u64(capture).unwrap(), 2);
+            assert_eq!(
+                core.read_u64(capture + 8).unwrap(),
+                cls_b);
+        }
+        // Conforming filter narrows to
+        // ZZEnumA; subclassing NSObject
+        // keeps both; a non-null image
+        // enumerates nothing (stated
+        // limit); stop ends after one.
+        reset(&mut core);
+        if guest_runs {
+            call(&mut core,
+                f::OBJC_ENUMERATE_CLASSES,
+                [0, prefix, proto, 0, block,
+                 0, 0, 0, 0]);
+        }
+        if guest_runs {
+            assert_eq!(
+                core.read_u64(capture).unwrap(), 1);
+            assert_eq!(
+                core.read_u64(capture + 8).unwrap(),
+                cls_a);
+        }
+        reset(&mut core);
+        if guest_runs {
+            call(&mut core,
+                f::OBJC_ENUMERATE_CLASSES,
+                [0, prefix, 0, nsobject, block,
+                 0, 0, 0, 0]);
+        }
+        if guest_runs {
+            assert_eq!(
+                core.read_u64(capture).unwrap(), 2);
+        }
+        reset(&mut core);
+        call(&mut core, f::OBJC_ENUMERATE_CLASSES,
+            [0x1000, prefix, 0, 0, block,
+             0, 0, 0, 0]);
+        assert_eq!(core.read_u64(capture).unwrap(), 0);
+        reset(&mut core);
+        if guest_runs {
+            call(&mut core,
+                f::OBJC_ENUMERATE_CLASSES,
+                [0, prefix, 0, 0, stop_block,
+                 0, 0, 0, 0]);
+        }
+        if guest_runs {
+            assert_eq!(
+                core.read_u64(capture).unwrap(), 1);
+        }
+        assert_eq!(call(&mut core,
+            f::OBJC_ENUMERATE_CLASSES,
+            [0, prefix, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // duplicateClass: new class under
+        // the new name with the original's
+        // superclass; taken name, unknown
+        // original and empty name are nil.
+        let dup_name =
+            write_cstr(&mut core, "ZZDuplicated");
+        let dup = call(&mut core,
+            f::OBJC_DUPLICATE_CLASS,
+            [cls_a, dup_name, 8, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert_ne!(dup, 0);
+        assert_eq!(
+            core.class_object("ZZDuplicated"),
+            Some(dup));
+        assert_eq!(
+            core.superclass_name("ZZDuplicated"),
+            Some("NSObject"));
+        assert_eq!(call(&mut core,
+            f::OBJC_DUPLICATE_CLASS,
+            [cls_a, dup_name, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        let other_name =
+            write_cstr(&mut core, "ZZDupOther");
+        assert_eq!(call(&mut core,
+            f::OBJC_DUPLICATE_CLASS,
+            [0xdead, other_name, 0,
+             0, 0, 0, 0, 0, 0]), 0);
+        let empty = write_cstr(&mut core, "");
+        assert_eq!(call(&mut core,
+            f::OBJC_DUPLICATE_CLASS,
+            [cls_a, empty, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        // getClassList: total answered
+        // with a null buffer; a short
+        // buffer fills only its slots; a
+        // non-positive count fills
+        // nothing.
+        let total = call(&mut core,
+            f::OBJC_GET_CLASS_LIST,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(total >= 3);
+        let buffer = core.data_alloc(24, 8);
+        for i in 0..3u64 {
+            core.write_u64(buffer + i * 8, 0xbeef);
+        }
+        assert_eq!(call(&mut core,
+            f::OBJC_GET_CLASS_LIST,
+            [buffer, 2, 0, 0, 0, 0, 0, 0, 0]),
+            total);
+        assert_ne!(word(&mut core, buffer), 0);
+        assert_ne!(word(&mut core, buffer + 8), 0);
+        assert_ne!(word(&mut core, buffer),
+            word(&mut core, buffer + 8));
+        assert_eq!(word(&mut core, buffer + 16),
+            0xbeef);
+        assert_eq!(call(&mut core,
+            f::OBJC_GET_CLASS_LIST,
+            [buffer, (-1i64) as u64,
+             0, 0, 0, 0, 0, 0, 0]), total);
+        assert_eq!(word(&mut core, buffer + 16),
+            0xbeef);
+        // finalizeOnMainThread: stated
+        // GC no-op.
+        assert_eq!(call(&mut core,
+            f::OBJC_FINALIZE_ON_MAIN_THREAD,
+            [cls_a, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // exception_throw never returns:
+        // it ends the session like
+        // exception_rethrow.
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::OBJC_EXCEPTION_THROW as u64,
+            x: [cls_a, 0, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: 0, lr: 0,
+        };
+        assert!(call_libsys_fn(
+            &cell, &mut core,
+            f::OBJC_EXCEPTION_THROW, &mut gate)
+            .is_err());
     }
 
 }
