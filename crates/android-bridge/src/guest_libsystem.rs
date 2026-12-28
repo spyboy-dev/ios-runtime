@@ -951,8 +951,9 @@ pub mod libsys_fn {
     // moves: wait/waitpid/wait3/wait4 had no
     // symbol alias and answered ENOSYS. The guest
     // is one process and nothing on this bridge
-    // creates a child (no fork, vfork,
-    // posix_spawn, system, or popen is wired), so
+    // creates a child (fork, vfork,
+    // posix_spawn and system stay unmapped and
+    // popen answers ENOSYS), so
     // the honest answer is the kernel's own for a
     // childless process: -1 with ECHILD, status
     // and rusage untouched, WNOHANG included (0
@@ -2102,8 +2103,9 @@ pub mod libsys_fn {
     // len 0 answers 0 untouched, a wrapping
     // range EINVAL, an unwritable vec EFAULT,
     // over 2^22 pages (64 GiB) EINVAL bridge
-    // cap. posix_madvise stays unwired: its
-    // POSIX_MADV_* values are not in this repo.
+    // cap. posix_madvise (2449) rides the
+    // same validation, returning the error
+    // number itself.
     pub const MADVISE: u32 = 1465;
     pub const MINCORE: u32 = 1466;
     // Directory-stream position past madvise/mincore
@@ -55009,6 +55011,207 @@ fn call_libsys_fn_tail(
             // faked filter action.
             ret(gate, 0);
         }
+        f::PIDLOCK => {
+            // pidlock(lockfile, flags,
+            // locker, info): libutil
+            // lockfile. Created
+            // exclusively in the guest
+            // filesystem with the pid
+            // padded to ten chars, the
+            // hostname and the optional
+            // info, one per line;
+            // *locker gets the pid
+            // either way when given. An
+            // existing lockfile is
+            // -1/EPERM with its pid in
+            // *locker: this bridge never
+            // blocks on a lock and never
+            // steals a stale one,
+            // stated, so the NONBLOCK
+            // and USEHOSTNAME flags do
+            // not change the answer.
+            let path = read_cstr_lossy(core, x[0]);
+            let info = read_cstr_lossy(core, x[3]);
+            let mut state = cell.borrow_mut();
+            if path.is_empty() {
+                fail(core, &mut state, gate, EINVAL);
+                return Ok(());
+            }
+            let pid = std::process::id() as i32;
+            match open_guest_path(
+                &mut state, &path, 1 | 0x200 | 0x800)
+            {
+                Ok(fd) => {
+                    let mut text =
+                        format!("{pid:10}\n{}\n",
+                                state.libsys.hostname);
+                    if !info.is_empty() {
+                        text.push_str(&info);
+                        text.push('\n');
+                    }
+                    let mut log = Vec::new();
+                    let _ = state.libsys.fd_write(
+                        &mut log, fd, text.as_bytes());
+                    state.libsys.release_fd(fd);
+                    state.libsys.fds.remove(&fd);
+                    if x[2] != 0 {
+                        put_bytes(core, x[2],
+                                  &pid.to_le_bytes());
+                    }
+                    ret(gate, 0);
+                }
+                Err(EEXIST) => {
+                    let mut locker = -1i32;
+                    if let Ok(fd) = open_guest_path(
+                        &mut state, &path, 0)
+                    {
+                        let mut buf = [0u8; 64];
+                        let n = state.libsys
+                            .fd_read(fd, &mut buf);
+                        if n > 0 {
+                            let text = String::from_utf8_lossy(
+                                &buf[..n as usize]);
+                            if let Some(first) =
+                                text.split_whitespace().next()
+                            {
+                                locker = first
+                                    .parse::<i32>()
+                                    .unwrap_or(-1);
+                            }
+                        }
+                        state.libsys.release_fd(fd);
+                        state.libsys.fds.remove(&fd);
+                    }
+                    if x[2] != 0 {
+                        put_bytes(core, x[2],
+                                  &locker.to_le_bytes());
+                    }
+                    fail(core, &mut state, gate, EPERM);
+                }
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::POPEN => {
+            // popen(command, type): a
+            // shell child behind a pipe
+            // stream. No child process
+            // or shell exists in the
+            // guest, so a well-formed
+            // call is NULL/ENOSYS,
+            // stated, never a stream
+            // with nothing behind it;
+            // pclose keeps its ECHILD
+            // answer for real streams.
+            // A NULL/empty command or a
+            // type that is not r/w with
+            // an optional e is
+            // NULL/EINVAL.
+            let command = read_cstr_lossy(core, x[0]);
+            let kind = read_cstr_lossy(core, x[1]);
+            let mut state = cell.borrow_mut();
+            let kind_ok = matches!(
+                kind.as_str(), "r" | "w" | "re" | "we");
+            if command.is_empty() || !kind_ok {
+                state.libsys.set_errno(core, EINVAL);
+            } else {
+                state.libsys.set_errno(core, ENOSYS);
+            }
+            ret(gate, 0);
+        }
+        f::PORT_OBJ_INIT => {
+            // port_obj_init(maxsize):
+            // allocate the Mach port
+            // object table. Port
+            // contexts here are already
+            // map-backed with no fixed
+            // table to size, so the
+            // void call is a stated
+            // no-op at any maxsize.
+            ret(gate, 0);
+        }
+        f::POSIX2TIME => {
+            // posix2time(t): POSIX
+            // seconds to local time_t.
+            // The guest clock is POSIX
+            // seconds with no leap-second
+            // offset in time_t, so the
+            // conversion is the
+            // identity, stated.
+            ret_i64(gate, x[0] as i64);
+        }
+        f::POSIX_MADVISE => {
+            // posix_madvise(addr, len,
+            // advice): POSIX_MADV_NORMAL
+            // ..= POSIX_MADV_DONTNEED
+            // (0..=4, the same values
+            // as MADV_* here). Returns
+            // the error number itself,
+            // never -1/errno; range
+            // validation is exactly
+            // guest_madvise's and no
+            // pager runs, stated.
+            let mut state = cell.borrow_mut();
+            let advice = x[2] as u32;
+            let result = if advice > 4 {
+                Err(EINVAL)
+            } else {
+                state.libsys.guest_madvise(
+                    core, x[0], x[1], advice)
+            };
+            match result {
+                Ok(()) => ret(gate, 0),
+                Err(e) => ret_i64(gate, i64::from(e)),
+            }
+        }
+        f::POSIX_OPENPT => {
+            // posix_openpt(flags): the
+            // master side of a new pty,
+            // over the openpty raw byte
+            // channel. Only O_RDWR with
+            // O_NOCTTY/O_CLOEXEC/
+            // O_NONBLOCK is accepted;
+            // anything else is
+            // -1/EINVAL. No slave fd is
+            // handed out (the channel's
+            // slave side exists
+            // unopened, so master writes
+            // queue and an empty master
+            // read is EOF in this
+            // bridge's blocking model),
+            // and ptsname/grantpt keep
+            // their ENOTTY verdict,
+            // stated. No line
+            // discipline, as openpty.
+            let mut state = cell.borrow_mut();
+            let flags = x[0] as i32;
+            const KNOWN: i32 =
+                0x3 | 0x20000 | O_NONBLOCK | O_CLOEXEC;
+            if flags & !KNOWN != 0 || flags & 0x3 != 2 {
+                fail(core, &mut state, gate, EINVAL);
+                return Ok(());
+            }
+            let chan = Rc::new(std::cell::RefCell::new(
+                PtyChan {
+                    queue: [
+                        std::collections::VecDeque::new(),
+                        std::collections::VecDeque::new(),
+                    ],
+                    holders: [1, 1],
+                },
+            ));
+            let master = state
+                .libsys
+                .alloc_fd(Fd::Pty(chan, 0));
+            state.libsys.fd_flags.insert(
+                master,
+                FdFlags {
+                    cloexec: flags & O_CLOEXEC != 0,
+                    clofork: false,
+                    nonblock: flags & O_NONBLOCK != 0,
+                },
+            );
+            ret_i64(gate, master as i64);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -68522,7 +68725,6 @@ mod tests {
             "_vfork",
             "_posix_spawn",
             "_system",
-            "_popen",
             "_waitid",
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), None, "{symbol}");
@@ -92945,7 +93147,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PFCTLINPUT);
+                   f::POSIX_OPENPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -93243,7 +93445,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PFCTLINPUT);
+                   f::POSIX_OPENPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -93655,7 +93857,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PFCTLINPUT);
+                   f::POSIX_OPENPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -94192,7 +94394,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PFCTLINPUT);
+                   f::POSIX_OPENPT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94562,7 +94764,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PFCTLINPUT);
+                   f::POSIX_OPENPT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99033,7 +99235,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PFCTLINPUT);
+                   f::POSIX_OPENPT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -100876,7 +101078,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PFCTLINPUT);
+                   f::POSIX_OPENPT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -101236,7 +101438,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PFCTLINPUT);
+                   f::POSIX_OPENPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101651,7 +101853,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PFCTLINPUT);
+                   f::POSIX_OPENPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101772,7 +101974,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PFCTLINPUT);
+            f::POSIX_OPENPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101870,7 +102072,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PFCTLINPUT);
+                   f::POSIX_OPENPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102055,7 +102257,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PFCTLINPUT);
+                   f::POSIX_OPENPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102179,7 +102381,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PFCTLINPUT);
+                   f::POSIX_OPENPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102301,7 +102503,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PFCTLINPUT);
+                   f::POSIX_OPENPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102434,7 +102636,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PFCTLINPUT);
+                   f::POSIX_OPENPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103096,7 +103298,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PFCTLINPUT);
+            f::POSIX_OPENPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103654,7 +103856,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PFCTLINPUT);
+            f::POSIX_OPENPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103762,7 +103964,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PFCTLINPUT);
+            f::POSIX_OPENPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103858,7 +104060,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PFCTLINPUT);
+            f::POSIX_OPENPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104022,7 +104224,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PFCTLINPUT);
+            f::POSIX_OPENPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104331,7 +104533,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PFCTLINPUT);
+            f::POSIX_OPENPT);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -104510,7 +104712,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PFCTLINPUT);
+            f::POSIX_OPENPT);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -104670,7 +104872,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PFCTLINPUT);
+            f::POSIX_OPENPT);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -104798,7 +105000,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PFCTLINPUT);
+            f::POSIX_OPENPT);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -104909,7 +105111,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PFCTLINPUT);
+            f::POSIX_OPENPT);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -105066,7 +105268,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PFCTLINPUT);
+            f::POSIX_OPENPT);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -105424,7 +105626,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PFCTLINPUT);
+        assert_eq!(f::LAST, f::POSIX_OPENPT);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -105521,6 +105723,154 @@ mod tests {
             .unwrap_err();
         assert!(format!("{err:?}").contains("probe panic"),
                 "{err:?}");
+    }
+
+    #[test]
+    fn pidlock_popen_port_obj_init_posix2time_posix_madvise_posix_openpt_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_pidlock", f::PIDLOCK),
+            ("_popen", f::POPEN),
+            ("_port_obj_init", f::PORT_OBJ_INIT),
+            ("_posix2time", f::POSIX2TIME),
+            ("_posix_madvise", f::POSIX_MADVISE),
+            ("_posix_openpt", f::POSIX_OPENPT),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::POSIX_OPENPT);
+        // Already wired between them,
+        // skipped here.
+        for symbol in ["_pid_for_task", "_pipe",
+                       "_poll", "_posix_memalign"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // pidlock creates the lockfile
+        // with our pid; a second call
+        // is EPERM naming the locker.
+        let path = write_cstr(
+            &mut core, "/tmp/pidlock-probe-2445.lock");
+        let _ = call(&mut core, f::UNLINK,
+            [path, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let locker = core.data_alloc(8, 8);
+        let info = write_cstr(&mut core, "probe");
+        assert_eq!(call(&mut core, f::PIDLOCK,
+            [path, 0, locker, info, 0, 0, 0, 0, 0]), 0);
+        let pid = std::process::id() as i64;
+        assert_eq!(core.read_u64(locker).unwrap() as i32 as i64,
+                   pid);
+        let fd = call(&mut core, f::OPEN,
+            [path, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 3, "fd {fd}");
+        let out = core.data_alloc(64, 8);
+        let n = call(&mut core, f::READ,
+            [fd as u64, out, 64, 0, 0, 0, 0, 0, 0]);
+        assert!(n > 10, "n {n}");
+        let text = String::from_utf8_lossy(
+            &guest_bytes(&core, out, n as usize)).into_owned();
+        assert!(text.contains(&pid.to_string()), "{text:?}");
+        assert!(text.contains("probe"), "{text:?}");
+        assert_eq!(call(&mut core, f::CLOSE,
+            [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        core.write_u64(locker, 0);
+        assert_eq!(call(&mut core, f::PIDLOCK,
+            [path, 0, locker, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EPERM);
+        assert_eq!(core.read_u64(locker).unwrap() as i32 as i64,
+                   pid);
+        assert_eq!(call(&mut core, f::UNLINK,
+            [path, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::PIDLOCK,
+            [0, 0, locker, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // popen: well-formed is
+        // NULL/ENOSYS, malformed is
+        // NULL/EINVAL.
+        let cmd = write_cstr(&mut core, "echo hi");
+        for kind in ["r", "w", "re", "we"] {
+            let k = write_cstr(&mut core, kind);
+            assert_eq!(call(&mut core, f::POPEN,
+                [cmd, k, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(errno(&mut core), ENOSYS);
+        }
+        let bad = write_cstr(&mut core, "x");
+        assert_eq!(call(&mut core, f::POPEN,
+            [cmd, bad, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        let r = write_cstr(&mut core, "r");
+        assert_eq!(call(&mut core, f::POPEN,
+            [0, r, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        // port_obj_init is a void
+        // no-op; posix2time is the
+        // identity.
+        assert_eq!(call(&mut core, f::PORT_OBJ_INIT,
+            [65536, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        for t in [0i64, 1, -1, 1_700_000_000, -2_208_988_800] {
+            assert_eq!(call(&mut core, f::POSIX2TIME,
+                [t as u64, 0, 0, 0, 0, 0, 0, 0, 0]), t);
+        }
+        // posix_madvise returns the
+        // error number itself.
+        let addr = call(&mut core, f::MMAP,
+            [0, 32768, 1 | 2, 0x2 | 0x1000,
+             u64::MAX, 0, 0, 0, 0]) as u64;
+        assert_ne!(addr, u64::MAX);
+        for advice in [0u64, 1, 2, 3, 4] {
+            assert_eq!(call(&mut core, f::POSIX_MADVISE,
+                [addr, 32768, advice, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        assert_eq!(call(&mut core, f::POSIX_MADVISE,
+            [addr, 32768, 5, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::POSIX_MADVISE,
+            [addr + 1, 4096, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::POSIX_MADVISE,
+            [0xdead_0000, 4096, 0, 0, 0, 0, 0, 0]),
+            i64::from(ENOMEM));
+        // posix_openpt: O_RDWR master
+        // fd, writes queue, empty
+        // read is EOF, bad flags are
+        // EINVAL.
+        let master = call(&mut core, f::POSIX_OPENPT,
+            [2 | 0x20000, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(master >= 3, "master {master}");
+        let ping = write_cstr(&mut core, "ping");
+        assert_eq!(call(&mut core, f::WRITE,
+            [master as u64, ping, 4, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core, f::READ,
+            [master as u64, out, 4, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::CLOSE,
+            [master as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        for flags in [0u64, 1, 2 | 0x800, u64::MAX] {
+            assert_eq!(call(&mut core, f::POSIX_OPENPT,
+                [flags, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+            assert_eq!(errno(&mut core), EINVAL);
+        }
     }
 
 }
