@@ -5943,7 +5943,27 @@ pub mod libsys_fn {
     pub const MACX_SWAPOFF: u32 = 2274;
     pub const MACX_SWAPON: u32 = 2275;
     pub const MACX_TRIGGERS: u32 = 2276;
-    pub const LAST: u32 = 2276;
+    // Next named family in registry
+    // order past macx_triggers,
+    // re-verified registry-only and
+    // unwired (madvise/major/makedev/
+    // malloc/malloc_create_zone/
+    // malloc_good_size already
+    // wired): makecontext,
+    // malloc_default_purgeable_zone,
+    // malloc_destroy_zone,
+    // malloc_get_all_zones,
+    // malloc_get_zone_name,
+    // malloc_make_nonpurgeable.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MAKECONTEXT: u32 = 2277;
+    pub const MALLOC_DEFAULT_PURGEABLE_ZONE: u32 = 2278;
+    pub const MALLOC_DESTROY_ZONE: u32 = 2279;
+    pub const MALLOC_GET_ALL_ZONES: u32 = 2280;
+    pub const MALLOC_GET_ZONE_NAME: u32 = 2281;
+    pub const MALLOC_MAKE_NONPURGEABLE: u32 = 2282;
+    pub const LAST: u32 = 2282;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7538,6 +7558,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_macx_swapoff" => f::MACX_SWAPOFF,
         "_macx_swapon" => f::MACX_SWAPON,
         "_macx_triggers" => f::MACX_TRIGGERS,
+        "_makecontext" => f::MAKECONTEXT,
+        "_malloc_default_purgeable_zone" =>
+            f::MALLOC_DEFAULT_PURGEABLE_ZONE,
+        "_malloc_destroy_zone" =>
+            f::MALLOC_DESTROY_ZONE,
+        "_malloc_get_all_zones" =>
+            f::MALLOC_GET_ALL_ZONES,
+        "_malloc_get_zone_name" =>
+            f::MALLOC_GET_ZONE_NAME,
+        "_malloc_make_nonpurgeable" =>
+            f::MALLOC_MAKE_NONPURGEABLE,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
