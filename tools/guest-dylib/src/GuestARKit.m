@@ -50,3 +50,49 @@
         (long)_skeletonJointCount];
 }
 @end
+
+@implementation ARCamera
+// Tracking state and reason held real. No camera tracked, no frame captured.
+- (id)init {
+    self = [super init];
+    if (self) { _trackingState = 0; _trackingStateReason = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)trackingState { return _trackingState; }
+- (void)setTrackingState:(NSInteger)value {
+    _trackingState = value;
+}
+- (NSInteger)trackingStateReason { return _trackingStateReason; }
+- (void)setTrackingStateReason:(NSInteger)value {
+    _trackingStateReason = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARCamera: trackingState=%ld>", (long)_trackingState];
+}
+@end
+
+@implementation ARCollaborationData
+// Priority held real. No collaboration data sent or received.
+- (id)init {
+    self = [super init];
+    if (self) { _priority = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)priority { return _priority; }
+- (void)setPriority:(NSInteger)value {
+    _priority = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARCollaborationData: priority=%ld>", (long)_priority];
+}
+@end

@@ -30,4 +30,29 @@
 - (NSString *)description;
 @end
 
+@interface ARCamera : NSObject {
+@public
+    NSInteger _trackingState;
+    NSInteger _trackingStateReason;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)trackingState;
+- (void)setTrackingState:(NSInteger)value;
+- (NSInteger)trackingStateReason;
+- (void)setTrackingStateReason:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface ARCollaborationData : NSObject {
+@public
+    NSInteger _priority;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)priority;
+- (void)setPriority:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif

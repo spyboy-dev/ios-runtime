@@ -50,6 +50,50 @@ impl ARBody2D {
     }
 }
 
+
+/// An `ARCamera`: tracking state and reason held real as set. No
+/// camera is tracked and no frame is captured.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ARCamera {
+    tracking_state: i64,
+    tracking_state_reason: i64,
+}
+
+impl ARCamera {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_tracking_state(&mut self, value: i64) {
+        self.tracking_state = value;
+    }
+    pub fn tracking_state(&self) -> i64 { self.tracking_state }
+    pub fn set_tracking_state_reason(&mut self, value: i64) {
+        self.tracking_state_reason = value;
+    }
+    pub fn tracking_state_reason(&self) -> i64 {
+        self.tracking_state_reason
+    }
+    pub fn description(&self) -> String {
+        format!("<ARCamera: tracking_state={}>", self.tracking_state)
+    }
+}
+
+/// An `ARCollaborationData`: priority held real as set. No
+/// collaboration data is sent or received.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ARCollaborationData {
+    priority: i64,
+}
+
+impl ARCollaborationData {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_priority(&mut self, value: i64) {
+        self.priority = value;
+    }
+    pub fn priority(&self) -> i64 { self.priority }
+    pub fn description(&self) -> String {
+        format!("<ARCollaborationData: priority={}>", self.priority)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -73,5 +117,23 @@ mod tests {
         body.set_tracked(true);
         assert!(body.tracked());
         assert!(body.description().contains("ARBody2D"));
+    }
+
+    #[test]
+    fn camera_and_collaboration_hold_real_values() {
+        let mut camera = ARCamera::new();
+        assert_eq!(camera.tracking_state(), 0);
+        assert_eq!(camera.tracking_state_reason(), 0);
+        camera.set_tracking_state(2);
+        assert_eq!(camera.tracking_state(), 2);
+        camera.set_tracking_state_reason(3);
+        assert_eq!(camera.tracking_state_reason(), 3);
+        assert!(camera.description().contains("ARCamera"));
+
+        let mut data = ARCollaborationData::new();
+        assert_eq!(data.priority(), 0);
+        data.set_priority(3);
+        assert_eq!(data.priority(), 3);
+        assert!(data.description().contains("ARCollaborationData"));
     }
 }
