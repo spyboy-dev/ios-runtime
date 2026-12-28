@@ -6004,7 +6004,26 @@ pub mod libsys_fn {
     pub const MALLOC_ZONE_LOG: u32 = 2292;
     pub const MALLOC_ZONE_MEMALIGN: u32 = 2293;
     pub const MALLOC_ZONE_PRESSURE_RELIEF: u32 = 2294;
-    pub const LAST: u32 = 2294;
+    // Next named family in registry
+    // order past
+    // malloc_zone_pressure_relief,
+    // re-verified registry-only and
+    // unwired (malloc_zone_realloc
+    // already wired): malloc_zone_print,
+    // malloc_zone_print_ptr_info,
+    // malloc_zone_register,
+    // malloc_zone_statistics,
+    // malloc_zone_unregister,
+    // malloc_zone_valloc.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MALLOC_ZONE_PRINT: u32 = 2295;
+    pub const MALLOC_ZONE_PRINT_PTR_INFO: u32 = 2296;
+    pub const MALLOC_ZONE_REGISTER: u32 = 2297;
+    pub const MALLOC_ZONE_STATISTICS: u32 = 2298;
+    pub const MALLOC_ZONE_UNREGISTER: u32 = 2299;
+    pub const MALLOC_ZONE_VALLOC: u32 = 2300;
+    pub const LAST: u32 = 2300;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7632,6 +7651,18 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::MALLOC_ZONE_MEMALIGN,
         "_malloc_zone_pressure_relief" =>
             f::MALLOC_ZONE_PRESSURE_RELIEF,
+        "_malloc_zone_print" =>
+            f::MALLOC_ZONE_PRINT,
+        "_malloc_zone_print_ptr_info" =>
+            f::MALLOC_ZONE_PRINT_PTR_INFO,
+        "_malloc_zone_register" =>
+            f::MALLOC_ZONE_REGISTER,
+        "_malloc_zone_statistics" =>
+            f::MALLOC_ZONE_STATISTICS,
+        "_malloc_zone_unregister" =>
+            f::MALLOC_ZONE_UNREGISTER,
+        "_malloc_zone_valloc" =>
+            f::MALLOC_ZONE_VALLOC,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
