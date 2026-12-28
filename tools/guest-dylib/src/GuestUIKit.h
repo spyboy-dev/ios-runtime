@@ -8198,6 +8198,361 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+typedef struct {
+    float minimum;
+    float maximum;
+    float preferred;
+} CAFrameRateRange;
+
+@interface UIUpdateLink : NSObject {
+@public
+    id _view;
+    id _windowScene;
+    BOOL _enabled;
+    BOOL _requiresContinuousUpdates;
+    BOOL _wantsImmediatePresentation;
+    BOOL _wantsLowLatencyEventDispatch;
+    CAFrameRateRange _preferredFrameRateRange;
+    NSInteger _actionCount;
+    id _lastPhase;
+    id _lastTarget;
+}
+- (id)init;
+- (id)initWithView:(id)view;
+- (id)initWithView:(id)view actionHandler:(id)handler;
+- (id)initWithView:(id)view actionTarget:(id)target
+    selector:(SEL)selector;
+- (id)initWithWindowScene:(id)scene;
+- (id)initWithWindowScene:(id)scene actionHandler:(id)handler;
+- (id)initWithWindowScene:(id)scene actionTarget:(id)target
+    selector:(SEL)selector;
+- (BOOL)isEnabled;
+- (void)setEnabled:(BOOL)enabled;
+- (BOOL)requiresContinuousUpdates;
+- (void)setRequiresContinuousUpdates:(BOOL)value;
+- (BOOL)wantsImmediatePresentation;
+- (void)setWantsImmediatePresentation:(BOOL)value;
+- (BOOL)wantsLowLatencyEventDispatch;
+- (void)setWantsLowLatencyEventDispatch:(BOOL)value;
+- (CAFrameRateRange)preferredFrameRateRange;
+- (void)setPreferredFrameRateRange:(CAFrameRateRange)range;
+- (id)currentUpdateInfo;
+- (void)addActionHandler:(id)handler;
+- (void)addActionTarget:(id)target selector:(SEL)selector;
+- (void)addActionTo:(id)phase handler:(id)handler;
+- (void)addActionTo:(id)phase target:(id)target
+    selector:(SEL)selector;
+- (NSString *)description;
+@end
+
+@interface UIUserNotificationAction : NSObject {
+@public
+    NSString *_identifier;
+    NSString *_title;
+    NSInteger _activationMode;
+    BOOL _authenticationRequired;
+    BOOL _destructive;
+    NSInteger _behavior;
+    id _parameters;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)identifier;
+- (NSString *)title;
+- (NSInteger)activationMode;
+- (BOOL)isAuthenticationRequired;
+- (BOOL)authenticationRequired;
+- (BOOL)isDestructive;
+- (BOOL)destructive;
+- (NSInteger)behavior;
+- (id)parameters;
+- (NSString *)description;
+@end
+
+@interface UIUserNotificationCategory : NSObject {
+@public
+    NSString *_identifier;
+    id _defaultActions;
+    id _minimalActions;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)identifier;
+- (id)actionsForContext:(NSInteger)context;
+- (id)actionsFor:(NSInteger)context;
+- (NSString *)description;
+@end
+
+@interface UIUserNotificationSettings : NSObject {
+@public
+    NSInteger _types;
+    id _categories;
+}
++ (id)settingsForTypes:(NSInteger)types categories:(id)categories;
+- (id)init;
+- (id)initWithTypes:(NSInteger)types categories:(id)categories;
+- (id)initWithForTypes:(NSInteger)types categories:(id)categories;
+- (NSInteger)types;
+- (id)categories;
+- (NSString *)description;
+@end
+
+@interface UIVideoEditorController : UINavigationController {
+@public
+    id _editorDelegate;
+    NSString *_videoPath;
+    double _videoMaximumDuration;
+    NSInteger _videoQuality;
+}
++ (BOOL)canEditVideoAtPath:(NSString *)videoPath;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (NSString *)videoPath;
+- (void)setVideoPath:(NSString *)videoPath;
+- (double)videoMaximumDuration;
+- (void)setVideoMaximumDuration:(double)duration;
+- (NSInteger)videoQuality;
+- (void)setVideoQuality:(NSInteger)quality;
+- (NSString *)description;
+@end
+
+@interface UIViewConfigurationState : NSObject {
+@public
+    id _traitCollection;
+    BOOL _disabled;
+    BOOL _focused;
+    BOOL _highlighted;
+    BOOL _pinned;
+    BOOL _selected;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTraitCollection:(id)traitCollection;
+- (id)copy;
+- (id)traitCollection;
+- (void)setTraitCollection:(id)traitCollection;
+- (BOOL)isDisabled;
+- (BOOL)disabled;
+- (void)setDisabled:(BOOL)disabled;
+- (BOOL)isFocused;
+- (BOOL)focused;
+- (void)setFocused:(BOOL)focused;
+- (BOOL)isHighlighted;
+- (BOOL)highlighted;
+- (void)setHighlighted:(BOOL)highlighted;
+- (BOOL)isPinned;
+- (BOOL)pinned;
+- (void)setPinned:(BOOL)pinned;
+- (BOOL)isSelected;
+- (BOOL)selected;
+- (void)setSelected:(BOOL)selected;
+- (NSString *)description;
+@end
+
+@interface UIViewLayoutRegion : NSObject {
+@public
+    NSInteger _kind;
+    NSInteger _edge;
+    double _extent;
+    NSInteger _cornerAdaptation;
+}
++ (id)layoutRegionForBarOnEdge:(NSInteger)edge;
++ (id)layoutRegionForBarOnEdge:(NSInteger)edge
+    extent:(double)extent;
++ (id)layoutRegionForBarOnDirectionalEdge:(NSInteger)edge;
++ (id)layoutRegionForBarOnDirectionalEdge:(NSInteger)edge
+    extent:(double)extent;
++ (id)marginsLayoutRegionWithCornerAdaptation:(NSInteger)adaptation;
++ (id)readableContentLayoutRegionWithCornerAdaptation:(NSInteger)adaptation;
++ (id)safeAreaLayoutRegionWithCornerAdaptation:(NSInteger)adaptation;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)copy;
+- (NSInteger)kind;
+- (NSInteger)edge;
+- (double)extent;
+- (NSInteger)cornerAdaptation;
+- (NSString *)description;
+@end
+
+@interface UIViewReservedRegion : NSObject {
+@public
+    id _identifier;
+    id _kind;
+    CGRect _frame;
+    UIEdgeInsets _margins;
+    BOOL _active;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)copy;
+- (id)identifier;
+- (id)kind;
+- (CGRect)frame;
+- (UIEdgeInsets)margins;
+- (BOOL)active;
+- (BOOL)isActive;
+- (NSString *)description;
+@end
+
+@interface UIViewReservedRegionIdentifier : NSObject
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIViewReservedRegionKind : NSObject {
+@public
+    NSInteger _kind;
+}
++ (id)divisionRegionKind;
++ (id)occlusionRegionKind;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)copy;
+- (BOOL)isEqual:(id)other;
+- (NSUInteger)hash;
+- (NSString *)description;
+@end
+
+@interface UIWebView : UIView {
+@public
+    id _delegate;
+    UIScrollView *_scrollView;
+    id _request;
+    BOOL _scalesPageToFit;
+    NSUInteger _dataDetectorTypes;
+    BOOL _allowsInlineMediaPlayback;
+    BOOL _mediaPlaybackRequiresUserAction;
+    BOOL _mediaPlaybackAllowsAirPlay;
+    BOOL _suppressesIncrementalRendering;
+    BOOL _keyboardDisplayRequiresUserAction;
+    NSInteger _paginationMode;
+    NSInteger _paginationBreakingMode;
+    double _pageLength;
+    double _gapBetweenPages;
+    BOOL _allowsPictureInPictureMediaPlayback;
+    BOOL _allowsLinkPreview;
+}
+- (id)init;
+- (id)initWithFrame:(CGRect)frame;
+- (id)initWithCoder:(id)coder;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (UIScrollView *)scrollView;
+- (id)request;
+- (void)loadRequest:(id)request;
+- (void)loadHTMLString:(NSString *)string baseURL:(id)baseURL;
+- (void)loadData:(id)data MIMEType:(NSString *)mimeType
+    textEncodingName:(NSString *)encoding baseURL:(id)baseURL;
+- (void)goBack;
+- (void)goForward;
+- (void)reload;
+- (void)stopLoading;
+- (BOOL)canGoBack;
+- (BOOL)canGoForward;
+- (BOOL)isLoading;
+- (NSUInteger)pageCount;
+- (NSString *)stringByEvaluatingJavaScriptFromString:(NSString *)script;
+- (BOOL)scalesPageToFit;
+- (void)setScalesPageToFit:(BOOL)value;
+- (NSUInteger)dataDetectorTypes;
+- (void)setDataDetectorTypes:(NSUInteger)value;
+- (BOOL)detectsPhoneNumbers;
+- (void)setDetectsPhoneNumbers:(BOOL)value;
+- (BOOL)allowsInlineMediaPlayback;
+- (void)setAllowsInlineMediaPlayback:(BOOL)value;
+- (BOOL)mediaPlaybackRequiresUserAction;
+- (void)setMediaPlaybackRequiresUserAction:(BOOL)value;
+- (BOOL)mediaPlaybackAllowsAirPlay;
+- (void)setMediaPlaybackAllowsAirPlay:(BOOL)value;
+- (BOOL)suppressesIncrementalRendering;
+- (void)setSuppressesIncrementalRendering:(BOOL)value;
+- (BOOL)keyboardDisplayRequiresUserAction;
+- (void)setKeyboardDisplayRequiresUserAction:(BOOL)value;
+- (NSInteger)paginationMode;
+- (void)setPaginationMode:(NSInteger)value;
+- (NSInteger)paginationBreakingMode;
+- (void)setPaginationBreakingMode:(NSInteger)value;
+- (double)pageLength;
+- (void)setPageLength:(double)value;
+- (double)gapBetweenPages;
+- (void)setGapBetweenPages:(double)value;
+- (BOOL)allowsPictureInPictureMediaPlayback;
+- (void)setAllowsPictureInPictureMediaPlayback:(BOOL)value;
+- (BOOL)allowsLinkPreview;
+- (void)setAllowsLinkPreview:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface UIWindowSceneActivationAction : NSObject {
+@public
+    NSString *_title;
+    id _image;
+    NSString *_identifier;
+    id _handler;
+    id _alternateAction;
+    id _configurationProvider;
+}
++ (id)actionWithHandler:(id)handler;
++ (id)actionWithTitle:(NSString *)title image:(id)image
+    identifier:(NSString *)identifier handler:(id)handler;
++ (id)actionWithIdentifier:(NSString *)identifier
+    alternateAction:(id)alternateAction
+    configurationProvider:(id)provider;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)title;
+- (void)setTitle:(NSString *)title;
+- (id)image;
+- (void)setImage:(id)image;
+- (NSString *)identifier;
+- (void)setIdentifier:(NSString *)identifier;
+- (id)handler;
+- (void)setHandler:(id)handler;
+- (id)alternateAction;
+- (void)setAlternateAction:(id)action;
+- (id)configurationProvider;
+- (void)setConfigurationProvider:(id)provider;
+- (NSString *)description;
+@end
+
+@interface UIWindowSceneActivationConfiguration : NSObject {
+@public
+    id _userActivity;
+    id _preview;
+    id _options;
+}
+- (id)init;
+- (id)initWithUserActivity:(id)userActivity;
+- (id)initWithCoder:(id)coder;
+- (id)userActivity;
+- (id)preview;
+- (void)setPreview:(id)preview;
+- (id)options;
+- (void)setOptions:(id)options;
+- (NSString *)description;
+@end
+
+@interface UIWindowSceneActivationInteraction : NSObject {
+@public
+    id _configurationProvider;
+    id _errorHandler;
+}
+- (id)init;
+- (id)initWithConfigurationProvider:(id)provider
+    errorHandler:(id)errorHandler;
+- (id)initWithCoder:(id)coder;
+- (id)configurationProvider;
+- (void)setConfigurationProvider:(id)provider;
+- (id)errorHandler;
+- (void)setErrorHandler:(id)errorHandler;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
@@ -8424,6 +8779,55 @@ viewControllerProvider:(id)provider;
 - (void)setPreview:(id)preview;
 - (id)copyWithZone:(void *)zone;
 - (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIWindowSceneActivationRequestOptions : UISceneActivationRequestOptions {
+@public
+    NSInteger _preferredPresentationStyle;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)preferredPresentationStyle;
+- (void)setPreferredPresentationStyle:(NSInteger)style;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIWindowSceneDestructionRequestOptions : UISceneDestructionRequestOptions {
+@public
+    NSInteger _windowDismissalAnimation;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)windowDismissalAnimation;
+- (void)setWindowDismissalAnimation:(NSInteger)animation;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIWindowSceneDragInteraction : NSObject {
+@public
+    id _gestureForFailureRelationships;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)gestureForFailureRelationships;
+- (void)setGestureForFailureRelationships:(id)gesture;
+- (NSString *)description;
+@end
+
+@interface UIWindowSceneGeometry : NSObject {
+@public
+    NSInteger _interfaceOrientation;
+    CGRect _systemFrame;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)interfaceOrientation;
+- (CGRect)systemFrame;
 - (NSString *)description;
 @end
 

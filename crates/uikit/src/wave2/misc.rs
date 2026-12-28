@@ -18017,6 +18017,921 @@ fn update_info_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args
     Some(Ok(result))
 }
 
+fn update_link_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 368.
+    // View/scene, flags, frame
+    // rate range and registered
+    // actions held real; no
+    // update scheduling faked.
+    let state = rt.wave2.update_links.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithView:" | "initWithWindowScene:"
+        | "initWithView:actionHandler:"
+        | "initWithView:actionTarget:selector:"
+        | "initWithWindowScene:actionHandler:"
+        | "initWithWindowScene:actionTarget:selector:" => {
+            let mut fresh = UpdateLinkState::default();
+            if selector.contains("WindowScene") {
+                fresh.window_scene = object_arg(args, 0);
+            } else if selector.contains("View") {
+                fresh.view = object_arg(args, 0);
+            }
+            if selector.contains("actionHandler:") {
+                fresh.action_count = 1;
+            }
+            if selector.contains("actionTarget:") {
+                fresh.action_count = 1;
+                fresh.last_target = object_arg(args, 1);
+            }
+            rt.wave2.update_links.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIUpdateLink");
+            rt.wave2.update_links.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "isEnabled" => dv_int(i64::from(state.enabled)),
+        "setEnabled:" => {
+            let mut s = state.clone();
+            s.enabled = bool_arg(args, 0);
+            rt.wave2.update_links.insert(handle, s);
+            DispatchValue::Void
+        }
+        "requiresContinuousUpdates" => {
+            dv_int(i64::from(state.requires_continuous_updates))
+        }
+        "setRequiresContinuousUpdates:" => {
+            let mut s = state.clone();
+            s.requires_continuous_updates = bool_arg(args, 0);
+            rt.wave2.update_links.insert(handle, s);
+            DispatchValue::Void
+        }
+        "wantsImmediatePresentation" => {
+            dv_int(i64::from(state.wants_immediate_presentation))
+        }
+        "setWantsImmediatePresentation:" => {
+            let mut s = state.clone();
+            s.wants_immediate_presentation = bool_arg(args, 0);
+            rt.wave2.update_links.insert(handle, s);
+            DispatchValue::Void
+        }
+        "wantsLowLatencyEventDispatch" => {
+            dv_int(i64::from(state.wants_low_latency_event_dispatch))
+        }
+        "setWantsLowLatencyEventDispatch:" => {
+            let mut s = state.clone();
+            s.wants_low_latency_event_dispatch = bool_arg(args, 0);
+            rt.wave2.update_links.insert(handle, s);
+            DispatchValue::Void
+        }
+        "preferredFrameRateRange" => DispatchValue::Insets(
+            state.frame_rate_minimum, state.frame_rate_maximum,
+            state.frame_rate_preferred, 0.0),
+        "setPreferredFrameRateRange:" => {
+            let mut s = state.clone();
+            if let Some(DispatchArg::Insets(min, max, pref, _)) = args.get(0) {
+                if min.is_finite() && max.is_finite() && pref.is_finite() {
+                    s.frame_rate_minimum = *min;
+                    s.frame_rate_maximum = *max;
+                    s.frame_rate_preferred = *pref;
+                }
+            }
+            rt.wave2.update_links.insert(handle, s);
+            DispatchValue::Void
+        }
+        "currentUpdateInfo" => {
+            // No update is running, so
+            // there is no current info;
+            // no timing faked.
+            DispatchValue::Object(0)
+        }
+        "addActionHandler:" | "addActionTarget:selector:"
+        | "addActionTo:handler:" | "addActionTo:target:selector:" => {
+            let mut s = state.clone();
+            s.action_count += 1;
+            if selector.starts_with("addActionTo:") {
+                s.last_phase = object_arg(args, 0);
+            }
+            if selector.contains("Target:") || selector.contains("target:") {
+                s.last_target = object_arg(args, 1);
+                if selector == "addActionTarget:selector:" {
+                    s.last_target = object_arg(args, 0);
+                }
+            }
+            rt.wave2.update_links.insert(handle, s);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIUpdateLink: enabled={} actions={}>",
+            state.enabled, state.action_count)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn user_notification_action_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 369.
+    // Immutable values held
+    // real at defaults; no
+    // notification action faked.
+    let state = rt.wave2.user_notification_actions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.user_notification_actions.insert(handle,
+                UserNotificationActionState::default());
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIUserNotificationAction");
+            rt.wave2.user_notification_actions.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "identifier" => {
+            if state.identifier.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.identifier.clone())
+            }
+        }
+        "title" => {
+            if state.title.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.title.clone())
+            }
+        }
+        "activationMode" => dv_int(state.activation_mode),
+        "isAuthenticationRequired" | "authenticationRequired" => {
+            dv_int(i64::from(state.authentication_required))
+        }
+        "isDestructive" | "destructive" => {
+            dv_int(i64::from(state.destructive))
+        }
+        "behavior" => dv_int(state.behavior),
+        "parameters" => DispatchValue::Object(state.parameters),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIUserNotificationAction: identifier={:?} title={:?} activationMode={}>",
+            state.identifier, state.title, state.activation_mode)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn user_notification_category_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 370.
+    // Identifier and per-context
+    // actions held real at
+    // immutable defaults; no
+    // notification category faked.
+    let state = rt.wave2.user_notification_categories.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.user_notification_categories.insert(handle,
+                UserNotificationCategoryState::default());
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIUserNotificationCategory");
+            rt.wave2.user_notification_categories.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "identifier" => {
+            if state.identifier.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.identifier.clone())
+            }
+        }
+        "actionsForContext:" | "actionsFor:" => {
+            // Context 0 is default,
+            // 1 is minimal.
+            if int_arg(args, 0) == 1 {
+                DispatchValue::Objects(state.minimal_actions.clone())
+            } else {
+                DispatchValue::Objects(state.default_actions.clone())
+            }
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIUserNotificationCategory: identifier={:?}>",
+            state.identifier)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn user_notification_settings_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 371.
+    // Types bitmask and category
+    // set held real; no
+    // notification registration
+    // faked.
+    let state = rt.wave2.user_notification_settings.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" => {
+            rt.wave2.user_notification_settings.insert(handle,
+                UserNotificationSettingsState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTypes:categories:" | "initWithForTypes:categories:" => {
+            rt.wave2.user_notification_settings.insert(handle,
+                UserNotificationSettingsState {
+                    types: int_arg(args, 0),
+                    categories: objects_arg(args, 1),
+                });
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIUserNotificationSettings");
+            rt.wave2.user_notification_settings.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "types" => dv_int(state.types),
+        "categories" => DispatchValue::Objects(state.categories.clone()),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIUserNotificationSettings: types={} categories={}>",
+            state.types, state.categories.len())),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn video_editor_controller_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 372.
+    // Delegate, video path,
+    // maximum duration and quality
+    // held real; no video editing
+    // faked.
+    let state = rt.wave2.video_editor_controllers.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" | "initWithNibName:bundle:" => {
+            rt.wave2.video_editor_controllers.insert(handle,
+                VideoEditorControllerState::default());
+            DispatchValue::Object(handle)
+        }
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            let mut s = state.clone();
+            s.delegate = object_arg(args, 0);
+            rt.wave2.video_editor_controllers.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "videoPath" => {
+            if state.video_path.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.video_path.clone())
+            }
+        }
+        "setVideoPath:" => {
+            let mut s = state.clone();
+            s.video_path = text_arg(args, 0);
+            rt.wave2.video_editor_controllers.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "videoMaximumDuration" => DispatchValue::Double(state.video_maximum_duration),
+        "setVideoMaximumDuration:" => {
+            let mut s = state.clone();
+            s.video_maximum_duration = float_arg(args, 0);
+            rt.wave2.video_editor_controllers.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "videoQuality" => dv_int(state.video_quality),
+        "setVideoQuality:" => {
+            let mut s = state.clone();
+            s.video_quality = int_arg(args, 0);
+            rt.wave2.video_editor_controllers.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIVideoEditorController: videoPath={:?} videoMaximumDuration={} videoQuality={}>",
+            state.video_path, state.video_maximum_duration, state.video_quality)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn view_configuration_state_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 373.
+    // Trait collection and the
+    // five state flags held real;
+    // no view state faked.
+    let state = rt.wave2.view_configuration_states.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.view_configuration_states.insert(handle,
+                ViewConfigurationStateState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTraitCollection:" => {
+            let mut s = ViewConfigurationStateState::default();
+            s.trait_collection = object_arg(args, 0);
+            rt.wave2.view_configuration_states.insert(handle, s);
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIViewConfigurationState");
+            rt.wave2.view_configuration_states.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "traitCollection" => DispatchValue::Object(state.trait_collection),
+        "setTraitCollection:" => {
+            let mut s = state.clone();
+            s.trait_collection = object_arg(args, 0);
+            rt.wave2.view_configuration_states.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "isDisabled" | "disabled" => dv_int(i64::from(state.disabled)),
+        "setDisabled:" => {
+            let mut s = state.clone();
+            s.disabled = bool_arg(args, 0);
+            rt.wave2.view_configuration_states.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "isFocused" | "focused" => dv_int(i64::from(state.focused)),
+        "setFocused:" => {
+            let mut s = state.clone();
+            s.focused = bool_arg(args, 0);
+            rt.wave2.view_configuration_states.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "isHighlighted" | "highlighted" => dv_int(i64::from(state.highlighted)),
+        "setHighlighted:" => {
+            let mut s = state.clone();
+            s.highlighted = bool_arg(args, 0);
+            rt.wave2.view_configuration_states.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "isPinned" | "pinned" => dv_int(i64::from(state.pinned)),
+        "setPinned:" => {
+            let mut s = state.clone();
+            s.pinned = bool_arg(args, 0);
+            rt.wave2.view_configuration_states.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "isSelected" | "selected" => dv_int(i64::from(state.selected)),
+        "setSelected:" => {
+            let mut s = state.clone();
+            s.selected = bool_arg(args, 0);
+            rt.wave2.view_configuration_states.insert(handle, s);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIViewConfigurationState: disabled={} focused={} highlighted={} pinned={} selected={}>",
+            state.disabled, state.focused, state.highlighted,
+            state.pinned, state.selected)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn view_layout_region_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 374.
+    // Region kind, edge, extent
+    // and corner adaptation held
+    // real; no layout faked.
+    let state = rt.wave2.view_layout_regions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.view_layout_regions.insert(handle,
+                ViewLayoutRegionState::default());
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIViewLayoutRegion");
+            rt.wave2.view_layout_regions.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "kind" => dv_int(state.kind),
+        "edge" => dv_int(state.edge),
+        "extent" => DispatchValue::Double(state.extent),
+        "cornerAdaptation" => dv_int(state.corner_adaptation),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIViewLayoutRegion: kind={} edge={} extent={} cornerAdaptation={}>",
+            state.kind, state.edge, state.extent, state.corner_adaptation)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn view_reserved_region_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 375.
+    // Identifier, kind, frame,
+    // margins and active held at
+    // immutable defaults; no
+    // reserved region faked.
+    let state = rt.wave2.view_reserved_regions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.view_reserved_regions.insert(handle,
+                ViewReservedRegionState::default());
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIViewReservedRegion");
+            rt.wave2.view_reserved_regions.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "identifier" => DispatchValue::Object(state.identifier),
+        "kind" => DispatchValue::Object(state.kind),
+        "frame" => DispatchValue::Rect(state.frame),
+        "margins" => DispatchValue::Insets(
+            state.margins.0 as f32, state.margins.1 as f32,
+            state.margins.2 as f32, state.margins.3 as f32),
+        "active" | "isActive" => dv_int(i64::from(state.active)),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIViewReservedRegion: active={}>", state.active)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn view_reserved_region_identifier_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 376.
+    // Opaque identifier held by
+    // identity; no reserved region
+    // faked.
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.view_reserved_region_identifiers.insert(handle,
+                ViewReservedRegionIdentifierState::default());
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIViewReservedRegionIdentifier");
+            rt.wave2.view_reserved_region_identifiers.insert(fresh_handle,
+                ViewReservedRegionIdentifierState::default());
+            DispatchValue::Object(fresh_handle)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(
+            "<UIViewReservedRegionIdentifier>".to_string()),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn view_reserved_region_kind_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 377.
+    // Division and occlusion kinds
+    // held real; no reserved region
+    // faked.
+    let state = rt.wave2.view_reserved_region_kinds.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.view_reserved_region_kinds.insert(handle,
+                ViewReservedRegionKindState::default());
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIViewReservedRegionKind");
+            rt.wave2.view_reserved_region_kinds.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "isEqual:" => {
+            let other = object_arg(args, 0);
+            let equal = other == handle
+                || rt.wave2.view_reserved_region_kinds.get(&other)
+                    .is_some_and(|o| o.kind == state.kind);
+            dv_int(i64::from(equal))
+        }
+        "hash" => DispatchValue::Int((state.kind + 1) as u64),
+        "description" => DispatchValue::Text(format!(
+            "<UIViewReservedRegionKind: kind={}>", state.kind)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn web_view_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 378. Values held
+    // real; no web engine, loading
+    // or JavaScript faked.
+    let state = rt.wave2.web_views.get(&handle).cloned().unwrap_or_default();
+    macro_rules! set_bool {
+        ($field:ident) => {{
+            if let Some(s) = rt.wave2.web_views.get_mut(&handle) {
+                s.$field = bool_arg(args, 0);
+            }
+            DispatchValue::Void
+        }};
+    }
+    macro_rules! set_int {
+        ($field:ident) => {{
+            if let Some(s) = rt.wave2.web_views.get_mut(&handle) {
+                s.$field = int_arg(args, 0);
+            }
+            DispatchValue::Void
+        }};
+    }
+    macro_rules! set_float {
+        ($field:ident) => {{
+            if let Some(s) = rt.wave2.web_views.get_mut(&handle) {
+                s.$field = float_arg(args, 0);
+            }
+            DispatchValue::Void
+        }};
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.web_views.entry(handle).or_insert_with(WebViewState::default);
+            DispatchValue::Object(handle)
+        }
+        "initWithFrame:" => {
+            rt.wave2.web_views.entry(handle).or_insert_with(WebViewState::default);
+            DispatchValue::Object(handle)
+        }
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            if let Some(s) = rt.wave2.web_views.get_mut(&handle) {
+                s.delegate = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "scrollView" => {
+            if state.scroll_view == 0 {
+                let scroll = rt.alloc_aux("UIScrollView");
+                rt.setup_aux_state(scroll, "UIScrollView");
+                if let Some(s) = rt.wave2.web_views.get_mut(&handle) {
+                    s.scroll_view = scroll;
+                }
+                DispatchValue::Object(scroll)
+            } else {
+                DispatchValue::Object(state.scroll_view)
+            }
+        }
+        "request" => DispatchValue::Object(state.request),
+        "loadRequest:" => {
+            if let Some(s) = rt.wave2.web_views.get_mut(&handle) {
+                s.request = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "loadHTMLString:baseURL:" | "loadData:MIMEType:textEncodingName:baseURL:"
+        | "load:mimeType:textEncodingName:baseURL:" => DispatchValue::Void,
+        "goBack" | "goForward" | "reload" | "stopLoading" => DispatchValue::Void,
+        "canGoBack" | "canGoForward" | "isLoading" | "loading" => dv_int(0),
+        "pageCount" => dv_int(0),
+        "stringByEvaluatingJavaScriptFromString:"
+        | "stringByEvaluatingJavaScriptFrom:" => DispatchValue::Object(0),
+        "scalesPageToFit" => dv_int(i64::from(state.scales_page_to_fit)),
+        "setScalesPageToFit:" => set_bool!(scales_page_to_fit),
+        "dataDetectorTypes" => dv_int(state.data_detector_types),
+        "setDataDetectorTypes:" => set_int!(data_detector_types),
+        "detectsPhoneNumbers" => dv_int(i64::from(state.data_detector_types & 1 != 0)),
+        "setDetectsPhoneNumbers:" => {
+            if let Some(s) = rt.wave2.web_views.get_mut(&handle) {
+                if bool_arg(args, 0) {
+                    s.data_detector_types |= 1;
+                } else {
+                    s.data_detector_types &= !1;
+                }
+            }
+            DispatchValue::Void
+        }
+        "allowsInlineMediaPlayback" => dv_int(i64::from(state.allows_inline_media_playback)),
+        "setAllowsInlineMediaPlayback:" => set_bool!(allows_inline_media_playback),
+        "mediaPlaybackRequiresUserAction" => {
+            dv_int(i64::from(state.media_playback_requires_user_action))
+        }
+        "setMediaPlaybackRequiresUserAction:" => {
+            set_bool!(media_playback_requires_user_action)
+        }
+        "mediaPlaybackAllowsAirPlay" => dv_int(i64::from(state.media_playback_allows_air_play)),
+        "setMediaPlaybackAllowsAirPlay:" => set_bool!(media_playback_allows_air_play),
+        "suppressesIncrementalRendering" => {
+            dv_int(i64::from(state.suppresses_incremental_rendering))
+        }
+        "setSuppressesIncrementalRendering:" => set_bool!(suppresses_incremental_rendering),
+        "keyboardDisplayRequiresUserAction" => {
+            dv_int(i64::from(state.keyboard_display_requires_user_action))
+        }
+        "setKeyboardDisplayRequiresUserAction:" => {
+            set_bool!(keyboard_display_requires_user_action)
+        }
+        "paginationMode" => dv_int(state.pagination_mode),
+        "setPaginationMode:" => set_int!(pagination_mode),
+        "paginationBreakingMode" => dv_int(state.pagination_breaking_mode),
+        "setPaginationBreakingMode:" => set_int!(pagination_breaking_mode),
+        "pageLength" => DispatchValue::Double(state.page_length),
+        "setPageLength:" => set_float!(page_length),
+        "gapBetweenPages" => DispatchValue::Double(state.gap_between_pages),
+        "setGapBetweenPages:" => set_float!(gap_between_pages),
+        "allowsPictureInPictureMediaPlayback" => {
+            dv_int(i64::from(state.allows_picture_in_picture_media_playback))
+        }
+        "setAllowsPictureInPictureMediaPlayback:" => {
+            set_bool!(allows_picture_in_picture_media_playback)
+        }
+        "allowsLinkPreview" => dv_int(i64::from(state.allows_link_preview)),
+        "setAllowsLinkPreview:" => set_bool!(allows_link_preview),
+        "description" => DispatchValue::Text(format!(
+            "<UIWebView: scalesPageToFit={} paginationMode={}>",
+            i64::from(state.scales_page_to_fit), state.pagination_mode)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn window_scene_activation_action_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 379. Values held
+    // real; no scene activation
+    // faked.
+    let state = rt.wave2.window_scene_activation_actions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.window_scene_activation_actions.entry(handle)
+                .or_insert_with(WindowSceneActivationActionState::default);
+            DispatchValue::Object(handle)
+        }
+        "title" => {
+            if state.title.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.title.clone())
+            }
+        }
+        "setTitle:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_actions.get_mut(&handle) {
+                s.title = text_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "image" => DispatchValue::Object(state.image),
+        "setImage:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_actions.get_mut(&handle) {
+                s.image = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "identifier" => {
+            if state.identifier.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.identifier.clone())
+            }
+        }
+        "setIdentifier:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_actions.get_mut(&handle) {
+                s.identifier = text_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "handler" => DispatchValue::Object(state.handler_block),
+        "setHandler:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_actions.get_mut(&handle) {
+                s.handler_block = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "alternateAction" => DispatchValue::Object(state.alternate_action),
+        "setAlternateAction:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_actions.get_mut(&handle) {
+                s.alternate_action = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "configurationProvider" => {
+            DispatchValue::Object(state.configuration_provider_block)
+        }
+        "setConfigurationProvider:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_actions.get_mut(&handle) {
+                s.configuration_provider_block = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "description" => DispatchValue::Text(format!(
+            "<UIWindowSceneActivationAction: title={:?} identifier={:?}>",
+            state.title, state.identifier)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn window_scene_activation_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 380. Values held
+    // real; no scene activation
+    // faked.
+    let state = rt.wave2.window_scene_activation_configurations.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.window_scene_activation_configurations.entry(handle)
+                .or_insert_with(WindowSceneActivationConfigurationState::default);
+            DispatchValue::Object(handle)
+        }
+        "initWithUserActivity:" => {
+            let entry = rt.wave2.window_scene_activation_configurations.entry(handle)
+                .or_insert_with(WindowSceneActivationConfigurationState::default);
+            entry.user_activity = object_arg(args, 0);
+            DispatchValue::Object(handle)
+        }
+        "userActivity" => DispatchValue::Object(state.user_activity),
+        "preview" => DispatchValue::Object(state.preview),
+        "setPreview:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_configurations.get_mut(&handle) {
+                s.preview = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "options" => DispatchValue::Object(state.options),
+        "setOptions:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_configurations.get_mut(&handle) {
+                s.options = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "description" => DispatchValue::Text(format!(
+            "<UIWindowSceneActivationConfiguration: userActivity={}>",
+            state.user_activity)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn window_scene_activation_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 381. Values held
+    // real; no scene activation
+    // faked.
+    let state = rt.wave2.window_scene_activation_interactions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.window_scene_activation_interactions.entry(handle)
+                .or_insert_with(WindowSceneActivationInteractionState::default);
+            DispatchValue::Object(handle)
+        }
+        "initWithConfigurationProvider:errorHandler:" => {
+            let entry = rt.wave2.window_scene_activation_interactions.entry(handle)
+                .or_insert_with(WindowSceneActivationInteractionState::default);
+            entry.configuration_provider_block = object_arg(args, 0);
+            entry.error_handler_block = object_arg(args, 1);
+            DispatchValue::Object(handle)
+        }
+        "configurationProvider" => {
+            DispatchValue::Object(state.configuration_provider_block)
+        }
+        "setConfigurationProvider:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_interactions.get_mut(&handle) {
+                s.configuration_provider_block = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "errorHandler" => DispatchValue::Object(state.error_handler_block),
+        "setErrorHandler:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_interactions.get_mut(&handle) {
+                s.error_handler_block = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "description" => DispatchValue::Text(
+            "<UIWindowSceneActivationInteraction>".to_string()),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn window_scene_activation_request_options_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 382. Preferred
+    // presentation style held real;
+    // inherited selectors fall
+    // through to the superclass
+    // dispatch. No scene activation
+    // faked.
+    let state = rt.wave2.window_scene_activation_request_options.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.window_scene_activation_request_options.insert(handle, WindowSceneActivationRequestOptionsState::default());
+            rt.wave2.scene_activation_request_options.insert(handle, SceneActivationRequestOptionsState::default());
+            DispatchValue::Object(handle)
+        }
+        "preferredPresentationStyle" => {
+            DispatchValue::Int(state.preferred_presentation_style as u64)
+        }
+        "setPreferredPresentationStyle:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_request_options.get_mut(&handle) {
+                s.preferred_presentation_style = int_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIWindowSceneActivationRequestOptions");
+            rt.wave2.window_scene_activation_request_options.insert(copy, state.clone());
+            let parent = rt.wave2.scene_activation_request_options.get(&handle).cloned().unwrap_or_default();
+            rt.wave2.scene_activation_request_options.insert(copy, parent);
+            DispatchValue::Object(copy)
+        }
+        "description" => DispatchValue::Text(format!(
+            "<UIWindowSceneActivationRequestOptions: preferredPresentationStyle={}>",
+            state.preferred_presentation_style)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn window_scene_destruction_request_options_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 383. Window
+    // dismissal animation held
+    // real; inherited selectors
+    // fall through to the
+    // superclass dispatch. No scene
+    // destruction faked.
+    let state = rt.wave2.window_scene_destruction_request_options.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.window_scene_destruction_request_options.insert(handle, WindowSceneDestructionRequestOptionsState::default());
+            rt.wave2.scene_destruction_request_options.insert(handle, SceneDestructionRequestOptionsState::default());
+            DispatchValue::Object(handle)
+        }
+        "windowDismissalAnimation" => {
+            DispatchValue::Int(state.window_dismissal_animation as u64)
+        }
+        "setWindowDismissalAnimation:" => {
+            if let Some(s) = rt.wave2.window_scene_destruction_request_options.get_mut(&handle) {
+                s.window_dismissal_animation = int_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIWindowSceneDestructionRequestOptions");
+            rt.wave2.window_scene_destruction_request_options.insert(copy, state.clone());
+            let parent = rt.wave2.scene_destruction_request_options.get(&handle).cloned().unwrap_or_default();
+            rt.wave2.scene_destruction_request_options.insert(copy, parent);
+            DispatchValue::Object(copy)
+        }
+        "description" => DispatchValue::Text(format!(
+            "<UIWindowSceneDestructionRequestOptions: windowDismissalAnimation={}>",
+            state.window_dismissal_animation)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn window_scene_drag_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 384. Gesture
+    // held real; no drag
+    // interaction faked.
+    let state = rt.wave2.window_scene_drag_interactions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.window_scene_drag_interactions.insert(handle, WindowSceneDragInteractionState::default());
+            DispatchValue::Object(handle)
+        }
+        "gestureForFailureRelationships" => {
+            DispatchValue::Object(state.gesture_for_failure_relationships)
+        }
+        "setGestureForFailureRelationships:" => {
+            if let Some(s) = rt.wave2.window_scene_drag_interactions.get_mut(&handle) {
+                s.gesture_for_failure_relationships = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "description" => DispatchValue::Text(format!(
+            "<UIWindowSceneDragInteraction: gestureForFailureRelationships={}>",
+            state.gesture_for_failure_relationships)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn window_scene_geometry_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 385. Immutable
+    // defaults held real; no scene
+    // geometry faked.
+    let _ = args;
+    let state = rt.wave2.window_scene_geometries.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.window_scene_geometries.insert(handle, WindowSceneGeometryState::default());
+            DispatchValue::Object(handle)
+        }
+        "interfaceOrientation" => {
+            DispatchValue::Int(state.interface_orientation as u64)
+        }
+        "systemFrame" => DispatchValue::Rect(state.system_frame),
+        "description" => DispatchValue::Text(format!(
+            "<UIWindowSceneGeometry: interfaceOrientation={}>",
+            state.interface_orientation)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -19282,6 +20197,12 @@ pub fn setup_view_state(rt: &mut UIKitRuntime, view: ViewId, class_name: &str) {
             .search_text_fields
             .entry(view.0 as u64)
             .or_insert_with(SearchTextFieldState::default);
+    }
+    if rt.class_inherits(class_name, "UIWebView") {
+        rt.wave2
+            .web_views
+            .entry(view.0 as u64)
+            .or_insert_with(WebViewState::default);
     }
     if rt.class_inherits(class_name, "UIVisualEffectView") {
         if !rt.visual_effect_views.contains_key(&view) {
@@ -20551,6 +21472,114 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(UpdateInfoState::default);
     }
+    if rt.class_inherits(class_name, "UIUpdateLink") {
+        rt.wave2
+            .update_links
+            .entry(handle)
+            .or_insert_with(UpdateLinkState::default);
+    }
+    if rt.class_inherits(class_name, "UIUserNotificationAction") {
+        rt.wave2
+            .user_notification_actions
+            .entry(handle)
+            .or_insert_with(UserNotificationActionState::default);
+    }
+    if rt.class_inherits(class_name, "UIUserNotificationCategory") {
+        rt.wave2
+            .user_notification_categories
+            .entry(handle)
+            .or_insert_with(UserNotificationCategoryState::default);
+    }
+    if rt.class_inherits(class_name, "UIUserNotificationSettings") {
+        rt.wave2
+            .user_notification_settings
+            .entry(handle)
+            .or_insert_with(UserNotificationSettingsState::default);
+    }
+    if rt.class_inherits(class_name, "UIVideoEditorController") {
+        rt.wave2
+            .video_editor_controllers
+            .entry(handle)
+            .or_insert_with(VideoEditorControllerState::default);
+    }
+    if rt.class_inherits(class_name, "UIViewConfigurationState") {
+        rt.wave2
+            .view_configuration_states
+            .entry(handle)
+            .or_insert_with(ViewConfigurationStateState::default);
+    }
+    if rt.class_inherits(class_name, "UIViewLayoutRegion") {
+        rt.wave2
+            .view_layout_regions
+            .entry(handle)
+            .or_insert_with(ViewLayoutRegionState::default);
+    }
+    if rt.class_inherits(class_name, "UIViewReservedRegion") {
+        rt.wave2
+            .view_reserved_regions
+            .entry(handle)
+            .or_insert_with(ViewReservedRegionState::default);
+    }
+    if rt.class_inherits(class_name, "UIViewReservedRegionIdentifier") {
+        rt.wave2
+            .view_reserved_region_identifiers
+            .entry(handle)
+            .or_insert_with(ViewReservedRegionIdentifierState::default);
+    }
+    if rt.class_inherits(class_name, "UIViewReservedRegionKind") {
+        rt.wave2
+            .view_reserved_region_kinds
+            .entry(handle)
+            .or_insert_with(ViewReservedRegionKindState::default);
+    }
+    if rt.class_inherits(class_name, "UIWebView") {
+        rt.wave2
+            .web_views
+            .entry(handle)
+            .or_insert_with(WebViewState::default);
+    }
+    if rt.class_inherits(class_name, "UIWindowSceneActivationAction") {
+        rt.wave2
+            .window_scene_activation_actions
+            .entry(handle)
+            .or_insert_with(WindowSceneActivationActionState::default);
+    }
+    if rt.class_inherits(class_name, "UIWindowSceneActivationConfiguration") {
+        rt.wave2
+            .window_scene_activation_configurations
+            .entry(handle)
+            .or_insert_with(WindowSceneActivationConfigurationState::default);
+    }
+    if rt.class_inherits(class_name, "UIWindowSceneActivationInteraction") {
+        rt.wave2
+            .window_scene_activation_interactions
+            .entry(handle)
+            .or_insert_with(WindowSceneActivationInteractionState::default);
+    }
+    if rt.class_inherits(class_name, "UIWindowSceneActivationRequestOptions") {
+        rt.wave2
+            .window_scene_activation_request_options
+            .entry(handle)
+            .or_insert_with(WindowSceneActivationRequestOptionsState::default);
+    }
+    if rt.class_inherits(class_name, "UIWindowSceneDestructionRequestOptions") {
+        rt.wave2
+            .window_scene_destruction_request_options
+            .entry(handle)
+            .or_insert_with(WindowSceneDestructionRequestOptionsState::default);
+    }
+    if rt.class_inherits(class_name, "UIWindowSceneDragInteraction") {
+        rt.wave2
+            .window_scene_drag_interactions
+            .entry(handle)
+            .or_insert_with(WindowSceneDragInteractionState::default);
+    }
+    if rt.class_inherits(class_name, "UIWindowSceneGeometry") {
+        rt.wave2
+            .window_scene_geometries
+            .entry(handle)
+            .or_insert_with(WindowSceneGeometryState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -20888,6 +21917,102 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             };
             rt.wave2.update_action_phases.insert(handle,
                 UpdateActionPhaseState { kind });
+            DispatchValue::Object(handle)
+        }
+        ("UIUserNotificationSettings", "settingsForTypes:categories:") => {
+            let handle = rt.alloc_aux("UIUserNotificationSettings");
+            rt.wave2.user_notification_settings.insert(handle,
+                UserNotificationSettingsState {
+                    types: int_arg(args, 0),
+                    categories: objects_arg(args, 1),
+                });
+            DispatchValue::Object(handle)
+        }
+        ("UIVideoEditorController", "canEditVideoAtPath:") => {
+            // No video editor exists
+            // here, so nothing is
+            // editable; not faked.
+            dv_int(0)
+        }
+        ("UIViewLayoutRegion", "layoutRegionForBarOnEdge:")
+        | ("UIViewLayoutRegion", "layoutRegionForBarOnDirectionalEdge:") => {
+            let handle = rt.alloc_aux("UIViewLayoutRegion");
+            rt.wave2.view_layout_regions.insert(handle,
+                ViewLayoutRegionState { kind: 1, edge: int_arg(args, 0),
+                    ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        ("UIViewLayoutRegion", "layoutRegionForBarOnEdge:extent:")
+        | ("UIViewLayoutRegion", "layoutRegionForBarOnDirectionalEdge:extent:") => {
+            let handle = rt.alloc_aux("UIViewLayoutRegion");
+            rt.wave2.view_layout_regions.insert(handle,
+                ViewLayoutRegionState { kind: 1, edge: int_arg(args, 0),
+                    extent: float_arg(args, 1), ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        ("UIViewLayoutRegion", "marginsLayoutRegionWithCornerAdaptation:") => {
+            let handle = rt.alloc_aux("UIViewLayoutRegion");
+            rt.wave2.view_layout_regions.insert(handle,
+                ViewLayoutRegionState { kind: 2,
+                    corner_adaptation: int_arg(args, 0),
+                    ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        ("UIViewLayoutRegion", "readableContentLayoutRegionWithCornerAdaptation:") => {
+            let handle = rt.alloc_aux("UIViewLayoutRegion");
+            rt.wave2.view_layout_regions.insert(handle,
+                ViewLayoutRegionState { kind: 3,
+                    corner_adaptation: int_arg(args, 0),
+                    ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        ("UIViewLayoutRegion", "safeAreaLayoutRegionWithCornerAdaptation:") => {
+            let handle = rt.alloc_aux("UIViewLayoutRegion");
+            rt.wave2.view_layout_regions.insert(handle,
+                ViewLayoutRegionState { kind: 4,
+                    corner_adaptation: int_arg(args, 0),
+                    ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        ("UIViewReservedRegionKind", "divisionRegionKind") => {
+            let handle = rt.alloc_aux("UIViewReservedRegionKind");
+            rt.wave2.view_reserved_region_kinds.insert(handle,
+                ViewReservedRegionKindState { kind: 1 });
+            DispatchValue::Object(handle)
+        }
+        ("UIViewReservedRegionKind", "occlusionRegionKind") => {
+            let handle = rt.alloc_aux("UIViewReservedRegionKind");
+            rt.wave2.view_reserved_region_kinds.insert(handle,
+                ViewReservedRegionKindState { kind: 2 });
+            DispatchValue::Object(handle)
+        }
+        ("UIWindowSceneActivationAction", "actionWithHandler:") => {
+            let handle = rt.alloc_aux("UIWindowSceneActivationAction");
+            rt.setup_aux_state(handle, "UIWindowSceneActivationAction");
+            if let Some(s) = rt.wave2.window_scene_activation_actions.get_mut(&handle) {
+                s.handler_block = object_arg(args, 0);
+            }
+            DispatchValue::Object(handle)
+        }
+        ("UIWindowSceneActivationAction", "actionWithTitle:image:identifier:handler:") => {
+            let handle = rt.alloc_aux("UIWindowSceneActivationAction");
+            rt.setup_aux_state(handle, "UIWindowSceneActivationAction");
+            if let Some(s) = rt.wave2.window_scene_activation_actions.get_mut(&handle) {
+                s.title = text_arg(args, 0);
+                s.image = object_arg(args, 1);
+                s.identifier = text_arg(args, 2);
+                s.handler_block = object_arg(args, 3);
+            }
+            DispatchValue::Object(handle)
+        }
+        ("UIWindowSceneActivationAction", "actionWithIdentifier:alternateAction:configurationProvider:") => {
+            let handle = rt.alloc_aux("UIWindowSceneActivationAction");
+            rt.setup_aux_state(handle, "UIWindowSceneActivationAction");
+            if let Some(s) = rt.wave2.window_scene_activation_actions.get_mut(&handle) {
+                s.identifier = text_arg(args, 0);
+                s.alternate_action = object_arg(args, 1);
+                s.configuration_provider_block = object_arg(args, 2);
+            }
             DispatchValue::Object(handle)
         }
         ("UIUpdateInfo", "currentFor:") => {
@@ -22509,6 +23634,26 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.window_scene_activation_request_options.contains_key(&object) {
+        if let Some(result) = window_scene_activation_request_options_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_destruction_request_options.contains_key(&object) {
+        if let Some(result) = window_scene_destruction_request_options_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_drag_interactions.contains_key(&object) {
+        if let Some(result) = window_scene_drag_interaction_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_geometries.contains_key(&object) {
+        if let Some(result) = window_scene_geometry_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     if rt.wave2.scene_activation_request_options.contains_key(&object) {
         if let Some(result) = scene_activation_options_dispatch(rt, object, selector, args) {
             return Some(result);
@@ -22894,6 +24039,76 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.update_links.contains_key(&object) {
+        if let Some(result) = update_link_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.user_notification_actions.contains_key(&object) {
+        if let Some(result) = user_notification_action_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.user_notification_categories.contains_key(&object) {
+        if let Some(result) = user_notification_category_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.user_notification_settings.contains_key(&object) {
+        if let Some(result) = user_notification_settings_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.video_editor_controllers.contains_key(&object) {
+        if let Some(result) = video_editor_controller_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.view_configuration_states.contains_key(&object) {
+        if let Some(result) = view_configuration_state_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.view_layout_regions.contains_key(&object) {
+        if let Some(result) = view_layout_region_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.view_reserved_regions.contains_key(&object) {
+        if let Some(result) = view_reserved_region_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.view_reserved_region_identifiers.contains_key(&object) {
+        if let Some(result) = view_reserved_region_identifier_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.view_reserved_region_kinds.contains_key(&object) {
+        if let Some(result) = view_reserved_region_kind_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.web_views.contains_key(&object) {
+        if let Some(result) = web_view_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_activation_actions.contains_key(&object) {
+        if let Some(result) = window_scene_activation_action_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_activation_configurations.contains_key(&object) {
+        if let Some(result) = window_scene_activation_configuration_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_activation_interactions.contains_key(&object) {
+        if let Some(result) = window_scene_activation_interaction_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -22922,6 +24137,22 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
             && rt.wave2.aux_class.get(&object).map(|c| rt.class_inherits(c, "UIGestureRecognizer")).unwrap_or(false))
     {
         return gesture_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.window_scene_activation_actions.contains_key(&object) {
+        if let Some(result) = window_scene_activation_action_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.web_views.contains_key(&object) {
+        if let Some(result) = web_view_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_activation_configurations.contains_key(&object) {
+        return window_scene_activation_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.window_scene_activation_interactions.contains_key(&object) {
+        return window_scene_activation_interaction_dispatch(rt, object, selector, args);
     }
     if rt.wave2.menu_elements.contains_key(&object) {
         return menu_dispatch(rt, object, selector, args);
@@ -23199,6 +24430,22 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     if rt.wave2.scene_accessory_registrations.contains_key(&object) {
         return scene_accessory_registration_dispatch(rt, object, selector, args);
     }
+    if rt.wave2.window_scene_activation_request_options.contains_key(&object) {
+        if let Some(result) = window_scene_activation_request_options_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_destruction_request_options.contains_key(&object) {
+        if let Some(result) = window_scene_destruction_request_options_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_drag_interactions.contains_key(&object) {
+        return window_scene_drag_interaction_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.window_scene_geometries.contains_key(&object) {
+        return window_scene_geometry_dispatch(rt, object, selector, args);
+    }
     if rt.wave2.scene_activation_request_options.contains_key(&object) {
         return scene_activation_options_dispatch(rt, object, selector, args);
     }
@@ -23429,6 +24676,36 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.update_infos.contains_key(&object) {
         return update_info_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.update_links.contains_key(&object) {
+        return update_link_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.user_notification_actions.contains_key(&object) {
+        return user_notification_action_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.user_notification_categories.contains_key(&object) {
+        return user_notification_category_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.user_notification_settings.contains_key(&object) {
+        return user_notification_settings_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.video_editor_controllers.contains_key(&object) {
+        return video_editor_controller_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.view_configuration_states.contains_key(&object) {
+        return view_configuration_state_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.view_layout_regions.contains_key(&object) {
+        return view_layout_region_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.view_reserved_regions.contains_key(&object) {
+        return view_reserved_region_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.view_reserved_region_identifiers.contains_key(&object) {
+        return view_reserved_region_identifier_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.view_reserved_region_kinds.contains_key(&object) {
+        return view_reserved_region_kind_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -27391,6 +28668,291 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("isPerformingLowLatencyPhases", "B@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIUpdateLink" => vec![
+            ("init", "@@:"),
+            ("initWithView:", "@@:@"),
+            ("initWithView:actionHandler:", "@@:@@"),
+            ("initWithView:actionTarget:selector:", "@@:@:@"),
+            ("initWithWindowScene:", "@@:@"),
+            ("initWithWindowScene:actionHandler:", "@@:@@"),
+            ("initWithWindowScene:actionTarget:selector:", "@@:@:@"),
+            ("copy", "@@:"),
+            ("isEnabled", "B@:"),
+            ("setEnabled:", "v@:B"),
+            ("requiresContinuousUpdates", "B@:"),
+            ("setRequiresContinuousUpdates:", "v@:B"),
+            ("wantsImmediatePresentation", "B@:"),
+            ("setWantsImmediatePresentation:", "v@:B"),
+            ("wantsLowLatencyEventDispatch", "B@:"),
+            ("setWantsLowLatencyEventDispatch:", "v@:B"),
+            ("preferredFrameRateRange", "{CAFrameRateRange=fff}@:"),
+            ("setPreferredFrameRateRange:", "v@:{CAFrameRateRange=fff}"),
+            ("currentUpdateInfo", "@@:"),
+            ("addActionHandler:", "v@:@"),
+            ("addActionTarget:selector:", "v@:@:"),
+            ("addActionTo:handler:", "v@:@@"),
+            ("addActionTo:target:selector:", "v@:@:@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIUserNotificationAction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("copy", "@@:"),
+            ("identifier", "@@:"),
+            ("title", "@@:"),
+            ("activationMode", "q@:"),
+            ("isAuthenticationRequired", "B@:"),
+            ("authenticationRequired", "B@:"),
+            ("isDestructive", "B@:"),
+            ("destructive", "B@:"),
+            ("behavior", "q@:"),
+            ("parameters", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIUserNotificationCategory" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("copy", "@@:"),
+            ("identifier", "@@:"),
+            ("actionsForContext:", "@@:q"),
+            ("actionsFor:", "@@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIUserNotificationSettings" => vec![
+            ("settingsForTypes:categories:", "@@:q@"),
+            ("init", "@@:"),
+            ("initWithTypes:categories:", "@@:q@"),
+            ("initWithForTypes:categories:", "@@:q@"),
+            ("copy", "@@:"),
+            ("types", "Q@:"),
+            ("categories", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIVideoEditorController" => vec![
+            ("canEditVideoAtPath:", "B@:@"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithNibName:bundle:", "@@:@@"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("videoPath", "@@:"),
+            ("setVideoPath:", "v@:@"),
+            ("videoMaximumDuration", "d@:"),
+            ("setVideoMaximumDuration:", "v@:d"),
+            ("videoQuality", "q@:"),
+            ("setVideoQuality:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIViewConfigurationState" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTraitCollection:", "@@:@"),
+            ("copy", "@@:"),
+            ("traitCollection", "@@:"),
+            ("setTraitCollection:", "v@:@"),
+            ("isDisabled", "B@:"),
+            ("disabled", "B@:"),
+            ("setDisabled:", "v@:B"),
+            ("isFocused", "B@:"),
+            ("focused", "B@:"),
+            ("setFocused:", "v@:B"),
+            ("isHighlighted", "B@:"),
+            ("highlighted", "B@:"),
+            ("setHighlighted:", "v@:B"),
+            ("isPinned", "B@:"),
+            ("pinned", "B@:"),
+            ("setPinned:", "v@:B"),
+            ("isSelected", "B@:"),
+            ("selected", "B@:"),
+            ("setSelected:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIViewLayoutRegion" => vec![
+            ("layoutRegionForBarOnEdge:", "@@:q"),
+            ("layoutRegionForBarOnEdge:extent:", "@@:qd"),
+            ("layoutRegionForBarOnDirectionalEdge:", "@@:q"),
+            ("layoutRegionForBarOnDirectionalEdge:extent:", "@@:qd"),
+            ("marginsLayoutRegionWithCornerAdaptation:", "@@:q"),
+            ("readableContentLayoutRegionWithCornerAdaptation:", "@@:q"),
+            ("safeAreaLayoutRegionWithCornerAdaptation:", "@@:q"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("copy", "@@:"),
+            ("kind", "q@:"),
+            ("edge", "q@:"),
+            ("extent", "d@:"),
+            ("cornerAdaptation", "q@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIViewReservedRegion" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("copy", "@@:"),
+            ("identifier", "@@:"),
+            ("kind", "@@:"),
+            ("frame", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("margins", "{UIEdgeInsets=dddd}@:"),
+            ("active", "B@:"),
+            ("isActive", "B@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIViewReservedRegionIdentifier" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIViewReservedRegionKind" => vec![
+            ("divisionRegionKind", "@@:"),
+            ("occlusionRegionKind", "@@:"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIWebView" => vec![
+            ("init", "@@:"),
+            ("initWithFrame:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("initWithCoder:", "@@:@"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("scrollView", "@@:"),
+            ("request", "@@:"),
+            ("loadRequest:", "v@:@"),
+            ("loadHTMLString:baseURL:", "v@:@@"),
+            ("loadData:MIMEType:textEncodingName:baseURL:", "v@:@@@@"),
+            ("goBack", "v@:"),
+            ("goForward", "v@:"),
+            ("reload", "v@:"),
+            ("stopLoading", "v@:"),
+            ("canGoBack", "B@:"),
+            ("canGoForward", "B@:"),
+            ("isLoading", "B@:"),
+            ("pageCount", "Q@:"),
+            ("stringByEvaluatingJavaScriptFromString:", "@@:@"),
+            ("scalesPageToFit", "B@:"),
+            ("setScalesPageToFit:", "v@:B"),
+            ("dataDetectorTypes", "Q@:"),
+            ("setDataDetectorTypes:", "v@:Q"),
+            ("detectsPhoneNumbers", "B@:"),
+            ("setDetectsPhoneNumbers:", "v@:B"),
+            ("allowsInlineMediaPlayback", "B@:"),
+            ("setAllowsInlineMediaPlayback:", "v@:B"),
+            ("mediaPlaybackRequiresUserAction", "B@:"),
+            ("setMediaPlaybackRequiresUserAction:", "v@:B"),
+            ("mediaPlaybackAllowsAirPlay", "B@:"),
+            ("setMediaPlaybackAllowsAirPlay:", "v@:B"),
+            ("suppressesIncrementalRendering", "B@:"),
+            ("setSuppressesIncrementalRendering:", "v@:B"),
+            ("keyboardDisplayRequiresUserAction", "B@:"),
+            ("setKeyboardDisplayRequiresUserAction:", "v@:B"),
+            ("paginationMode", "q@:"),
+            ("setPaginationMode:", "v@:q"),
+            ("paginationBreakingMode", "q@:"),
+            ("setPaginationBreakingMode:", "v@:q"),
+            ("pageLength", "d@:"),
+            ("setPageLength:", "v@:d"),
+            ("gapBetweenPages", "d@:"),
+            ("setGapBetweenPages:", "v@:d"),
+            ("allowsPictureInPictureMediaPlayback", "B@:"),
+            ("setAllowsPictureInPictureMediaPlayback:", "v@:B"),
+            ("allowsLinkPreview", "B@:"),
+            ("setAllowsLinkPreview:", "v@:B"),
+            ("description", "@@:"),
+        ],
+        "UIWindowSceneActivationAction" => vec![
+            ("actionWithHandler:", "@@:@?"),
+            ("actionWithTitle:image:identifier:handler:", "@@:@@@?"),
+            ("actionWithIdentifier:alternateAction:configurationProvider:", "@@:@@@?"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("title", "@@:"),
+            ("setTitle:", "v@:@"),
+            ("image", "@@:"),
+            ("setImage:", "v@:@"),
+            ("identifier", "@@:"),
+            ("setIdentifier:", "v@:@"),
+            ("handler", "@@:@?"),
+            ("setHandler:", "v@:@?"),
+            ("alternateAction", "@@:"),
+            ("setAlternateAction:", "v@:@"),
+            ("configurationProvider", "@@:@?"),
+            ("setConfigurationProvider:", "v@:@?"),
+            ("description", "@@:"),
+        ],
+        "UIWindowSceneActivationConfiguration" => vec![
+            ("init", "@@:"),
+            ("initWithUserActivity:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("userActivity", "@@:"),
+            ("preview", "@@:"),
+            ("setPreview:", "v@:@"),
+            ("options", "@@:"),
+            ("setOptions:", "v@:@"),
+            ("description", "@@:"),
+        ],
+        "UIWindowSceneActivationInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithConfigurationProvider:errorHandler:", "@@:@?@?"),
+            ("initWithCoder:", "@@:@"),
+            ("configurationProvider", "@@:@?"),
+            ("setConfigurationProvider:", "v@:@?"),
+            ("errorHandler", "@@:@?"),
+            ("setErrorHandler:", "v@:@?"),
+            ("description", "@@:"),
+        ],
+        "UIWindowSceneActivationRequestOptions" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("preferredPresentationStyle", "q@:"),
+            ("setPreferredPresentationStyle:", "v@:q"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("description", "@@:"),
+        ],
+        "UIWindowSceneDestructionRequestOptions" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("windowDismissalAnimation", "q@:"),
+            ("setWindowDismissalAnimation:", "v@:q"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("description", "@@:"),
+        ],
+        "UIWindowSceneDragInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("gestureForFailureRelationships", "@@:"),
+            ("setGestureForFailureRelationships:", "v@:@"),
+            ("description", "@@:"),
+        ],
+        "UIWindowSceneGeometry" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("interfaceOrientation", "q@:"),
+            ("systemFrame", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
             ("description", "@@:"),
         ],
         "UIEvent" => vec![

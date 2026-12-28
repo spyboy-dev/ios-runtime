@@ -3924,6 +3924,24 @@ impl UIKitRuntime {
             ("UITrackingLayoutGuide", Some("UILayoutGuide")),
             ("UIUpdateActionPhase", Some("NSObject")),
             ("UIUpdateInfo", Some("NSObject")),
+            ("UIUpdateLink", Some("NSObject")),
+            ("UIUserNotificationAction", Some("NSObject")),
+            ("UIUserNotificationCategory", Some("NSObject")),
+            ("UIUserNotificationSettings", Some("NSObject")),
+            ("UIVideoEditorController", Some("UINavigationController")),
+            ("UIViewConfigurationState", Some("NSObject")),
+            ("UIViewLayoutRegion", Some("NSObject")),
+            ("UIViewReservedRegion", Some("NSObject")),
+            ("UIViewReservedRegionIdentifier", Some("NSObject")),
+            ("UIViewReservedRegionKind", Some("NSObject")),
+            ("UIWebView", Some("UIView")),
+            ("UIWindowSceneActivationAction", Some("UIAction")),
+            ("UIWindowSceneActivationConfiguration", Some("NSObject")),
+            ("UIWindowSceneActivationInteraction", Some("NSObject")),
+            ("UIWindowSceneActivationRequestOptions", Some("UISceneActivationRequestOptions")),
+            ("UIWindowSceneDestructionRequestOptions", Some("UISceneDestructionRequestOptions")),
+            ("UIWindowSceneDragInteraction", Some("NSObject")),
+            ("UIWindowSceneGeometry", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19255,6 +19273,832 @@ mod tests {
 
 
 
+
+    #[test]
+    fn user_notification_category_and_settings_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let category = "UIUserNotificationCategory";
+        let settings = "UIUserNotificationSettings";
+
+        let a = rt.alloc_aux(category);
+        rt.setup_aux_state(a, category);
+        send(&mut rt, category, "init", a, &[]);
+        assert_eq!(send(&mut rt, category, "identifier", a, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, category, "actionsForContext:", a,
+            &[DispatchArg::Int(0)]), DispatchValue::Objects(vec![]));
+        assert_eq!(send(&mut rt, category, "actionsForContext:", a,
+            &[DispatchArg::Int(1)]), DispatchValue::Objects(vec![]));
+        assert_eq!(send(&mut rt, category, "actionsFor:", a,
+            &[DispatchArg::Int(0)]), DispatchValue::Objects(vec![]));
+        match send(&mut rt, category, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIUserNotificationCategory"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let acopy = obj(send(&mut rt, category, "copy", a, &[]));
+        assert_ne!(acopy, a);
+        assert_eq!(send(&mut rt, category, "identifier", acopy, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, category, "initWithCoder:", acopy,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, category, "actionsForContext:", acopy,
+            &[DispatchArg::Int(0)]), DispatchValue::Objects(vec![]));
+
+        let b = rt.alloc_aux(settings);
+        rt.setup_aux_state(b, settings);
+        send(&mut rt, settings, "initWithTypes:categories:", b,
+            &[DispatchArg::Int(7),
+             DispatchArg::Objects(vec![a, acopy])]);
+        assert_eq!(send(&mut rt, settings, "types", b, &[]),
+            DispatchValue::Int(7));
+        assert_eq!(send(&mut rt, settings, "categories", b, &[]),
+            DispatchValue::Objects(vec![a, acopy]));
+        match send(&mut rt, settings, "description", b, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIUserNotificationSettings")
+                && d.contains("types=7"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let made = obj(rt.dispatch_class(settings,
+            "settingsForTypes:categories:",
+            &[DispatchArg::Int(1),
+              DispatchArg::Objects(vec![a])]).unwrap());
+        assert_ne!(made, b);
+        assert_eq!(send(&mut rt, settings, "types", made, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, settings, "categories", made, &[]),
+            DispatchValue::Objects(vec![a]));
+        let bcopy = obj(send(&mut rt, settings, "copy", b, &[]));
+        assert_ne!(bcopy, b);
+        assert_eq!(send(&mut rt, settings, "types", bcopy, &[]),
+            DispatchValue::Int(7));
+        send(&mut rt, settings, "initWithForTypes:categories:", bcopy,
+            &[DispatchArg::Int(0), DispatchArg::Objects(vec![])]);
+        assert_eq!(send(&mut rt, settings, "types", bcopy, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, settings, "categories", bcopy, &[]),
+            DispatchValue::Objects(vec![]));
+        send(&mut rt, settings, "init", bcopy, &[]);
+        assert_eq!(send(&mut rt, settings, "types", bcopy, &[]),
+            DispatchValue::Int(0));
+        assert!(rt.dispatch_value(category, "types", a, &[]).is_err());
+        assert!(rt.dispatch_value(settings, "identifier", b, &[]).is_err());
+        assert_eq!(send(&mut rt, settings, "isEqual:", b,
+            &[DispatchArg::Object(b)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, settings, "hash", b, &[]),
+            DispatchValue::Int(b));
+    }
+
+
+
+
+    #[test]
+    fn window_scene_drag_interaction_and_geometry_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let drag = "UIWindowSceneDragInteraction";
+        let geo = "UIWindowSceneGeometry";
+
+        let a = rt.alloc_aux(drag);
+        rt.setup_aux_state(a, drag);
+        send(&mut rt, drag, "init", a, &[]);
+        assert_eq!(send(&mut rt, drag, "gestureForFailureRelationships", a, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, drag, "setGestureForFailureRelationships:", a,
+            &[DispatchArg::Object(11)]);
+        assert_eq!(send(&mut rt, drag, "gestureForFailureRelationships", a, &[]),
+            DispatchValue::Object(11));
+        send(&mut rt, drag, "setGestureForFailureRelationships:", a,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, drag, "gestureForFailureRelationships", a, &[]),
+            DispatchValue::Object(0));
+        match send(&mut rt, drag, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIWindowSceneDragInteraction"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+
+        let b = rt.alloc_aux(geo);
+        rt.setup_aux_state(b, geo);
+        send(&mut rt, geo, "init", b, &[]);
+        assert_eq!(send(&mut rt, geo, "interfaceOrientation", b, &[]),
+            DispatchValue::Int(0));
+        match send(&mut rt, geo, "systemFrame", b, &[]) {
+            DispatchValue::Rect(r) => {
+                assert_eq!(r.origin.x, 0.0);
+                assert_eq!(r.origin.y, 0.0);
+                assert_eq!(r.size.width, 0.0);
+                assert_eq!(r.size.height, 0.0);
+            }
+            other => panic!("systemFrame {other:?}"),
+        }
+        match send(&mut rt, geo, "description", b, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIWindowSceneGeometry"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert!(rt.dispatch_value(drag, "interfaceOrientation", a, &[]).is_err());
+        assert!(rt.dispatch_value(geo, "gestureForFailureRelationships", b, &[]).is_err());
+    }
+
+    #[test]
+    fn window_scene_activation_and_destruction_request_options_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let act = "UIWindowSceneActivationRequestOptions";
+        let des = "UIWindowSceneDestructionRequestOptions";
+
+        let a = rt.alloc_aux(act);
+        rt.setup_aux_state(a, act);
+        send(&mut rt, act, "init", a, &[]);
+        assert_eq!(send(&mut rt, act, "preferredPresentationStyle", a, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, act, "setPreferredPresentationStyle:", a,
+            &[DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, act, "preferredPresentationStyle", a, &[]),
+            DispatchValue::Int(1));
+        // Inherited superclass values still work.
+        send(&mut rt, act, "setRequestingScene:", a,
+            &[DispatchArg::Object(11)]);
+        assert_eq!(send(&mut rt, act, "requestingScene", a, &[]),
+            DispatchValue::Object(11));
+        send(&mut rt, act, "setCollectionJoinBehavior:", a,
+            &[DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, act, "collectionJoinBehavior", a, &[]),
+            DispatchValue::Int(2));
+        let copy = match send(&mut rt, act, "copy", a, &[]) {
+            DispatchValue::Object(o) => o,
+            other => panic!("copy {other:?}"),
+        };
+        assert_ne!(copy, a);
+        assert_eq!(send(&mut rt, act, "preferredPresentationStyle", copy, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, act, "requestingScene", copy, &[]),
+            DispatchValue::Object(11));
+        match send(&mut rt, act, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIWindowSceneActivationRequestOptions"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+
+        let b = rt.alloc_aux(des);
+        rt.setup_aux_state(b, des);
+        send(&mut rt, des, "init", b, &[]);
+        assert_eq!(send(&mut rt, des, "windowDismissalAnimation", b, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, des, "setWindowDismissalAnimation:", b,
+            &[DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, des, "windowDismissalAnimation", b, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, des, "setConditions:", b,
+            &[DispatchArg::Object(22)]);
+        assert_eq!(send(&mut rt, des, "conditions", b, &[]),
+            DispatchValue::Object(22));
+        let copy = match send(&mut rt, des, "copy", b, &[]) {
+            DispatchValue::Object(o) => o,
+            other => panic!("copy {other:?}"),
+        };
+        assert_ne!(copy, b);
+        assert_eq!(send(&mut rt, des, "windowDismissalAnimation", copy, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, des, "conditions", copy, &[]),
+            DispatchValue::Object(22));
+        match send(&mut rt, des, "description", b, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIWindowSceneDestructionRequestOptions"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert!(rt.dispatch_value(act, "windowDismissalAnimation", a, &[]).is_err());
+        assert!(rt.dispatch_value(des, "preferredPresentationStyle", b, &[]).is_err());
+    }
+
+    #[test]
+    fn window_scene_activation_configuration_and_interaction_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let config = "UIWindowSceneActivationConfiguration";
+        let interaction = "UIWindowSceneActivationInteraction";
+
+        let a = rt.alloc_aux(config);
+        rt.setup_aux_state(a, config);
+        send(&mut rt, config, "init", a, &[]);
+        assert_eq!(send(&mut rt, config, "userActivity", a, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, config, "preview", a, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, config, "options", a, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, config, "setPreview:", a, &[DispatchArg::Object(11)]);
+        assert_eq!(send(&mut rt, config, "preview", a, &[]),
+            DispatchValue::Object(11));
+        send(&mut rt, config, "setOptions:", a, &[DispatchArg::Object(22)]);
+        assert_eq!(send(&mut rt, config, "options", a, &[]),
+            DispatchValue::Object(22));
+        let b = rt.alloc_aux(config);
+        rt.setup_aux_state(b, config);
+        send(&mut rt, config, "initWithUserActivity:", b,
+            &[DispatchArg::Object(33)]);
+        assert_eq!(send(&mut rt, config, "userActivity", b, &[]),
+            DispatchValue::Object(33));
+        assert_eq!(send(&mut rt, config, "preview", b, &[]),
+            DispatchValue::Object(0));
+        match send(&mut rt, config, "description", b, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIWindowSceneActivationConfiguration"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+
+        let c = rt.alloc_aux(interaction);
+        rt.setup_aux_state(c, interaction);
+        send(&mut rt, interaction, "init", c, &[]);
+        assert_eq!(send(&mut rt, interaction, "configurationProvider", c, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, interaction, "errorHandler", c, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, interaction,
+            "initWithConfigurationProvider:errorHandler:", c,
+            &[DispatchArg::Object(44), DispatchArg::Object(55)]);
+        assert_eq!(send(&mut rt, interaction, "configurationProvider", c, &[]),
+            DispatchValue::Object(44));
+        assert_eq!(send(&mut rt, interaction, "errorHandler", c, &[]),
+            DispatchValue::Object(55));
+        send(&mut rt, interaction, "setErrorHandler:", c,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, interaction, "errorHandler", c, &[]),
+            DispatchValue::Object(0));
+        match send(&mut rt, interaction, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIWindowSceneActivationInteraction"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert!(rt.dispatch_value(config, "errorHandler", a, &[]).is_err());
+        assert!(rt.dispatch_value(interaction, "userActivity", c, &[]).is_err());
+    }
+
+    #[test]
+    fn web_view_and_window_scene_activation_action_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let web = "UIWebView";
+        let action = "UIWindowSceneActivationAction";
+
+        let a = rt.alloc_aux(web);
+        rt.setup_aux_state(a, web);
+        send(&mut rt, web, "init", a, &[]);
+        assert_eq!(send(&mut rt, web, "delegate", a, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, web, "scalesPageToFit", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, web, "dataDetectorTypes", a, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, web, "detectsPhoneNumbers", a, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, web, "allowsInlineMediaPlayback", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, web, "mediaPlaybackRequiresUserAction", a, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, web, "mediaPlaybackAllowsAirPlay", a, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, web, "suppressesIncrementalRendering", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, web, "keyboardDisplayRequiresUserAction", a, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, web, "paginationMode", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, web, "pageLength", a, &[]),
+            DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, web, "allowsLinkPreview", a, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, web, "canGoBack", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, web, "isLoading", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, web, "pageCount", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, web, "request", a, &[]),
+            DispatchValue::Object(0));
+        let scroll = obj(send(&mut rt, web, "scrollView", a, &[]));
+        assert_ne!(scroll, 0);
+        assert_eq!(obj(send(&mut rt, web, "scrollView", a, &[])), scroll);
+        send(&mut rt, web, "setDelegate:", a, &[DispatchArg::Object(4242)]);
+        assert_eq!(send(&mut rt, web, "delegate", a, &[]),
+            DispatchValue::Object(4242));
+        send(&mut rt, web, "setScalesPageToFit:", a, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, web, "scalesPageToFit", a, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, web, "setDataDetectorTypes:", a, &[DispatchArg::Int(10)]);
+        assert_eq!(send(&mut rt, web, "detectsPhoneNumbers", a, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, web, "setDetectsPhoneNumbers:", a, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, web, "dataDetectorTypes", a, &[]),
+            DispatchValue::Int(11));
+        send(&mut rt, web, "setPaginationMode:", a, &[DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, web, "paginationMode", a, &[]),
+            DispatchValue::Int(2));
+        send(&mut rt, web, "setPaginationBreakingMode:", a, &[DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, web, "paginationBreakingMode", a, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, web, "setPageLength:", a, &[DispatchArg::Number(612.5)]);
+        assert_eq!(send(&mut rt, web, "pageLength", a, &[]),
+            DispatchValue::Double(612.5));
+        send(&mut rt, web, "setGapBetweenPages:", a, &[DispatchArg::Number(12.25)]);
+        assert_eq!(send(&mut rt, web, "gapBetweenPages", a, &[]),
+            DispatchValue::Double(12.25));
+        send(&mut rt, web, "loadRequest:", a, &[DispatchArg::Object(777)]);
+        assert_eq!(send(&mut rt, web, "request", a, &[]),
+            DispatchValue::Object(777));
+        assert_eq!(send(&mut rt, web, "isLoading", a, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, web, "loadHTMLString:baseURL:", a,
+            &[DispatchArg::Text("<p>x</p>".into()), DispatchArg::Object(0)]);
+        send(&mut rt, web, "goBack", a, &[]);
+        send(&mut rt, web, "reload", a, &[]);
+        send(&mut rt, web, "stopLoading", a, &[]);
+        assert_eq!(send(&mut rt, web,
+            "stringByEvaluatingJavaScriptFromString:", a,
+            &[DispatchArg::Text("1".into())]), DispatchValue::Object(0));
+        match send(&mut rt, web, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("UIWebView"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+
+        let b = rt.alloc_aux(action);
+        rt.setup_aux_state(b, action);
+        send(&mut rt, action, "init", b, &[]);
+        assert_eq!(send(&mut rt, action, "title", b, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, action, "identifier", b, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, action, "alternateAction", b, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, action, "setTitle:", b,
+            &[DispatchArg::Text("Main".into())]);
+        assert_eq!(send(&mut rt, action, "title", b, &[]),
+            DispatchValue::Text("Main".into()));
+        let made = obj(rt.dispatch_class(action,
+            "actionWithTitle:image:identifier:handler:",
+            &[DispatchArg::Text("Open".into()), DispatchArg::Object(11),
+              DispatchArg::Text("open.id".into()),
+              DispatchArg::Object(22)]).unwrap());
+        assert_ne!(made, b);
+        assert_eq!(send(&mut rt, action, "title", made, &[]),
+            DispatchValue::Text("Open".into()));
+        assert_eq!(send(&mut rt, action, "image", made, &[]),
+            DispatchValue::Object(11));
+        assert_eq!(send(&mut rt, action, "identifier", made, &[]),
+            DispatchValue::Text("open.id".into()));
+        assert_eq!(send(&mut rt, action, "handler", made, &[]),
+            DispatchValue::Object(22));
+        let plain = obj(rt.dispatch_class(action, "actionWithHandler:",
+            &[DispatchArg::Object(33)]).unwrap());
+        assert_eq!(send(&mut rt, action, "handler", plain, &[]),
+            DispatchValue::Object(33));
+        assert_eq!(send(&mut rt, action, "title", plain, &[]),
+            DispatchValue::Object(0));
+        let scene = obj(rt.dispatch_class(action,
+            "actionWithIdentifier:alternateAction:configurationProvider:",
+            &[DispatchArg::Text("scene.id".into()),
+              DispatchArg::Object(made),
+              DispatchArg::Object(44)]).unwrap());
+        assert_eq!(send(&mut rt, action, "identifier", scene, &[]),
+            DispatchValue::Text("scene.id".into()));
+        assert_eq!(send(&mut rt, action, "alternateAction", scene, &[]),
+            DispatchValue::Object(made));
+        assert_eq!(send(&mut rt, action, "configurationProvider", scene, &[]),
+            DispatchValue::Object(44));
+        match send(&mut rt, action, "description", scene, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIWindowSceneActivationAction"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert!(rt.dispatch_value(web, "actionWithHandler:", a, &[]).is_err());
+        assert!(rt.dispatch_value(action, "loadRequest:", b, &[]).is_err());
+    }
+
+    #[test]
+    fn view_reserved_region_identifier_and_kind_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let identifier = "UIViewReservedRegionIdentifier";
+        let kind = "UIViewReservedRegionKind";
+
+        let a = rt.alloc_aux(identifier);
+        rt.setup_aux_state(a, identifier);
+        send(&mut rt, identifier, "init", a, &[]);
+        match send(&mut rt, identifier, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIViewReservedRegionIdentifier"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let acopy = obj(send(&mut rt, identifier, "copy", a, &[]));
+        assert_ne!(acopy, a);
+        assert_eq!(send(&mut rt, identifier, "isEqual:", a,
+            &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, identifier, "isEqual:", a,
+            &[DispatchArg::Object(acopy)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, identifier, "isEqual:", a,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, identifier, "hash", a, &[]),
+            DispatchValue::Int(a));
+        send(&mut rt, identifier, "initWithCoder:", acopy,
+            &[DispatchArg::Object(0)]);
+        match send(&mut rt, identifier, "description", acopy, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIViewReservedRegionIdentifier"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+
+        let b = rt.alloc_aux(kind);
+        rt.setup_aux_state(b, kind);
+        send(&mut rt, kind, "init", b, &[]);
+        match send(&mut rt, kind, "description", b, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIViewReservedRegionKind")
+                && d.contains("kind=0"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let division = obj(rt.dispatch_class(kind,
+            "divisionRegionKind", &[]).unwrap());
+        let division2 = obj(rt.dispatch_class(kind,
+            "divisionRegionKind", &[]).unwrap());
+        let occlusion = obj(rt.dispatch_class(kind,
+            "occlusionRegionKind", &[]).unwrap());
+        assert_ne!(division, division2);
+        assert_ne!(division, occlusion);
+        match send(&mut rt, kind, "description", division, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("kind=1"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        match send(&mut rt, kind, "description", occlusion, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("kind=2"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert_eq!(send(&mut rt, kind, "isEqual:", division,
+            &[DispatchArg::Object(division2)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, kind, "isEqual:", division,
+            &[DispatchArg::Object(occlusion)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, kind, "isEqual:", division,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, kind, "hash", division, &[]),
+            send(&mut rt, kind, "hash", division2, &[]));
+        assert_ne!(send(&mut rt, kind, "hash", division, &[]),
+            send(&mut rt, kind, "hash", occlusion, &[]));
+        let bcopy = obj(send(&mut rt, kind, "copy", occlusion, &[]));
+        assert_ne!(bcopy, occlusion);
+        assert_eq!(send(&mut rt, kind, "isEqual:", bcopy,
+            &[DispatchArg::Object(occlusion)]), DispatchValue::Int(1));
+        send(&mut rt, kind, "initWithCoder:", bcopy,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, kind, "isEqual:", bcopy,
+            &[DispatchArg::Object(b)]), DispatchValue::Int(1));
+        assert!(rt.dispatch_value(identifier, "divisionRegionKind", a, &[]).is_err());
+        assert!(rt.dispatch_value(kind, "occlusionRegionKind", b, &[]).is_err());
+    }
+
+    #[test]
+    fn view_layout_region_and_reserved_region_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let region = "UIViewLayoutRegion";
+        let reserved = "UIViewReservedRegion";
+
+        let a = rt.alloc_aux(region);
+        rt.setup_aux_state(a, region);
+        send(&mut rt, region, "init", a, &[]);
+        assert_eq!(send(&mut rt, region, "kind", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, region, "edge", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, region, "extent", a, &[]),
+            DispatchValue::Double(0.0));
+        let bar = obj(rt.dispatch_class(region,
+            "layoutRegionForBarOnEdge:extent:",
+            &[DispatchArg::Int(1), DispatchArg::Number(44.0)]).unwrap());
+        assert_ne!(bar, a);
+        assert_eq!(send(&mut rt, region, "kind", bar, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, region, "edge", bar, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, region, "extent", bar, &[]),
+            DispatchValue::Double(44.0));
+        let bar2 = obj(rt.dispatch_class(region,
+            "layoutRegionForBarOnDirectionalEdge:",
+            &[DispatchArg::Int(2)]).unwrap());
+        assert_eq!(send(&mut rt, region, "edge", bar2, &[]),
+            DispatchValue::Int(2));
+        for (sel, kind) in [
+            ("marginsLayoutRegionWithCornerAdaptation:", 2),
+            ("readableContentLayoutRegionWithCornerAdaptation:", 3),
+            ("safeAreaLayoutRegionWithCornerAdaptation:", 4),
+        ] {
+            let made = obj(rt.dispatch_class(region, sel,
+                &[DispatchArg::Int(1)]).unwrap());
+            assert_eq!(send(&mut rt, region, "kind", made, &[]),
+                DispatchValue::Int(kind), "{sel}");
+            assert_eq!(send(&mut rt, region, "cornerAdaptation", made, &[]),
+                DispatchValue::Int(1), "{sel}");
+        }
+        match send(&mut rt, region, "description", bar, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIViewLayoutRegion")
+                && d.contains("kind=1"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let acopy = obj(send(&mut rt, region, "copy", bar, &[]));
+        assert_ne!(acopy, bar);
+        assert_eq!(send(&mut rt, region, "extent", acopy, &[]),
+            DispatchValue::Double(44.0));
+        send(&mut rt, region, "initWithCoder:", acopy,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, region, "kind", acopy, &[]),
+            DispatchValue::Int(0));
+
+        let b = rt.alloc_aux(reserved);
+        rt.setup_aux_state(b, reserved);
+        send(&mut rt, reserved, "init", b, &[]);
+        assert_eq!(send(&mut rt, reserved, "identifier", b, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, reserved, "kind", b, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, reserved, "frame", b, &[]),
+            DispatchValue::Rect(CGRect::new(0.0, 0.0, 0.0, 0.0)));
+        assert_eq!(send(&mut rt, reserved, "margins", b, &[]),
+            DispatchValue::Insets(0.0, 0.0, 0.0, 0.0));
+        assert_eq!(send(&mut rt, reserved, "active", b, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, reserved, "isActive", b, &[]),
+            DispatchValue::Int(0));
+        match send(&mut rt, reserved, "description", b, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIViewReservedRegion"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let bcopy = obj(send(&mut rt, reserved, "copy", b, &[]));
+        assert_ne!(bcopy, b);
+        assert_eq!(send(&mut rt, reserved, "active", bcopy, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, reserved, "initWithCoder:", bcopy,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, reserved, "identifier", bcopy, &[]),
+            DispatchValue::Object(0));
+        assert!(rt.dispatch_value(region, "active", a, &[]).is_err());
+        assert!(rt.dispatch_value(reserved, "extent", b, &[]).is_err());
+        assert_eq!(send(&mut rt, reserved, "isEqual:", b,
+            &[DispatchArg::Object(b)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, reserved, "hash", b, &[]),
+            DispatchValue::Int(b));
+    }
+
+    #[test]
+    fn video_editor_controller_and_view_configuration_state_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let editor = "UIVideoEditorController";
+        let state_cls = "UIViewConfigurationState";
+
+        assert_eq!(rt.dispatch_class(editor, "canEditVideoAtPath:",
+            &[DispatchArg::Text("/tmp/clip.mov".into())]).unwrap(),
+            DispatchValue::Int(0));
+        let a = rt.alloc_aux(editor);
+        rt.setup_aux_state(a, editor);
+        send(&mut rt, editor, "init", a, &[]);
+        assert_eq!(send(&mut rt, editor, "delegate", a, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, editor, "videoPath", a, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, editor, "videoMaximumDuration", a, &[]),
+            DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, editor, "videoQuality", a, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, editor, "setDelegate:", a, &[DispatchArg::Object(4242)]);
+        send(&mut rt, editor, "setVideoPath:", a,
+            &[DispatchArg::Text("/tmp/clip.mov".into())]);
+        send(&mut rt, editor, "setVideoMaximumDuration:", a,
+            &[DispatchArg::Number(12.5)]);
+        send(&mut rt, editor, "setVideoQuality:", a, &[DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, editor, "delegate", a, &[]),
+            DispatchValue::Object(4242));
+        assert_eq!(send(&mut rt, editor, "videoPath", a, &[]),
+            DispatchValue::Text("/tmp/clip.mov".into()));
+        assert_eq!(send(&mut rt, editor, "videoMaximumDuration", a, &[]),
+            DispatchValue::Double(12.5));
+        assert_eq!(send(&mut rt, editor, "videoQuality", a, &[]),
+            DispatchValue::Int(2));
+        match send(&mut rt, editor, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIVideoEditorController")
+                && d.contains("videoQuality=2"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        send(&mut rt, editor, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, editor, "videoPath", a, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, editor, "isEqual:", a,
+            &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, editor, "hash", a, &[]),
+            DispatchValue::Int(a));
+
+        let b = rt.alloc_aux(state_cls);
+        rt.setup_aux_state(b, state_cls);
+        send(&mut rt, state_cls, "initWithTraitCollection:", b,
+            &[DispatchArg::Object(99)]);
+        assert_eq!(send(&mut rt, state_cls, "traitCollection", b, &[]),
+            DispatchValue::Object(99));
+        for sel in ["isDisabled", "isFocused", "isHighlighted",
+                    "isPinned", "isSelected"] {
+            assert_eq!(send(&mut rt, state_cls, sel, b, &[]),
+                DispatchValue::Int(0), "{sel}");
+        }
+        send(&mut rt, state_cls, "setDisabled:", b, &[DispatchArg::Bool(true)]);
+        send(&mut rt, state_cls, "setFocused:", b, &[DispatchArg::Bool(true)]);
+        send(&mut rt, state_cls, "setHighlighted:", b, &[DispatchArg::Int(1)]);
+        send(&mut rt, state_cls, "setPinned:", b, &[DispatchArg::Bool(true)]);
+        send(&mut rt, state_cls, "setSelected:", b, &[DispatchArg::Bool(true)]);
+        for sel in ["isDisabled", "disabled", "isFocused", "focused",
+                    "isHighlighted", "highlighted", "isPinned", "pinned",
+                    "isSelected", "selected"] {
+            assert_eq!(send(&mut rt, state_cls, sel, b, &[]),
+                DispatchValue::Int(1), "{sel}");
+        }
+        send(&mut rt, state_cls, "setSelected:", b, &[DispatchArg::Bool(false)]);
+        assert_eq!(send(&mut rt, state_cls, "isSelected", b, &[]),
+            DispatchValue::Int(0));
+        match send(&mut rt, state_cls, "description", b, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIViewConfigurationState")
+                && d.contains("disabled=true"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let bcopy = obj(send(&mut rt, state_cls, "copy", b, &[]));
+        assert_ne!(bcopy, b);
+        assert_eq!(send(&mut rt, state_cls, "traitCollection", bcopy, &[]),
+            DispatchValue::Object(99));
+        assert_eq!(send(&mut rt, state_cls, "isDisabled", bcopy, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, state_cls, "init", bcopy, &[]);
+        assert_eq!(send(&mut rt, state_cls, "isDisabled", bcopy, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, state_cls, "traitCollection", bcopy, &[]),
+            DispatchValue::Object(0));
+        assert!(rt.dispatch_value(editor, "isDisabled", a, &[]).is_err());
+        assert!(rt.dispatch_value(state_cls, "videoPath", b, &[]).is_err());
+        assert_eq!(send(&mut rt, state_cls, "isEqual:", b,
+            &[DispatchArg::Object(b)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, state_cls, "hash", b, &[]),
+            DispatchValue::Int(b));
+    }
+
+    #[test]
+    fn update_link_and_user_notification_action_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let link = "UIUpdateLink";
+        let action = "UIUserNotificationAction";
+
+        let a = rt.alloc_aux(link);
+        rt.setup_aux_state(a, link);
+        send(&mut rt, link, "initWithView:", a, &[DispatchArg::Object(777)]);
+        assert_eq!(send(&mut rt, link, "isEnabled", a, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, link, "requiresContinuousUpdates", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, link, "wantsImmediatePresentation", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, link, "wantsLowLatencyEventDispatch", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, link, "preferredFrameRateRange", a, &[]),
+            DispatchValue::Insets(0.0, 0.0, 0.0, 0.0));
+        assert_eq!(send(&mut rt, link, "currentUpdateInfo", a, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, link, "setEnabled:", a, &[DispatchArg::Bool(false)]);
+        send(&mut rt, link, "setRequiresContinuousUpdates:", a,
+            &[DispatchArg::Bool(true)]);
+        send(&mut rt, link, "setWantsImmediatePresentation:", a,
+            &[DispatchArg::Bool(true)]);
+        send(&mut rt, link, "setWantsLowLatencyEventDispatch:", a,
+            &[DispatchArg::Bool(true)]);
+        send(&mut rt, link, "setPreferredFrameRateRange:", a,
+            &[DispatchArg::Insets(30.0, 120.0, 60.0, 0.0)]);
+        assert_eq!(send(&mut rt, link, "isEnabled", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, link, "requiresContinuousUpdates", a, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, link, "preferredFrameRateRange", a, &[]),
+            DispatchValue::Insets(30.0, 120.0, 60.0, 0.0));
+        send(&mut rt, link, "addActionHandler:", a,
+            &[DispatchArg::Object(555)]);
+        send(&mut rt, link, "addActionTarget:selector:", a,
+            &[DispatchArg::Object(777), DispatchArg::Text("tick:".into())]);
+        send(&mut rt, link, "addActionTo:handler:", a,
+            &[DispatchArg::Object(888), DispatchArg::Object(555)]);
+        send(&mut rt, link, "addActionTo:target:selector:", a,
+            &[DispatchArg::Object(888), DispatchArg::Object(777),
+             DispatchArg::Text("tick:".into())]);
+        match send(&mut rt, link, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIUpdateLink") && d.contains("actions=4"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let lcopy = obj(send(&mut rt, link, "copy", a, &[]));
+        assert_ne!(lcopy, a);
+        assert_eq!(send(&mut rt, link, "isEnabled", lcopy, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, link, "preferredFrameRateRange", lcopy, &[]),
+            DispatchValue::Insets(30.0, 120.0, 60.0, 0.0));
+        send(&mut rt, link, "initWithWindowScene:", lcopy,
+            &[DispatchArg::Object(999)]);
+        assert_eq!(send(&mut rt, link, "isEnabled", lcopy, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, link, "preferredFrameRateRange", lcopy, &[]),
+            DispatchValue::Insets(0.0, 0.0, 0.0, 0.0));
+
+        let b = rt.alloc_aux(action);
+        rt.setup_aux_state(b, action);
+        send(&mut rt, action, "init", b, &[]);
+        assert_eq!(send(&mut rt, action, "identifier", b, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, action, "title", b, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, action, "activationMode", b, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, action, "isAuthenticationRequired", b, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, action, "authenticationRequired", b, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, action, "isDestructive", b, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, action, "destructive", b, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, action, "behavior", b, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, action, "parameters", b, &[]),
+            DispatchValue::Object(0));
+        match send(&mut rt, action, "description", b, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIUserNotificationAction"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let bcopy = obj(send(&mut rt, action, "copy", b, &[]));
+        assert_ne!(bcopy, b);
+        assert_eq!(send(&mut rt, action, "activationMode", bcopy, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, action, "initWithCoder:", bcopy,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, action, "identifier", bcopy, &[]),
+            DispatchValue::Object(0));
+        assert!(rt.dispatch_value(link, "identifier", a, &[]).is_err());
+        assert!(rt.dispatch_value(action, "isEnabled", b, &[]).is_err());
+        assert_eq!(send(&mut rt, action, "isEqual:", b,
+            &[DispatchArg::Object(b)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, action, "hash", b, &[]),
+            DispatchValue::Int(b));
+    }
 
     #[test]
     fn update_action_phase_and_update_info_hold_real_values() {

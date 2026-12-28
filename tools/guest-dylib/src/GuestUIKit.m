@@ -25738,3 +25738,912 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         _completionDeadlineTime];
 }
 @end
+
+@implementation UIUpdateLink
+// View/scene, flags, frame rate
+// range and registered actions
+// held real; no update
+// scheduling faked.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _view = nil;
+        _windowScene = nil;
+        _enabled = YES;
+        _requiresContinuousUpdates = NO;
+        _wantsImmediatePresentation = NO;
+        _wantsLowLatencyEventDispatch = NO;
+        _preferredFrameRateRange.minimum = 0;
+        _preferredFrameRateRange.maximum = 0;
+        _preferredFrameRateRange.preferred = 0;
+        _actionCount = 0;
+        _lastPhase = nil;
+        _lastTarget = nil;
+    }
+    return self;
+}
+- (id)initWithView:(id)view {
+    self = [self init];
+    if (self) _view = view;
+    return self;
+}
+- (id)initWithView:(id)view actionHandler:(id)handler {
+    self = [self initWithView:view];
+    if (self) [self addActionHandler:handler];
+    return self;
+}
+- (id)initWithView:(id)view actionTarget:(id)target
+    selector:(SEL)selector {
+    self = [self initWithView:view];
+    if (self) [self addActionTarget:target selector:selector];
+    return self;
+}
+- (id)initWithWindowScene:(id)scene {
+    self = [self init];
+    if (self) _windowScene = scene;
+    return self;
+}
+- (id)initWithWindowScene:(id)scene actionHandler:(id)handler {
+    self = [self initWithWindowScene:scene];
+    if (self) [self addActionHandler:handler];
+    return self;
+}
+- (id)initWithWindowScene:(id)scene actionTarget:(id)target
+    selector:(SEL)selector {
+    self = [self initWithWindowScene:scene];
+    if (self) [self addActionTarget:target selector:selector];
+    return self;
+}
+- (BOOL)isEnabled { return _enabled; }
+- (void)setEnabled:(BOOL)enabled { _enabled = enabled; }
+- (BOOL)requiresContinuousUpdates {
+    return _requiresContinuousUpdates;
+}
+- (void)setRequiresContinuousUpdates:(BOOL)value {
+    _requiresContinuousUpdates = value;
+}
+- (BOOL)wantsImmediatePresentation {
+    return _wantsImmediatePresentation;
+}
+- (void)setWantsImmediatePresentation:(BOOL)value {
+    _wantsImmediatePresentation = value;
+}
+- (BOOL)wantsLowLatencyEventDispatch {
+    return _wantsLowLatencyEventDispatch;
+}
+- (void)setWantsLowLatencyEventDispatch:(BOOL)value {
+    _wantsLowLatencyEventDispatch = value;
+}
+- (CAFrameRateRange)preferredFrameRateRange {
+    return _preferredFrameRateRange;
+}
+- (void)setPreferredFrameRateRange:(CAFrameRateRange)range {
+    _preferredFrameRateRange = range;
+}
+// No update is running in the
+// guest, so there is no current
+// info; no timing faked.
+- (id)currentUpdateInfo { return nil; }
+- (void)addActionHandler:(id)handler {
+    (void)handler;
+    _actionCount++;
+}
+- (void)addActionTarget:(id)target selector:(SEL)selector {
+    (void)selector;
+    _lastTarget = target;
+    _actionCount++;
+}
+- (void)addActionTo:(id)phase handler:(id)handler {
+    (void)handler;
+    _lastPhase = phase;
+    _actionCount++;
+}
+- (void)addActionTo:(id)phase target:(id)target
+    selector:(SEL)selector {
+    (void)selector;
+    _lastPhase = phase;
+    _lastTarget = target;
+    _actionCount++;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIUpdateLink: enabled=%d actions=%ld>",
+        (int)_enabled, (long)_actionCount];
+}
+@end
+
+@implementation UIUserNotificationAction
+// Immutable values held real at
+// defaults; no notification
+// action faked.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _identifier = nil;
+        _title = nil;
+        _activationMode = 0;
+        _authenticationRequired = NO;
+        _destructive = NO;
+        _behavior = 0;
+        _parameters = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)identifier { return _identifier; }
+- (NSString *)title { return _title; }
+- (NSInteger)activationMode { return _activationMode; }
+- (BOOL)isAuthenticationRequired {
+    return _authenticationRequired;
+}
+- (BOOL)authenticationRequired {
+    return _authenticationRequired;
+}
+- (BOOL)isDestructive { return _destructive; }
+- (BOOL)destructive { return _destructive; }
+- (NSInteger)behavior { return _behavior; }
+- (id)parameters { return _parameters; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIUserNotificationAction: identifier=%@ "
+        @"title=%@ activationMode=%ld>",
+        _identifier, _title, (long)_activationMode];
+}
+@end
+
+@implementation UIUserNotificationCategory
+// Identifier and per-context
+// actions held real at
+// immutable defaults; no
+// notification category faked.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _identifier = nil;
+        _defaultActions = nil;
+        _minimalActions = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)identifier { return _identifier; }
+- (id)actionsForContext:(NSInteger)context {
+    // Context 0 is default,
+    // 1 is minimal.
+    id actions = context == 1
+        ? _minimalActions : _defaultActions;
+    return actions ? actions : [NSArray array];
+}
+- (id)actionsFor:(NSInteger)context {
+    return [self actionsForContext:context];
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIUserNotificationCategory: identifier=%@>",
+        _identifier];
+}
+@end
+
+@implementation UIUserNotificationSettings
+// Types bitmask and category
+// set held real; no
+// notification registration
+// faked.
++ (id)settingsForTypes:(NSInteger)types categories:(id)categories {
+    return [[UIUserNotificationSettings alloc]
+        initWithTypes:types categories:categories];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _types = 0;
+        _categories = nil;
+    }
+    return self;
+}
+- (id)initWithTypes:(NSInteger)types categories:(id)categories {
+    self = [super init];
+    if (self) {
+        _types = types;
+        _categories = categories;
+    }
+    return self;
+}
+- (id)initWithForTypes:(NSInteger)types categories:(id)categories {
+    return [self initWithTypes:types categories:categories];
+}
+- (NSInteger)types { return _types; }
+- (id)categories { return _categories; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIUserNotificationSettings: types=%ld "
+        @"categories=%lu>",
+        (long)_types,
+        (unsigned long)[[self categories] count]];
+}
+@end
+
+@implementation UIVideoEditorController
+// Delegate, video path,
+// maximum duration and quality
+// held real; no video editing
+// faked, canEdit stays NO.
++ (BOOL)canEditVideoAtPath:(NSString *)videoPath {
+    (void)videoPath;
+    return NO;
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _editorDelegate = nil;
+        _videoPath = nil;
+        _videoMaximumDuration = 0;
+        _videoQuality = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)delegate { return _editorDelegate; }
+- (void)setDelegate:(id)delegate { _editorDelegate = delegate; }
+- (NSString *)videoPath { return _videoPath; }
+- (void)setVideoPath:(NSString *)videoPath {
+    _videoPath = videoPath;
+}
+- (double)videoMaximumDuration {
+    return _videoMaximumDuration;
+}
+- (void)setVideoMaximumDuration:(double)duration {
+    _videoMaximumDuration = duration;
+}
+- (NSInteger)videoQuality { return _videoQuality; }
+- (void)setVideoQuality:(NSInteger)quality {
+    _videoQuality = quality;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIVideoEditorController: videoPath=%@ "
+        @"videoMaximumDuration=%f videoQuality=%ld>",
+        _videoPath, _videoMaximumDuration,
+        (long)_videoQuality];
+}
+@end
+
+@implementation UIViewConfigurationState
+// Trait collection and the
+// five state flags held real;
+// no view state faked.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _traitCollection = nil;
+        _disabled = NO;
+        _focused = NO;
+        _highlighted = NO;
+        _pinned = NO;
+        _selected = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)initWithTraitCollection:(id)traitCollection {
+    self = [self init];
+    if (self) {
+        _traitCollection = traitCollection;
+    }
+    return self;
+}
+- (id)copy {
+    UIViewConfigurationState *fresh =
+        [[UIViewConfigurationState alloc] init];
+    fresh->_traitCollection = _traitCollection;
+    fresh->_disabled = _disabled;
+    fresh->_focused = _focused;
+    fresh->_highlighted = _highlighted;
+    fresh->_pinned = _pinned;
+    fresh->_selected = _selected;
+    return fresh;
+}
+- (id)traitCollection { return _traitCollection; }
+- (void)setTraitCollection:(id)traitCollection {
+    _traitCollection = traitCollection;
+}
+- (BOOL)isDisabled { return _disabled; }
+- (BOOL)disabled { return _disabled; }
+- (void)setDisabled:(BOOL)disabled { _disabled = disabled; }
+- (BOOL)isFocused { return _focused; }
+- (BOOL)focused { return _focused; }
+- (void)setFocused:(BOOL)focused { _focused = focused; }
+- (BOOL)isHighlighted { return _highlighted; }
+- (BOOL)highlighted { return _highlighted; }
+- (void)setHighlighted:(BOOL)highlighted {
+    _highlighted = highlighted;
+}
+- (BOOL)isPinned { return _pinned; }
+- (BOOL)pinned { return _pinned; }
+- (void)setPinned:(BOOL)pinned { _pinned = pinned; }
+- (BOOL)isSelected { return _selected; }
+- (BOOL)selected { return _selected; }
+- (void)setSelected:(BOOL)selected { _selected = selected; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIViewConfigurationState: disabled=%d "
+        @"focused=%d highlighted=%d pinned=%d "
+        @"selected=%d>",
+        _disabled, _focused, _highlighted,
+        _pinned, _selected];
+}
+@end
+
+@implementation UIViewLayoutRegion
+// Region kind, edge, extent
+// and corner adaptation held
+// real; no layout faked.
++ (id)layoutRegionForBarOnEdge:(NSInteger)edge {
+    return [self layoutRegionForBarOnEdge:edge extent:0];
+}
++ (id)layoutRegionForBarOnEdge:(NSInteger)edge
+    extent:(double)extent {
+    UIViewLayoutRegion *region =
+        [[UIViewLayoutRegion alloc] init];
+    region->_kind = 1;
+    region->_edge = edge;
+    region->_extent = extent;
+    return region;
+}
++ (id)layoutRegionForBarOnDirectionalEdge:(NSInteger)edge {
+    return [self layoutRegionForBarOnEdge:edge extent:0];
+}
++ (id)layoutRegionForBarOnDirectionalEdge:(NSInteger)edge
+    extent:(double)extent {
+    return [self layoutRegionForBarOnEdge:edge extent:extent];
+}
++ (id)marginsLayoutRegionWithCornerAdaptation:(NSInteger)adaptation {
+    UIViewLayoutRegion *region =
+        [[UIViewLayoutRegion alloc] init];
+    region->_kind = 2;
+    region->_cornerAdaptation = adaptation;
+    return region;
+}
++ (id)readableContentLayoutRegionWithCornerAdaptation:(NSInteger)adaptation {
+    UIViewLayoutRegion *region =
+        [[UIViewLayoutRegion alloc] init];
+    region->_kind = 3;
+    region->_cornerAdaptation = adaptation;
+    return region;
+}
++ (id)safeAreaLayoutRegionWithCornerAdaptation:(NSInteger)adaptation {
+    UIViewLayoutRegion *region =
+        [[UIViewLayoutRegion alloc] init];
+    region->_kind = 4;
+    region->_cornerAdaptation = adaptation;
+    return region;
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _kind = 0;
+        _edge = 0;
+        _extent = 0;
+        _cornerAdaptation = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)copy {
+    UIViewLayoutRegion *fresh =
+        [[UIViewLayoutRegion alloc] init];
+    fresh->_kind = _kind;
+    fresh->_edge = _edge;
+    fresh->_extent = _extent;
+    fresh->_cornerAdaptation = _cornerAdaptation;
+    return fresh;
+}
+- (NSInteger)kind { return _kind; }
+- (NSInteger)edge { return _edge; }
+- (double)extent { return _extent; }
+- (NSInteger)cornerAdaptation { return _cornerAdaptation; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIViewLayoutRegion: kind=%ld edge=%ld "
+        @"extent=%f cornerAdaptation=%ld>",
+        (long)_kind, (long)_edge, _extent,
+        (long)_cornerAdaptation];
+}
+@end
+
+@implementation UIViewReservedRegion
+// Identifier, kind, frame,
+// margins and active held at
+// immutable defaults; no
+// reserved region faked.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _identifier = nil;
+        _kind = nil;
+        _frame = CGRectMake(0, 0, 0, 0);
+        _margins = UIEdgeInsetsMake(0, 0, 0, 0);
+        _active = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)copy {
+    UIViewReservedRegion *fresh =
+        [[UIViewReservedRegion alloc] init];
+    fresh->_identifier = _identifier;
+    fresh->_kind = _kind;
+    fresh->_frame = _frame;
+    fresh->_margins = _margins;
+    fresh->_active = _active;
+    return fresh;
+}
+- (id)identifier { return _identifier; }
+- (id)kind { return _kind; }
+- (CGRect)frame { return _frame; }
+- (UIEdgeInsets)margins { return _margins; }
+- (BOOL)active { return _active; }
+- (BOOL)isActive { return _active; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIViewReservedRegion: active=%d>", _active];
+}
+@end
+
+@implementation UIViewReservedRegionIdentifier
+// Opaque identifier held by
+// identity; no reserved region
+// faked.
+- (id)init {
+    return [super init];
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)copy {
+    return [[UIViewReservedRegionIdentifier alloc] init];
+}
+- (NSString *)description {
+    return @"<UIViewReservedRegionIdentifier>";
+}
+@end
+
+@implementation UIViewReservedRegionKind
+// Division and occlusion kinds
+// held real; no reserved region
+// faked.
++ (id)divisionRegionKind {
+    UIViewReservedRegionKind *kind =
+        [[UIViewReservedRegionKind alloc] init];
+    kind->_kind = 1;
+    return kind;
+}
++ (id)occlusionRegionKind {
+    UIViewReservedRegionKind *kind =
+        [[UIViewReservedRegionKind alloc] init];
+    kind->_kind = 2;
+    return kind;
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _kind = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)copy {
+    UIViewReservedRegionKind *fresh =
+        [[UIViewReservedRegionKind alloc] init];
+    fresh->_kind = _kind;
+    return fresh;
+}
+- (BOOL)isEqual:(id)other {
+    if (other == self) return YES;
+    if (![other isKindOfClass:
+            [UIViewReservedRegionKind class]]) {
+        return NO;
+    }
+    return ((UIViewReservedRegionKind *)other)->_kind == _kind;
+}
+- (NSUInteger)hash {
+    return (NSUInteger)(_kind + 1);
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIViewReservedRegionKind: kind=%ld>", (long)_kind];
+}
+@end
+
+@implementation UIWebView
+// Values held real; no web
+// engine, loading or JavaScript
+// faked.
+- (void)gu_defaults {
+    _dataDetectorTypes = 1;
+    _mediaPlaybackRequiresUserAction = YES;
+    _mediaPlaybackAllowsAirPlay = YES;
+    _keyboardDisplayRequiresUserAction = YES;
+    _allowsPictureInPictureMediaPlayback = YES;
+    _allowsLinkPreview = YES;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_defaults];
+    return self;
+}
+- (id)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) [self gu_defaults];
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate { _delegate = delegate; }
+- (UIScrollView *)scrollView {
+    if (!_scrollView) {
+        _scrollView = [[UIScrollView alloc] init];
+    }
+    return _scrollView;
+}
+- (id)request { return _request; }
+- (void)loadRequest:(id)request { _request = request; }
+- (void)loadHTMLString:(NSString *)string baseURL:(id)baseURL {
+    (void)string; (void)baseURL;
+}
+- (void)loadData:(id)data MIMEType:(NSString *)mimeType
+    textEncodingName:(NSString *)encoding baseURL:(id)baseURL {
+    (void)data; (void)mimeType; (void)encoding; (void)baseURL;
+}
+- (void)goBack {}
+- (void)goForward {}
+- (void)reload {}
+- (void)stopLoading {}
+- (BOOL)canGoBack { return NO; }
+- (BOOL)canGoForward { return NO; }
+- (BOOL)isLoading { return NO; }
+- (NSUInteger)pageCount { return 0; }
+- (NSString *)stringByEvaluatingJavaScriptFromString:(NSString *)script {
+    (void)script;
+    return nil;
+}
+- (BOOL)scalesPageToFit { return _scalesPageToFit; }
+- (void)setScalesPageToFit:(BOOL)value { _scalesPageToFit = value; }
+- (NSUInteger)dataDetectorTypes { return _dataDetectorTypes; }
+- (void)setDataDetectorTypes:(NSUInteger)value {
+    _dataDetectorTypes = value;
+}
+- (BOOL)detectsPhoneNumbers {
+    return (_dataDetectorTypes & 1) != 0;
+}
+- (void)setDetectsPhoneNumbers:(BOOL)value {
+    if (value) _dataDetectorTypes |= 1;
+    else _dataDetectorTypes &= ~(NSUInteger)1;
+}
+- (BOOL)allowsInlineMediaPlayback {
+    return _allowsInlineMediaPlayback;
+}
+- (void)setAllowsInlineMediaPlayback:(BOOL)value {
+    _allowsInlineMediaPlayback = value;
+}
+- (BOOL)mediaPlaybackRequiresUserAction {
+    return _mediaPlaybackRequiresUserAction;
+}
+- (void)setMediaPlaybackRequiresUserAction:(BOOL)value {
+    _mediaPlaybackRequiresUserAction = value;
+}
+- (BOOL)mediaPlaybackAllowsAirPlay {
+    return _mediaPlaybackAllowsAirPlay;
+}
+- (void)setMediaPlaybackAllowsAirPlay:(BOOL)value {
+    _mediaPlaybackAllowsAirPlay = value;
+}
+- (BOOL)suppressesIncrementalRendering {
+    return _suppressesIncrementalRendering;
+}
+- (void)setSuppressesIncrementalRendering:(BOOL)value {
+    _suppressesIncrementalRendering = value;
+}
+- (BOOL)keyboardDisplayRequiresUserAction {
+    return _keyboardDisplayRequiresUserAction;
+}
+- (void)setKeyboardDisplayRequiresUserAction:(BOOL)value {
+    _keyboardDisplayRequiresUserAction = value;
+}
+- (NSInteger)paginationMode { return _paginationMode; }
+- (void)setPaginationMode:(NSInteger)value {
+    _paginationMode = value;
+}
+- (NSInteger)paginationBreakingMode {
+    return _paginationBreakingMode;
+}
+- (void)setPaginationBreakingMode:(NSInteger)value {
+    _paginationBreakingMode = value;
+}
+- (double)pageLength { return _pageLength; }
+- (void)setPageLength:(double)value { _pageLength = value; }
+- (double)gapBetweenPages { return _gapBetweenPages; }
+- (void)setGapBetweenPages:(double)value {
+    _gapBetweenPages = value;
+}
+- (BOOL)allowsPictureInPictureMediaPlayback {
+    return _allowsPictureInPictureMediaPlayback;
+}
+- (void)setAllowsPictureInPictureMediaPlayback:(BOOL)value {
+    _allowsPictureInPictureMediaPlayback = value;
+}
+- (BOOL)allowsLinkPreview { return _allowsLinkPreview; }
+- (void)setAllowsLinkPreview:(BOOL)value {
+    _allowsLinkPreview = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIWebView: scalesPageToFit=%d paginationMode=%ld>",
+        _scalesPageToFit, (long)_paginationMode];
+}
+@end
+
+@implementation UIWindowSceneActivationAction
+// Values held real; no scene
+// activation faked. Guest has no
+// UIAction, so this flattens to
+// NSObject guest-side.
++ (id)actionWithHandler:(id)handler {
+    UIWindowSceneActivationAction *action =
+        [[UIWindowSceneActivationAction alloc] init];
+    action->_handler = handler;
+    return action;
+}
++ (id)actionWithTitle:(NSString *)title image:(id)image
+    identifier:(NSString *)identifier handler:(id)handler {
+    UIWindowSceneActivationAction *action =
+        [[UIWindowSceneActivationAction alloc] init];
+    action->_title = title;
+    action->_image = image;
+    action->_identifier = identifier;
+    action->_handler = handler;
+    return action;
+}
++ (id)actionWithIdentifier:(NSString *)identifier
+    alternateAction:(id)alternateAction
+    configurationProvider:(id)provider {
+    UIWindowSceneActivationAction *action =
+        [[UIWindowSceneActivationAction alloc] init];
+    action->_identifier = identifier;
+    action->_alternateAction = alternateAction;
+    action->_configurationProvider = provider;
+    return action;
+}
+- (id)init {
+    return [super init];
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)title { return _title; }
+- (void)setTitle:(NSString *)title { _title = title; }
+- (id)image { return _image; }
+- (void)setImage:(id)image { _image = image; }
+- (NSString *)identifier { return _identifier; }
+- (void)setIdentifier:(NSString *)identifier {
+    _identifier = identifier;
+}
+- (id)handler { return _handler; }
+- (void)setHandler:(id)handler { _handler = handler; }
+- (id)alternateAction { return _alternateAction; }
+- (void)setAlternateAction:(id)action {
+    _alternateAction = action;
+}
+- (id)configurationProvider { return _configurationProvider; }
+- (void)setConfigurationProvider:(id)provider {
+    _configurationProvider = provider;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIWindowSceneActivationAction: title=%@ identifier=%@>",
+        _title, _identifier];
+}
+@end
+
+@implementation UIWindowSceneActivationConfiguration
+// Values held real; no scene
+// activation faked.
+- (id)init {
+    return [super init];
+}
+- (id)initWithUserActivity:(id)userActivity {
+    self = [super init];
+    if (self) _userActivity = userActivity;
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)userActivity { return _userActivity; }
+- (id)preview { return _preview; }
+- (void)setPreview:(id)preview { _preview = preview; }
+- (id)options { return _options; }
+- (void)setOptions:(id)options { _options = options; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIWindowSceneActivationConfiguration: userActivity=%@>",
+        _userActivity];
+}
+@end
+
+@implementation UIWindowSceneActivationInteraction
+// Values held real; no scene
+// activation faked.
+- (id)init {
+    return [super init];
+}
+- (id)initWithConfigurationProvider:(id)provider
+    errorHandler:(id)errorHandler {
+    self = [super init];
+    if (self) {
+        _configurationProvider = provider;
+        _errorHandler = errorHandler;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)configurationProvider { return _configurationProvider; }
+- (void)setConfigurationProvider:(id)provider {
+    _configurationProvider = provider;
+}
+- (id)errorHandler { return _errorHandler; }
+- (void)setErrorHandler:(id)errorHandler {
+    _errorHandler = errorHandler;
+}
+- (NSString *)description {
+    return @"<UIWindowSceneActivationInteraction>";
+}
+@end
+
+@implementation UIWindowSceneActivationRequestOptions
+// Style held real; no scene
+// activation faked.
+- (id)init {
+    self = [super init];
+    if (self) _preferredPresentationStyle = 0;
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)preferredPresentationStyle {
+    return _preferredPresentationStyle;
+}
+- (void)setPreferredPresentationStyle:(NSInteger)style {
+    _preferredPresentationStyle = style;
+}
+- (id)copyWithZone:(void *)zone {
+    (void)zone;
+    UIWindowSceneActivationRequestOptions *copy =
+        [[UIWindowSceneActivationRequestOptions alloc] init];
+    copy->_preferredPresentationStyle = _preferredPresentationStyle;
+    copy->_requestingScene = _requestingScene;
+    copy->_collectionJoinBehavior = _collectionJoinBehavior;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIWindowSceneActivationRequestOptions: preferredPresentationStyle=%ld>",
+        (long)_preferredPresentationStyle];
+}
+@end
+
+@implementation UIWindowSceneDestructionRequestOptions
+// Animation held real; no scene
+// destruction faked.
+- (id)init {
+    self = [super init];
+    if (self) _windowDismissalAnimation = 0;
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)windowDismissalAnimation {
+    return _windowDismissalAnimation;
+}
+- (void)setWindowDismissalAnimation:(NSInteger)animation {
+    _windowDismissalAnimation = animation;
+}
+- (id)copyWithZone:(void *)zone {
+    (void)zone;
+    UIWindowSceneDestructionRequestOptions *copy =
+        [[UIWindowSceneDestructionRequestOptions alloc] init];
+    copy->_windowDismissalAnimation = _windowDismissalAnimation;
+    copy->_conditions = _conditions;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIWindowSceneDestructionRequestOptions: windowDismissalAnimation=%ld>",
+        (long)_windowDismissalAnimation];
+}
+@end
+
+@implementation UIWindowSceneDragInteraction
+// Gesture held real; no drag
+// interaction faked.
+- (id)init {
+    return [super init];
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)gestureForFailureRelationships {
+    return _gestureForFailureRelationships;
+}
+- (void)setGestureForFailureRelationships:(id)gesture {
+    _gestureForFailureRelationships = gesture;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIWindowSceneDragInteraction: gestureForFailureRelationships=%@>",
+        _gestureForFailureRelationships];
+}
+@end
+
+@implementation UIWindowSceneGeometry
+// Immutable defaults held real;
+// no scene geometry faked.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _interfaceOrientation = 0;
+        _systemFrame = CGRectMake(0, 0, 0, 0);
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)interfaceOrientation {
+    return _interfaceOrientation;
+}
+- (CGRect)systemFrame { return _systemFrame; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIWindowSceneGeometry: interfaceOrientation=%ld>",
+        (long)_interfaceOrientation];
+}
+@end

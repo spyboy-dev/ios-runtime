@@ -426,6 +426,24 @@ pub struct Wave2State {
     pub tracking_layout_guides: HashMap<u64, TrackingLayoutGuideState>,
     pub update_action_phases: HashMap<u64, UpdateActionPhaseState>,
     pub update_infos: HashMap<u64, UpdateInfoState>,
+    pub update_links: HashMap<u64, UpdateLinkState>,
+    pub user_notification_actions: HashMap<u64, UserNotificationActionState>,
+    pub user_notification_categories: HashMap<u64, UserNotificationCategoryState>,
+    pub user_notification_settings: HashMap<u64, UserNotificationSettingsState>,
+    pub video_editor_controllers: HashMap<u64, VideoEditorControllerState>,
+    pub view_configuration_states: HashMap<u64, ViewConfigurationStateState>,
+    pub view_layout_regions: HashMap<u64, ViewLayoutRegionState>,
+    pub view_reserved_regions: HashMap<u64, ViewReservedRegionState>,
+    pub view_reserved_region_identifiers: HashMap<u64, ViewReservedRegionIdentifierState>,
+    pub view_reserved_region_kinds: HashMap<u64, ViewReservedRegionKindState>,
+    pub web_views: HashMap<u64, WebViewState>,
+    pub window_scene_activation_actions: HashMap<u64, WindowSceneActivationActionState>,
+    pub window_scene_activation_configurations: HashMap<u64, WindowSceneActivationConfigurationState>,
+    pub window_scene_activation_interactions: HashMap<u64, WindowSceneActivationInteractionState>,
+    pub window_scene_activation_request_options: HashMap<u64, WindowSceneActivationRequestOptionsState>,
+    pub window_scene_destruction_request_options: HashMap<u64, WindowSceneDestructionRequestOptionsState>,
+    pub window_scene_drag_interactions: HashMap<u64, WindowSceneDragInteractionState>,
+    pub window_scene_geometries: HashMap<u64, WindowSceneGeometryState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -5002,6 +5020,305 @@ pub struct UpdateInfoState {
     pub immediate_presentation_expected: bool,
     pub low_latency_event_dispatch_confirmed: bool,
     pub performing_low_latency_phases: bool,
+}
+
+/// A UIUpdateLink
+/// (gate widening 368).
+/// View/scene, enabled and
+/// wants flags, frame rate
+/// range and registered
+/// actions held real; no
+/// update scheduling faked.
+#[derive(Debug, Clone)]
+pub struct UpdateLinkState {
+    pub view: u64,
+    pub window_scene: u64,
+    pub enabled: bool,
+    pub requires_continuous_updates: bool,
+    pub wants_immediate_presentation: bool,
+    pub wants_low_latency_event_dispatch: bool,
+    pub frame_rate_minimum: f32,
+    pub frame_rate_maximum: f32,
+    pub frame_rate_preferred: f32,
+    pub action_count: u64,
+    pub last_phase: u64,
+    pub last_target: u64,
+}
+
+impl Default for UpdateLinkState {
+    fn default() -> Self {
+        Self {
+            view: 0,
+            window_scene: 0,
+            enabled: true,
+            requires_continuous_updates: false,
+            wants_immediate_presentation: false,
+            wants_low_latency_event_dispatch: false,
+            frame_rate_minimum: 0.0,
+            frame_rate_maximum: 0.0,
+            frame_rate_preferred: 0.0,
+            action_count: 0,
+            last_phase: 0,
+            last_target: 0,
+        }
+    }
+}
+
+/// A UIUserNotificationAction
+/// (gate widening 369).
+/// Identifier/title/mode/
+/// flags/behavior/parameters
+/// held real at immutable
+/// defaults; no notification
+/// action faked.
+#[derive(Debug, Clone, Default)]
+pub struct UserNotificationActionState {
+    pub identifier: String,
+    pub title: String,
+    pub activation_mode: i64,
+    pub authentication_required: bool,
+    pub destructive: bool,
+    pub behavior: i64,
+    pub parameters: u64,
+}
+
+/// A UIUserNotificationCategory
+/// (gate widening 370).
+/// Identifier and per-context
+/// actions held real at
+/// immutable defaults; no
+/// notification category faked.
+#[derive(Debug, Clone, Default)]
+pub struct UserNotificationCategoryState {
+    pub identifier: String,
+    pub default_actions: Vec<u64>,
+    pub minimal_actions: Vec<u64>,
+}
+
+/// A UIUserNotificationSettings
+/// (gate widening 371).
+/// Types bitmask and category
+/// set held real; no
+/// notification registration
+/// faked.
+#[derive(Debug, Clone, Default)]
+pub struct UserNotificationSettingsState {
+    pub types: i64,
+    pub categories: Vec<u64>,
+}
+
+/// A UIVideoEditorController
+/// (gate widening 372).
+/// Delegate, video path,
+/// maximum duration and quality
+/// held real; no video editing
+/// faked, canEdit stays NO.
+#[derive(Debug, Clone, Default)]
+pub struct VideoEditorControllerState {
+    pub delegate: u64,
+    pub video_path: String,
+    pub video_maximum_duration: f64,
+    pub video_quality: i64,
+}
+
+/// A UIViewConfigurationState
+/// (gate widening 373).
+/// Trait collection and the
+/// disabled/focused/highlighted/
+/// pinned/selected flags held
+/// real; no view state faked.
+#[derive(Debug, Clone, Default)]
+pub struct ViewConfigurationStateState {
+    pub trait_collection: u64,
+    pub disabled: bool,
+    pub focused: bool,
+    pub highlighted: bool,
+    pub pinned: bool,
+    pub selected: bool,
+}
+
+/// A UIViewLayoutRegion
+/// (gate widening 374).
+/// Region kind, edge, extent
+/// and corner adaptation held
+/// real; no layout faked.
+#[derive(Debug, Clone, Default)]
+pub struct ViewLayoutRegionState {
+    pub kind: i64,
+    pub edge: i64,
+    pub extent: f64,
+    pub corner_adaptation: i64,
+}
+
+/// A UIViewReservedRegion
+/// (gate widening 375).
+/// Identifier, kind, frame,
+/// margins and active held at
+/// immutable defaults; no
+/// reserved region faked.
+#[derive(Debug, Clone, Default)]
+pub struct ViewReservedRegionState {
+    pub identifier: u64,
+    pub kind: u64,
+    pub frame: CGRect,
+    pub margins: (f64, f64, f64, f64),
+    pub active: bool,
+}
+
+/// A UIViewReservedRegionIdentifier
+/// (gate widening 376).
+/// Opaque identifier held by
+/// identity; no reserved region
+/// faked.
+#[derive(Debug, Clone, Default)]
+pub struct ViewReservedRegionIdentifierState {}
+
+/// A UIViewReservedRegionKind
+/// (gate widening 377).
+/// Division and occlusion kinds
+/// held real; no reserved region
+/// faked.
+#[derive(Debug, Clone, Default)]
+pub struct ViewReservedRegionKindState {
+    pub kind: i64,
+}
+
+/// A UIWebView (gate widening 378).
+/// Delegate and playback/pagination
+/// values held real; no web engine,
+/// loading or JavaScript faked.
+#[derive(Debug, Clone)]
+pub struct WebViewState {
+    pub delegate: u64,
+    pub scroll_view: u64,
+    pub request: u64,
+    pub scales_page_to_fit: bool,
+    pub data_detector_types: i64,
+    pub allows_inline_media_playback: bool,
+    pub media_playback_requires_user_action: bool,
+    pub media_playback_allows_air_play: bool,
+    pub suppresses_incremental_rendering: bool,
+    pub keyboard_display_requires_user_action: bool,
+    pub pagination_mode: i64,
+    pub pagination_breaking_mode: i64,
+    pub page_length: f64,
+    pub gap_between_pages: f64,
+    pub allows_picture_in_picture_media_playback: bool,
+    pub allows_link_preview: bool,
+}
+
+impl Default for WebViewState {
+    fn default() -> Self {
+        Self {
+            delegate: 0,
+            scroll_view: 0,
+            request: 0,
+            scales_page_to_fit: false,
+            data_detector_types: 1,
+            allows_inline_media_playback: false,
+            media_playback_requires_user_action: true,
+            media_playback_allows_air_play: true,
+            suppresses_incremental_rendering: false,
+            keyboard_display_requires_user_action: true,
+            pagination_mode: 0,
+            pagination_breaking_mode: 0,
+            page_length: 0.0,
+            gap_between_pages: 0.0,
+            allows_picture_in_picture_media_playback: true,
+            allows_link_preview: true,
+        }
+    }
+}
+
+/// A UIWindowSceneActivationAction
+/// (gate widening 379). Title, image,
+/// identifier, handler, alternate
+/// action and configuration provider
+/// held real; no scene activation
+/// faked.
+#[derive(Debug, Clone, Default)]
+pub struct WindowSceneActivationActionState {
+    pub title: String,
+    pub image: u64,
+    pub identifier: String,
+    pub handler_block: u64,
+    pub alternate_action: u64,
+    pub configuration_provider_block: u64,
+}
+
+/// A UIWindowSceneActivationConfiguration
+/// (gate widening 380). User activity,
+/// preview and options held real; no
+/// scene activation faked.
+#[derive(Debug, Clone, Default)]
+pub struct WindowSceneActivationConfigurationState {
+    pub user_activity: u64,
+    pub preview: u64,
+    pub options: u64,
+}
+
+/// A UIWindowSceneActivationInteraction
+/// (gate widening 381). Configuration
+/// provider and error handler held
+/// real; no scene activation faked.
+#[derive(Debug, Clone, Default)]
+pub struct WindowSceneActivationInteractionState {
+    pub configuration_provider_block: u64,
+    pub error_handler_block: u64,
+}
+
+/// A UIWindowSceneActivationRequestOptions
+/// (gate widening 382). Preferred
+/// presentation style held real
+/// on top of the inherited
+/// requesting scene and join
+/// behavior; no scene activation
+/// faked.
+#[derive(Debug, Clone, Default)]
+pub struct WindowSceneActivationRequestOptionsState {
+    pub preferred_presentation_style: i64,
+}
+
+/// A UIWindowSceneDestructionRequestOptions
+/// (gate widening 383). Window
+/// dismissal animation held real
+/// on top of the inherited
+/// conditions; no scene
+/// destruction faked.
+#[derive(Debug, Clone, Default)]
+pub struct WindowSceneDestructionRequestOptionsState {
+    pub window_dismissal_animation: i64,
+}
+
+/// A UIWindowSceneDragInteraction
+/// (gate widening 384). Gesture
+/// for failure relationships held
+/// real; no drag interaction
+/// faked.
+#[derive(Debug, Clone, Default)]
+pub struct WindowSceneDragInteractionState {
+    pub gesture_for_failure_relationships: u64,
+}
+
+/// A UIWindowSceneGeometry
+/// (gate widening 385). Interface
+/// orientation and system frame
+/// at immutable defaults (0,
+/// zero rect); no scene geometry
+/// faked.
+#[derive(Debug, Clone)]
+pub struct WindowSceneGeometryState {
+    pub interface_orientation: i64,
+    pub system_frame: CGRect,
+}
+
+impl Default for WindowSceneGeometryState {
+    fn default() -> Self {
+        Self {
+            interface_orientation: 0,
+            system_frame: CGRect::new(0.0, 0.0, 0.0, 0.0),
+        }
+    }
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10690,6 +11007,14 @@ impl UIKitRuntime {
             Some("UISceneAccessory")
         } else if w.scene_accessory_registrations.contains_key(&handle) {
             Some("UISceneAccessoryRegistration")
+        } else if w.window_scene_activation_request_options.contains_key(&handle) {
+            Some("UIWindowSceneActivationRequestOptions")
+        } else if w.window_scene_destruction_request_options.contains_key(&handle) {
+            Some("UIWindowSceneDestructionRequestOptions")
+        } else if w.window_scene_drag_interactions.contains_key(&handle) {
+            Some("UIWindowSceneDragInteraction")
+        } else if w.window_scene_geometries.contains_key(&handle) {
+            Some("UIWindowSceneGeometry")
         } else if w.scene_activation_request_options.contains_key(&handle) {
             Some("UISceneActivationRequestOptions")
         } else if w.scene_closure_confirmations.contains_key(&handle) {
@@ -10846,6 +11171,34 @@ impl UIKitRuntime {
             Some("UIUpdateActionPhase")
         } else if w.update_infos.contains_key(&handle) {
             Some("UIUpdateInfo")
+        } else if w.update_links.contains_key(&handle) {
+            Some("UIUpdateLink")
+        } else if w.user_notification_actions.contains_key(&handle) {
+            Some("UIUserNotificationAction")
+        } else if w.user_notification_categories.contains_key(&handle) {
+            Some("UIUserNotificationCategory")
+        } else if w.user_notification_settings.contains_key(&handle) {
+            Some("UIUserNotificationSettings")
+        } else if w.video_editor_controllers.contains_key(&handle) {
+            Some("UIVideoEditorController")
+        } else if w.view_configuration_states.contains_key(&handle) {
+            Some("UIViewConfigurationState")
+        } else if w.view_layout_regions.contains_key(&handle) {
+            Some("UIViewLayoutRegion")
+        } else if w.view_reserved_regions.contains_key(&handle) {
+            Some("UIViewReservedRegion")
+        } else if w.view_reserved_region_identifiers.contains_key(&handle) {
+            Some("UIViewReservedRegionIdentifier")
+        } else if w.view_reserved_region_kinds.contains_key(&handle) {
+            Some("UIViewReservedRegionKind")
+        } else if w.web_views.contains_key(&handle) {
+            Some("UIWebView")
+        } else if w.window_scene_activation_actions.contains_key(&handle) {
+            Some("UIWindowSceneActivationAction")
+        } else if w.window_scene_activation_configurations.contains_key(&handle) {
+            Some("UIWindowSceneActivationConfiguration")
+        } else if w.window_scene_activation_interactions.contains_key(&handle) {
+            Some("UIWindowSceneActivationInteraction")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
