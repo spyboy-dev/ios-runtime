@@ -55605,6 +55605,63 @@ fn call_libsys_fn_tail(
             core.write_u64(ocount, copied as u64);
             ret(gate, 0);
         }
+        f::POSIX_SPAWNATTR_GETFLAGS
+        | f::POSIX_SPAWNATTR_GETPGROUP
+        | f::POSIX_SPAWNATTR_GETSCHEDPARAM
+        | f::POSIX_SPAWNATTR_GETSCHEDPOLICY
+        | f::POSIX_SPAWNATTR_GETSIGDEFAULT
+        | f::POSIX_SPAWNATTR_GETSIGMASK => {
+            // The attr getters: each
+            // copies one recorded field
+            // to the out pointer (flags
+            // a short, pgroup/policy/
+            // sched_priority/sigset an
+            // int word; sched_param's
+            // first field is the
+            // priority, as sched_getparam
+            // writes it) and returns 0.
+            // No live attr or a NULL out
+            // pointer is EINVAL with
+            // nothing written.
+            let state = cell.borrow();
+            let attr = spawn_handle(core, x[0])
+                .and_then(|h| state.libsys.spawn_attrs.get(&h));
+            let Some(attr) = attr else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            if x[1] == 0 {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            }
+            match index {
+                f::POSIX_SPAWNATTR_GETFLAGS => {
+                    put_bytes(core, x[1],
+                              &attr.flags.to_le_bytes());
+                }
+                f::POSIX_SPAWNATTR_GETPGROUP => {
+                    put_bytes(core, x[1],
+                              &attr.pgroup.to_le_bytes());
+                }
+                f::POSIX_SPAWNATTR_GETSCHEDPARAM => {
+                    put_bytes(core, x[1], &attr
+                        .sched_priority.to_le_bytes());
+                }
+                f::POSIX_SPAWNATTR_GETSCHEDPOLICY => {
+                    put_bytes(core, x[1], &attr
+                        .sched_policy.to_le_bytes());
+                }
+                f::POSIX_SPAWNATTR_GETSIGDEFAULT => {
+                    put_bytes(core, x[1],
+                              &attr.sigdefault.to_le_bytes());
+                }
+                _ => {
+                    put_bytes(core, x[1],
+                              &attr.sigmask.to_le_bytes());
+                }
+            }
+            ret(gate, 0);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -93539,7 +93596,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETBINPREF_NP);
+                   f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -93837,7 +93894,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETBINPREF_NP);
+                   f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -94249,7 +94306,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETBINPREF_NP);
+                   f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -94786,7 +94843,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETBINPREF_NP);
+                   f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95156,7 +95213,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETBINPREF_NP);
+                   f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99627,7 +99684,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETBINPREF_NP);
+                   f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -101470,7 +101527,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETBINPREF_NP);
+                   f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -101830,7 +101887,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETBINPREF_NP);
+                   f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102245,7 +102302,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETBINPREF_NP);
+                   f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102366,7 +102423,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETBINPREF_NP);
+            f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102464,7 +102521,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETBINPREF_NP);
+                   f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102649,7 +102706,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETBINPREF_NP);
+                   f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102773,7 +102830,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETBINPREF_NP);
+                   f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102895,7 +102952,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETBINPREF_NP);
+                   f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103028,7 +103085,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETBINPREF_NP);
+                   f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103690,7 +103747,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETBINPREF_NP);
+            f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104248,7 +104305,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETBINPREF_NP);
+            f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104356,7 +104413,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETBINPREF_NP);
+            f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104452,7 +104509,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETBINPREF_NP);
+            f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104616,7 +104673,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETBINPREF_NP);
+            f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104925,7 +104982,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETBINPREF_NP);
+            f::POSIX_SPAWNATTR_GETSIGMASK);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -105104,7 +105161,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETBINPREF_NP);
+            f::POSIX_SPAWNATTR_GETSIGMASK);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -105264,7 +105321,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETBINPREF_NP);
+            f::POSIX_SPAWNATTR_GETSIGMASK);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -105392,7 +105449,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETBINPREF_NP);
+            f::POSIX_SPAWNATTR_GETSIGMASK);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -105503,7 +105560,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETBINPREF_NP);
+            f::POSIX_SPAWNATTR_GETSIGMASK);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -105660,7 +105717,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETBINPREF_NP);
+            f::POSIX_SPAWNATTR_GETSIGMASK);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -106018,7 +106075,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::POSIX_SPAWNATTR_GETBINPREF_NP);
+        assert_eq!(f::LAST, f::POSIX_SPAWNATTR_GETSIGMASK);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -106134,7 +106191,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::POSIX_SPAWNATTR_GETBINPREF_NP);
+        assert_eq!(f::LAST, f::POSIX_SPAWNATTR_GETSIGMASK);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -106286,7 +106343,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETBINPREF_NP);
+                   f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -106395,7 +106452,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::POSIX_SPAWNATTR_GETBINPREF_NP);
+        assert_eq!(f::LAST, f::POSIX_SPAWNATTR_GETSIGMASK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -106509,6 +106566,98 @@ mod tests {
             f::POSIX_SPAWNATTR_DESTROY,
             [aslot, 0, 0, 0, 0, 0, 0, 0, 0]),
             i64::from(EINVAL));
+    }
+
+    #[test]
+    fn spawnattr_getflags_getpgroup_getschedparam_getschedpolicy_getsigdefault_getsigmask_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_posix_spawnattr_getflags",
+             f::POSIX_SPAWNATTR_GETFLAGS),
+            ("_posix_spawnattr_getpgroup",
+             f::POSIX_SPAWNATTR_GETPGROUP),
+            ("_posix_spawnattr_getschedparam",
+             f::POSIX_SPAWNATTR_GETSCHEDPARAM),
+            ("_posix_spawnattr_getschedpolicy",
+             f::POSIX_SPAWNATTR_GETSCHEDPOLICY),
+            ("_posix_spawnattr_getsigdefault",
+             f::POSIX_SPAWNATTR_GETSIGDEFAULT),
+            ("_posix_spawnattr_getsigmask",
+             f::POSIX_SPAWNATTR_GETSIGMASK),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::POSIX_SPAWNATTR_GETSIGMASK);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let slot = core.data_alloc(8, 8);
+        let handle = core.data_alloc(64, 8);
+        core.write_u64(slot, handle);
+        cell.borrow_mut().libsys.spawn_attrs.insert(
+            handle,
+            SpawnAttr {
+                flags: 0x4002, pgroup: 4242,
+                sigdefault: 0b1010, sigmask: 0b0101,
+                sched_priority: 40, sched_policy: 2,
+                ..SpawnAttr::default()
+            });
+        let out = core.data_alloc(8, 8);
+        let read32 = |core: &BridgeCore| -> i32 {
+            i32::from_le_bytes(
+                guest_bytes(core, out, 4).try_into().unwrap())
+        };
+        core.write_u64(out, 0xffff_ffff_ffff_ffff);
+        assert_eq!(call(&mut core, f::POSIX_SPAWNATTR_GETFLAGS,
+            [slot, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, out, 2),
+                   0x4002u16.to_le_bytes());
+        assert_eq!(guest_bytes(&core, out + 2, 2), [0xff, 0xff]);
+        for (index, want) in [
+            (f::POSIX_SPAWNATTR_GETPGROUP, 4242),
+            (f::POSIX_SPAWNATTR_GETSCHEDPARAM, 40),
+            (f::POSIX_SPAWNATTR_GETSCHEDPOLICY, 2),
+            (f::POSIX_SPAWNATTR_GETSIGDEFAULT, 0b1010),
+            (f::POSIX_SPAWNATTR_GETSIGMASK, 0b0101),
+        ] {
+            core.write_u64(out, 0);
+            assert_eq!(call(&mut core, index,
+                [slot, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(read32(&core), want);
+            assert_eq!(call(&mut core, index,
+                [slot, 0, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+            assert_eq!(call(&mut core, index,
+                [0xdead_0000, out, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        cell.borrow_mut().libsys.spawn_attrs
+            .insert(handle, SpawnAttr::default());
+        for (index, want) in [
+            (f::POSIX_SPAWNATTR_GETFLAGS, 0),
+            (f::POSIX_SPAWNATTR_GETPGROUP, 0),
+            (f::POSIX_SPAWNATTR_GETSCHEDPARAM, 31),
+            (f::POSIX_SPAWNATTR_GETSCHEDPOLICY, 1),
+            (f::POSIX_SPAWNATTR_GETSIGDEFAULT, 0),
+            (f::POSIX_SPAWNATTR_GETSIGMASK, 0),
+        ] {
+            core.write_u64(out, 0xffff);
+            assert_eq!(call(&mut core, index,
+                [slot, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(read32(&core), want);
+        }
     }
 
 }
