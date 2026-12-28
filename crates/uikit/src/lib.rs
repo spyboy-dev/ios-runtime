@@ -3939,6 +3939,8 @@ impl UIKitRuntime {
             ("UIViewReservedRegionKind", Some("NSObject")),
             ("UIWebView", Some("UIView")),
             ("UIWindowSceneActivationAction", Some("UIAction")),
+            ("UIWindowSceneActivationConfiguration", Some("NSObject")),
+            ("UIWindowSceneActivationInteraction", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19356,6 +19358,71 @@ mod tests {
 
 
 
+
+    #[test]
+    fn window_scene_activation_configuration_and_interaction_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let config = "UIWindowSceneActivationConfiguration";
+        let interaction = "UIWindowSceneActivationInteraction";
+
+        let a = rt.alloc_aux(config);
+        rt.setup_aux_state(a, config);
+        send(&mut rt, config, "init", a, &[]);
+        assert_eq!(send(&mut rt, config, "userActivity", a, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, config, "preview", a, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, config, "options", a, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, config, "setPreview:", a, &[DispatchArg::Object(11)]);
+        assert_eq!(send(&mut rt, config, "preview", a, &[]),
+            DispatchValue::Object(11));
+        send(&mut rt, config, "setOptions:", a, &[DispatchArg::Object(22)]);
+        assert_eq!(send(&mut rt, config, "options", a, &[]),
+            DispatchValue::Object(22));
+        let b = rt.alloc_aux(config);
+        rt.setup_aux_state(b, config);
+        send(&mut rt, config, "initWithUserActivity:", b,
+            &[DispatchArg::Object(33)]);
+        assert_eq!(send(&mut rt, config, "userActivity", b, &[]),
+            DispatchValue::Object(33));
+        assert_eq!(send(&mut rt, config, "preview", b, &[]),
+            DispatchValue::Object(0));
+        match send(&mut rt, config, "description", b, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIWindowSceneActivationConfiguration"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+
+        let c = rt.alloc_aux(interaction);
+        rt.setup_aux_state(c, interaction);
+        send(&mut rt, interaction, "init", c, &[]);
+        assert_eq!(send(&mut rt, interaction, "configurationProvider", c, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, interaction, "errorHandler", c, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, interaction,
+            "initWithConfigurationProvider:errorHandler:", c,
+            &[DispatchArg::Object(44), DispatchArg::Object(55)]);
+        assert_eq!(send(&mut rt, interaction, "configurationProvider", c, &[]),
+            DispatchValue::Object(44));
+        assert_eq!(send(&mut rt, interaction, "errorHandler", c, &[]),
+            DispatchValue::Object(55));
+        send(&mut rt, interaction, "setErrorHandler:", c,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, interaction, "errorHandler", c, &[]),
+            DispatchValue::Object(0));
+        match send(&mut rt, interaction, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIWindowSceneActivationInteraction"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert!(rt.dispatch_value(config, "errorHandler", a, &[]).is_err());
+        assert!(rt.dispatch_value(interaction, "userActivity", c, &[]).is_err());
+    }
 
     #[test]
     fn web_view_and_window_scene_activation_action_hold_real_values() {

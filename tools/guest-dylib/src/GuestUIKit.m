@@ -26364,3 +26364,62 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         _title, _identifier];
 }
 @end
+
+@implementation UIWindowSceneActivationConfiguration
+// Values held real; no scene
+// activation faked.
+- (id)init {
+    return [super init];
+}
+- (id)initWithUserActivity:(id)userActivity {
+    self = [super init];
+    if (self) _userActivity = userActivity;
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)userActivity { return _userActivity; }
+- (id)preview { return _preview; }
+- (void)setPreview:(id)preview { _preview = preview; }
+- (id)options { return _options; }
+- (void)setOptions:(id)options { _options = options; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIWindowSceneActivationConfiguration: userActivity=%@>",
+        _userActivity];
+}
+@end
+
+@implementation UIWindowSceneActivationInteraction
+// Values held real; no scene
+// activation faked.
+- (id)init {
+    return [super init];
+}
+- (id)initWithConfigurationProvider:(id)provider
+    errorHandler:(id)errorHandler {
+    self = [super init];
+    if (self) {
+        _configurationProvider = provider;
+        _errorHandler = errorHandler;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)configurationProvider { return _configurationProvider; }
+- (void)setConfigurationProvider:(id)provider {
+    _configurationProvider = provider;
+}
+- (id)errorHandler { return _errorHandler; }
+- (void)setErrorHandler:(id)errorHandler {
+    _errorHandler = errorHandler;
+}
+- (NSString *)description {
+    return @"<UIWindowSceneActivationInteraction>";
+}
+@end

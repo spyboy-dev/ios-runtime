@@ -18725,6 +18725,87 @@ fn window_scene_activation_action_dispatch(rt: &mut UIKitRuntime, handle: u64, s
     Some(Ok(result))
 }
 
+fn window_scene_activation_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 380. Values held
+    // real; no scene activation
+    // faked.
+    let state = rt.wave2.window_scene_activation_configurations.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.window_scene_activation_configurations.entry(handle)
+                .or_insert_with(WindowSceneActivationConfigurationState::default);
+            DispatchValue::Object(handle)
+        }
+        "initWithUserActivity:" => {
+            let entry = rt.wave2.window_scene_activation_configurations.entry(handle)
+                .or_insert_with(WindowSceneActivationConfigurationState::default);
+            entry.user_activity = object_arg(args, 0);
+            DispatchValue::Object(handle)
+        }
+        "userActivity" => DispatchValue::Object(state.user_activity),
+        "preview" => DispatchValue::Object(state.preview),
+        "setPreview:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_configurations.get_mut(&handle) {
+                s.preview = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "options" => DispatchValue::Object(state.options),
+        "setOptions:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_configurations.get_mut(&handle) {
+                s.options = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "description" => DispatchValue::Text(format!(
+            "<UIWindowSceneActivationConfiguration: userActivity={}>",
+            state.user_activity)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn window_scene_activation_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 381. Values held
+    // real; no scene activation
+    // faked.
+    let state = rt.wave2.window_scene_activation_interactions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.window_scene_activation_interactions.entry(handle)
+                .or_insert_with(WindowSceneActivationInteractionState::default);
+            DispatchValue::Object(handle)
+        }
+        "initWithConfigurationProvider:errorHandler:" => {
+            let entry = rt.wave2.window_scene_activation_interactions.entry(handle)
+                .or_insert_with(WindowSceneActivationInteractionState::default);
+            entry.configuration_provider_block = object_arg(args, 0);
+            entry.error_handler_block = object_arg(args, 1);
+            DispatchValue::Object(handle)
+        }
+        "configurationProvider" => {
+            DispatchValue::Object(state.configuration_provider_block)
+        }
+        "setConfigurationProvider:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_interactions.get_mut(&handle) {
+                s.configuration_provider_block = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "errorHandler" => DispatchValue::Object(state.error_handler_block),
+        "setErrorHandler:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_interactions.get_mut(&handle) {
+                s.error_handler_block = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "description" => DispatchValue::Text(
+            "<UIWindowSceneActivationInteraction>".to_string()),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -21317,6 +21398,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(WindowSceneActivationActionState::default);
     }
+    if rt.class_inherits(class_name, "UIWindowSceneActivationConfiguration") {
+        rt.wave2
+            .window_scene_activation_configurations
+            .entry(handle)
+            .or_insert_with(WindowSceneActivationConfigurationState::default);
+    }
+    if rt.class_inherits(class_name, "UIWindowSceneActivationInteraction") {
+        rt.wave2
+            .window_scene_activation_interactions
+            .entry(handle)
+            .or_insert_with(WindowSceneActivationInteractionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -23816,6 +23909,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.window_scene_activation_configurations.contains_key(&object) {
+        if let Some(result) = window_scene_activation_configuration_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_activation_interactions.contains_key(&object) {
+        if let Some(result) = window_scene_activation_interaction_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -23854,6 +23957,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
         if let Some(result) = web_view_dispatch(rt, object, selector, args) {
             return Some(result);
         }
+    }
+    if rt.wave2.window_scene_activation_configurations.contains_key(&object) {
+        return window_scene_activation_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.window_scene_activation_interactions.contains_key(&object) {
+        return window_scene_activation_interaction_dispatch(rt, object, selector, args);
     }
     if rt.wave2.menu_elements.contains_key(&object) {
         return menu_dispatch(rt, object, selector, args);
@@ -28585,6 +28694,27 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setAlternateAction:", "v@:@"),
             ("configurationProvider", "@@:@?"),
             ("setConfigurationProvider:", "v@:@?"),
+            ("description", "@@:"),
+        ],
+        "UIWindowSceneActivationConfiguration" => vec![
+            ("init", "@@:"),
+            ("initWithUserActivity:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("userActivity", "@@:"),
+            ("preview", "@@:"),
+            ("setPreview:", "v@:@"),
+            ("options", "@@:"),
+            ("setOptions:", "v@:@"),
+            ("description", "@@:"),
+        ],
+        "UIWindowSceneActivationInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithConfigurationProvider:errorHandler:", "@@:@?@?"),
+            ("initWithCoder:", "@@:@"),
+            ("configurationProvider", "@@:@?"),
+            ("setConfigurationProvider:", "v@:@?"),
+            ("errorHandler", "@@:@?"),
+            ("setErrorHandler:", "v@:@?"),
             ("description", "@@:"),
         ],
         "UIEvent" => vec![

@@ -438,6 +438,8 @@ pub struct Wave2State {
     pub view_reserved_region_kinds: HashMap<u64, ViewReservedRegionKindState>,
     pub web_views: HashMap<u64, WebViewState>,
     pub window_scene_activation_actions: HashMap<u64, WindowSceneActivationActionState>,
+    pub window_scene_activation_configurations: HashMap<u64, WindowSceneActivationConfigurationState>,
+    pub window_scene_activation_interactions: HashMap<u64, WindowSceneActivationInteractionState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -5238,6 +5240,27 @@ pub struct WindowSceneActivationActionState {
     pub handler_block: u64,
     pub alternate_action: u64,
     pub configuration_provider_block: u64,
+}
+
+/// A UIWindowSceneActivationConfiguration
+/// (gate widening 380). User activity,
+/// preview and options held real; no
+/// scene activation faked.
+#[derive(Debug, Clone, Default)]
+pub struct WindowSceneActivationConfigurationState {
+    pub user_activity: u64,
+    pub preview: u64,
+    pub options: u64,
+}
+
+/// A UIWindowSceneActivationInteraction
+/// (gate widening 381). Configuration
+/// provider and error handler held
+/// real; no scene activation faked.
+#[derive(Debug, Clone, Default)]
+pub struct WindowSceneActivationInteractionState {
+    pub configuration_provider_block: u64,
+    pub error_handler_block: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -11100,6 +11123,10 @@ impl UIKitRuntime {
             Some("UIWebView")
         } else if w.window_scene_activation_actions.contains_key(&handle) {
             Some("UIWindowSceneActivationAction")
+        } else if w.window_scene_activation_configurations.contains_key(&handle) {
+            Some("UIWindowSceneActivationConfiguration")
+        } else if w.window_scene_activation_interactions.contains_key(&handle) {
+            Some("UIWindowSceneActivationInteraction")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

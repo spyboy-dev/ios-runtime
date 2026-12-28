@@ -8483,6 +8483,39 @@ typedef struct {
 - (NSString *)description;
 @end
 
+@interface UIWindowSceneActivationConfiguration : NSObject {
+@public
+    id _userActivity;
+    id _preview;
+    id _options;
+}
+- (id)init;
+- (id)initWithUserActivity:(id)userActivity;
+- (id)initWithCoder:(id)coder;
+- (id)userActivity;
+- (id)preview;
+- (void)setPreview:(id)preview;
+- (id)options;
+- (void)setOptions:(id)options;
+- (NSString *)description;
+@end
+
+@interface UIWindowSceneActivationInteraction : NSObject {
+@public
+    id _configurationProvider;
+    id _errorHandler;
+}
+- (id)init;
+- (id)initWithConfigurationProvider:(id)provider
+    errorHandler:(id)errorHandler;
+- (id)initWithCoder:(id)coder;
+- (id)configurationProvider;
+- (void)setConfigurationProvider:(id)provider;
+- (id)errorHandler;
+- (void)setErrorHandler:(id)errorHandler;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
