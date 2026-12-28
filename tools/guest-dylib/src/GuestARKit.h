@@ -55,4 +55,33 @@
 - (NSString *)description;
 @end
 
+
+@interface ARConfiguration : NSObject {
+@public
+    NSInteger _worldAlignment;
+    NSInteger _frameSemantics;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)worldAlignment;
+- (void)setWorldAlignment:(NSInteger)value;
+- (NSInteger)frameSemantics;
+- (void)setFrameSemantics:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface ARDepthData : NSObject {
+@public
+    id _depthMap;
+    id _confidenceMap;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)depthMap;
+- (void)setDepthMap:(id)value;
+- (id)confidenceMap;
+- (void)setConfidenceMap:(id)value;
+- (NSString *)description;
+@end
+
 #endif

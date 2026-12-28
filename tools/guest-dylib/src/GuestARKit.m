@@ -96,3 +96,50 @@
         @"<ARCollaborationData: priority=%ld>", (long)_priority];
 }
 @end
+
+@implementation ARConfiguration
+// World alignment and frame semantics held real. No session runs.
+- (id)init {
+    self = [super init];
+    if (self) { _worldAlignment = 0; _frameSemantics = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)worldAlignment { return _worldAlignment; }
+- (void)setWorldAlignment:(NSInteger)value {
+    _worldAlignment = value;
+}
+- (NSInteger)frameSemantics { return _frameSemantics; }
+- (void)setFrameSemantics:(NSInteger)value {
+    _frameSemantics = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARConfiguration: worldAlignment=%ld>",
+        (long)_worldAlignment];
+}
+@end
+
+@implementation ARDepthData
+// Depth and confidence map handles held real. No depth captured.
+- (id)init {
+    self = [super init];
+    if (self) { _depthMap = nil; _confidenceMap = nil; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)depthMap { return _depthMap; }
+- (void)setDepthMap:(id)value { _depthMap = value; }
+- (id)confidenceMap { return _confidenceMap; }
+- (void)setConfidenceMap:(id)value { _confidenceMap = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARDepthData: depthMap=%p>", _depthMap];
+}
+@end

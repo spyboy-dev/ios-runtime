@@ -1492,6 +1492,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "ARBody2D" => "NSObject",
         "ARCamera" => "NSObject",
         "ARCollaborationData" => "NSObject",
+        "ARConfiguration" => "NSObject",
+        "ARDepthData" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

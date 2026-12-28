@@ -94,6 +94,54 @@ impl ARCollaborationData {
     }
 }
 
+
+/// An `ARConfiguration`: world alignment and frame semantics held
+/// real as set. No AR session runs and nothing is configured.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ARConfiguration {
+    world_alignment: i64,
+    frame_semantics: i64,
+}
+
+impl ARConfiguration {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_world_alignment(&mut self, value: i64) {
+        self.world_alignment = value;
+    }
+    pub fn world_alignment(&self) -> i64 { self.world_alignment }
+    pub fn set_frame_semantics(&mut self, value: i64) {
+        self.frame_semantics = value;
+    }
+    pub fn frame_semantics(&self) -> i64 { self.frame_semantics }
+    pub fn description(&self) -> String {
+        format!("<ARConfiguration: world_alignment={}>",
+            self.world_alignment)
+    }
+}
+
+/// An `ARDepthData`: depth and confidence map handles held real
+/// as set. No depth is captured and no map is produced.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ARDepthData {
+    depth_map: u64,
+    confidence_map: u64,
+}
+
+impl ARDepthData {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_depth_map(&mut self, value: u64) {
+        self.depth_map = value;
+    }
+    pub fn depth_map(&self) -> u64 { self.depth_map }
+    pub fn set_confidence_map(&mut self, value: u64) {
+        self.confidence_map = value;
+    }
+    pub fn confidence_map(&self) -> u64 { self.confidence_map }
+    pub fn description(&self) -> String {
+        format!("<ARDepthData: depth_map={}>", self.depth_map)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,5 +183,26 @@ mod tests {
         data.set_priority(3);
         assert_eq!(data.priority(), 3);
         assert!(data.description().contains("ARCollaborationData"));
+    }
+
+    #[test]
+    fn configuration_and_depth_hold_real_values() {
+        let mut config = ARConfiguration::new();
+        assert_eq!(config.world_alignment(), 0);
+        assert_eq!(config.frame_semantics(), 0);
+        config.set_world_alignment(1);
+        assert_eq!(config.world_alignment(), 1);
+        config.set_frame_semantics(32);
+        assert_eq!(config.frame_semantics(), 32);
+        assert!(config.description().contains("ARConfiguration"));
+
+        let mut depth = ARDepthData::new();
+        assert_eq!(depth.depth_map(), 0);
+        assert_eq!(depth.confidence_map(), 0);
+        depth.set_depth_map(7);
+        assert_eq!(depth.depth_map(), 7);
+        depth.set_confidence_map(9);
+        assert_eq!(depth.confidence_map(), 9);
+        assert!(depth.description().contains("ARDepthData"));
     }
 }

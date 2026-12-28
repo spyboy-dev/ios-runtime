@@ -4,5 +4,5 @@ targets: [ arm64-ios ]
 install-name: '/System/Library/Frameworks/ARKit.framework/ARKit'
 exports:
   - targets: [ arm64-ios ]
-    symbols: [ _OBJC_CLASS_$_ARAnchor, _OBJC_METACLASS_$_ARAnchor, _OBJC_CLASS_$_ARBody2D, _OBJC_METACLASS_$_ARBody2D, _OBJC_CLASS_$_ARCamera, _OBJC_METACLASS_$_ARCamera, _OBJC_CLASS_$_ARCollaborationData, _OBJC_METACLASS_$_ARCollaborationData ]
+    symbols: [ _OBJC_CLASS_$_ARAnchor, _OBJC_METACLASS_$_ARAnchor, _OBJC_CLASS_$_ARBody2D, _OBJC_METACLASS_$_ARBody2D, _OBJC_CLASS_$_ARCamera, _OBJC_METACLASS_$_ARCamera, _OBJC_CLASS_$_ARCollaborationData, _OBJC_METACLASS_$_ARCollaborationData, _OBJC_CLASS_$_ARConfiguration, _OBJC_METACLASS_$_ARConfiguration, _OBJC_CLASS_$_ARDepthData, _OBJC_METACLASS_$_ARDepthData ]
 ...

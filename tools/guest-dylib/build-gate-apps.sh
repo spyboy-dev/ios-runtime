@@ -871,3 +871,5 @@ build_one aranchor GateARAnchorApp com.example.gate.aranchor arm64 "-framework A
 build_one arbody2d GateARBody2DApp com.example.gate.arbody2d arm64 "-framework ARKit"
 build_one arcamera GateARCameraApp com.example.gate.arcamera arm64 "-framework ARKit"
 build_one arcollaborationdata GateARCollaborationDataApp com.example.gate.arcollaborationdata arm64 "-framework ARKit"
+build_one arconfiguration GateARConfigurationApp com.example.gate.arconfiguration arm64 "-framework ARKit"
+build_one ardepthdata GateARDepthDataApp com.example.gate.ardepthdata arm64 "-framework ARKit"
