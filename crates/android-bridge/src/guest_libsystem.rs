@@ -8578,6 +8578,10 @@ pub struct LibSysState {
     /// getifaddrs results: list head -> every heap
     /// block the list owns, freed by freeifaddrs.
     ifaddrs_allocs: HashMap<u64, Vec<u64>>,
+    /// getipnodeby* results: hostent head ->
+    /// every heap block it owns, freed by
+    /// freehostent.
+    hostent_allocs: HashMap<u64, Vec<u64>>,
     /// SCNetworkReachability objects by guest handle.
     reachability: HashMap<u64, ReachState>,
     pipes: HashMap<u64, PipeBuf>,
@@ -9179,6 +9183,7 @@ impl LibSysState {
             next_fd: 3,
             addrinfo_allocs: HashMap::new(),
             ifaddrs_allocs: HashMap::new(),
+            hostent_allocs: HashMap::new(),
             reachability: HashMap::new(),
             pipes: HashMap::new(),
             next_pipe: 1,
@@ -22885,6 +22890,92 @@ fn netdb_fill_hostent(
     put_bytes(core, buf + 16, &addrtype.to_le_bytes());
     put_bytes(core, buf + 20, &length.to_le_bytes());
     core.write_u64(buf + 24, list);
+    buf
+}
+
+/// Mint a heap hostent (same Darwin layout as
+/// netdb_fill_hostent) for getipnodeby*, whose
+/// result the caller owns and releases with
+/// freehostent; every block is tracked under
+/// the head so freehostent frees them all.
+fn netdb_mint_hostent(
+    core: &mut BridgeCore,
+    libsys: &mut LibSysState,
+    name: &str,
+    aliases: &[String],
+    addrs: &[std::net::IpAddr],
+) -> u64 {
+    let mut allocs: Vec<u64> = Vec::new();
+    let mut cstr = |core: &mut BridgeCore,
+                    libsys: &mut LibSysState,
+                    allocs: &mut Vec<u64>,
+                    text: &str|
+     -> u64 {
+        let at = libsys.heap_alloc(
+            core,
+            text.len() as u64 + 1,
+            8,
+        );
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.push(0);
+        put_bytes(core, at, &bytes);
+        allocs.push(at);
+        at
+    };
+    let name_at = cstr(core, libsys, &mut allocs, name);
+    let alias_vec = libsys.heap_alloc(
+        core,
+        (aliases.len() as u64 + 1) * 8,
+        8,
+    );
+    allocs.push(alias_vec);
+    for (i, alias) in aliases.iter().enumerate() {
+        let at = cstr(core, libsys, &mut allocs, alias);
+        core.write_u64(alias_vec + (i as u64) * 8, at);
+    }
+    core.write_u64(
+        alias_vec + (aliases.len() as u64) * 8,
+        0,
+    );
+    let list = libsys.heap_alloc(
+        core,
+        (addrs.len() as u64 + 1) * 8,
+        8,
+    );
+    allocs.push(list);
+    let (addrtype, length) = match addrs.first() {
+        Some(std::net::IpAddr::V6(_)) => {
+            (crate::guest_sockets::AF_INET6, 16i32)
+        }
+        _ => (crate::guest_sockets::AF_INET, 4i32),
+    };
+    for (i, addr) in addrs.iter().enumerate() {
+        let bytes: Vec<u8> = match addr {
+            std::net::IpAddr::V4(v4) => {
+                v4.octets().to_vec()
+            }
+            std::net::IpAddr::V6(v6) => {
+                v6.octets().to_vec()
+            }
+        };
+        let at = libsys.heap_alloc(
+            core,
+            bytes.len() as u64,
+            8,
+        );
+        put_bytes(core, at, &bytes);
+        allocs.push(at);
+        core.write_u64(list + (i as u64) * 8, at);
+    }
+    core.write_u64(list + (addrs.len() as u64) * 8, 0);
+    let buf = libsys.heap_alloc(core, 32, 8);
+    allocs.push(buf);
+    core.write_u64(buf, name_at);
+    core.write_u64(buf + 8, alias_vec);
+    put_bytes(core, buf + 16, &addrtype.to_le_bytes());
+    put_bytes(core, buf + 20, &length.to_le_bytes());
+    core.write_u64(buf + 24, list);
+    libsys.hostent_allocs.insert(buf, allocs);
     buf
 }
 
@@ -39781,28 +39872,54 @@ fn call_libsys_fn_rest(
             }
             ret(gate, 0);
         }
-        f::FREEHOSTENT | f::FREEIFMADDRS => {
-            // freehostent(hostent) /
+        f::FREEIFMADDRS => {
             // freeifmaddrs(ifma): void.
             // NULL is a no-op, as
             // free(NULL) is, and errno is
-            // left alone. No heap object
-            // of either kind can exist
-            // yet: gethostbyname and
-            // friends return the one
-            // static hostent buffer (not
-            // a heap allocation, so it
-            // must not be freed), and
-            // getifmaddrs is ENOTSUP, so
-            // no multicast list was ever
-            // minted. A non-NULL pointer
-            // therefore names nothing
-            // this bridge allocated:
-            // EINVAL in errno, nothing
-            // freed, no success faked.
+            // left alone. getifmaddrs is
+            // ENOTSUP, so no multicast
+            // list was ever minted. A
+            // non-NULL pointer therefore
+            // names nothing this bridge
+            // allocated: EINVAL in errno,
+            // nothing freed, no success
+            // faked.
             if x[0] != 0 {
                 let mut state = cell.borrow_mut();
                 state.libsys.set_errno(core, EINVAL);
+            }
+            ret(gate, 0);
+        }
+        f::FREEHOSTENT => {
+            // freehostent(hostent): void.
+            // NULL is a no-op; a head
+            // getipnodeby* minted frees
+            // every heap block it owns.
+            // Anything else, including
+            // the static gethostbyname
+            // buffer, names nothing this
+            // bridge heap-allocated:
+            // EINVAL, nothing freed.
+            let mut state = cell.borrow_mut();
+            if x[0] != 0 {
+                match state
+                    .libsys
+                    .hostent_allocs
+                    .remove(&x[0])
+                {
+                    Some(allocs) => {
+                        for addr in allocs {
+                            state
+                                .libsys
+                                .heap_free_block(addr);
+                        }
+                    }
+                    None => {
+                        state
+                            .libsys
+                            .set_errno(core, EINVAL);
+                    }
+                }
             }
             ret(gate, 0);
         }
@@ -41230,6 +41347,429 @@ fn call_libsys_fn_rest(
                 ret_i64(gate, 0);
             } else {
                 fail(core, &mut state, gate, EINVAL);
+            }
+        }
+
+        f::GETIPNODEBYADDR | f::GETIPNODEBYNAME => {
+            // getipnodebyaddr(src, len, af,
+            // &error) and getipnodebyname
+            // (name, af, flags, &error):
+            // the RFC 2553 hostent the
+            // caller owns and releases
+            // with freehostent, resolved
+            // through the same modelled
+            // hosts table and host
+            // resolver as gethostbyname.
+            // AI_NUMERICHOST takes a
+            // literal only; AI_V4MAPPED
+            // (0x800) with AF_INET6 maps
+            // an IPv4 answer to
+            // ::ffff:a.b.c.d when no IPv6
+            // answer exists (AI_ALL 0x100
+            // appends the mapped form
+            // beside a real IPv6 one).
+            // Failure is NULL with the
+            // h_errno code in *error when
+            // it is writable (NULL error
+            // is allowed and skipped);
+            // an unmapped error pointer
+            // is NULL/EFAULT, an unknown
+            // flag or family
+            // NETDB_INTERNAL with errno.
+            use crate::guest_sockets as gs;
+            let by_addr = index == f::GETIPNODEBYADDR;
+            let flags = if by_addr { 0 } else { x[2] as i32 };
+            let af = if by_addr {
+                x[2] as i32
+            } else {
+                x[1] as i32
+            };
+            let error_at = x[3];
+            let mut state = cell.borrow_mut();
+            if error_at != 0
+                && core.read_bytes(error_at, 4).is_err()
+            {
+                state.libsys.set_errno(core, EFAULT);
+                state.libsys.set_h_errno(core, NETDB_INTERNAL);
+                ret(gate, 0);
+                return Ok(());
+            }
+            let fail_ipnode =
+                |state: &mut HleState,
+                 core: &mut BridgeCore,
+                 gate: &mut DirectGate,
+                 code: i32| {
+                    if error_at != 0 {
+                        put_bytes(
+                            core,
+                            error_at,
+                            &code.to_le_bytes(),
+                        );
+                    }
+                    state.libsys.set_h_errno(core, code);
+                    ret(gate, 0);
+                };
+            const AI_KNOWN: i32 = 0x1 | 0x2 | 0x4 | 0x8
+                | 0x100 | 0x400 | 0x800 | 0x1000;
+            if flags & !AI_KNOWN != 0 {
+                state.libsys.set_errno(core, EINVAL);
+                fail_ipnode(
+                    &mut state,
+                    core,
+                    gate,
+                    NETDB_INTERNAL,
+                );
+                return Ok(());
+            }
+            let resolved: Result<
+                (String, Vec<String>, Vec<std::net::IpAddr>),
+                i32,
+            > = if by_addr {
+                let len = x[1];
+                let parsed: Option<std::net::IpAddr> =
+                    if x[0] == 0 {
+                        None
+                    } else if af == gs::AF_INET && len == 4 {
+                        core.read_bytes(x[0], 4).ok().map(|b| {
+                            std::net::IpAddr::V4(
+                                std::net::Ipv4Addr::new(
+                                    b[0], b[1], b[2], b[3],
+                                ),
+                            )
+                        })
+                    } else if af == gs::AF_INET6 && len == 16 {
+                        core.read_bytes(x[0], 16).ok().map(|b| {
+                            let mut octets = [0u8; 16];
+                            octets.copy_from_slice(&b);
+                            std::net::IpAddr::V6(
+                                std::net::Ipv6Addr::from(
+                                    octets,
+                                ),
+                            )
+                        })
+                    } else {
+                        None
+                    };
+                match parsed {
+                    Some(ip) => Ok((
+                        netdb_reverse_name(&ip),
+                        Vec::new(),
+                        vec![ip],
+                    )),
+                    None => {
+                        state
+                            .libsys
+                            .set_errno(core, EINVAL);
+                        Err(NO_RECOVERY)
+                    }
+                }
+            } else if x[0] == 0
+                || core.read_bytes(x[0], 1).is_err()
+            {
+                state.libsys.set_errno(core, EFAULT);
+                Err(NETDB_INTERNAL)
+            } else {
+                let name = read_cstr_lossy(core, x[0]);
+                if flags & 0x4 != 0 {
+                    // AI_NUMERICHOST.
+                    match name.parse::<std::net::IpAddr>() {
+                        Ok(ip)
+                            if (af == gs::AF_INET
+                                && ip.is_ipv4())
+                                || (af == gs::AF_INET6
+                                    && ip.is_ipv6()) =>
+                        {
+                            Ok((
+                                netdb_reverse_name(&ip),
+                                Vec::new(),
+                                vec![ip],
+                            ))
+                        }
+                        Ok(ip)
+                            if af == gs::AF_INET6
+                                && ip.is_ipv4()
+                                && flags & 0x800 != 0 =>
+                        {
+                            let v4 = match ip {
+                                std::net::IpAddr::V4(v4) => {
+                                    v4
+                                }
+                                _ => unreachable!(),
+                            };
+                            Ok((
+                                netdb_reverse_name(&ip),
+                                Vec::new(),
+                                vec![std::net::IpAddr::V6(
+                                    v4.to_ipv6_mapped(),
+                                )],
+                            ))
+                        }
+                        Ok(_) => Err(NO_DATA),
+                        Err(_) => Err(HOST_NOT_FOUND),
+                    }
+                } else {
+                    match netdb_lookup_host(&name, af) {
+                        Ok((canonical, aliases, mut addrs)) => {
+                            if af == gs::AF_INET6
+                                && flags & 0x900 == 0x900
+                            {
+                                if let Ok((
+                                    _,
+                                    _,
+                                    v4addrs,
+                                )) = netdb_lookup_host(
+                                    &name,
+                                    gs::AF_INET,
+                                ) {
+                                    for ip in v4addrs {
+                                        if let std::net::IpAddr::V4(v4) =
+                                            ip
+                                        {
+                                            addrs.push(
+                                                std::net::IpAddr::V6(
+                                                    v4.to_ipv6_mapped(),
+                                                ),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            Ok((canonical, aliases, addrs))
+                        }
+                        Err(NO_DATA)
+                            if af == gs::AF_INET6
+                                && flags & 0x800 != 0 =>
+                        {
+                            match netdb_lookup_host(
+                                &name,
+                                gs::AF_INET,
+                            ) {
+                                Ok((
+                                    canonical,
+                                    aliases,
+                                    addrs,
+                                )) => Ok((
+                                    canonical,
+                                    aliases,
+                                    addrs
+                                        .iter()
+                                        .map(|ip| match ip {
+                                            std::net::IpAddr::V4(v4) => {
+                                                std::net::IpAddr::V6(
+                                                    v4.to_ipv6_mapped(),
+                                                )
+                                            }
+                                            other => *other,
+                                        })
+                                        .collect(),
+                                )),
+                                Err(code) => Err(code),
+                            }
+                        }
+                        Err(code) => {
+                            if code == NETDB_INTERNAL {
+                                state.libsys.set_errno(
+                                    core,
+                                    gs::EAFNOSUPPORT,
+                                );
+                            }
+                            Err(code)
+                        }
+                    }
+                }
+            };
+            match resolved {
+                Ok((canonical, aliases, addrs)) => {
+                    let buf = netdb_mint_hostent(
+                        core,
+                        &mut state.libsys,
+                        &canonical,
+                        &aliases,
+                        &addrs,
+                    );
+                    if error_at != 0 {
+                        put_bytes(
+                            core,
+                            error_at,
+                            &0i32.to_le_bytes(),
+                        );
+                    }
+                    state.libsys.set_h_errno(core, 0);
+                    ret(gate, buf);
+                }
+                Err(code) => {
+                    fail_ipnode(&mut state, core, gate, code)
+                }
+            }
+        }
+        f::GETIPV4SOURCEFILTER => {
+            // getipv4sourcefilter(s,
+            // interface, group, &fmode,
+            // &numsrc, slist): the RFC
+            // 3678 source filter for a
+            // multicast group. This
+            // bridge tracks no multicast
+            // membership or source-filter
+            // state (no join ever
+            // minted one), so a valid
+            // AF_INET datagram socket and
+            // a multicast group answer
+            // ENOTSUP with every output
+            // untouched rather than a
+            // faked INCLUDE/EXCLUDE
+            // list. A bad fd is
+            // EBADF/ENOTSOCK, a non-INET
+            // socket EAFNOSUPPORT, a
+            // stream socket EOPNOTSUPP, a
+            // non-multicast group
+            // EINVAL, and NULL/unmapped
+            // fmode/numsrc (or slist
+            // when *numsrc > 0) EFAULT.
+            let mut state = cell.borrow_mut();
+            let sock = match sock_of(&state, x[0] as i32) {
+                Ok(sock) => sock,
+                Err(e) => {
+                    fail(core, &mut state, gate, e);
+                    return Ok(());
+                }
+            };
+            let (family, socktype) = {
+                let sock = sock.borrow();
+                (sock.family(), sock.socktype())
+            };
+            use crate::guest_sockets as gs;
+            if family != gs::AF_INET {
+                fail(core, &mut state, gate, gs::EAFNOSUPPORT);
+                return Ok(());
+            }
+            if socktype != gs::SOCK_DGRAM {
+                fail(core, &mut state, gate, gs::EOPNOTSUPP);
+                return Ok(());
+            }
+            // in_addr by value: the low
+            // byte is the first octet.
+            let first_octet = (x[2] & 0xff) as u8;
+            if !(224..=239).contains(&first_octet) {
+                fail(core, &mut state, gate, EINVAL);
+                return Ok(());
+            }
+            let numsrc = if x[4] != 0 {
+                core.read_bytes(x[4], 4)
+                    .ok()
+                    .map(|b| {
+                        i32::from_le_bytes(
+                            b.try_into().unwrap(),
+                        )
+                    })
+            } else {
+                None
+            };
+            if x[3] == 0
+                || core.read_bytes(x[3], 4).is_err()
+                || numsrc.is_none()
+                || numsrc.unwrap() < 0
+                || (numsrc.unwrap() > 0
+                    && (x[5] == 0
+                        || core
+                            .read_bytes(
+                                x[5],
+                                (numsrc.unwrap() as usize)
+                                    .min(1024)
+                                    * 4,
+                            )
+                            .is_err()))
+            {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            fail(core, &mut state, gate, ENOTSUP);
+        }
+        f::GETLCID => {
+            // getlcid(pid): the MAC login
+            // context id of a process.
+            // No MAC login context is
+            // modelled for the guest, so
+            // the guest itself (pid 0 or
+            // its own pid) is -1 ENOTSUP
+            // rather than an invented
+            // context id; any other pid
+            // names no guest process and
+            // is -1 ESRCH.
+            let mut state = cell.borrow_mut();
+            let pid = x[0] as i32;
+            if pid == 0
+                || pid == std::process::id() as i32
+            {
+                fail(core, &mut state, gate, ENOTSUP);
+            } else {
+                fail(core, &mut state, gate, ESRCH);
+            }
+        }
+        f::GETPASS => {
+            // getpass(prompt): read a
+            // password from /dev/tty with
+            // echo off. The guest has no
+            // controlling terminal (the
+            // ttyname/isatty verdict), so
+            // there is nothing to prompt
+            // on or read from: NULL with
+            // ENOTTY, no password faked.
+            // A non-NULL unmapped prompt
+            // is NULL/EFAULT first.
+            let mut state = cell.borrow_mut();
+            if x[0] != 0
+                && core.read_bytes(x[0], 1).is_err()
+            {
+                state.libsys.set_errno(core, EFAULT);
+            } else {
+                state.libsys.set_errno(core, ENOTTY);
+            }
+            ret(gate, 0);
+        }
+        f::GETPEEREID => {
+            // getpeereid(s, &euid, &egid):
+            // the effective credentials
+            // of the peer on a connected
+            // AF_UNIX socket. The only
+            // unix peers this bridge
+            // mints are the guest process
+            // itself (socketpair) or a
+            // guest-runtime peer, whose
+            // modelled identity is
+            // 501/20. A bad fd is
+            // EBADF/ENOTSOCK, a non-unix
+            // socket EOPNOTSUPP, an
+            // unconnected unix socket
+            // ENOTCONN, and NULL/unmapped
+            // outputs EFAULT with
+            // nothing written.
+            let mut state = cell.borrow_mut();
+            let sock = match sock_of(&state, x[0] as i32) {
+                Ok(sock) => sock,
+                Err(e) => {
+                    fail(core, &mut state, gate, e);
+                    return Ok(());
+                }
+            };
+            use crate::guest_sockets as gs;
+            let (family, connected) = {
+                let sock = sock.borrow();
+                (sock.family(), sock.is_connected())
+            };
+            if family != gs::AF_UNIX {
+                fail(core, &mut state, gate, gs::EOPNOTSUPP);
+            } else if !connected {
+                fail(core, &mut state, gate, gs::ENOTCONN);
+            } else if x[1] == 0
+                || core.read_bytes(x[1], 4).is_err()
+                || x[2] == 0
+                || core.read_bytes(x[2], 4).is_err()
+            {
+                fail(core, &mut state, gate, EFAULT);
+            } else {
+                put_bytes(core, x[1], &501u32.to_le_bytes());
+                put_bytes(core, x[2], &20u32.to_le_bytes());
+                ret(gate, 0);
             }
         }
         // --- strings ---
@@ -82451,7 +82991,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
+        assert_eq!(f::LAST, f::GETPEEREID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -82813,7 +83353,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
+        assert_eq!(f::LAST, f::GETPEEREID);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -83200,7 +83740,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
+        assert_eq!(f::LAST, f::GETPEEREID);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -83557,7 +84097,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
+        assert_eq!(f::LAST, f::GETPEEREID);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -83704,7 +84244,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
+        assert_eq!(f::LAST, f::GETPEEREID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -83912,7 +84452,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETIOPOLICY_NP);
+                   f::GETPEEREID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -84210,7 +84750,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETIOPOLICY_NP);
+                   f::GETPEEREID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -84622,7 +85162,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETIOPOLICY_NP);
+                   f::GETPEEREID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -84915,7 +85455,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
+        assert_eq!(f::LAST, f::GETPEEREID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -85159,7 +85699,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETIOPOLICY_NP);
+                   f::GETPEEREID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -85308,7 +85848,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
+        assert_eq!(f::LAST, f::GETPEEREID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -85529,7 +86069,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETIOPOLICY_NP);
+                   f::GETPEEREID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -85799,7 +86339,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
+        assert_eq!(f::LAST, f::GETPEEREID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86072,7 +86612,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
+        assert_eq!(f::LAST, f::GETPEEREID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86349,7 +86889,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
+        assert_eq!(f::LAST, f::GETPEEREID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86637,7 +87177,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
+        assert_eq!(f::LAST, f::GETPEEREID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86988,7 +87528,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
+        assert_eq!(f::LAST, f::GETPEEREID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87426,7 +87966,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
+        assert_eq!(f::LAST, f::GETPEEREID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87744,7 +88284,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
+        assert_eq!(f::LAST, f::GETPEEREID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88018,7 +88558,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
+        assert_eq!(f::LAST, f::GETPEEREID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88320,7 +88860,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
+        assert_eq!(f::LAST, f::GETPEEREID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88684,7 +89224,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
+        assert_eq!(f::LAST, f::GETPEEREID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88950,5 +89490,286 @@ mod tests {
             assert_eq!(errno(&mut core), EINVAL);
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn getipnodebyaddr_getipnodebyname_getipv4sourcefilter_getlcid_getpass_getpeereid_guest_round_trip() {
+        // getipnodeby* mint a heap
+        // hostent freehostent frees,
+        // getipv4sourcefilter and
+        // getlcid are honestly ENOTSUP,
+        // getpass has no tty, and
+        // getpeereid reads the guest
+        // identity off a socketpair.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_getipnodebyaddr", f::GETIPNODEBYADDR),
+            ("_getipnodebyname", f::GETIPNODEBYNAME),
+            ("_getipv4sourcefilter", f::GETIPV4SOURCEFILTER),
+            ("_getlcid", f::GETLCID),
+            ("_getpass", f::GETPASS),
+            ("_getpeereid", f::GETPEEREID),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::GETPEEREID);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let read_str = |core: &BridgeCore,
+                        at: u64|
+         -> String {
+            let bytes =
+                core.read_bytes(at, 64).unwrap();
+            let end = bytes
+                .iter()
+                .position(|b| *b == 0)
+                .unwrap();
+            String::from_utf8(
+                bytes[..end].to_vec(),
+            )
+            .unwrap()
+        };
+        let i32_at = |core: &BridgeCore, at: u64| -> i32 {
+            i32::from_le_bytes(
+                core.read_bytes(at, 4)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        // getipnodebyname localhost
+        // AF_INET: heap hostent with
+        // 127.0.0.1, *error 0, freed
+        // by freehostent exactly once.
+        let err = core.data_alloc(4, 4);
+        let name = write_cstr(&mut core, "localhost");
+        core.write_bytes(err, &99i32.to_le_bytes())
+            .unwrap();
+        let he = call(
+            &mut core, f::GETIPNODEBYNAME,
+            [name, 2, 0, err, 0, 0, 0, 0, 0]);
+        assert!(he > 0, "{he}");
+        assert_eq!(i32_at(&core, err), 0);
+        assert_eq!(
+            read_str(
+                &core,
+                core.read_u64(he as u64).unwrap()),
+            "localhost");
+        assert_eq!(i32_at(&core, he as u64 + 16), 2);
+        assert_eq!(i32_at(&core, he as u64 + 20), 4);
+        let list =
+            core.read_u64(he as u64 + 24).unwrap();
+        let addr0 = core.read_u64(list).unwrap();
+        assert_eq!(
+            core.read_bytes(addr0, 4).unwrap(),
+            vec![127, 0, 0, 1]);
+        assert_eq!(core.read_u64(list + 8).unwrap(), 0);
+        call(&mut core, f::FREEHOSTENT,
+             [he as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::FREEHOSTENT,
+             [he as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(errno(&mut core), EINVAL);
+        // AI_V4MAPPED: localhost has
+        // a real ::1, so that answers;
+        // a v4-only literal maps.
+        let lit = write_cstr(&mut core, "127.0.0.1");
+        let he6 = call(
+            &mut core, f::GETIPNODEBYNAME,
+            [lit, 30, 0x800 | 0x4, err, 0, 0, 0, 0, 0]);
+        assert!(he6 > 0, "{he6}");
+        assert_eq!(i32_at(&core, he6 as u64 + 16), 30);
+        assert_eq!(i32_at(&core, he6 as u64 + 20), 16);
+        let list6 =
+            core.read_u64(he6 as u64 + 24).unwrap();
+        let addr6 = core.read_u64(list6).unwrap();
+        let bytes6 =
+            core.read_bytes(addr6, 16).unwrap();
+        assert_eq!(&bytes6[..12],
+                   &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff]);
+        assert_eq!(&bytes6[12..], &[127, 0, 0, 1]);
+        call(&mut core, f::FREEHOSTENT,
+             [he6 as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // AI_NUMERICHOST rejects a
+        // name; unknown flag and bad
+        // family are NETDB_INTERNAL.
+        assert_eq!(call(
+            &mut core, f::GETIPNODEBYNAME,
+            [name, 2, 0x4, err, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32_at(&core, err), HOST_NOT_FOUND);
+        assert_eq!(call(
+            &mut core, f::GETIPNODEBYNAME,
+            [name, 2, 0x2000, err, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32_at(&core, err), NETDB_INTERNAL);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(
+            &mut core, f::GETIPNODEBYNAME,
+            [0, 2, 0, err, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32_at(&core, err), NETDB_INTERNAL);
+        assert_eq!(errno(&mut core), EFAULT);
+        // getipnodebyaddr 127.0.0.1
+        // reverses to localhost; a
+        // bad length is NO_RECOVERY.
+        let src = core.data_alloc(16, 8);
+        core.write_bytes(src, &[127, 0, 0, 1])
+            .unwrap();
+        let her = call(
+            &mut core, f::GETIPNODEBYADDR,
+            [src, 4, 2, err, 0, 0, 0, 0, 0]);
+        assert!(her > 0, "{her}");
+        assert_eq!(
+            read_str(
+                &core,
+                core.read_u64(her as u64).unwrap()),
+            "localhost");
+        call(&mut core, f::FREEHOSTENT,
+             [her as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(
+            &mut core, f::GETIPNODEBYADDR,
+            [src, 5, 2, err, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32_at(&core, err), NO_RECOVERY);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(
+            &mut core, f::GETIPNODEBYADDR,
+            [0, 4, 2, err, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32_at(&core, err), NO_RECOVERY);
+        // getipv4sourcefilter: valid
+        // dgram + multicast group is
+        // ENOTSUP, outputs untouched;
+        // bad fd/group/type judged.
+        let sock = call(&mut core, f::SOCKET,
+                        [2, 2, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(sock > 2, "{sock}");
+        let fmode = core.data_alloc(4, 4);
+        let numsrc = core.data_alloc(4, 4);
+        let slist = core.data_alloc(16, 4);
+        core.write_bytes(fmode, &77i32.to_le_bytes())
+            .unwrap();
+        core.write_bytes(numsrc, &0i32.to_le_bytes())
+            .unwrap();
+        // group 239.0.0.1 by value:
+        // low byte is first octet.
+        let group = 0x0100_00efu64;
+        assert_eq!(call(
+            &mut core, f::GETIPV4SOURCEFILTER,
+            [sock as u64, 0, group, fmode, numsrc,
+             slist, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert_eq!(i32_at(&core, fmode), 77);
+        assert_eq!(i32_at(&core, numsrc), 0);
+        assert_eq!(call(
+            &mut core, f::GETIPV4SOURCEFILTER,
+            [9999, 0, group, fmode, numsrc,
+             slist, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        assert_eq!(call(
+            &mut core, f::GETIPV4SOURCEFILTER,
+            [sock as u64, 0, 0x0100_007f, fmode,
+             numsrc, slist, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(
+            &mut core, f::GETIPV4SOURCEFILTER,
+            [sock as u64, 0, group, 0, numsrc,
+             slist, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        let stream = call(&mut core, f::SOCKET,
+                          [2, 1, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(stream > 2, "{stream}");
+        assert_eq!(call(
+            &mut core, f::GETIPV4SOURCEFILTER,
+            [stream as u64, 0, group, fmode,
+             numsrc, slist, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core),
+                   crate::guest_sockets::EOPNOTSUPP);
+        // getpeereid on that stream
+        // socket is EOPNOTSUPP; on a
+        // socketpair it is 501/20.
+        let euid = core.data_alloc(4, 4);
+        let egid = core.data_alloc(4, 4);
+        assert_eq!(call(
+            &mut core, f::GETPEEREID,
+            [stream as u64, euid, egid, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core),
+                   crate::guest_sockets::EOPNOTSUPP);
+        assert_eq!(call(
+            &mut core, f::GETPEEREID,
+            [9999, euid, egid, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        let pair = core.data_alloc(8, 4);
+        assert_eq!(call(
+            &mut core, f::SOCKETPAIR,
+            [1, 1, 0, pair, 0, 0, 0, 0, 0]), 0);
+        let fd0 = i32_at(&core, pair) as u64;
+        assert_eq!(call(
+            &mut core, f::GETPEEREID,
+            [fd0, euid, egid, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32_at(&core, euid), 501);
+        assert_eq!(i32_at(&core, egid), 20);
+        assert_eq!(call(
+            &mut core, f::GETPEEREID,
+            [fd0, 0, egid, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // Unconnected unix socket.
+        let unix = call(&mut core, f::SOCKET,
+                        [1, 1, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(unix > 2, "{unix}");
+        assert_eq!(call(
+            &mut core, f::GETPEEREID,
+            [unix as u64, euid, egid, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core),
+                   crate::guest_sockets::ENOTCONN);
+        // getlcid: self ENOTSUP, a
+        // stranger ESRCH.
+        assert_eq!(call(
+            &mut core, f::GETLCID,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert_eq!(call(
+            &mut core, f::GETLCID,
+            [999_999, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ESRCH);
+        // getpass: no tty, NULL and
+        // ENOTTY; unmapped prompt
+        // EFAULT.
+        let prompt = write_cstr(&mut core, "Password: ");
+        assert_eq!(call(
+            &mut core, f::GETPASS,
+            [prompt, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), ENOTTY);
+        assert_eq!(call(
+            &mut core, f::GETPASS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), ENOTTY);
     }
 }
