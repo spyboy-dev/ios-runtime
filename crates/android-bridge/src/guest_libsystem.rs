@@ -5800,7 +5800,22 @@ pub mod libsys_fn {
     pub const LOG10L: u32 = 2226;
     pub const LOG1PL: u32 = 2227;
     pub const LOG2L: u32 = 2228;
-    pub const LAST: u32 = 2228;
+    // Next named family in registry
+    // order past log2l, re-verified
+    // registry-only and unwired
+    // (logb/logf/login_tty/logwtmp
+    // and lrand48 already wired):
+    // log_data_as_kernel, logbl, logl,
+    // longjmp, longjmperror, lrint.
+    // Handlers follow next; nothing
+    // faked.
+    pub const LOG_DATA_AS_KERNEL: u32 = 2229;
+    pub const LOGBL: u32 = 2230;
+    pub const LOGL: u32 = 2231;
+    pub const LONGJMP: u32 = 2232;
+    pub const LONGJMPERROR: u32 = 2233;
+    pub const LRINT: u32 = 2234;
+    pub const LAST: u32 = 2234;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7316,6 +7331,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_log10l" => f::LOG10L,
         "_log1pl" => f::LOG1PL,
         "_log2l" => f::LOG2L,
+        "_log_data_as_kernel" =>
+            f::LOG_DATA_AS_KERNEL,
+        "_logbl" => f::LOGBL,
+        "_logl" => f::LOGL,
+        "_longjmp" => f::LONGJMP,
+        "_longjmperror" => f::LONGJMPERROR,
+        "_lrint" => f::LRINT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
