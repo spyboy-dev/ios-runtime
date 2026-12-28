@@ -48735,6 +48735,212 @@ fn call_libsys_fn_tail(
                 ret_f64(gate, result);
             }
         }
+        f::LGAMMAL | f::LGAMMAL_R => {
+            // lgammal(x) / lgammal_r(x,
+            // &signgam): ln|Gamma| from
+            // the Lanczos core; long
+            // double is double on arm64
+            // Darwin. The _r form writes
+            // the sign of Gamma(x) (+1/-1)
+            // through the pointer when
+            // non-null. Pole/overflow
+            // +inf with ERANGE, NaN NaN.
+            let value = arg_f64(gate, 0);
+            let pole = value == 0.0
+                || (value < 0.0
+                    && value.fract() == 0.0
+                    && value.is_finite());
+            let (result, sign) = if value.is_nan() {
+                (f64::NAN, 1)
+            } else if pole || value.is_infinite() {
+                (f64::INFINITY, 1)
+            } else {
+                lgamma_lanczos(value)
+            };
+            if index == f::LGAMMAL_R && x[0] != 0 {
+                put_bytes(
+                    core, x[0], &sign.to_le_bytes());
+            }
+            if pole
+                || (result.is_infinite()
+                    && value.is_finite())
+            {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, ERANGE);
+            }
+            ret_f64(gate, result);
+        }
+        f::LIO_LISTIO => {
+            // lio_listio(mode, list, nent,
+            // sig): submit a list of aiocb
+            // operations. Like aio_read/
+            // aio_write they complete
+            // synchronously here, so
+            // LIO_WAIT (1) and LIO_NOWAIT
+            // (2) both answer with every
+            // entry done and its result in
+            // the aio_done table aio_error/
+            // aio_return read; no signal
+            // is delivered. aio_lio_opcode
+            // sits at aiocb+72 (past
+            // reqprio and the 32-byte
+            // sigevent): LIO_READ 0,
+            // LIO_WRITE 1, LIO_NOP 2 (a
+            // NULL entry is also skipped).
+            // A bad mode or nent is
+            // -1/EINVAL, a null/short list
+            // -1/EFAULT; any entry that
+            // cannot be initiated (bad
+            // opcode or short aiocb) makes
+            // the call -1/EIO after the
+            // rest are submitted.
+            let mode = x[0] as i32;
+            let nent = x[2] as i32;
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(core);
+            if mode != 1 && mode != 2 || nent < 0 {
+                fail(core, &mut state, gate, EINVAL);
+                return Ok(());
+            }
+            if nent > 0 && x[1] == 0 {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            let raw = guest_bytes(
+                core, x[1], nent as usize * 8);
+            if raw.len() != nent as usize * 8 {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            let entries: Vec<u64> = raw
+                .chunks_exact(8)
+                .map(|chunk| {
+                    u64::from_le_bytes(
+                        chunk.try_into().unwrap())
+                })
+                .collect();
+            let mut any_bad = false;
+            for cb in entries {
+                if cb == 0 {
+                    continue;
+                }
+                let head = guest_bytes(core, cb, 76);
+                if head.len() != 76 {
+                    any_bad = true;
+                    continue;
+                }
+                let fd = i32::from_le_bytes(
+                    head[0..4].try_into().unwrap());
+                let offset = i64::from_le_bytes(
+                    head[8..16].try_into().unwrap());
+                let buf = u64::from_le_bytes(
+                    head[16..24].try_into().unwrap());
+                let nbytes = u64::from_le_bytes(
+                    head[24..32].try_into().unwrap());
+                let opcode = i32::from_le_bytes(
+                    head[72..76].try_into().unwrap());
+                if opcode == 2 {
+                    continue;
+                }
+                if opcode != 0 && opcode != 1 {
+                    any_bad = true;
+                    state.libsys.aio_done.insert(
+                        cb, (EINVAL, -1, fd));
+                    continue;
+                }
+                let done: (i32, i64) =
+                    if offset < 0
+                        || nbytes > i64::MAX as u64
+                    {
+                        (EINVAL, -1)
+                    } else if buf == 0 && nbytes > 0 {
+                        (EFAULT, -1)
+                    } else {
+                        match state.libsys.fds.get(&fd) {
+                            Some(Fd::File(file)) => {
+                                use std::os::unix::fs::FileExt;
+                                let at = offset as u64;
+                                let result = if opcode == 0 {
+                                    let mut data = vec![
+                                        0u8;
+                                        nbytes as usize
+                                    ];
+                                    let read = file
+                                        .read_at(&mut data, at);
+                                    if let Ok(n) = read {
+                                        put_bytes(
+                                            core, buf,
+                                            &data[..n]);
+                                    }
+                                    read
+                                } else {
+                                    let data = guest_bytes(
+                                        core, buf,
+                                        nbytes as usize);
+                                    if data.len()
+                                        != nbytes as usize
+                                    {
+                                        Err(std::io::Error::
+                                            from_raw_os_error(
+                                                EFAULT))
+                                    } else {
+                                        file.write_at(&data, at)
+                                    }
+                                };
+                                match result {
+                                    Ok(n) => (0, n as i64),
+                                    Err(e) => {
+                                        (errno_of(&e), -1)
+                                    }
+                                }
+                            }
+                            Some(_) => (ESPIPE, -1),
+                            None => (EBADF, -1),
+                        }
+                    };
+                state.libsys.aio_done.insert(
+                    cb, (done.0, done.1, fd));
+            }
+            if any_bad {
+                fail(
+                    core, &mut state, gate,
+                    EIO);
+            } else {
+                ret(gate, 0);
+            }
+        }
+        f::LLRINT | f::LLRINTF | f::LLRINTL => {
+            // llrint/llrintf/llrintl(x):
+            // round to nearest, ties to
+            // even (the default rounding
+            // mode), as a long long.
+            // Out-of-range clamps to the
+            // i64 ends and NaN answers 0;
+            // the C standard leaves both
+            // undefined, so nothing is
+            // faked as a trap. long double
+            // is double on arm64 Darwin.
+            let value = if index == f::LLRINTF {
+                f64::from(arg_f32(gate, 0))
+            } else {
+                arg_f64(gate, 0)
+            };
+            let result: i64 = if value.is_nan() {
+                0
+            } else {
+                let rounded = value.round_ties_even();
+                if rounded >= 9.223_372_036_854_776e18 {
+                    i64::MAX
+                } else if rounded
+                    <= -9.223_372_036_854_776e18
+                {
+                    i64::MIN
+                } else {
+                    rounded as i64
+                }
+            };
+            ret_i64(gate, result);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -85210,7 +85416,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -85572,7 +85778,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -85959,7 +86165,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -86316,7 +86522,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -86463,7 +86669,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86671,7 +86877,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::LGAMMAF);
+                   f::LLRINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86969,7 +87175,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::LGAMMAF);
+                   f::LLRINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87381,7 +87587,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::LGAMMAF);
+                   f::LLRINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87674,7 +87880,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87918,7 +88124,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::LGAMMAF);
+                   f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88067,7 +88273,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88288,7 +88494,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::LGAMMAF);
+                   f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88558,7 +88764,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88831,7 +89037,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89108,7 +89314,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89396,7 +89602,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89747,7 +89953,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90185,7 +90391,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90503,7 +90709,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90777,7 +90983,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91079,7 +91285,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91443,7 +91649,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91735,7 +91941,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92015,7 +92221,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92255,7 +92461,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -92537,7 +92743,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92759,7 +92965,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::LGAMMAF);
+                   f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92988,7 +93194,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93198,7 +93404,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93431,7 +93637,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93630,7 +93836,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93736,7 +93942,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93816,7 +94022,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93914,7 +94120,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LGAMMAF);
+        assert_eq!(f::LAST, f::LLRINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94037,5 +94243,184 @@ mod tests {
             &mut core, f::LGAMMAF,
             f32::NAN.to_bits() as u128, 0) as u32);
         assert!(got.is_nan());
+    }
+
+    #[test]
+    fn lgammal_lgammal_r_lio_listio_llrint_llrintf_llrintl_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_lgammal", f::LGAMMAL),
+            ("_lgammal_r", f::LGAMMAL_R),
+            ("_lio_listio", f::LIO_LISTIO),
+            ("_llrint", f::LLRINT),
+            ("_llrintf", f::LLRINTF),
+            ("_llrintl", f::LLRINTL),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::LLRINTL);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call_f = |core: &mut BridgeCore,
+                      index: u32,
+                      v: u128,
+                      x0: u64|
+         -> (i64, u128) {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x: [x0, 0, 0, 0, 0, 0, 0, 0, 0],
+                _pad: 0,
+                v: [v, 0, 0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            (gate.x[0] as i64, gate.v[0])
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let out = core.data_alloc(1024, 8);
+        // lgammal / lgammal_r sign.
+        let (_, v) = call_f(
+            &mut core, f::LGAMMAL,
+            5.0f64.to_bits() as u128, 0);
+        let got = f64::from_bits(v as u64);
+        assert!((got - 24f64.ln()).abs() < 1e-9,
+                "lgammal(5)={got}");
+        let (_, v) = call_f(
+            &mut core, f::LGAMMAL_R,
+            (-0.5f64).to_bits() as u128, out);
+        let got = f64::from_bits(v as u64);
+        assert!(got.is_finite());
+        let sign = i32::from_le_bytes(
+            core.read_bytes(out, 4).unwrap()
+                .try_into().unwrap());
+        assert_eq!(sign, -1);
+        let (_, v) = call_f(
+            &mut core, f::LGAMMAL_R,
+            0.5f64.to_bits() as u128, out);
+        let sign = i32::from_le_bytes(
+            core.read_bytes(out, 4).unwrap()
+                .try_into().unwrap());
+        assert_eq!(sign, 1);
+        assert!(f64::from_bits(v as u64).is_finite());
+        // lio_listio over a real guest
+        // file: open/write/read through
+        // the wired fd table first.
+        let path = out + 512;
+        core.write_bytes(
+            path, format!("/tmp/iosrt-lio-test-{}\0", std::process::id()).as_bytes())
+            .unwrap();
+        let fd = call(
+            &mut core, f::OPEN,
+            [path, 0x602, 0o644, 0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 0, "open fd={fd}");
+        let wcb = out + 128;
+        let rcb = out + 256;
+        let wbuf = out + 384;
+        let rbuf = out + 448;
+        core.write_bytes(wbuf, b"hello").unwrap();
+        for (cb, opcode, buf) in [
+            (wcb, 1i32, wbuf), (rcb, 0i32, rbuf),
+        ] {
+            core.write_bytes(
+                cb, &[0u8; 128]).unwrap();
+            core.write_bytes(
+                cb, &(fd as i32).to_le_bytes())
+                .unwrap();
+            core.write_bytes(
+                cb + 16, &buf.to_le_bytes())
+                .unwrap();
+            core.write_bytes(
+                cb + 24, &5u64.to_le_bytes())
+                .unwrap();
+            core.write_bytes(
+                cb + 72, &opcode.to_le_bytes())
+                .unwrap();
+        }
+        let list = out + 576;
+        core.write_bytes(
+            list, &wcb.to_le_bytes()).unwrap();
+        core.write_bytes(
+            list + 8, &rcb.to_le_bytes()).unwrap();
+        core.write_bytes(
+            list + 16, &0u64.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::LIO_LISTIO,
+            [1, list, 3, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::AIO_ERROR,
+            [wcb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::AIO_RETURN,
+            [wcb, 0, 0, 0, 0, 0, 0, 0, 0]), 5);
+        assert_eq!(call(
+            &mut core, f::AIO_RETURN,
+            [rcb, 0, 0, 0, 0, 0, 0, 0, 0]), 5);
+        assert_eq!(
+            core.read_bytes(rbuf, 5).unwrap(),
+            b"hello".to_vec());
+        assert_eq!(call(
+            &mut core, f::LIO_LISTIO,
+            [9, list, 1, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(
+            &mut core, f::LIO_LISTIO,
+            [2, 0, 1, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call(
+            &mut core, f::CLOSE,
+            [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        // llrint ties to even.
+        for (value, want) in [
+            (2.5f64, 2i64), (3.5, 4), (-2.5, -2),
+            (0.4, 0), (0.6, 1), (-0.6, -1),
+            (1e19, i64::MAX), (f64::NAN, 0),
+        ] {
+            let (got, _) = call_f(
+                &mut core, f::LLRINT,
+                value.to_bits() as u128, 0);
+            assert_eq!(got, want, "llrint({value})");
+            let (got, _) = call_f(
+                &mut core, f::LLRINTL,
+                value.to_bits() as u128, 0);
+            assert_eq!(got, want, "llrintl({value})");
+        }
+        let (got, _) = call_f(
+            &mut core, f::LLRINTF,
+            3.5f32.to_bits() as u128, 0);
+        assert_eq!(got, 4);
     }
 }
