@@ -30,11 +30,34 @@ fn guest_system() -> PathBuf {
 }
 
 
-/// GATE_ONLY=<app> runs one fixture locally; CI leaves it
-/// unset and runs the full gate.
+/// GATE_ONLY=<app> runs one fixture locally. GATE_SHARD=i/n
+/// runs the deterministic FNV-1a hash slice i of n; CI runs
+/// three shards in parallel so the full gate fits the job
+/// cap as widening grows it (run 52383000156 hit the 5400s
+/// single-job deadline at 59/60 jobs success). Unset both
+/// runs the full gate.
 fn gate_only(app: &str) -> bool {
-    match std::env::var("GATE_ONLY") {
-        Ok(only) => only == app,
+    if let Ok(only) = std::env::var("GATE_ONLY") {
+        return only == app;
+    }
+    match std::env::var("GATE_SHARD") {
+        Ok(spec) => {
+            let Some((i, n)) = spec.split_once('/') else {
+                return true;
+            };
+            let (Ok(i), Ok(n)) = (i.parse::<u64>(), n.parse::<u64>()) else {
+                return true;
+            };
+            if n == 0 {
+                return true;
+            }
+            let mut hash: u64 = 0xcbf29ce484222325;
+            for b in app.bytes() {
+                hash ^= b as u64;
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+            hash % n == i
+        }
         Err(_) => true,
     }
 }

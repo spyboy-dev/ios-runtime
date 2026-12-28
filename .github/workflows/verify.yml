@@ -107,7 +107,7 @@ jobs:
     # Run 52060260799 (v0.266) attempt 1 ran 1971s and the
     # one retry hit the old 60m step cap, so the step/job
     # caps grew to fit compile plus two attempts.
-    timeout-minutes: ${{ matrix.probe == 'app_gate_probe' && 115 || 40 }}
+    timeout-minutes: ${{ matrix.probe == 'app_gate_probe' && 80 || 40 }}
     strategy:
       fail-fast: false
       matrix:
@@ -138,7 +138,6 @@ jobs:
           - uikit_fixture_probe
           - shipped_framework_probe
           - sample_suite_probe
-          - app_gate_probe
           - storyboard_probe
           - scene_window_probe
           - nib_probe
@@ -174,6 +173,15 @@ jobs:
           - guest_once_fastpath_probe
           - audit_session_probe
           - audit_auid_probe
+        include:
+          # app_gate sharded 3 ways by GATE_SHARD hash slice;
+          # single job hit 5400s deadline run 52383000156.
+          - probe: app_gate_probe
+            shard: "0/3"
+          - probe: app_gate_probe
+            shard: "1/3"
+          - probe: app_gate_probe
+            shard: "2/3"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -192,7 +200,7 @@ jobs:
           sudo install -m 755 /tmp/qemu-aarch64-static /usr/local/bin/qemu-aarch64-static
           qemu-aarch64-static --version
       - name: Run probe under qemu
-        timeout-minutes: ${{ matrix.probe == 'app_gate_probe' && 110 || 35 }}
+        timeout-minutes: ${{ matrix.probe == 'app_gate_probe' && 75 || 35 }}
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
@@ -202,6 +210,7 @@ jobs:
           CARGO_TARGET_AARCH64_LINUX_ANDROID_RUNNER: qemu-aarch64-static
           IOS_RUNTIME_TIMING: "1"
           IOS_RUNTIME_TRACE: "1"
+          GATE_SHARD: ${{ matrix.shard }}
           REAL_IPA_PATH: ${{ github.workspace }}/tools/real-app/iPhoneCalculator.ipa
         run: |
           NDK=$(ls -d /usr/local/lib/android/sdk/ndk/27.* 2>/dev/null | sort -V | tail -1)
@@ -248,7 +257,7 @@ jobs:
             # child holding the stdout pipe would keep tee (and
             # the step) hanging past the deadline.
             deadline=900
-            if test "${{ matrix.probe }}" = app_gate_probe; then deadline=5400; fi
+            if test "${{ matrix.probe }}" = app_gate_probe; then deadline=3600; fi
             timeout --signal=TERM --kill-after=30s ${deadline}s \
               cargo test --release --target aarch64-linux-android -p android-bridge --test ${{ matrix.probe }} -- --nocapture > probe.log 2>&1 &
             cpid=$!
