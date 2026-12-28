@@ -53043,6 +53043,107 @@ fn call_libsys_fn_tail(
                 ret(gate, x[0]);
             }
         }
+        f::OBJC_ASSIGN_IVAR => {
+            // objc_assign_ivar(value, dest,
+            // ivarOffset): the GC write
+            // barrier reduced to its real
+            // store at dest + ivarOffset,
+            // answering value. No collector
+            // scans the ivar (stated limit).
+            // A null dest stores nothing
+            // and answers nil.
+            if x[1] == 0 {
+                ret(gate, 0);
+            } else {
+                let at = x[1].wrapping_add(x[2]);
+                let _ = core.write_bytes(
+                    at, &x[0].to_le_bytes());
+                ret(gate, x[0]);
+            }
+        }
+        f::OBJC_ASSIGN_STRONG_CAST => {
+            // objc_assign_strongCast(value,
+            // dest): real store *dest =
+            // value answering value; the
+            // strong-cast retain is not
+            // modelled (no collector or
+            // refcount side effect here,
+            // stated limit). Null dest is
+            // nil and stores nothing.
+            if x[1] == 0 {
+                ret(gate, 0);
+            } else {
+                let _ = core.write_bytes(
+                    x[1], &x[0].to_le_bytes());
+                ret(gate, x[0]);
+            }
+        }
+        f::OBJC_ASSIGN_THREADLOCAL => {
+            // objc_assign_threadlocal(value,
+            // dest): real store into the
+            // caller-provided threadlocal
+            // slot answering value; slot
+            // ownership stays with the
+            // caller TLS layout (stated).
+            // Null dest is nil.
+            if x[1] == 0 {
+                ret(gate, 0);
+            } else {
+                let _ = core.write_bytes(
+                    x[1], &x[0].to_le_bytes());
+                ret(gate, x[0]);
+            }
+        }
+        f::OBJC_ASSIGN_WEAK => {
+            // objc_assign_weak(value,
+            // location): real store
+            // *location = value answering
+            // value. Stated limit: no
+            // zeroing-weak registry on this
+            // bridge, so the location is
+            // not zeroed when the object
+            // deallocates. Null location
+            // is nil and stores nothing.
+            if x[1] == 0 {
+                ret(gate, 0);
+            } else {
+                let _ = core.write_bytes(
+                    x[1], &x[0].to_le_bytes());
+                ret(gate, x[0]);
+            }
+        }
+        f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL
+        | f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER => {
+            // objc_atomicCompareAndSwap-
+            // Global[Barrier](old, new,
+            // dest): BOOL compare-and-swap
+            // on the guest word at dest:
+            // store new and answer 1 only
+            // when *dest == old, else leave
+            // it and answer 0. Dispatch is
+            // sequential on this bridge, so
+            // the Barrier form needs no
+            // extra fence (stated). A null
+            // or unreadable dest answers 0.
+            let swapped = if x[2] == 0 {
+                false
+            } else if let Ok(raw) =
+                core.read_bytes(x[2], 8)
+            {
+                let cur = u64::from_le_bytes(
+                    raw.try_into().unwrap());
+                if cur == x[0] {
+                    let _ = core.write_bytes(
+                        x[2], &x[1].to_le_bytes());
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            ret(gate, swapped as u64);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -90979,7 +91080,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_ASSIGN_GLOBAL);
+                   f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -91277,7 +91378,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_ASSIGN_GLOBAL);
+                   f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -91689,7 +91790,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_ASSIGN_GLOBAL);
+                   f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -92226,7 +92327,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_ASSIGN_GLOBAL);
+                   f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92596,7 +92697,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_ASSIGN_GLOBAL);
+                   f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97067,7 +97168,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_ASSIGN_GLOBAL);
+                   f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -98910,7 +99011,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_ASSIGN_GLOBAL);
+                   f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99270,7 +99371,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_ASSIGN_GLOBAL);
+                   f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99685,7 +99786,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_ASSIGN_GLOBAL);
+                   f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99806,7 +99907,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_ASSIGN_GLOBAL);
+            f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99904,7 +100005,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_ASSIGN_GLOBAL);
+                   f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100089,7 +100190,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_ASSIGN_GLOBAL);
+                   f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100213,7 +100314,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_ASSIGN_GLOBAL);
+                   f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100335,7 +100436,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_ASSIGN_GLOBAL);
+                   f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100468,7 +100569,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_ASSIGN_GLOBAL);
+                   f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100996,7 +101097,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_ASSIGN_GLOBAL);
+        assert_eq!(f::LAST, f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101130,7 +101231,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_ASSIGN_GLOBAL);
+            f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101323,7 +101424,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_ASSIGN_GLOBAL);
+        assert_eq!(f::LAST, f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101531,7 +101632,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_ASSIGN_GLOBAL);
+        assert_eq!(f::LAST, f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101661,6 +101762,114 @@ mod tests {
         assert_eq!(call(&mut core,
             f::OBJC_ASSIGN_GLOBAL,
             [0x99, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
+
+    #[test]
+    fn objc_assign_ivar_strong_cast_threadlocal_weak_atomic_cas_global_barrier_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_objc_assign_ivar",
+             f::OBJC_ASSIGN_IVAR),
+            ("_objc_assign_strongCast",
+             f::OBJC_ASSIGN_STRONG_CAST),
+            ("_objc_assign_threadlocal",
+             f::OBJC_ASSIGN_THREADLOCAL),
+            ("_objc_assign_weak",
+             f::OBJC_ASSIGN_WEAK),
+            ("_objc_atomicCompareAndSwapGlobal",
+             f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL),
+            ("_objc_atomicCompareAndSwapGlobalBarrier",
+             f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let word = |core: &mut BridgeCore,
+                    at: u64| -> u64 {
+            u64::from_le_bytes(core
+                .read_bytes(at, 8).unwrap()
+                .try_into().unwrap())
+        };
+        // assign_ivar stores at dest+offset
+        // only, answers value, null nil.
+        let obj = core.data_alloc(32, 8);
+        core.write_bytes(obj, &[0xabu8; 32])
+            .unwrap();
+        assert_eq!(call(&mut core,
+            f::OBJC_ASSIGN_IVAR,
+            [0x1111, obj, 16, 0, 0, 0, 0, 0, 0]),
+            0x1111);
+        assert_eq!(word(&mut core, obj + 16), 0x1111);
+        assert_eq!(word(&mut core, obj),
+            0xabababababababab);
+        assert_eq!(call(&mut core,
+            f::OBJC_ASSIGN_IVAR,
+            [0x1111, 0, 16, 0, 0, 0, 0, 0, 0]), 0);
+        // strongCast / threadlocal / weak:
+        // real store plus value return,
+        // null dest nil (retain, TLS slot
+        // ownership and weak zeroing are
+        // stated unmodelled limits).
+        for index in [f::OBJC_ASSIGN_STRONG_CAST,
+                      f::OBJC_ASSIGN_THREADLOCAL,
+                      f::OBJC_ASSIGN_WEAK] {
+            let slot = core.data_alloc(8, 8);
+            core.write_bytes(slot, &[0xabu8; 8])
+                .unwrap();
+            assert_eq!(call(&mut core, index,
+                [0x2222, slot, 0, 0, 0, 0, 0, 0, 0]),
+                0x2222);
+            assert_eq!(word(&mut core, slot), 0x2222);
+            assert_eq!(call(&mut core, index,
+                [0x2222, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+            // Storing nil clears the slot.
+            assert_eq!(call(&mut core, index,
+                [0, slot, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(word(&mut core, slot), 0);
+        }
+        // atomic CAS global + barrier:
+        // swap only on exact old value,
+        // mismatch leaves the word, null
+        // dest answers 0.
+        for index in [
+            f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL,
+            f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER,
+        ] {
+            let slot = core.data_alloc(8, 8);
+            core.write_bytes(slot,
+                &0x3333u64.to_le_bytes()).unwrap();
+            assert_eq!(call(&mut core, index,
+                [0x9999, 0x4444, slot,
+                 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(word(&mut core, slot), 0x3333);
+            assert_eq!(call(&mut core, index,
+                [0x3333, 0x4444, slot,
+                 0, 0, 0, 0, 0, 0]), 1);
+            assert_eq!(word(&mut core, slot), 0x4444);
+            assert_eq!(call(&mut core, index,
+                [0x4444, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
     }
 
 }
