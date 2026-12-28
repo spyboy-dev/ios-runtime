@@ -186,3 +186,78 @@
         _identifier, _title, (unsigned long)_options];
 }
 @end
+
+@implementation UNNotificationActionIcon
+// Image names held real; no image loaded or rendered.
++ (UNNotificationActionIcon *)
+    iconWithSystemImageName:(NSString *)name {
+    UNNotificationActionIcon *icon =
+        [[UNNotificationActionIcon alloc] init];
+    icon->_systemImageName = name;
+    return icon;
+}
++ (UNNotificationActionIcon *)
+    iconWithTemplateImageName:(NSString *)name {
+    UNNotificationActionIcon *icon =
+        [[UNNotificationActionIcon alloc] init];
+    icon->_templateImageName = name;
+    return icon;
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _systemImageName = nil;
+        _templateImageName = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)systemImageName { return _systemImageName; }
+- (NSString *)templateImageName { return _templateImageName; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UNNotificationActionIcon: system=%@ template=%@>",
+        _systemImageName, _templateImageName];
+}
+@end
+
+@implementation UNNotificationAttachment
+// Identifier and URL held real; the file is not read
+// and no type is invented.
++ (UNNotificationAttachment *)
+    attachmentWithIdentifier:(NSString *)identifier
+                         URL:(NSURL *)url
+                     options:(NSDictionary *)options
+                       error:(NSError **)error {
+    (void)options;
+    if (error) *error = nil;
+    UNNotificationAttachment *attachment =
+        [[UNNotificationAttachment alloc] init];
+    attachment->_identifier = identifier;
+    attachment->_url = url;
+    return attachment;
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _identifier = @"";
+        _url = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)identifier { return _identifier; }
+- (NSURL *)URL { return _url; }
+- (NSString *)type { return nil; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UNNotificationAttachment: identifier=%@ url=%@>",
+        _identifier, _url];
+}
+@end

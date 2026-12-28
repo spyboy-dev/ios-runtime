@@ -740,3 +740,5 @@ build_one locationnotificationtrigger GateLocationNotificationTriggerApp com.exa
 build_one mutablenotificationcontent GateMutableNotificationContentApp com.example.gate.mutablenotificationcontent arm64 "-framework UserNotifications"
 build_one notification GateNotificationApp com.example.gate.notification arm64 "-framework UserNotifications"
 build_one notificationaction GateNotificationActionApp com.example.gate.notificationaction arm64 "-framework UserNotifications"
+build_one notificationactionicon GateNotificationActionIconApp com.example.gate.notificationactionicon arm64 "-framework UserNotifications"
+build_one notificationattachment GateNotificationAttachmentApp com.example.gate.notificationattachment arm64 "-framework UserNotifications"

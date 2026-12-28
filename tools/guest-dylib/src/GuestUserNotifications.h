@@ -116,4 +116,42 @@
 - (NSString *)description;
 @end
 
+@class NSURL;
+@class NSDictionary;
+@class NSError;
+
+@interface UNNotificationActionIcon : NSObject {
+@public
+    NSString *_systemImageName;
+    NSString *_templateImageName;
+}
++ (UNNotificationActionIcon *)
+    iconWithSystemImageName:(NSString *)name;
++ (UNNotificationActionIcon *)
+    iconWithTemplateImageName:(NSString *)name;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)systemImageName;
+- (NSString *)templateImageName;
+- (NSString *)description;
+@end
+
+@interface UNNotificationAttachment : NSObject {
+@public
+    NSString *_identifier;
+    NSURL *_url;
+}
++ (UNNotificationAttachment *)
+    attachmentWithIdentifier:(NSString *)identifier
+                         URL:(NSURL *)url
+                     options:(NSDictionary *)options
+                       error:(NSError **)error;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)identifier;
+- (NSURL *)URL;
+- (NSString *)type;
+- (NSString *)description;
+@end
+
 #endif

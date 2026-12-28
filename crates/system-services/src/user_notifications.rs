@@ -286,6 +286,86 @@ impl UNNotificationAction {
     }
 }
 
+/// A `UNNotificationActionIcon`: system image name or
+/// template image name held real, the other absent. No
+/// image is loaded or rendered.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UNNotificationActionIcon {
+    system_image_name: Option<String>,
+    template_image_name: Option<String>,
+}
+
+impl UNNotificationActionIcon {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_system_image_name(name: &str) -> Self {
+        Self {
+            system_image_name: Some(name.to_string()),
+            template_image_name: None,
+        }
+    }
+
+    pub fn with_template_image_name(name: &str) -> Self {
+        Self {
+            system_image_name: None,
+            template_image_name: Some(name.to_string()),
+        }
+    }
+
+    pub fn system_image_name(&self) -> Option<&str> {
+        self.system_image_name.as_deref()
+    }
+
+    pub fn template_image_name(&self) -> Option<&str> {
+        self.template_image_name.as_deref()
+    }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNNotificationActionIcon: system={:?} template={:?}>",
+            self.system_image_name, self.template_image_name
+        )
+    }
+}
+
+/// A `UNNotificationAttachment`: identifier and URL held
+/// real. The file is not read and no type is invented:
+/// `attachment_type` answers None honestly.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UNNotificationAttachment {
+    identifier: String,
+    url: String,
+}
+
+impl UNNotificationAttachment {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_identifier_and_url(identifier: &str, url: &str) -> Self {
+        Self {
+            identifier: identifier.to_string(),
+            url: url.to_string(),
+        }
+    }
+
+    pub fn identifier(&self) -> &str { &self.identifier }
+    pub fn url(&self) -> &str { &self.url }
+
+    pub fn attachment_type(&self) -> Option<&str> {
+        None
+    }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNNotificationAttachment: identifier={} url={}>",
+            self.identifier, self.url
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,5 +457,28 @@ mod tests {
         let empty = UNNotificationAction::new();
         assert_eq!(empty.identifier(), "");
         assert_eq!(empty.options(), 0);
+    }
+
+    #[test]
+    fn action_icon_and_attachment_hold_real_values() {
+        let system = UNNotificationActionIcon::with_system_image_name("bell");
+        assert_eq!(system.system_image_name(), Some("bell"));
+        assert_eq!(system.template_image_name(), None);
+        let template =
+            UNNotificationActionIcon::with_template_image_name("icon.png");
+        assert_eq!(template.system_image_name(), None);
+        assert_eq!(template.template_image_name(), Some("icon.png"));
+        let empty = UNNotificationActionIcon::new();
+        assert_eq!(empty.system_image_name(), None);
+
+        let attachment = UNNotificationAttachment::with_identifier_and_url(
+            "att-1", "file:///tmp/photo.jpg",
+        );
+        assert_eq!(attachment.identifier(), "att-1");
+        assert_eq!(attachment.url(), "file:///tmp/photo.jpg");
+        assert_eq!(attachment.attachment_type(), None);
+        assert!(attachment
+            .description()
+            .contains("UNNotificationAttachment"));
     }
 }
