@@ -48372,6 +48372,109 @@ fn call_libsys_fn_tail(
             );
             ret_i64(gate, -1);
         }
+        f::IRUSEROK_SA => {
+            // iruserok_sa(raddr, superuser,
+            // ruser, luser): sockaddr form
+            // of iruserok. No trust files
+            // are modelled, so never
+            // trusted: -1, EINVAL for
+            // null/empty names or a null
+            // address, EACCES otherwise.
+            let mut state = cell.borrow_mut();
+            let names_ok = x[0] != 0
+                && [x[2], x[3]].iter().all(|&p| {
+                    p != 0
+                        && core.read_cstr(p)
+                            .map(|t| !t.is_empty())
+                            .unwrap_or(false)
+                });
+            state.libsys.set_errno(
+                core,
+                if names_ok { EACCES } else { EINVAL },
+            );
+            ret_i64(gate, -1);
+        }
+        f::ISHEXNUMBER | f::ISIDEOGRAM
+        | f::ISNUMBER | f::ISPHONOGRAM
+        | f::ISRUNE => {
+            // Darwin rune classes over the
+            // Unicode scalar range; EOF and
+            // values outside it classify
+            // false. Hex is ASCII hex,
+            // ideogram the CJK blocks,
+            // number decimal digits (ASCII
+            // plus the common Nd blocks),
+            // phonogram kana/hangul/
+            // bopomofo, rune any printable
+            // scalar (ASCII print plus
+            // non-ASCII outside surrogates).
+            let c = x[0] as i32;
+            let yes = match index {
+                f::ISHEXNUMBER => {
+                    (b'0' as i32..=b'9' as i32).contains(&c)
+                        || (b'a' as i32..=b'f' as i32)
+                            .contains(&c)
+                        || (b'A' as i32..=b'F' as i32)
+                            .contains(&c)
+                }
+                f::ISIDEOGRAM => matches!(
+                    c, 0x3400..=0x4dbf
+                        | 0x4e00..=0x9fff
+                        | 0xf900..=0xfaff
+                        | 0x20000..=0x2fa1f
+                ),
+                f::ISNUMBER => matches!(
+                    c, 0x30..=0x39 | 0x660..=0x669
+                        | 0x6f0..=0x6f9
+                        | 0x966..=0x96f
+                        | 0x9e6..=0x9ef
+                        | 0xa66..=0xa6f
+                        | 0xae6..=0xaef
+                        | 0xb66..=0xb6f
+                        | 0xbe6..=0xbef
+                        | 0xc66..=0xc6f
+                        | 0xce6..=0xcef
+                        | 0xd66..=0xd6f
+                        | 0xde6..=0xdef
+                        | 0xe50..=0xe59
+                        | 0xed0..=0xed9
+                        | 0xf20..=0xf29
+                        | 0x1040..=0x1049
+                        | 0x17e0..=0x17e9
+                        | 0x1810..=0x1819
+                        | 0x1946..=0x194f
+                        | 0x19d0..=0x19d9
+                        | 0x1a80..=0x1a89
+                        | 0x1a90..=0x1a99
+                        | 0x1b50..=0x1b59
+                        | 0x1bb0..=0x1bb9
+                        | 0x1c40..=0x1c49
+                        | 0x1c50..=0x1c59
+                        | 0xa620..=0xa629
+                        | 0xa8d0..=0xa8d9
+                        | 0xa900..=0xa909
+                        | 0xa9d0..=0xa9d9
+                        | 0xa9f0..=0xa9f9
+                        | 0xaa50..=0xaa59
+                        | 0xabf0..=0xabf9
+                        | 0xff10..=0xff19
+                ),
+                f::ISPHONOGRAM => matches!(
+                    c, 0x1100..=0x11ff
+                        | 0x3040..=0x30ff
+                        | 0x3100..=0x312f
+                        | 0x31f0..=0x31ff
+                        | 0xac00..=0xd7af
+                ),
+                _ => {
+                    (0x20..=0x7e).contains(&c)
+                        || (0xa0..=0x10ffff).contains(&c)
+                            && !(0xd800..=0xdfff)
+                                .contains(&c)
+                }
+            };
+            ret_i64(gate, yes as i64);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -84847,7 +84950,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -85209,7 +85312,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -85596,7 +85699,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -85953,7 +86056,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -86100,7 +86203,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86308,7 +86411,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::IRUSEROK);
+                   f::ISRUNE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86606,7 +86709,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::IRUSEROK);
+                   f::ISRUNE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87018,7 +87121,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::IRUSEROK);
+                   f::ISRUNE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87311,7 +87414,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87555,7 +87658,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::IRUSEROK);
+                   f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87704,7 +87807,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87925,7 +88028,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::IRUSEROK);
+                   f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88195,7 +88298,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88468,7 +88571,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88745,7 +88848,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89033,7 +89136,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89384,7 +89487,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89822,7 +89925,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90140,7 +90243,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90414,7 +90517,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90716,7 +90819,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91080,7 +91183,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91372,7 +91475,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91652,7 +91755,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91892,7 +91995,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -92174,7 +92277,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92396,7 +92499,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::IRUSEROK);
+                   f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92625,7 +92728,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92835,7 +92938,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93068,7 +93171,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::IRUSEROK);
+        assert_eq!(f::LAST, f::ISRUNE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93248,5 +93351,111 @@ mod tests {
             [0x7f00_0001, 0, ruser, luser,
              0, 0, 0, 0, 0]), -1);
         assert_eq!(errno(&mut core), EINVAL);
+    }
+
+    #[test]
+    fn iruserok_sa_ishexnumber_isideogram_isnumber_isphonogram_isrune_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_iruserok_sa", f::IRUSEROK_SA),
+            ("_ishexnumber", f::ISHEXNUMBER),
+            ("_isideogram", f::ISIDEOGRAM),
+            ("_isnumber", f::ISNUMBER),
+            ("_isphonogram", f::ISPHONOGRAM),
+            ("_isrune", f::ISRUNE),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::ISRUNE);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let out = core.data_alloc(256, 8);
+        core.write_bytes(out, b"root\0").unwrap();
+        core.write_bytes(out + 32, b"mobile\0")
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::IRUSEROK_SA,
+            [out + 64, 1, out, out + 32,
+             0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EACCES);
+        assert_eq!(call(
+            &mut core, f::IRUSEROK_SA,
+            [0, 0, out, out + 32,
+             0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(
+            &mut core, f::IRUSEROK_SA,
+            [out + 64, 0, 0, out + 32,
+             0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        for (index, yes, no) in [
+            (f::ISHEXNUMBER, b'f' as u64,
+             b'g' as u64),
+            (f::ISHEXNUMBER, b'9' as u64,
+             b'/' as u64),
+            (f::ISIDEOGRAM, 0x4e2d, b'a' as u64),
+            (f::ISIDEOGRAM, 0x20000, 0x30a2),
+            (f::ISNUMBER, b'7' as u64,
+             b'a' as u64),
+            (f::ISNUMBER, 0x966, 0x4e2d),
+            (f::ISNUMBER, 0xff15, 0xff21),
+            (f::ISPHONOGRAM, 0x30a2, 0x4e2d),
+            (f::ISPHONOGRAM, 0xac00, b'a' as u64),
+            (f::ISRUNE, b'a' as u64, 0x1f),
+            (f::ISRUNE, 0x4e2d, 0xd800),
+        ] {
+            assert_eq!(call(
+                &mut core, index,
+                [yes, 0, 0, 0, 0, 0, 0, 0, 0]),
+                1, "{index} {yes:#x}");
+            assert_eq!(call(
+                &mut core, index,
+                [no, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0, "{index} {no:#x}");
+        }
+        for index in [
+            f::ISHEXNUMBER, f::ISIDEOGRAM,
+            f::ISNUMBER, f::ISPHONOGRAM,
+            f::ISRUNE,
+        ] {
+            assert_eq!(call(
+                &mut core, index,
+                [u64::MAX, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0, "{index} EOF");
+            assert_eq!(call(
+                &mut core, index,
+                [0x110000, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0, "{index} past range");
+        }
     }
 }
