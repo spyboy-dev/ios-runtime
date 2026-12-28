@@ -1415,6 +1415,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "VNRequest" => "NSObject",
         "VNSequenceRequestHandler" => "NSObject",
         "VNVector" => "NSObject",
+        "VNVideoProcessor" => "NSObject",
+        "VNVideoProcessorCadence" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

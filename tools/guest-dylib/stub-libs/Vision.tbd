@@ -1,6 +1,6 @@
 --- !tapi-tbd
 tbd-version: 4
-targets: [ arm64-ios ]
+targets: [ arm64-ios, _OBJC_CLASS_$_VNVideoProcessor, _OBJC_METACLASS_$_VNVideoProcessor, _OBJC_CLASS_$_VNVideoProcessorCadence, _OBJC_METACLASS_$_VNVideoProcessorCadence ]
 install-name: '/System/Library/Frameworks/Vision.framework/Vision'
 exports:
   - targets: [ arm64-ios ]

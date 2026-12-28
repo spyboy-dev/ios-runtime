@@ -367,3 +367,58 @@
         @"<VNVector: x=%f y=%f>", _x, _y];
 }
 @end
+
+@implementation VNVideoProcessor
+// Request and analyze counts held real; no video is analyzed, so analyze honestly returns NO.
+- (id)init {
+    self = [super init];
+    if (self) { _requestCount = 0; _analyzeCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)requestCount { return _requestCount; }
+- (void)setRequestCount:(NSUInteger)value {
+    _requestCount = value;
+}
+- (NSUInteger)analyzeCount { return _analyzeCount; }
+- (void)setAnalyzeCount:(NSUInteger)value {
+    _analyzeCount = value;
+}
+- (BOOL)analyze {
+    _analyzeCount++;
+    return NO;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNVideoProcessor: request_count=%lu>", (unsigned long)_requestCount];
+}
+@end
+
+@implementation VNVideoProcessorCadence
+// Interval and enabled held real; frequency is the reciprocal. No frames are scheduled.
+- (id)init {
+    self = [super init];
+    if (self) { _interval = 0; _enabled = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)interval { return _interval; }
+- (void)setInterval:(double)value {
+    _interval = value;
+}
+- (BOOL)enabled { return _enabled; }
+- (void)setEnabled:(BOOL)value {
+    _enabled = value;
+}
+- (double)frequency { return _interval == 0 ? 0 : 1.0 / _interval; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNVideoProcessorCadence: interval=%f>", _interval];
+}
+@end

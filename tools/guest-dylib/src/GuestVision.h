@@ -203,4 +203,34 @@
 - (NSString *)description;
 @end
 
+@interface VNVideoProcessor : NSObject {
+@public
+    NSUInteger _requestCount;
+    NSUInteger _analyzeCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)requestCount;
+- (void)setRequestCount:(NSUInteger)value;
+- (NSUInteger)analyzeCount;
+- (void)setAnalyzeCount:(NSUInteger)value;
+- (BOOL)analyze;
+- (NSString *)description;
+@end
+
+@interface VNVideoProcessorCadence : NSObject {
+@public
+    double _interval;
+    BOOL _enabled;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)interval;
+- (void)setInterval:(double)value;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (double)frequency;
+- (NSString *)description;
+@end
+
 #endif

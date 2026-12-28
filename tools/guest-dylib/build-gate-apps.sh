@@ -782,3 +782,5 @@ build_one vnrecognizedtext GateVNRecognizedTextApp com.example.gate.vnrecognized
 build_one vnrequest GateVNRequestApp com.example.gate.vnrequest arm64 "-framework Vision"
 build_one vnsequencerequesthandler GateVNSequenceRequestHandlerApp com.example.gate.vnsequencerequesthandler arm64 "-framework Vision"
 build_one vnvector GateVNVectorApp com.example.gate.vnvector arm64 "-framework Vision"
+build_one vnvideoprocessor GateVNVideoProcessorApp com.example.gate.vnvideoprocessor arm64 "-framework Vision"
+build_one vnvideoprocessorcadence GateVNVideoProcessorCadenceApp com.example.gate.vnvideoprocessorcadence arm64 "-framework Vision"

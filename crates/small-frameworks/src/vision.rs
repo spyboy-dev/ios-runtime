@@ -369,6 +369,57 @@ impl VNVector {
     }
 }
 
+/// A `VNVideoProcessor`: request and analyze counts held real as set/called. No video is analyzed and no result is faked.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct VNVideoProcessor {
+    request_count: usize,
+    analyze_count: usize,
+}
+
+impl VNVideoProcessor {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_request_count(&mut self, value: usize) {
+        self.request_count = value;
+    }
+    pub fn request_count(&self) -> usize { self.request_count }
+    pub fn set_analyze_count(&mut self, value: usize) {
+        self.analyze_count = value;
+    }
+    pub fn analyze_count(&self) -> usize { self.analyze_count }
+    pub fn analyze(&mut self) -> bool {
+        self.analyze_count += 1;
+        false
+    }
+    pub fn description(&self) -> String {
+        format!("<VNVideoProcessor: request_count={}>", self.request_count)
+    }
+}
+
+/// A `VNVideoProcessorCadence`: interval and enabled flag held real as set; frequency computed as its reciprocal. No frames are scheduled.
+#[derive(Debug, Clone, Default, PartialEq, )]
+pub struct VNVideoProcessorCadence {
+    interval: f64,
+    enabled: bool,
+}
+
+impl VNVideoProcessorCadence {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_interval(&mut self, value: f64) {
+        self.interval = value;
+    }
+    pub fn interval(&self) -> f64 { self.interval }
+    pub fn set_enabled(&mut self, value: bool) {
+        self.enabled = value;
+    }
+    pub fn enabled(&self) -> bool { self.enabled }
+    pub fn frequency(&self) -> f64 {
+        if self.interval == 0.0 { 0.0 } else { 1.0 / self.interval }
+    }
+    pub fn description(&self) -> String {
+        format!("<VNVideoProcessorCadence: interval={}>", self.interval)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -521,5 +572,27 @@ mod tests {
         assert_eq!(vector.y(), 8.0);
         assert_eq!(vector.magnitude_squared(), 100.0);
         assert!(vector.description().contains("VNVector"));
+    }
+
+    #[test]
+    fn video_processor_and_cadence_hold_real_values() {
+        let mut processor = VNVideoProcessor::new();
+        assert_eq!(processor.request_count(), 0);
+        assert_eq!(processor.analyze_count(), 0);
+        processor.set_request_count(3);
+        assert_eq!(processor.request_count(), 3);
+        assert!(!processor.analyze());
+        assert_eq!(processor.analyze_count(), 1);
+        assert!(processor.description().contains("VNVideoProcessor"));
+
+        let mut cadence = VNVideoProcessorCadence::new();
+        assert_eq!(cadence.interval(), 0.0);
+        assert_eq!(cadence.enabled(), false);
+        cadence.set_interval(0.5);
+        assert_eq!(cadence.interval(), 0.5);
+        cadence.set_enabled(true);
+        assert_eq!(cadence.enabled(), true);
+        assert_eq!(cadence.frequency(), 2.0);
+        assert!(cadence.description().contains("VNVideoProcessorCadence"));
     }
 }
