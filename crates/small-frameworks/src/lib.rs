@@ -58,6 +58,7 @@ pub use webkit::{
     WKContextMenuElementInfo,
     WKDOMNodeSnapshot, WKDownload,
     WKFindConfiguration, WKFindResult,
+    WKFormInfo, WKFrameInfo,
 };
 pub use video_subscriber::{
     VSUserAccountManager,

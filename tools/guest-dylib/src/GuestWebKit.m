@@ -857,3 +857,53 @@ static char gw_string_buffer[1024];
         @"<WKFindResult: match_count=%lu>", (unsigned long)_matchCount];
 }
 @end
+
+@implementation WKFormInfo
+// Form value count and POST flag held real. No form is submitted.
+- (id)init {
+    self = [super init];
+    if (self) { _formValueCount = 0; _isPost = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)formValueCount { return _formValueCount; }
+- (void)setFormValueCount:(NSUInteger)value {
+    _formValueCount = value;
+}
+- (BOOL)isPost { return _isPost; }
+- (void)setIsPost:(BOOL)value {
+    _isPost = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKFormInfo: form_value_count=%lu>", (unsigned long)_formValueCount];
+}
+@end
+
+@implementation WKFrameInfo
+// Main-frame flag and request length held real. No frame is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _isMainFrame = NO; _requestLength = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)isMainFrame { return _isMainFrame; }
+- (void)setIsMainFrame:(BOOL)value {
+    _isMainFrame = value;
+}
+- (NSUInteger)requestLength { return _requestLength; }
+- (void)setRequestLength:(NSUInteger)value {
+    _requestLength = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKFrameInfo: is_main_frame=%d>", (int)_isMainFrame];
+}
+@end

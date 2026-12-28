@@ -186,6 +186,50 @@ impl WKFindResult {
     }
 }
 
+/// A `WKFormInfo`: form value count and POST flag held real as set. No form is submitted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKFormInfo {
+    form_value_count: usize,
+    is_post: bool,
+}
+
+impl WKFormInfo {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_form_value_count(&mut self, value: usize) {
+        self.form_value_count = value;
+    }
+    pub fn form_value_count(&self) -> usize { self.form_value_count }
+    pub fn set_is_post(&mut self, value: bool) {
+        self.is_post = value;
+    }
+    pub fn is_post(&self) -> bool { self.is_post }
+    pub fn description(&self) -> String {
+        format!("<WKFormInfo: form_value_count={}>", self.form_value_count)
+    }
+}
+
+/// A `WKFrameInfo`: main-frame flag and request length held real as set. No frame is loaded.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKFrameInfo {
+    is_main_frame: bool,
+    request_length: usize,
+}
+
+impl WKFrameInfo {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_is_main_frame(&mut self, value: bool) {
+        self.is_main_frame = value;
+    }
+    pub fn is_main_frame(&self) -> bool { self.is_main_frame }
+    pub fn set_request_length(&mut self, value: usize) {
+        self.request_length = value;
+    }
+    pub fn request_length(&self) -> usize { self.request_length }
+    pub fn description(&self) -> String {
+        format!("<WKFrameInfo: is_main_frame={}>", self.is_main_frame)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,5 +316,26 @@ mod tests {
         result.set_is_found(true);
         assert_eq!(result.is_found(), true);
         assert!(result.description().contains("WKFindResult"));
+    }
+
+    #[test]
+    fn form_info_and_frame_info_hold_real_values() {
+        let mut form = WKFormInfo::new();
+        assert_eq!(form.form_value_count(), 0);
+        assert_eq!(form.is_post(), false);
+        form.set_form_value_count(3);
+        assert_eq!(form.form_value_count(), 3);
+        form.set_is_post(true);
+        assert_eq!(form.is_post(), true);
+        assert!(form.description().contains("WKFormInfo"));
+
+        let mut frame = WKFrameInfo::new();
+        assert_eq!(frame.is_main_frame(), false);
+        assert_eq!(frame.request_length(), 0);
+        frame.set_is_main_frame(true);
+        assert_eq!(frame.is_main_frame(), true);
+        frame.set_request_length(24);
+        assert_eq!(frame.request_length(), 24);
+        assert!(frame.description().contains("WKFrameInfo"));
     }
 }

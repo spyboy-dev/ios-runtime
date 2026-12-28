@@ -802,3 +802,5 @@ build_one wkdomnodesnapshot GateWKDOMNodeSnapshotApp com.example.gate.wkdomnodes
 build_one wkdownload GateWKDownloadApp com.example.gate.wkdownload arm64 "-framework WebKit"
 build_one wkfindconfiguration GateWKFindConfigurationApp com.example.gate.wkfindconfiguration arm64 "-framework WebKit"
 build_one wkfindresult GateWKFindResultApp com.example.gate.wkfindresult arm64 "-framework WebKit"
+build_one wkforminfo GateWKFormInfoApp com.example.gate.wkforminfo arm64 "-framework WebKit"
+build_one wkframeinfo GateWKFrameInfoApp com.example.gate.wkframeinfo arm64 "-framework WebKit"

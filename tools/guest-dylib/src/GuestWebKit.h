@@ -375,4 +375,32 @@ enum {
 - (NSString *)description;
 @end
 
+@interface WKFormInfo : NSObject {
+@public
+    NSUInteger _formValueCount;
+    BOOL _isPost;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)formValueCount;
+- (void)setFormValueCount:(NSUInteger)value;
+- (BOOL)isPost;
+- (void)setIsPost:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WKFrameInfo : NSObject {
+@public
+    BOOL _isMainFrame;
+    NSUInteger _requestLength;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isMainFrame;
+- (void)setIsMainFrame:(BOOL)value;
+- (NSUInteger)requestLength;
+- (void)setRequestLength:(NSUInteger)value;
+- (NSString *)description;
+@end
+
 #endif
