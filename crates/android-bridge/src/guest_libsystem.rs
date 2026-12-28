@@ -55685,6 +55685,177 @@ fn call_libsys_fn_tail(
             }
             ret(gate, 0);
         }
+        f::POSIX_SPAWNATTR_INIT => {
+            // init(attr): a fresh attr
+            // at the guest-model
+            // defaults behind a guest
+            // heap handle written to
+            // *attr. NULL attr is
+            // EINVAL, allocation
+            // failure ENOMEM, *attr
+            // untouched either way.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            }
+            let handle = state.libsys.heap_alloc(core, 64, 16);
+            if handle == 0 {
+                ret_i64(gate, i64::from(ENOMEM));
+                return Ok(());
+            }
+            state.libsys.spawn_attrs
+                .insert(handle, SpawnAttr::default());
+            core.write_u64(x[0], handle);
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWNATTR_SET_CSM_NP => {
+            // set_csm_np(attr, flags):
+            // CPU security mitigation
+            // for the child, ALL (1),
+            // NOSMT (2) and/or TECS (4).
+            // Recorded on the attr;
+            // spawn answers ENOSYS so
+            // no mitigation is applied
+            // to any process, stated.
+            // Unknown bits or no live
+            // attr is EINVAL, unchanged.
+            let mut state = cell.borrow_mut();
+            let flags = x[1] as u32;
+            let Some(attr) = spawn_handle(core, x[0])
+                .and_then(|h| state.libsys
+                    .spawn_attrs.get_mut(&h))
+            else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            if flags & !0x7 != 0 {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            }
+            attr.csm_flags = flags;
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWNATTR_SETARCHPREF_NP
+        | f::POSIX_SPAWNATTR_SETBINPREF_NP => {
+            // setarchpref_np(attr, count,
+            // pref, subpref, ocount) /
+            // setbinpref_np(attr, count,
+            // pref, ocount): record the
+            // cpu preference list in
+            // order, *ocount the number
+            // recorded. The two lists
+            // are one preference: a
+            // binpref entry is an
+            // archpref entry with
+            // CPU_SUBTYPE_ANY (-1), and
+            // each setter rewrites both
+            // views. At most 64 entries
+            // are recorded, stated;
+            // EINVAL for no live attr, a
+            // NULL ocount, or a NULL
+            // pref/subpref with
+            // count > 0, *ocount 0 on
+            // failure when writable.
+            let arch = index
+                == f::POSIX_SPAWNATTR_SETARCHPREF_NP;
+            let count = (x[1] as usize).min(64);
+            let pref = x[2];
+            let subpref = if arch { x[3] } else { 0 };
+            let ocount = if arch { x[4] } else { x[3] };
+            let mut entries = Vec::new();
+            if x[1] > 0 && pref != 0
+                && (!arch || subpref != 0)
+            {
+                for i in 0..count {
+                    let cpu = i32::from_le_bytes(
+                        guest_bytes(core, pref + i as u64 * 4, 4)
+                            .try_into().unwrap_or([0; 4]));
+                    let sub = if arch {
+                        i32::from_le_bytes(guest_bytes(
+                            core, subpref + i as u64 * 4, 4)
+                            .try_into().unwrap_or([0; 4]))
+                    } else { -1 };
+                    entries.push((cpu, sub));
+                }
+            }
+            let mut state = cell.borrow_mut();
+            let Some(attr) = spawn_handle(core, x[0])
+                .and_then(|h| state.libsys
+                    .spawn_attrs.get_mut(&h))
+            else {
+                if ocount != 0 { core.write_u64(ocount, 0); }
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            if ocount == 0
+                || (x[1] > 0
+                    && (pref == 0 || (arch && subpref == 0)))
+            {
+                if ocount != 0 { core.write_u64(ocount, 0); }
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            }
+            attr.binpref =
+                entries.iter().map(|(cpu, _)| *cpu).collect();
+            attr.archpref = entries;
+            core.write_u64(ocount, count as u64);
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWNATTR_SETAUDITSESSIONPORT_NP => {
+            // setauditsessionport_np(attr,
+            // port): the audit session
+            // the child joins. The port
+            // is recorded on the attr;
+            // no audit session is
+            // resolved and spawn answers
+            // ENOSYS, stated. No live
+            // attr is EINVAL.
+            let mut state = cell.borrow_mut();
+            let Some(attr) = spawn_handle(core, x[0])
+                .and_then(|h| state.libsys
+                    .spawn_attrs.get_mut(&h))
+            else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            attr.audit_session_port = x[1] as u32;
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP => {
+            // setexceptionports_np(attr,
+            // mask, port, behavior,
+            // flavor): exception ports
+            // for the child, one entry
+            // per mask, a repeat mask
+            // replacing its entry.
+            // Recorded only; spawn
+            // answers ENOSYS so no port
+            // is installed anywhere,
+            // stated. A zero mask or no
+            // live attr is EINVAL.
+            let mut state = cell.borrow_mut();
+            let Some(attr) = spawn_handle(core, x[0])
+                .and_then(|h| state.libsys
+                    .spawn_attrs.get_mut(&h))
+            else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            if x[1] as u32 == 0 {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            }
+            let entry = (x[1] as u32, x[2] as u32,
+                         x[3] as i32, x[4] as i32);
+            match attr.exception_ports.iter_mut()
+                .find(|e| e.0 == entry.0)
+            {
+                Some(slot) => *slot = entry,
+                None => attr.exception_ports.push(entry),
+            }
+            ret(gate, 0);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -93619,7 +93790,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETSIGMASK);
+                   f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -93917,7 +94088,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETSIGMASK);
+                   f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -94329,7 +94500,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETSIGMASK);
+                   f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -94866,7 +95037,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETSIGMASK);
+                   f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95236,7 +95407,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETSIGMASK);
+                   f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99707,7 +99878,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETSIGMASK);
+                   f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -101550,7 +101721,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETSIGMASK);
+                   f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -101910,7 +102081,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETSIGMASK);
+                   f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102325,7 +102496,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETSIGMASK);
+                   f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102446,7 +102617,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETSIGMASK);
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102544,7 +102715,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETSIGMASK);
+                   f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102729,7 +102900,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETSIGMASK);
+                   f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102853,7 +103024,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETSIGMASK);
+                   f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102975,7 +103146,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETSIGMASK);
+                   f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103108,7 +103279,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETSIGMASK);
+                   f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103770,7 +103941,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETSIGMASK);
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104328,7 +104499,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETSIGMASK);
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104436,7 +104607,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETSIGMASK);
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104532,7 +104703,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETSIGMASK);
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104696,7 +104867,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETSIGMASK);
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105005,7 +105176,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETSIGMASK);
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -105184,7 +105355,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETSIGMASK);
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -105344,7 +105515,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETSIGMASK);
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -105472,7 +105643,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETSIGMASK);
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -105583,7 +105754,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETSIGMASK);
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -105740,7 +105911,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_SPAWNATTR_GETSIGMASK);
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -106098,7 +106269,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::POSIX_SPAWNATTR_GETSIGMASK);
+        assert_eq!(f::LAST, f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -106214,7 +106385,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::POSIX_SPAWNATTR_GETSIGMASK);
+        assert_eq!(f::LAST, f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -106366,7 +106537,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_SPAWNATTR_GETSIGMASK);
+                   f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -106475,7 +106646,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::POSIX_SPAWNATTR_GETSIGMASK);
+        assert_eq!(f::LAST, f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -106612,7 +106783,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::POSIX_SPAWNATTR_GETSIGMASK);
+        assert_eq!(f::LAST, f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -106681,6 +106852,127 @@ mod tests {
                 [slot, out, 0, 0, 0, 0, 0, 0, 0]), 0);
             assert_eq!(read32(&core), want);
         }
+    }
+
+    #[test]
+    fn spawnattr_init_set_csm_setarchpref_setauditsessionport_setbinpref_setexceptionports_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_posix_spawnattr_init",
+             f::POSIX_SPAWNATTR_INIT),
+            ("_posix_spawnattr_set_csm_np",
+             f::POSIX_SPAWNATTR_SET_CSM_NP),
+            ("_posix_spawnattr_setarchpref_np",
+             f::POSIX_SPAWNATTR_SETARCHPREF_NP),
+            ("_posix_spawnattr_setauditsessionport_np",
+             f::POSIX_SPAWNATTR_SETAUDITSESSIONPORT_NP),
+            ("_posix_spawnattr_setbinpref_np",
+             f::POSIX_SPAWNATTR_SETBINPREF_NP),
+            ("_posix_spawnattr_setexceptionports_np",
+             f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let slot = core.data_alloc(8, 8);
+        core.write_u64(slot, 0);
+        assert_eq!(call(&mut core, f::POSIX_SPAWNATTR_INIT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::POSIX_SPAWNATTR_INIT,
+            [slot, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let handle = core.read_u64(slot).unwrap();
+        assert_ne!(handle, 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SET_CSM_NP,
+            [slot, 0x3, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .spawn_attrs[&handle].csm_flags, 0x3);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SET_CSM_NP,
+            [slot, 0x8, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(cell.borrow().libsys
+            .spawn_attrs[&handle].csm_flags, 0x3);
+        let pref = core.data_alloc(16, 8);
+        let sub = core.data_alloc(16, 8);
+        let ocount = core.data_alloc(8, 8);
+        put_bytes(&mut core, pref,
+                  &0x0100_000ci32.to_le_bytes());
+        put_bytes(&mut core, pref + 4,
+                  &0x0100_0007i32.to_le_bytes());
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETBINPREF_NP,
+            [slot, 2, pref, ocount, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(ocount).unwrap(), 2);
+        assert_eq!(cell.borrow().libsys
+            .spawn_attrs[&handle].archpref,
+            vec![(0x0100_000c, -1), (0x0100_0007, -1)]);
+        put_bytes(&mut core, sub, &2i32.to_le_bytes());
+        put_bytes(&mut core, sub + 4, &3i32.to_le_bytes());
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETARCHPREF_NP,
+            [slot, 2, pref, sub, ocount, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(ocount).unwrap(), 2);
+        let out = core.data_alloc(16, 8);
+        let osub = core.data_alloc(16, 8);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_GETARCHPREF_NP,
+            [slot, 8, out, osub, ocount, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(ocount).unwrap(), 2);
+        assert_eq!(guest_bytes(&core, osub + 4, 4),
+                   3i32.to_le_bytes());
+        core.write_u64(ocount, 99);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETBINPREF_NP,
+            [slot, 2, 0, ocount, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(core.read_u64(ocount).unwrap(), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETAUDITSESSIONPORT_NP,
+            [slot, 0x1234, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .spawn_attrs[&handle].audit_session_port, 0x1234);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP,
+            [slot, 0x2, 0x99, 1, 6, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP,
+            [slot, 0x2, 0x88, 2, 7, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .spawn_attrs[&handle].exception_ports,
+            vec![(0x2, 0x88, 2, 7)]);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP,
+            [slot, 0, 0x88, 2, 7, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        for index in [
+            f::POSIX_SPAWNATTR_SET_CSM_NP,
+            f::POSIX_SPAWNATTR_SETAUDITSESSIONPORT_NP,
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP,
+        ] {
+            assert_eq!(call(&mut core, index,
+                [0xdead_0000, 1, 1, 1, 1, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        assert_eq!(call(&mut core, f::POSIX_SPAWNATTR_DESTROY,
+            [slot, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
     }
 
 }
