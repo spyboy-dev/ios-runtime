@@ -796,3 +796,5 @@ build_one wcsessionfiletransfer GateWCSessionFileTransferApp com.example.gate.wc
 build_one wcsessionuserinfotransfer GateWCSessionUserInfoTransferApp com.example.gate.wcsessionuserinfotransfer arm64 "-framework WatchConnectivity"
 build_one wkcontentrulelist GateWKContentRuleListApp com.example.gate.wkcontentrulelist arm64 "-framework WebKit"
 build_one wkcontentruleliststore GateWKContentRuleListStoreApp com.example.gate.wkcontentruleliststore arm64 "-framework WebKit"
+build_one wkcontentworld GateWKContentWorldApp com.example.gate.wkcontentworld arm64 "-framework WebKit"
+build_one wkcontextmenuelementinfo GateWKContextMenuElementInfoApp com.example.gate.wkcontextmenuelementinfo arm64 "-framework WebKit"

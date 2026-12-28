@@ -53,7 +53,10 @@ pub use watch_connectivity::{
     WCSession, WCSessionFile, WCSessionFileTransfer,
     WCSessionUserInfoTransfer,
 };
-pub use webkit::{WKContentRuleList, WKContentRuleListStore};
+pub use webkit::{
+    WKContentRuleList, WKContentRuleListStore, WKContentWorld,
+    WKContextMenuElementInfo,
+};
 pub use video_subscriber::{
     VSUserAccountManager,
     VSSubscriptionRegistrationCenter, VSUserAccount,

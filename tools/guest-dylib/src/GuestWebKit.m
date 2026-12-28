@@ -704,3 +704,53 @@ static char gw_string_buffer[1024];
         @"<WKContentRuleListStore: stored_count=%lu>", (unsigned long)_storedCount];
 }
 @end
+
+@implementation WKContentWorld
+// Script count and isolated held real. No script world is run.
+- (id)init {
+    self = [super init];
+    if (self) { _scriptCount = 0; _isIsolated = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)scriptCount { return _scriptCount; }
+- (void)setScriptCount:(NSUInteger)value {
+    _scriptCount = value;
+}
+- (BOOL)isIsolated { return _isIsolated; }
+- (void)setIsIsolated:(BOOL)value {
+    _isIsolated = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKContentWorld: script_count=%lu>", (unsigned long)_scriptCount];
+}
+@end
+
+@implementation WKContextMenuElementInfo
+// Link length and image flag held real. No menu is presented.
+- (id)init {
+    self = [super init];
+    if (self) { _linkLength = 0; _hasImage = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)linkLength { return _linkLength; }
+- (void)setLinkLength:(NSUInteger)value {
+    _linkLength = value;
+}
+- (BOOL)hasImage { return _hasImage; }
+- (void)setHasImage:(BOOL)value {
+    _hasImage = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKContextMenuElementInfo: link_length=%lu>", (unsigned long)_linkLength];
+}
+@end

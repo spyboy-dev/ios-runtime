@@ -290,4 +290,32 @@ enum {
 - (NSString *)description;
 @end
 
+@interface WKContentWorld : NSObject {
+@public
+    NSUInteger _scriptCount;
+    BOOL _isIsolated;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)scriptCount;
+- (void)setScriptCount:(NSUInteger)value;
+- (BOOL)isIsolated;
+- (void)setIsIsolated:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WKContextMenuElementInfo : NSObject {
+@public
+    NSUInteger _linkLength;
+    BOOL _hasImage;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)linkLength;
+- (void)setLinkLength:(NSUInteger)value;
+- (BOOL)hasImage;
+- (void)setHasImage:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif

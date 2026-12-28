@@ -51,6 +51,50 @@ impl WKContentRuleListStore {
     }
 }
 
+/// A `WKContentWorld`: script count and isolated flag held real as set. No script world is created or run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKContentWorld {
+    script_count: usize,
+    is_isolated: bool,
+}
+
+impl WKContentWorld {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_script_count(&mut self, value: usize) {
+        self.script_count = value;
+    }
+    pub fn script_count(&self) -> usize { self.script_count }
+    pub fn set_is_isolated(&mut self, value: bool) {
+        self.is_isolated = value;
+    }
+    pub fn is_isolated(&self) -> bool { self.is_isolated }
+    pub fn description(&self) -> String {
+        format!("<WKContentWorld: script_count={}>", self.script_count)
+    }
+}
+
+/// A `WKContextMenuElementInfo`: link length and image flag held real as set. No context menu is presented.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKContextMenuElementInfo {
+    link_length: usize,
+    has_image: bool,
+}
+
+impl WKContextMenuElementInfo {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_link_length(&mut self, value: usize) {
+        self.link_length = value;
+    }
+    pub fn link_length(&self) -> usize { self.link_length }
+    pub fn set_has_image(&mut self, value: bool) {
+        self.has_image = value;
+    }
+    pub fn has_image(&self) -> bool { self.has_image }
+    pub fn description(&self) -> String {
+        format!("<WKContextMenuElementInfo: link_length={}>", self.link_length)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,5 +118,26 @@ mod tests {
         assert!(!store.lookup());
         assert_eq!(store.lookup_count(), 1);
         assert!(store.description().contains("WKContentRuleListStore"));
+    }
+
+    #[test]
+    fn content_world_and_context_menu_info_hold_real_values() {
+        let mut world = WKContentWorld::new();
+        assert_eq!(world.script_count(), 0);
+        assert_eq!(world.is_isolated(), false);
+        world.set_script_count(7);
+        assert_eq!(world.script_count(), 7);
+        world.set_is_isolated(true);
+        assert_eq!(world.is_isolated(), true);
+        assert!(world.description().contains("WKContentWorld"));
+
+        let mut info = WKContextMenuElementInfo::new();
+        assert_eq!(info.link_length(), 0);
+        assert_eq!(info.has_image(), false);
+        info.set_link_length(24);
+        assert_eq!(info.link_length(), 24);
+        info.set_has_image(true);
+        assert_eq!(info.has_image(), true);
+        assert!(info.description().contains("WKContextMenuElementInfo"));
     }
 }

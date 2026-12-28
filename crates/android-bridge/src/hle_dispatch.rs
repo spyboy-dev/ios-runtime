@@ -1425,6 +1425,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "WCSessionUserInfoTransfer" => "NSObject",
         "WKContentRuleList" => "NSObject",
         "WKContentRuleListStore" => "NSObject",
+        "WKContentWorld" => "NSObject",
+        "WKContextMenuElementInfo" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",
