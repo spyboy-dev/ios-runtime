@@ -8924,6 +8924,12 @@ pub struct LibSysState {
     /// (host directory, entry names snapshot,
     /// next index). lseek/close drops the cursor.
     bulk_cursors: HashMap<i32, (PathBuf, Vec<String>, usize)>,
+    /// getdirentries cursors by directory fd:
+    /// (host directory, (name, d_type, d_ino)
+    /// snapshot including . and .., next index).
+    /// lseek/close drops the cursor.
+    dirent_cursors:
+        HashMap<i32, (PathBuf, Vec<(String, u8, u64)>, usize)>,
     cf_runloop_addr: u64,
     cf_runloop_observers: Vec<(u64, u64, u64, bool, u64)>,
     cf_runloop_blocks: Vec<u64>,
@@ -9304,6 +9310,7 @@ impl LibSysState {
             removefile_states: HashMap::new(),
             fts_states: HashMap::new(),
             bulk_cursors: HashMap::new(),
+            dirent_cursors: HashMap::new(),
             cf_runloop_addr: 0,
             cf_runloop_observers: Vec::new(),
             cf_runloop_blocks: Vec::new(),
@@ -24245,12 +24252,30 @@ fn getattrlist_guest(
     const CMN_PARENTID: u32 = 0x0400_0000;
     const VOL_INFO: u32 = 0x8000_0000;
 
-    let bulk = index == f::GETATTRLISTBULK;
+    let bulk = matches!(
+        index,
+        f::GETATTRLISTBULK | f::GETDIRENTRIESATTR
+    );
     let (alist_at, buf_at, size_at, options_at) = match index {
         f::GETATTRLISTAT => (2usize, 3usize, 4usize, 5usize),
         _ => (1usize, 2usize, 3usize, 4usize),
     };
-    let options = x[options_at];
+    // getdirentriesattr arrives in bulk layout
+    // [fd, attrList, attrBuf, attrBufSize,
+    // options, count cap] from its handler.
+    // Its only option is FSOPT_NOINMEMUPDATE
+    // (0x2): this runtime keeps no in-memory
+    // directory cache, so entries always come
+    // from disk and the bit is honestly a
+    // no-op; any other bit is EINVAL.
+    let options = if index == f::GETDIRENTRIESATTR {
+        if x[options_at] & !0x2 != 0 {
+            return Err(EINVAL);
+        }
+        0
+    } else {
+        x[options_at]
+    };
     let buf_addr = x[buf_at];
     let buf_size = x[size_at] as usize;
 
@@ -24309,9 +24334,13 @@ fn getattrlist_guest(
         return Err(EINVAL);
     }
     if bulk {
+        // getattrlistbulk requires NAME+RETURNED;
+        // getdirentriesattr does not, but neither
+        // takes volume attributes per entry.
         if al.volattr != 0
-            || al.commonattr & (CMN_NAME | CMN_RETURNED)
-                != (CMN_NAME | CMN_RETURNED)
+            || (index == f::GETATTRLISTBULK
+                && al.commonattr & (CMN_NAME | CMN_RETURNED)
+                    != (CMN_NAME | CMN_RETURNED))
         {
             return Err(EINVAL);
         }
@@ -24380,7 +24409,14 @@ fn getattrlist_guest(
             state.libsys.bulk_cursors.get(&dirfd).unwrap().clone();
         let mut out: Vec<u8> = Vec::new();
         let mut count: i64 = 0;
-        while pos < names.len() {
+        // getdirentriesattr caps entries at the
+        // caller's requested *count.
+        let cap = if index == f::GETDIRENTRIESATTR {
+            x[5] as usize
+        } else {
+            usize::MAX
+        };
+        while pos < names.len() && (count as usize) < cap {
             let name = names[pos].clone();
             let child = dir_host.join(&name);
             let (meta, entry_error) = match std::fs::symlink_metadata(&child) {
@@ -26432,6 +26468,7 @@ pub fn call_libsys_fn(
             let mut state = cell.borrow_mut();
             let fd = x[0] as i32;
             state.libsys.bulk_cursors.remove(&fd);
+            state.libsys.dirent_cursors.remove(&fd);
             state.libsys.release_fd(fd);
             if state.libsys.fds.remove(&fd).is_some() {
                 if fd <= 2 {
@@ -26461,6 +26498,7 @@ pub fn call_libsys_fn(
                 }
                 Some(Fd::Dir(_)) => {
                     state.libsys.bulk_cursors.remove(&fd);
+                    state.libsys.dirent_cursors.remove(&fd);
                     ret_i64(gate, 0)
                 }
                 _ => fail(core, &mut state, gate, EBADF),
@@ -40413,6 +40451,251 @@ fn call_libsys_fn_rest(
                         fail(core, &mut state, gate, e)
                     }
                 }
+            }
+        }
+        f::FXPRINTF_EXEC => {
+            // fxprintf_exec(stream, comp,
+            // ...): execute a printf_comp_t
+            // compiled by new_printf_comp,
+            // dxprintf_exec's stream form.
+            // No new_printf_comp is wired,
+            // so no guest can hold a real
+            // comp: every comp (NULL or
+            // unknown) fails EINVAL with
+            // nothing written; no exec is
+            // faked.
+            let mut state = cell.borrow_mut();
+            fail(core, &mut state, gate, EINVAL);
+        }
+        f::GAMMA => {
+            // gamma(x): the legacy name
+            // for lgamma, ln|Gamma(x)|
+            // from the same Lanczos core
+            // lgamma_r uses. A pole (zero
+            // or a negative integer) and
+            // overflow answer +inf with
+            // ERANGE, NaN answers NaN,
+            // +-inf answer +inf. The
+            // signgam global is not a
+            // wired data symbol, so only
+            // the value is reported.
+            let value = arg_f64(gate, 0);
+            let pole = value == 0.0 || (value < 0.0 && value.fract() == 0.0 && value.is_finite());
+            let result = if value.is_nan() {
+                f64::NAN
+            } else if pole || value.is_infinite() {
+                f64::INFINITY
+            } else {
+                lgamma_lanczos(value).0
+            };
+            if pole || (result.is_infinite() && value.is_finite()) {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, ERANGE);
+            }
+            ret_f64(gate, result);
+        }
+        f::GETCHAR => {
+            // getchar(): the next stdin
+            // byte, EOF (-1) at end or on
+            // error with errno set, as
+            // fgetc(stdin) reads it.
+            let mut one = [0u8; 1];
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(core);
+            let stdin = state.libsys.stdin_file;
+            match read_file_bytes_errno(&mut state, stdin, &mut one) {
+                Ok(1) => ret_i64(gate, one[0] as i64),
+                Ok(_) => ret_i64(gate, -1),
+                Err(e) => {
+                    state.libsys.set_errno(core, e);
+                    ret_i64(gate, -1);
+                }
+            }
+        }
+        f::GETCONTEXT => {
+            // getcontext(ucp): capture a
+            // resumable register context.
+            // No setcontext is wired and
+            // the bridge cannot mint a
+            // context a guest could resume
+            // into, so a valid call is
+            // ENOTSUP with the buffer
+            // untouched; a NULL or
+            // unmapped ucp is EFAULT.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 || core.read_bytes(x[0], 8).is_err() {
+                fail(core, &mut state, gate, EFAULT);
+            } else {
+                fail(core, &mut state, gate, ENOTSUP);
+            }
+        }
+        f::GETDIRENTRIES => {
+            // getdirentries(fd, buf,
+            // nbytes, basep): pack BSD
+            // dirent records (d_ino,
+            // d_seekoff, d_reclen,
+            // d_namlen, d_type, d_name at
+            // 21, the readdir layout) for
+            // the real host directory the
+            // fd names, . and .. first,
+            // from a per-fd cursor lseek
+            // rewinds. *basep gets the
+            // cursor position the block
+            // started at. Unknown fd
+            // EBADF, a non-directory fd
+            // ENOTDIR, NULL/unmapped buf
+            // or basep EFAULT, nbytes <= 0
+            // or too small for the next
+            // record EINVAL with the
+            // cursor unmoved; 0 at end.
+            let fd = x[0] as i32;
+            let nbytes = x[2] as i32;
+            let mut state = cell.borrow_mut();
+            let host = match state.libsys.fds.get(&fd) {
+                None => {
+                    fail(core, &mut state, gate, EBADF);
+                    return Ok(());
+                }
+                Some(Fd::Dir(host)) => host.clone(),
+                Some(_) => {
+                    fail(core, &mut state, gate, ENOTDIR);
+                    return Ok(());
+                }
+            };
+            if x[1] == 0
+                || core.read_bytes(x[1], 1).is_err()
+                || x[3] == 0
+                || core.read_bytes(x[3], 8).is_err()
+            {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            if nbytes <= 0 {
+                fail(core, &mut state, gate, EINVAL);
+                return Ok(());
+            }
+            use std::os::unix::fs::MetadataExt;
+            let stale = match state.libsys.dirent_cursors.get(&fd) {
+                Some((dir, _, _)) => dir != &host,
+                None => true,
+            };
+            if stale {
+                let read = match std::fs::read_dir(&host) {
+                    Ok(read) => read,
+                    Err(e) => {
+                        let errno = errno_of(&e);
+                        fail(core, &mut state, gate, errno);
+                        return Ok(());
+                    }
+                };
+                let ino_of =
+                    |path: &std::path::Path| std::fs::metadata(path).map(|m| m.ino()).unwrap_or(0);
+                let mut entries: Vec<(String, u8, u64)> = vec![
+                    (".".to_string(), 4, ino_of(&host)),
+                    ("..".to_string(), 4, host.parent().map(ino_of).unwrap_or(0)),
+                ];
+                for entry in read.flatten() {
+                    let dtype = match entry.file_type() {
+                        Ok(t) if t.is_dir() => 4,
+                        Ok(t) if t.is_symlink() => 10,
+                        Ok(t) if t.is_file() => 8,
+                        _ => 0,
+                    };
+                    let ino = entry.metadata().map(|m| m.ino()).unwrap_or(0);
+                    entries.push((entry.file_name().to_string_lossy().into_owned(), dtype, ino));
+                }
+                state
+                    .libsys
+                    .dirent_cursors
+                    .insert(fd, (host.clone(), entries, 0));
+            }
+            let (_, entries, start) = state.libsys.dirent_cursors.get(&fd).unwrap().clone();
+            let mut out: Vec<u8> = Vec::new();
+            let mut pos = start;
+            while pos < entries.len() {
+                let (name, dtype, ino) = &entries[pos];
+                let reclen = (21 + name.len() + 1 + 7) & !7;
+                if out.len() + reclen > nbytes as usize {
+                    break;
+                }
+                let mut rec = vec![0u8; reclen];
+                rec[0..8].copy_from_slice(&ino.to_le_bytes());
+                rec[8..16].copy_from_slice(&((pos + 1) as u64).to_le_bytes());
+                rec[16..18].copy_from_slice(&(reclen as u16).to_le_bytes());
+                rec[18..20].copy_from_slice(&(name.len() as u16).to_le_bytes());
+                rec[20] = *dtype;
+                rec[21..21 + name.len()].copy_from_slice(name.as_bytes());
+                out.extend_from_slice(&rec);
+                pos += 1;
+            }
+            if out.is_empty() && pos < entries.len() {
+                fail(core, &mut state, gate, EINVAL);
+                return Ok(());
+            }
+            state.libsys.dirent_cursors.insert(fd, (host, entries, pos));
+            if !out.is_empty() && core.write_bytes(x[1], &out).is_err() {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            put_bytes(core, x[3], &(start as i64).to_le_bytes());
+            ret_i64(gate, out.len() as i64);
+        }
+        f::GETDIRENTRIESATTR => {
+            // getdirentriesattr(fd,
+            // attrList, attrBuf,
+            // attrBufSize, count, basep,
+            // newState, options): the
+            // deprecated bulk-attribute
+            // directory read, riding the
+            // getattrlistbulk packing and
+            // per-fd cursor (see
+            // getattrlist_guest) capped at
+            // the requested *count.
+            // *count returns entries
+            // packed, *basep the cursor
+            // position after them,
+            // *newState a value from the
+            // directory mtime that changes
+            // when it is modified. NULL or
+            // unmapped count/basep/
+            // newState is EFAULT; the rest
+            // of the validation (fd,
+            // attrlist, options, buffer)
+            // is the bulk path's. Returns
+            // 0, or -1 with errno.
+            let mut state = cell.borrow_mut();
+            let readable = |addr: u64| addr != 0 && core.read_bytes(addr, 4).is_ok();
+            if !readable(x[4]) || !readable(x[5]) || !readable(x[6]) {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            let cap =
+                u32::from_le_bytes(core.read_bytes(x[4], 4).unwrap().try_into().unwrap()) as u64;
+            let synth = [x[0], x[1], x[2], x[3], x[7], cap, 0, 0, 0];
+            match getattrlist_guest(&mut state, core, index, &synth) {
+                Ok(count) => {
+                    let fd = x[0] as i32;
+                    let pos = state
+                        .libsys
+                        .bulk_cursors
+                        .get(&fd)
+                        .map(|(_, _, pos)| *pos)
+                        .unwrap_or(0);
+                    let new_state = match state.libsys.fds.get(&fd) {
+                        Some(Fd::Dir(host)) => std::fs::metadata(host)
+                            .and_then(|m| m.modified())
+                            .ok()
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|d| d.as_nanos() as u64 as u32)
+                            .unwrap_or(0),
+                        _ => 0,
+                    };
+                    put_bytes(core, x[4], &(count as u32).to_le_bytes());
+                    put_bytes(core, x[5], &(pos as u32).to_le_bytes());
+                    put_bytes(core, x[6], &new_state.to_le_bytes());
+                    ret_i64(gate, 0);
+                }
+                Err(e) => fail(core, &mut state, gate, e),
             }
         }
         // --- strings ---
@@ -81634,7 +81917,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FXPRINTF);
+        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -81996,7 +82279,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FXPRINTF);
+        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -82383,7 +82666,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FXPRINTF);
+        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -82740,7 +83023,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FXPRINTF);
+        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -82887,7 +83170,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FXPRINTF);
+        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -83095,7 +83378,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FXPRINTF);
+                   f::GETDIRENTRIESATTR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -83393,7 +83676,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FXPRINTF);
+                   f::GETDIRENTRIESATTR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -83805,7 +84088,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FXPRINTF);
+                   f::GETDIRENTRIESATTR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -84098,7 +84381,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FXPRINTF);
+        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -84342,7 +84625,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FXPRINTF);
+                   f::GETDIRENTRIESATTR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -84491,7 +84774,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FXPRINTF);
+        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -84712,7 +84995,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FXPRINTF);
+                   f::GETDIRENTRIESATTR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -84982,7 +85265,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FXPRINTF);
+        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -85255,7 +85538,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::FXPRINTF);
+        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -85532,7 +85815,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::FXPRINTF);
+        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -85820,7 +86103,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::FXPRINTF);
+        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86171,7 +86454,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::FXPRINTF);
+        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86609,7 +86892,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::FXPRINTF);
+        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86927,7 +87210,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::FXPRINTF);
+        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87201,7 +87484,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::FXPRINTF);
+        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87474,6 +87757,372 @@ mod tests {
         assert_eq!(call(
             &mut core, f::FCLOSE,
             [bstream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fxprintf_exec_gamma_getchar_getcontext_getdirentries_getdirentriesattr_guest_round_trip() {
+        // fxprintf_exec refuses an
+        // unwired comp, gamma is
+        // lgamma, getchar reads stdin,
+        // getcontext is honestly
+        // ENOTSUP, getdirentries packs
+        // real dirents, and
+        // getdirentriesattr rides the
+        // bulk attribute packing.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_fxprintf_exec", f::FXPRINTF_EXEC),
+            ("_gamma", f::GAMMA),
+            ("_getchar", f::GETCHAR),
+            ("_getcontext", f::GETCONTEXT),
+            ("_getdirentries", f::GETDIRENTRIES),
+            ("_getdirentriesattr",
+             f::GETDIRENTRIESATTR),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call_f = |core: &mut BridgeCore,
+                      value: f64|
+         -> f64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: f::GAMMA as u64,
+                x: [0; 9], _pad: 0,
+                v: [value.to_bits() as u128, 0, 0, 0,
+                    0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           f::GAMMA, &mut gate)
+                .unwrap();
+            f64::from_bits(gate.v[0] as u64)
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        // Real guest sandbox directory
+        // with two entries.
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-getdirentries-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sub"))
+            .unwrap();
+        std::fs::write(root.join("a.txt"), b"a")
+            .unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        // fxprintf_exec: no comp is
+        // wired, NULL or unknown both
+        // EINVAL.
+        for comp in [0, 0x9999] {
+            assert_eq!(call(
+                &mut core, f::FXPRINTF_EXEC,
+                [0xdead, comp, 0, 0, 0, 0, 0,
+                 0, 0]), -1);
+            assert_eq!(errno(&mut core), EINVAL);
+        }
+        // gamma: ln|Gamma| values,
+        // poles and overflow +inf/
+        // ERANGE, NaN stays NaN.
+        assert!(call_f(&mut core, 1.0).abs() < 1e-12);
+        assert!((call_f(&mut core, 5.0)
+                 - 24f64.ln()).abs() < 1e-12);
+        assert!((call_f(&mut core, 0.5)
+                 - std::f64::consts::PI.sqrt().ln())
+                .abs() < 1e-12);
+        assert!((call_f(&mut core, -0.5)
+                 - (2.0
+                    * std::f64::consts::PI.sqrt())
+                   .ln()).abs() < 1e-12);
+        for pole in [0.0, -1.0, -3.0] {
+            assert_eq!(call_f(&mut core, pole),
+                       f64::INFINITY);
+            assert_eq!(errno(&mut core), ERANGE);
+        }
+        assert!(call_f(&mut core, 1000.0)
+                .is_finite());
+        assert_eq!(call_f(&mut core, 1e308),
+                   f64::INFINITY);
+        assert_eq!(errno(&mut core), ERANGE);
+        assert!(call_f(&mut core, f64::NAN).is_nan());
+        assert_eq!(call_f(&mut core,
+                           f64::INFINITY),
+                   f64::INFINITY);
+        // getchar over a real stdin
+        // file, EOF at the end.
+        {
+            use std::io::{Seek, SeekFrom, Write};
+            let mut host =
+                std::fs::OpenOptions::new()
+                    .read(true).write(true)
+                    .create(true).truncate(true)
+                    .open(root.join("stdin.txt"))
+                    .unwrap();
+            host.write_all(b"Hi").unwrap();
+            host.seek(SeekFrom::Start(0))
+                .unwrap();
+            let stdin = cell.borrow_mut()
+                .libsys.file_for_fd(&mut core, 0);
+            cell.borrow_mut().libsys.fds
+                .insert(0, Fd::File(host));
+            assert_eq!(stdin, cell.borrow()
+                       .libsys.stdin_file);
+        }
+        assert_eq!(call(
+            &mut core, f::GETCHAR, [0; 9]),
+            b'H' as i64);
+        assert_eq!(call(
+            &mut core, f::GETCHAR, [0; 9]),
+            b'i' as i64);
+        assert_eq!(call(
+            &mut core, f::GETCHAR, [0; 9]), -1);
+        // getcontext: NULL EFAULT, a
+        // real buffer ENOTSUP and
+        // untouched.
+        assert_eq!(call(
+            &mut core, f::GETCONTEXT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        let ucp = core.data_alloc(64, 8);
+        core.write_bytes(ucp, &[0xa5; 64])
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::GETCONTEXT,
+            [ucp, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert_eq!(
+            &core.read_bytes(ucp, 64).unwrap(),
+            &[0xa5; 64]);
+        // getdirentries over the
+        // sandbox root opened as a
+        // directory fd.
+        let dirpath = write_cstr(&mut core, "/");
+        let dirfd = call(
+            &mut core, f::OPEN,
+            [dirpath, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(dirfd >= 0);
+        let dirfd = dirfd as u64;
+        let buf = core.data_alloc(4096, 8);
+        let basep = core.data_alloc(8, 8);
+        // Too small for one record:
+        // EINVAL, cursor unmoved.
+        assert_eq!(call(
+            &mut core, f::GETDIRENTRIES,
+            [dirfd, buf, 16, basep, 0, 0, 0,
+             0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        let n = call(
+            &mut core, f::GETDIRENTRIES,
+            [dirfd, buf, 4096, basep, 0, 0,
+             0, 0, 0]);
+        assert!(n > 0);
+        assert_eq!(core.read_u64(basep).unwrap(),
+                   0);
+        let mut names: Vec<String> = Vec::new();
+        let mut types: Vec<u8> = Vec::new();
+        let mut at = buf;
+        let end = buf + n as u64;
+        while at < end {
+            let reclen = u16::from_le_bytes(
+                core.read_bytes(at + 16, 2)
+                    .unwrap().try_into().unwrap(),
+            ) as u64;
+            assert!(reclen >= 24
+                    && reclen % 8 == 0);
+            assert_ne!(core.read_u64(at).unwrap(),
+                       0);
+            let namlen = u16::from_le_bytes(
+                core.read_bytes(at + 18, 2)
+                    .unwrap().try_into().unwrap(),
+            ) as usize;
+            types.push(
+                core.read_bytes(at + 20, 1)
+                    .unwrap()[0]);
+            names.push(String::from_utf8(
+                core.read_bytes(at + 21, namlen)
+                    .unwrap()).unwrap());
+            at += reclen;
+        }
+        assert_eq!(at, end);
+        assert_eq!(names[0], ".");
+        assert_eq!(names[1], "..");
+        let mut rest = names[2..].to_vec();
+        rest.sort();
+        assert_eq!(rest, ["a.txt".to_string(),
+                           "stdin.txt".to_string(),
+                           "sub".to_string()]);
+        assert!(types.contains(&8));
+        assert!(types.contains(&4));
+        // End of directory, then
+        // lseek rewinds.
+        assert_eq!(call(
+            &mut core, f::GETDIRENTRIES,
+            [dirfd, buf, 4096, basep, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(core.read_u64(basep).unwrap(),
+                   names.len() as u64);
+        call(&mut core, f::LSEEK,
+             [dirfd, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(call(
+            &mut core, f::GETDIRENTRIES,
+            [dirfd, buf, 4096, basep, 0, 0,
+             0, 0, 0]) > 0);
+        // Errors: unknown fd EBADF,
+        // file fd ENOTDIR, NULL buf
+        // or basep EFAULT, zero
+        // nbytes EINVAL.
+        assert_eq!(call(
+            &mut core, f::GETDIRENTRIES,
+            [9999, buf, 4096, basep, 0, 0,
+             0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        let filepath =
+            write_cstr(&mut core, "/a.txt");
+        let filefd = call(
+            &mut core, f::OPEN,
+            [filepath, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(filefd >= 0);
+        assert_eq!(call(
+            &mut core, f::GETDIRENTRIES,
+            [filefd as u64, buf, 4096, basep,
+             0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTDIR);
+        for x in [
+            [dirfd, 0, 4096, basep, 0, 0, 0,
+             0, 0],
+            [dirfd, buf, 4096, 0, 0, 0, 0,
+             0, 0],
+        ] {
+            assert_eq!(call(
+                &mut core, f::GETDIRENTRIES, x),
+                -1);
+            assert_eq!(errno(&mut core), EFAULT);
+        }
+        assert_eq!(call(
+            &mut core, f::GETDIRENTRIES,
+            [dirfd, buf, 0, basep, 0, 0, 0,
+             0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // getdirentriesattr: NAME +
+        // RETURNED + OBJTYPE, capped
+        // at the requested count,
+        // continuing on the next call.
+        let alist = core.data_alloc(24, 8);
+        let mut al = [0u8; 24];
+        al[0..2].copy_from_slice(
+            &5u16.to_le_bytes());
+        al[4..8].copy_from_slice(
+            &(0x8000_0000u32 | 0x1 | 0x8)
+                .to_le_bytes());
+        core.write_bytes(alist, &al).unwrap();
+        let countp = core.data_alloc(4, 8);
+        let basep32 = core.data_alloc(4, 8);
+        let statep = core.data_alloc(4, 8);
+        let rd32 = |core: &BridgeCore,
+                    addr: u64| -> u32 {
+            u32::from_le_bytes(
+                core.read_bytes(addr, 4)
+                    .unwrap().try_into().unwrap())
+        };
+        core.write_bytes(
+            countp, &2u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::GETDIRENTRIESATTR,
+            [dirfd, alist, buf, 4096, countp,
+             basep32, statep, 0, 0]), 0);
+        assert_eq!(rd32(&core, countp), 2);
+        assert_eq!(rd32(&core, basep32), 2);
+        assert_ne!(rd32(&core, statep), 0);
+        // First record carries a real
+        // name reference.
+        let reclen = rd32(&core, buf) as u64;
+        assert!(reclen > 0 && reclen % 4 == 0);
+        core.write_bytes(
+            countp, &99u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::GETDIRENTRIESATTR,
+            [dirfd, alist, buf, 4096, countp,
+             basep32, statep, 0x2, 0]), 0);
+        assert_eq!(rd32(&core, countp), 1);
+        assert_eq!(rd32(&core, basep32), 3);
+        // Exhausted: count 0, still 0.
+        core.write_bytes(
+            countp, &99u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::GETDIRENTRIESATTR,
+            [dirfd, alist, buf, 4096, countp,
+             basep32, statep, 0, 0]), 0);
+        assert_eq!(rd32(&core, countp), 0);
+        // Errors: NULL count EFAULT,
+        // unknown option EINVAL,
+        // unknown fd EBADF, file fd
+        // ENOTDIR.
+        assert_eq!(call(
+            &mut core, f::GETDIRENTRIESATTR,
+            [dirfd, alist, buf, 4096, 0,
+             basep32, statep, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        core.write_bytes(
+            countp, &1u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::GETDIRENTRIESATTR,
+            [dirfd, alist, buf, 4096, countp,
+             basep32, statep, 0x1, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(
+            &mut core, f::GETDIRENTRIESATTR,
+            [9999, alist, buf, 4096, countp,
+             basep32, statep, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        assert_eq!(call(
+            &mut core, f::GETDIRENTRIESATTR,
+            [filefd as u64, alist, buf, 4096,
+             countp, basep32, statep, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), ENOTDIR);
+        call(&mut core, f::CLOSE,
+             [dirfd, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::CLOSE,
+             [filefd as u64, 0, 0, 0, 0, 0, 0,
+              0, 0]);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
