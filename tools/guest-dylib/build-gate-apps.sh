@@ -838,3 +838,5 @@ build_one xctapplicationlaunchmetric GateXCTApplicationLaunchMetricApp com.examp
 build_one xctattachment GateXCTAttachmentApp com.example.gate.xctattachment arm64 "-framework XCTest"
 build_one xctcpumetric GateXCTCPUMetricApp com.example.gate.xctcpumetric arm64 "-framework XCTest"
 build_one xctcontext GateXCTContextApp com.example.gate.xctcontext arm64 "-framework XCTest"
+build_one xctexpectedfailure GateXCTExpectedFailureApp com.example.gate.xctexpectedfailure arm64 "-framework XCTest"
+build_one xcthitchmetric GateXCTHitchMetricApp com.example.gate.xcthitchmetric arm64 "-framework XCTest"

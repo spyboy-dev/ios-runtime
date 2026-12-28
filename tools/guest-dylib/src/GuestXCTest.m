@@ -99,3 +99,53 @@
         @"<XCTContext: activity_count=%lu>", (unsigned long)_activityCount];
 }
 @end
+
+@implementation XCTExpectedFailure
+// Match count and strict flag held real. No failure is matched or expected.
+- (id)init {
+    self = [super init];
+    if (self) { _matchCount = 0; _isStrict = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)matchCount { return _matchCount; }
+- (void)setMatchCount:(NSUInteger)value {
+    _matchCount = value;
+}
+- (BOOL)isStrict { return _isStrict; }
+- (void)setIsStrict:(BOOL)value {
+    _isStrict = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTExpectedFailure: match_count=%lu>", (unsigned long)_matchCount];
+}
+@end
+
+@implementation XCTHitchMetric
+// Hitch count and hitch ratio held real. No hitch is measured.
+- (id)init {
+    self = [super init];
+    if (self) { _hitchCount = 0; _hitchRatio = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)hitchCount { return _hitchCount; }
+- (void)setHitchCount:(NSUInteger)value {
+    _hitchCount = value;
+}
+- (double)hitchRatio { return _hitchRatio; }
+- (void)setHitchRatio:(double)value {
+    _hitchRatio = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTHitchMetric: hitch_count=%lu>", (unsigned long)_hitchCount];
+}
+@end

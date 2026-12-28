@@ -58,4 +58,32 @@
 - (NSString *)description;
 @end
 
+@interface XCTExpectedFailure : NSObject {
+@public
+    NSUInteger _matchCount;
+    BOOL _isStrict;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)matchCount;
+- (void)setMatchCount:(NSUInteger)value;
+- (BOOL)isStrict;
+- (void)setIsStrict:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface XCTHitchMetric : NSObject {
+@public
+    NSUInteger _hitchCount;
+    double _hitchRatio;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)hitchCount;
+- (void)setHitchCount:(NSUInteger)value;
+- (double)hitchRatio;
+- (void)setHitchRatio:(double)value;
+- (NSString *)description;
+@end
+
 #endif

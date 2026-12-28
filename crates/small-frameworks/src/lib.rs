@@ -78,6 +78,7 @@ pub use webkit::{
 pub use xctest::{
     XCTApplicationLaunchMetric, XCTAttachment,
     XCTCPUMetric, XCTContext,
+    XCTExpectedFailure, XCTHitchMetric,
 };
 pub use video_subscriber::{
     VSUserAccountManager,

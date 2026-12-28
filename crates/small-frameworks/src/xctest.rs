@@ -91,6 +91,50 @@ impl XCTContext {
     }
 }
 
+/// A `XCTExpectedFailure`: match count and strict flag held real as set. No failure is matched or expected.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct XCTExpectedFailure {
+    match_count: usize,
+    is_strict: bool,
+}
+
+impl XCTExpectedFailure {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_match_count(&mut self, value: usize) {
+        self.match_count = value;
+    }
+    pub fn match_count(&self) -> usize { self.match_count }
+    pub fn set_is_strict(&mut self, value: bool) {
+        self.is_strict = value;
+    }
+    pub fn is_strict(&self) -> bool { self.is_strict }
+    pub fn description(&self) -> String {
+        format!("<XCTExpectedFailure: match_count={}>", self.match_count)
+    }
+}
+
+/// A `XCTHitchMetric`: hitch count and hitch ratio held real as set. No hitch is measured.
+#[derive(Debug, Clone, Default, PartialEq, )]
+pub struct XCTHitchMetric {
+    hitch_count: usize,
+    hitch_ratio: f64,
+}
+
+impl XCTHitchMetric {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_hitch_count(&mut self, value: usize) {
+        self.hitch_count = value;
+    }
+    pub fn hitch_count(&self) -> usize { self.hitch_count }
+    pub fn set_hitch_ratio(&mut self, value: f64) {
+        self.hitch_ratio = value;
+    }
+    pub fn hitch_ratio(&self) -> f64 { self.hitch_ratio }
+    pub fn description(&self) -> String {
+        format!("<XCTHitchMetric: hitch_count={}>", self.hitch_count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,5 +179,26 @@ mod tests {
         context.set_attachment_count(2);
         assert_eq!(context.attachment_count(), 2);
         assert!(context.description().contains("XCTContext"));
+    }
+
+    #[test]
+    fn expected_failure_and_hitch_metric_hold_real_values() {
+        let mut failure = XCTExpectedFailure::new();
+        assert_eq!(failure.match_count(), 0);
+        assert_eq!(failure.is_strict(), false);
+        failure.set_match_count(2);
+        assert_eq!(failure.match_count(), 2);
+        failure.set_is_strict(true);
+        assert_eq!(failure.is_strict(), true);
+        assert!(failure.description().contains("XCTExpectedFailure"));
+
+        let mut metric = XCTHitchMetric::new();
+        assert_eq!(metric.hitch_count(), 0);
+        assert_eq!(metric.hitch_ratio(), 0.0);
+        metric.set_hitch_count(5);
+        assert_eq!(metric.hitch_count(), 5);
+        metric.set_hitch_ratio(0.25);
+        assert_eq!(metric.hitch_ratio(), 0.25);
+        assert!(metric.description().contains("XCTHitchMetric"));
     }
 }
