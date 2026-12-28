@@ -5577,7 +5577,27 @@ pub mod libsys_fn {
     pub const GETRPCBYNUMBER: u32 = 2154;
     pub const GETRPCENT: u32 = 2155;
     pub const GETSGROUPS_NP: u32 = 2156;
-    pub const LAST: u32 = 2156;
+    // Next named family in registry
+    // order past getsgroups_np,
+    // re-verified registry-only and
+    // unwired (getsid/getsockname/
+    // getsockopt/getsubopt/
+    // gettimeofday/gettty*/getuid/
+    // getusershell/getutx*/getw/
+    // getwd/getxattr/glob*/gmtime*
+    // already wired; gmtime is the
+    // GMTIME alias, not a new index):
+    // getsourcefilter, getvfsbyname,
+    // getwc, getwchar, getwgroups_np,
+    // grantpt. Handler follow next;
+    // nothing faked.
+    pub const GETSOURCEFILTER: u32 = 2157;
+    pub const GETVFSBYNAME: u32 = 2158;
+    pub const GETWC: u32 = 2159;
+    pub const GETWCHAR: u32 = 2160;
+    pub const GETWGROUPS_NP: u32 = 2161;
+    pub const GRANTPT: u32 = 2162;
+    pub const LAST: u32 = 2162;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7001,6 +7021,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::GETRPCBYNUMBER,
         "_getrpcent" => f::GETRPCENT,
         "_getsgroups_np" => f::GETSGROUPS_NP,
+        "_getsourcefilter" => f::GETSOURCEFILTER,
+        "_getvfsbyname" => f::GETVFSBYNAME,
+        "_getwc" => f::GETWC,
+        "_getwchar" => f::GETWCHAR,
+        "_getwgroups_np" => f::GETWGROUPS_NP,
+        "_grantpt" => f::GRANTPT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
