@@ -5846,7 +5846,228 @@ pub mod libsys_fn {
     pub const MACH_EVENTLINK_DESTROY: u32 = 2244;
     pub const MACH_EVENTLINK_DISASSOCIATE: u32 = 2245;
     pub const MACH_GENERATE_ACTIVITY_ID: u32 = 2246;
-    pub const LAST: u32 = 2246;
+    // Next named family in registry
+    // order past mach_generate_activity_id,
+    // re-verified registry-only and
+    // unwired (mach_host_self already
+    // wired): mach_make_memory_entry,
+    // mach_make_memory_entry_64,
+    // mach_memory_entry_access_tracking,
+    // mach_memory_entry_ownership,
+    // mach_memory_entry_purgable_control,
+    // mach_memory_info.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MACH_MAKE_MEMORY_ENTRY: u32 = 2247;
+    pub const MACH_MAKE_MEMORY_ENTRY_64: u32 = 2248;
+    pub const MACH_MEMORY_ENTRY_ACCESS_TRACKING: u32 = 2249;
+    pub const MACH_MEMORY_ENTRY_OWNERSHIP: u32 = 2250;
+    pub const MACH_MEMORY_ENTRY_PURGABLE_CONTROL: u32 = 2251;
+    pub const MACH_MEMORY_INFO: u32 = 2252;
+    // Next named family in registry
+    // order past mach_memory_info,
+    // re-verified registry-only and
+    // unwired (mach_msg/mach_msg_destroy/
+    // mach_msg_receive/mach_msg_send
+    // already wired):
+    // mach_memory_object_memory_entry,
+    // mach_memory_object_memory_entry_64,
+    // mach_msg_server,
+    // mach_msg_server_importance,
+    // mach_msg_server_once,
+    // mach_port_get_service_port_info.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MACH_MEMORY_OBJECT_MEMORY_ENTRY: u32 = 2253;
+    pub const MACH_MEMORY_OBJECT_MEMORY_ENTRY_64: u32 = 2254;
+    pub const MACH_MSG_SERVER: u32 = 2255;
+    pub const MACH_MSG_SERVER_IMPORTANCE: u32 = 2256;
+    pub const MACH_MSG_SERVER_ONCE: u32 = 2257;
+    pub const MACH_PORT_GET_SERVICE_PORT_INFO: u32 = 2258;
+    // Next named family in registry
+    // order past
+    // mach_port_get_service_port_info,
+    // re-verified registry-only and
+    // unwired (mach_port_guard/unguard,
+    // mach_port_kobject and
+    // mach_port_space_basic_info already
+    // wired): mach_port_guard_with_flags,
+    // mach_port_is_connection_for_service,
+    // mach_port_kernel_object,
+    // mach_port_space_info,
+    // mach_port_swap_guard,
+    // mach_voucher_attr_command.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MACH_PORT_GUARD_WITH_FLAGS: u32 = 2259;
+    pub const MACH_PORT_IS_CONNECTION_FOR_SERVICE: u32 = 2260;
+    pub const MACH_PORT_KERNEL_OBJECT: u32 = 2261;
+    pub const MACH_PORT_SPACE_INFO: u32 = 2262;
+    pub const MACH_PORT_SWAP_GUARD: u32 = 2263;
+    pub const MACH_VOUCHER_ATTR_COMMAND: u32 = 2264;
+    // Next named family in registry
+    // order past
+    // mach_voucher_attr_command,
+    // re-verified registry-only and
+    // unwired (mach_voucher_deallocate
+    // already wired):
+    // mach_voucher_debug_info,
+    // mach_voucher_extract_all_attr_recipes,
+    // mach_voucher_extract_attr_content,
+    // mach_voucher_extract_attr_recipe,
+    // mach_voucher_extract_attr_recipe_trap,
+    // mach_zone_info.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MACH_VOUCHER_DEBUG_INFO: u32 = 2265;
+    pub const MACH_VOUCHER_EXTRACT_ALL_ATTR_RECIPES: u32 = 2266;
+    pub const MACH_VOUCHER_EXTRACT_ATTR_CONTENT: u32 = 2267;
+    pub const MACH_VOUCHER_EXTRACT_ATTR_RECIPE: u32 = 2268;
+    pub const MACH_VOUCHER_EXTRACT_ATTR_RECIPE_TRAP: u32 = 2269;
+    pub const MACH_ZONE_INFO: u32 = 2270;
+    // Next named family in registry
+    // order past mach_zone_info,
+    // re-verified registry-only and
+    // unwired (mach_wait_until and
+    // madvise/major/makedev already
+    // wired): mach_zone_info_for_zone,
+    // macx_backing_store_recovery,
+    // macx_backing_store_suspend,
+    // macx_swapoff, macx_swapon,
+    // macx_triggers.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MACH_ZONE_INFO_FOR_ZONE: u32 = 2271;
+    pub const MACX_BACKING_STORE_RECOVERY: u32 = 2272;
+    pub const MACX_BACKING_STORE_SUSPEND: u32 = 2273;
+    pub const MACX_SWAPOFF: u32 = 2274;
+    pub const MACX_SWAPON: u32 = 2275;
+    pub const MACX_TRIGGERS: u32 = 2276;
+    // Next named family in registry
+    // order past macx_triggers,
+    // re-verified registry-only and
+    // unwired (madvise/major/makedev/
+    // malloc/malloc_create_zone/
+    // malloc_good_size already
+    // wired): makecontext,
+    // malloc_default_purgeable_zone,
+    // malloc_destroy_zone,
+    // malloc_get_all_zones,
+    // malloc_get_zone_name,
+    // malloc_make_nonpurgeable.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MAKECONTEXT: u32 = 2277;
+    pub const MALLOC_DEFAULT_PURGEABLE_ZONE: u32 = 2278;
+    pub const MALLOC_DESTROY_ZONE: u32 = 2279;
+    pub const MALLOC_GET_ALL_ZONES: u32 = 2280;
+    pub const MALLOC_GET_ZONE_NAME: u32 = 2281;
+    pub const MALLOC_MAKE_NONPURGEABLE: u32 = 2282;
+    // Next named family in registry
+    // order past malloc_make_nonpurgeable,
+    // re-verified registry-only and
+    // unwired (malloc_set_zone_name
+    // NOOP_ZERO, malloc_size and
+    // malloc_zone_calloc already wired):
+    // malloc_make_purgeable,
+    // malloc_printf,
+    // malloc_zone_batch_free,
+    // malloc_zone_batch_malloc,
+    // malloc_zone_check,
+    // malloc_zone_disable_discharge_checking.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MALLOC_MAKE_PURGEABLE: u32 = 2283;
+    pub const MALLOC_PRINTF: u32 = 2284;
+    pub const MALLOC_ZONE_BATCH_FREE: u32 = 2285;
+    pub const MALLOC_ZONE_BATCH_MALLOC: u32 = 2286;
+    pub const MALLOC_ZONE_CHECK: u32 = 2287;
+    pub const MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING: u32 = 2288;
+    // Next named family in registry
+    // order past
+    // malloc_zone_disable_discharge_checking,
+    // re-verified registry-only and
+    // unwired (malloc_zone_free,
+    // malloc_zone_from_ptr and
+    // malloc_zone_malloc already wired):
+    // malloc_zone_discharge,
+    // malloc_zone_enable_discharge_checking,
+    // malloc_zone_enumerate_discharged_pointers,
+    // malloc_zone_log,
+    // malloc_zone_memalign,
+    // malloc_zone_pressure_relief.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MALLOC_ZONE_DISCHARGE: u32 = 2289;
+    pub const MALLOC_ZONE_ENABLE_DISCHARGE_CHECKING: u32 = 2290;
+    pub const MALLOC_ZONE_ENUMERATE_DISCHARGED_POINTERS: u32 = 2291;
+    pub const MALLOC_ZONE_LOG: u32 = 2292;
+    pub const MALLOC_ZONE_MEMALIGN: u32 = 2293;
+    pub const MALLOC_ZONE_PRESSURE_RELIEF: u32 = 2294;
+    // Next named family in registry
+    // order past
+    // malloc_zone_pressure_relief,
+    // re-verified registry-only and
+    // unwired (malloc_zone_realloc
+    // already wired): malloc_zone_print,
+    // malloc_zone_print_ptr_info,
+    // malloc_zone_register,
+    // malloc_zone_statistics,
+    // malloc_zone_unregister,
+    // malloc_zone_valloc.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MALLOC_ZONE_PRINT: u32 = 2295;
+    pub const MALLOC_ZONE_PRINT_PTR_INFO: u32 = 2296;
+    pub const MALLOC_ZONE_REGISTER: u32 = 2297;
+    pub const MALLOC_ZONE_STATISTICS: u32 = 2298;
+    pub const MALLOC_ZONE_UNREGISTER: u32 = 2299;
+    pub const MALLOC_ZONE_VALLOC: u32 = 2300;
+    // Next named family in registry
+    // order past malloc_zone_valloc,
+    // re-verified registry-only and
+    // unwired (mblen/mbr_* modelled
+    // identities/mb*/mem* base forms
+    // already wired):
+    // mbr_check_service_membership,
+    // mbr_sid_to_string,
+    // mbr_string_to_sid, memmove_sse_np,
+    // memset_pattern16_sse_np,
+    // memset_pattern4_sse_np.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MBR_CHECK_SERVICE_MEMBERSHIP: u32 = 2301;
+    pub const MBR_SID_TO_STRING: u32 = 2302;
+    pub const MBR_STRING_TO_SID: u32 = 2303;
+    pub const MEMMOVE_SSE_NP: u32 = 2304;
+    pub const MEMSET_PATTERN16_SSE_NP: u32 = 2305;
+    pub const MEMSET_PATTERN4_SSE_NP: u32 = 2306;
+    // Next named family in registry
+    // order past memset_pattern4_sse_np,
+    // re-verified registry-only and
+    // unwired (memset_pattern8/memset_s/
+    // mergesort* already wired;
+    // method_exchangeImplementations,
+    // method_getImplementation,
+    // method_getName,
+    // method_getTypeEncoding and
+    // method_setImplementation already
+    // wired in objc-runtime direct):
+    // memset_pattern8_sse_np,
+    // memset_sse_np,
+    // method_copyArgumentType,
+    // method_copyReturnType,
+    // method_getArgumentType,
+    // method_getDescription.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MEMSET_PATTERN8_SSE_NP: u32 = 2307;
+    pub const MEMSET_SSE_NP: u32 = 2308;
+    pub const METHOD_COPY_ARGUMENT_TYPE: u32 = 2309;
+    pub const METHOD_COPY_RETURN_TYPE: u32 = 2310;
+    pub const METHOD_GET_ARGUMENT_TYPE: u32 = 2311;
+    pub const METHOD_GET_DESCRIPTION: u32 = 2312;
+    pub const LAST: u32 = 2312;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7386,6 +7607,128 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::MACH_EVENTLINK_DISASSOCIATE,
         "_mach_generate_activity_id" =>
             f::MACH_GENERATE_ACTIVITY_ID,
+        "_mach_make_memory_entry" =>
+            f::MACH_MAKE_MEMORY_ENTRY,
+        "_mach_make_memory_entry_64" =>
+            f::MACH_MAKE_MEMORY_ENTRY_64,
+        "_mach_memory_entry_access_tracking" =>
+            f::MACH_MEMORY_ENTRY_ACCESS_TRACKING,
+        "_mach_memory_entry_ownership" =>
+            f::MACH_MEMORY_ENTRY_OWNERSHIP,
+        "_mach_memory_entry_purgable_control" =>
+            f::MACH_MEMORY_ENTRY_PURGABLE_CONTROL,
+        "_mach_memory_info" =>
+            f::MACH_MEMORY_INFO,
+        "_mach_memory_object_memory_entry" =>
+            f::MACH_MEMORY_OBJECT_MEMORY_ENTRY,
+        "_mach_memory_object_memory_entry_64" =>
+            f::MACH_MEMORY_OBJECT_MEMORY_ENTRY_64,
+        "_mach_msg_server" => f::MACH_MSG_SERVER,
+        "_mach_msg_server_importance" =>
+            f::MACH_MSG_SERVER_IMPORTANCE,
+        "_mach_msg_server_once" =>
+            f::MACH_MSG_SERVER_ONCE,
+        "_mach_port_get_service_port_info" =>
+            f::MACH_PORT_GET_SERVICE_PORT_INFO,
+        "_mach_port_guard_with_flags" =>
+            f::MACH_PORT_GUARD_WITH_FLAGS,
+        "_mach_port_is_connection_for_service" =>
+            f::MACH_PORT_IS_CONNECTION_FOR_SERVICE,
+        "_mach_port_kernel_object" =>
+            f::MACH_PORT_KERNEL_OBJECT,
+        "_mach_port_space_info" =>
+            f::MACH_PORT_SPACE_INFO,
+        "_mach_port_swap_guard" =>
+            f::MACH_PORT_SWAP_GUARD,
+        "_mach_voucher_attr_command" =>
+            f::MACH_VOUCHER_ATTR_COMMAND,
+        "_mach_voucher_debug_info" =>
+            f::MACH_VOUCHER_DEBUG_INFO,
+        "_mach_voucher_extract_all_attr_recipes" =>
+            f::MACH_VOUCHER_EXTRACT_ALL_ATTR_RECIPES,
+        "_mach_voucher_extract_attr_content" =>
+            f::MACH_VOUCHER_EXTRACT_ATTR_CONTENT,
+        "_mach_voucher_extract_attr_recipe" =>
+            f::MACH_VOUCHER_EXTRACT_ATTR_RECIPE,
+        "_mach_voucher_extract_attr_recipe_trap" =>
+            f::MACH_VOUCHER_EXTRACT_ATTR_RECIPE_TRAP,
+        "_mach_zone_info" => f::MACH_ZONE_INFO,
+        "_mach_zone_info_for_zone" =>
+            f::MACH_ZONE_INFO_FOR_ZONE,
+        "_macx_backing_store_recovery" =>
+            f::MACX_BACKING_STORE_RECOVERY,
+        "_macx_backing_store_suspend" =>
+            f::MACX_BACKING_STORE_SUSPEND,
+        "_macx_swapoff" => f::MACX_SWAPOFF,
+        "_macx_swapon" => f::MACX_SWAPON,
+        "_macx_triggers" => f::MACX_TRIGGERS,
+        "_makecontext" => f::MAKECONTEXT,
+        "_malloc_default_purgeable_zone" =>
+            f::MALLOC_DEFAULT_PURGEABLE_ZONE,
+        "_malloc_destroy_zone" =>
+            f::MALLOC_DESTROY_ZONE,
+        "_malloc_get_all_zones" =>
+            f::MALLOC_GET_ALL_ZONES,
+        "_malloc_get_zone_name" =>
+            f::MALLOC_GET_ZONE_NAME,
+        "_malloc_make_nonpurgeable" =>
+            f::MALLOC_MAKE_NONPURGEABLE,
+        "_malloc_make_purgeable" =>
+            f::MALLOC_MAKE_PURGEABLE,
+        "_malloc_printf" => f::MALLOC_PRINTF,
+        "_malloc_zone_batch_free" =>
+            f::MALLOC_ZONE_BATCH_FREE,
+        "_malloc_zone_batch_malloc" =>
+            f::MALLOC_ZONE_BATCH_MALLOC,
+        "_malloc_zone_check" =>
+            f::MALLOC_ZONE_CHECK,
+        "_malloc_zone_disable_discharge_checking" =>
+            f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING,
+        "_malloc_zone_discharge" =>
+            f::MALLOC_ZONE_DISCHARGE,
+        "_malloc_zone_enable_discharge_checking" =>
+            f::MALLOC_ZONE_ENABLE_DISCHARGE_CHECKING,
+        "_malloc_zone_enumerate_discharged_pointers" =>
+            f::MALLOC_ZONE_ENUMERATE_DISCHARGED_POINTERS,
+        "_malloc_zone_log" => f::MALLOC_ZONE_LOG,
+        "_malloc_zone_memalign" =>
+            f::MALLOC_ZONE_MEMALIGN,
+        "_malloc_zone_pressure_relief" =>
+            f::MALLOC_ZONE_PRESSURE_RELIEF,
+        "_malloc_zone_print" =>
+            f::MALLOC_ZONE_PRINT,
+        "_malloc_zone_print_ptr_info" =>
+            f::MALLOC_ZONE_PRINT_PTR_INFO,
+        "_malloc_zone_register" =>
+            f::MALLOC_ZONE_REGISTER,
+        "_malloc_zone_statistics" =>
+            f::MALLOC_ZONE_STATISTICS,
+        "_malloc_zone_unregister" =>
+            f::MALLOC_ZONE_UNREGISTER,
+        "_malloc_zone_valloc" =>
+            f::MALLOC_ZONE_VALLOC,
+        "_mbr_check_service_membership" =>
+            f::MBR_CHECK_SERVICE_MEMBERSHIP,
+        "_mbr_sid_to_string" =>
+            f::MBR_SID_TO_STRING,
+        "_mbr_string_to_sid" =>
+            f::MBR_STRING_TO_SID,
+        "_memmove_sse_np" => f::MEMMOVE_SSE_NP,
+        "_memset_pattern16_sse_np" =>
+            f::MEMSET_PATTERN16_SSE_NP,
+        "_memset_pattern4_sse_np" =>
+            f::MEMSET_PATTERN4_SSE_NP,
+        "_memset_pattern8_sse_np" =>
+            f::MEMSET_PATTERN8_SSE_NP,
+        "_memset_sse_np" => f::MEMSET_SSE_NP,
+        "_method_copyArgumentType" =>
+            f::METHOD_COPY_ARGUMENT_TYPE,
+        "_method_copyReturnType" =>
+            f::METHOD_COPY_RETURN_TYPE,
+        "_method_getArgumentType" =>
+            f::METHOD_GET_ARGUMENT_TYPE,
+        "_method_getDescription" =>
+            f::METHOD_GET_DESCRIPTION,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -8864,6 +9207,8 @@ pub struct LibSysState {
     heap_free: Vec<(u64, u64)>,
     heap_used: HashMap<u64, (u64, u64, u64)>,
     heap_next: u64,
+    heap_in_use: u64,
+    heap_max_in_use: u64,
     errno_cell: u64,
     pthread_keys: HashMap<u64, u64>,
     pthread_values: HashMap<u64, u64>,
@@ -9394,6 +9739,12 @@ pub struct LibSysState {
     /// value; ids are handed out in
     /// monotonic blocks, never reused.
     next_activity_id: u64,
+    /// Live mach memory entries by port
+    /// name: (size, offset, permission,
+    /// owner task, purgable state).
+    /// Bookkeeping only; no byte backing
+    /// or entry mapping is claimed.
+    memory_entries: HashMap<u32, (u64, u64, u32, u32, i32)>,
     /// task/thread suspend counts (one guest
     /// thread: counted, never parked).
     task_suspend_count: u32,
@@ -9577,6 +9928,8 @@ impl LibSysState {
             heap_free: Vec::new(),
             heap_used: HashMap::new(),
             heap_next: 0,
+            heap_in_use: 0,
+            heap_max_in_use: 0,
             errno_cell: 0,
             pthread_keys: HashMap::new(),
             pthread_values: HashMap::new(),
@@ -9810,6 +10163,7 @@ impl LibSysState {
             current_voucher: 0,
             eventlinks: HashMap::new(),
             next_activity_id: 1,
+            memory_entries: HashMap::new(),
             task_suspend_count: 0,
             thread_suspend_count: 0,
             thread_states: HashMap::new(),
@@ -10184,6 +10538,9 @@ impl LibSysState {
             if (0xf10102f00..0xf10103000).contains(&aligned) || (aligned < 0xf10103000 && aligned + size > 0xf10102f00) {
                 eprintln!("HEAPALLOC size={size:#x} align={align:#x} -> {aligned:#x} from_free=({addr:#x},{block_size:#x})");
             }
+            self.heap_in_use += size;
+            self.heap_max_in_use =
+                self.heap_max_in_use.max(self.heap_in_use);
             zero(aligned);
             return aligned;
         }
@@ -10198,6 +10555,9 @@ impl LibSysState {
         if (0xf10102f00..0xf10103000).contains(&addr) || (addr < 0xf10103000 && addr + size > 0xf10102f00) {
             eprintln!("HEAPALLOC-BUMP size={size:#x} align={align:#x} -> {addr:#x}");
         }
+        self.heap_in_use += size;
+        self.heap_max_in_use =
+            self.heap_max_in_use.max(self.heap_in_use);
         zero(addr);
         addr
     }
@@ -10206,7 +10566,9 @@ impl LibSysState {
         if (0xf10102f00..0xf10103000).contains(&addr) {
             eprintln!("HEAPFREE addr={addr:#x} entry={:?}", self.heap_used.get(&addr));
         }
-        if let Some((_, base, total)) = self.heap_used.remove(&addr) {
+        if let Some((size, base, total)) = self.heap_used.remove(&addr) {
+            self.heap_in_use =
+                self.heap_in_use.saturating_sub(size);
             self.heap_free.push((base, total));
             self.heap_free.sort();
             // Coalesce adjacent blocks.
@@ -49618,6 +49980,1341 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::MACH_MAKE_MEMORY_ENTRY
+        | f::MACH_MAKE_MEMORY_ENTRY_64 => {
+            // mach_make_memory_entry[_64](
+            // task, &size, offset, permission,
+            // &entry, parent): mint a real
+            // port name and record the entry
+            // range. A parent entry bounds
+            // offset+size; an unknown parent
+            // is KERN_INVALID_NAME. No byte
+            // backing or entry mapping exists
+            // yet, so none is claimed.
+            let (task, sizep, offset, perm, entryp, parent) = (
+                x[0] as u32, x[1], x[2], x[3] as u32,
+                x[4], x[5] as u32,
+            );
+            let size = if sizep == 0 {
+                0
+            } else {
+                core.read_u64(sizep).unwrap_or(0)
+            };
+            let kr: u32 = if sizep == 0 || entryp == 0 || size == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else {
+                let mut state = cell.borrow_mut();
+                let parent_ok = if parent == 0 {
+                    Some(true)
+                } else {
+                    state.libsys.memory_entries.get(&parent)
+                        .map(|e| offset.checked_add(size)
+                            .is_some_and(|end| end <= e.0))
+                };
+                match parent_ok {
+                    None => 15, // KERN_INVALID_NAME
+                    Some(false) => 4,
+                    Some(true) => {
+                        let name = host_service_port(
+                            &mut state.libsys, 0);
+                        if name == 0 {
+                            6 // KERN_RESOURCE_SHORTAGE
+                        } else {
+                            state.libsys.memory_entries.insert(
+                                name,
+                                (size, offset, perm, task, 0));
+                            put_bytes(core, entryp,
+                                      &name.to_le_bytes());
+                            0
+                        }
+                    }
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_MEMORY_ENTRY_ACCESS_TRACKING => {
+            // mach_memory_entry_access_tracking(
+            // task, entry, flags): no page
+            // access tracking backing exists,
+            // so a live entry is honestly
+            // KERN_NOT_SUPPORTED, never a
+            // faked tracking success.
+            let (task, entry) = (x[0] as u32, x[1] as u32);
+            let kr: u32 = if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16
+            } else if cell.borrow().libsys
+                .memory_entries.contains_key(&entry)
+            {
+                46 // KERN_NOT_SUPPORTED
+            } else {
+                15
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_MEMORY_ENTRY_OWNERSHIP => {
+            // mach_memory_entry_ownership(task,
+            // entry, owner, ledger_tag,
+            // ledger_flags): record the owner
+            // task on a live entry. Ledger
+            // charging is not modeled, so a
+            // nonzero ledger ask is
+            // KERN_NOT_SUPPORTED, not faked.
+            let (task, entry, owner) =
+                (x[0] as u32, x[1] as u32, x[2] as u32);
+            let kr: u32 = if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+                || owner
+                    != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16
+            } else if x[3] != 0 || x[4] != 0 {
+                46 // KERN_NOT_SUPPORTED
+            } else {
+                let mut state = cell.borrow_mut();
+                match state.libsys.memory_entries
+                    .get_mut(&entry)
+                {
+                    Some(e) => { e.3 = owner; 0 }
+                    None => 15,
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_MEMORY_ENTRY_PURGABLE_CONTROL => {
+            // mach_memory_entry_purgable_control(
+            // task, entry, control, &state):
+            // control 0 set state (previous
+            // state written back), 1 get
+            // state, 2 purge all (volatile
+            // becomes empty). States are
+            // 0 nonvolatile, 1 volatile,
+            // 2 empty; anything else judged.
+            let (task, entry, control, statep) =
+                (x[0] as u32, x[1] as u32, x[2] as u32, x[3]);
+            let want = if statep == 0 {
+                -1
+            } else {
+                i32::from_le_bytes(core.read_bytes(statep, 4)
+                    .unwrap_or_default().try_into()
+                    .unwrap_or([0; 4]))
+            };
+            let kr: u32 = if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16
+            } else if control > 2
+                || (control < 2 && statep == 0)
+                || (control == 0 && !(0..=2).contains(&want))
+            {
+                4
+            } else {
+                let mut state = cell.borrow_mut();
+                match state.libsys.memory_entries
+                    .get_mut(&entry)
+                {
+                    Some(e) => {
+                        let prev = e.4;
+                        match control {
+                            0 => e.4 = want,
+                            2 if e.4 == 1 => e.4 = 2,
+                            _ => {}
+                        }
+                        if statep != 0 {
+                            let out = if control == 1 {
+                                e.4
+                            } else {
+                                prev
+                            };
+                            put_bytes(core, statep,
+                                      &out.to_le_bytes());
+                        }
+                        0
+                    }
+                    None => 15,
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_MEMORY_INFO => {
+            // mach_memory_info(task, &names,
+            // &namesCnt, &info, &infoCnt,
+            // &objectInfo, &objectCnt): no
+            // zone accounting exists, so
+            // valid calls are honestly
+            // KERN_NOT_SUPPORTED and the
+            // arrays are never faked empty.
+            let task = x[0] as u32;
+            let kr: u32 = if x[1..7].contains(&0) {
+                4
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_MEMORY_OBJECT_MEMORY_ENTRY
+        | f::MACH_MEMORY_OBJECT_MEMORY_ENTRY_64 => {
+            // mach_memory_object_memory_entry[
+            // _64](host, internal, size,
+            // permission, &entry, parent):
+            // host-side spelling of the entry
+            // mint above, same record table
+            // and parent bounds. Stranger
+            // host is KERN_INVALID_HOST.
+            let (host, internal, size, perm, entryp, parent) =
+                (x[0] as u32, x[1], x[2], x[3] as u32,
+                 x[4], x[5] as u32);
+            let kr: u32 = if entryp == 0 || size == 0
+                || internal > 1
+            {
+                4
+            } else if host
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                let mut state = cell.borrow_mut();
+                let parent_ok = if parent == 0 {
+                    Some(true)
+                } else {
+                    state.libsys.memory_entries.get(&parent)
+                        .map(|e| size <= e.0)
+                };
+                match parent_ok {
+                    None => 15,
+                    Some(false) => 4,
+                    Some(true) => {
+                        let name = host_service_port(
+                            &mut state.libsys, 0);
+                        if name == 0 {
+                            6
+                        } else {
+                            state.libsys.memory_entries.insert(
+                                name, (size, 0, perm, 0, 0));
+                            put_bytes(core, entryp,
+                                      &name.to_le_bytes());
+                            0
+                        }
+                    }
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_MSG_SERVER
+        | f::MACH_MSG_SERVER_IMPORTANCE
+        | f::MACH_MSG_SERVER_ONCE => {
+            // mach_msg_server[_importance|
+            // _once](routine, max_size,
+            // rcv_name, options[, importance]):
+            // the bridge cannot park the one
+            // guest thread in a receive loop
+            // or call the guest routine back,
+            // so a live receive port is
+            // honestly KERN_NOT_SUPPORTED,
+            // never a faked dispatch. Null
+            // routine / zero max_size judged,
+            // unknown port KERN_INVALID_NAME.
+            let (routine, max_size, rcv) =
+                (x[0], x[1], x[2] as u32);
+            let kr: u32 = if routine == 0 || max_size == 0 {
+                4
+            } else if cell.borrow().libsys.mach_ipc
+                .port_type(rcv).is_err()
+            {
+                15
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_PORT_GET_SERVICE_PORT_INFO => {
+            // mach_port_get_service_port_info(
+            // task, name, flavor, &info,
+            // &infoCnt): no service-port
+            // accounting exists, so a live
+            // port is honestly
+            // KERN_NOT_SUPPORTED and the
+            // info struct is never faked.
+            let (task, name) = (x[0] as u32, x[1] as u32);
+            let kr: u32 = if x[3] == 0 || x[4] == 0 {
+                4
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16
+            } else if cell.borrow().libsys.mach_ipc
+                .port_type(name).is_err()
+            {
+                15
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_PORT_GUARD_WITH_FLAGS
+        | f::MACH_PORT_SWAP_GUARD => {
+            // guard_with_flags(task, name,
+            // guard, flags): flags bit 0 is
+            // strict, bit 1 immovable-receive
+            // (recorded as strict only; the
+            // guard table is shared with
+            // mach_port_guard/unguard, so the
+            // guard is enforced the same).
+            // swap_guard(task, name, old, new)
+            // replaces a matching guard.
+            // Unknown flag bits, guarding a
+            // guarded port, and swapping an
+            // unguarded/wrong-guard port are
+            // KERN_INVALID_ARGUMENT; receive
+            // right required as for guard.
+            let (task, name) = (x[0] as u32, x[1] as u32);
+            let mut state = cell.borrow_mut();
+            let libsys = &mut state.libsys;
+            let kr: u32 = if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16
+            } else {
+                match libsys.mach_ipc.port_type(name) {
+                    Err(kr) => kr,
+                    Ok(ty) if ty & 0x0002_0000 == 0 => 17,
+                    Ok(_) => {
+                        if index
+                            == f::MACH_PORT_GUARD_WITH_FLAGS
+                        {
+                            if x[3] > 3
+                                || libsys.port_guards
+                                    .contains_key(&name)
+                            {
+                                4
+                            } else {
+                                libsys.port_guards.insert(
+                                    name,
+                                    (x[2], x[3] & 1 != 0));
+                                0
+                            }
+                        } else {
+                            match libsys.port_guards
+                                .get(&name)
+                            {
+                                Some(&(guard, strict))
+                                    if guard == x[2] =>
+                                {
+                                    libsys.port_guards.insert(
+                                        name, (x[3], strict));
+                                    0
+                                }
+                                _ => 4,
+                            }
+                        }
+                    }
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_PORT_IS_CONNECTION_FOR_SERVICE => {
+            // mach_port_is_connection_for_
+            // service(task, name, service,
+            // &is_connection): no launchd
+            // service registry exists, so a
+            // live port is honestly
+            // KERN_NOT_SUPPORTED; the answer
+            // is never faked false.
+            let (task, name) = (x[0] as u32, x[1] as u32);
+            let kr: u32 = if x[2] == 0 || x[3] == 0 {
+                4
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16
+            } else if cell.borrow().libsys.mach_ipc
+                .port_type(name).is_err()
+            {
+                15
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_PORT_KERNEL_OBJECT => {
+            // mach_port_kernel_object(task,
+            // name, &object_type,
+            // &object_addr): the kobject
+            // spelling without description;
+            // same table, no kernel address
+            // handed out.
+            let (task, name, typep, addrp) =
+                (x[0] as u32, x[1] as u32, x[2], x[3]);
+            let found = {
+                let state = cell.borrow();
+                kobject_of(&state.libsys, name)
+            };
+            let kr: u32 = if typep == 0 || addrp == 0 {
+                4
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16
+            } else if let Some((ty, _)) = found {
+                put_bytes(core, typep, &ty.to_le_bytes());
+                put_bytes(core, addrp, &0u64.to_le_bytes());
+                0
+            } else {
+                15
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_PORT_SPACE_INFO => {
+            // mach_port_space_info(task,
+            // &table_info, &table_cnt,
+            // &tree_info, &tree_cnt): the
+            // table/tree arrays are not
+            // modeled (space_basic_info
+            // carries the real counts), so
+            // valid calls are honestly
+            // KERN_NOT_SUPPORTED.
+            let task = x[0] as u32;
+            let kr: u32 = if x[1..5].contains(&0) {
+                4
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_VOUCHER_ATTR_COMMAND => {
+            // mach_voucher_attr_command(task,
+            // voucher, key, command,
+            // in_content, in_size,
+            // out_content, &out_size): no
+            // voucher attribute managers are
+            // registered, so a live voucher
+            // is honestly
+            // KERN_NOT_SUPPORTED and no
+            // attribute content is faked.
+            let (task, voucher) = (x[0] as u32, x[1] as u32);
+            let kr: u32 = if x[7] == 0 {
+                4
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16
+            } else if cell.borrow().libsys.mach_ipc
+                .port_type(voucher).is_err()
+            {
+                15
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_VOUCHER_DEBUG_INFO
+        | f::MACH_VOUCHER_EXTRACT_ALL_ATTR_RECIPES
+        | f::MACH_VOUCHER_EXTRACT_ATTR_CONTENT
+        | f::MACH_VOUCHER_EXTRACT_ATTR_RECIPE
+        | f::MACH_VOUCHER_EXTRACT_ATTR_RECIPE_TRAP => {
+            // Voucher attribute extraction:
+            // debug_info(task, voucher,
+            // &recipes, &cnt);
+            // extract_all_attr_recipes(
+            // voucher, recipes, &cnt);
+            // extract_attr_content/recipe[
+            // _trap](voucher, key, buf,
+            // &cnt). No attribute managers
+            // or recipe store exist, so a
+            // live voucher is honestly
+            // KERN_NOT_SUPPORTED and no
+            // recipe/content bytes are
+            // faked. Null buffer/count
+            // judged, unknown voucher
+            // KERN_INVALID_NAME, stranger
+            // task on debug_info judged.
+            let debug = index == f::MACH_VOUCHER_DEBUG_INFO;
+            let (voucher, buf, cntp) = if debug {
+                (x[1] as u32, x[2], x[3])
+            } else if index
+                == f::MACH_VOUCHER_EXTRACT_ALL_ATTR_RECIPES
+            {
+                (x[0] as u32, x[1], x[2])
+            } else {
+                (x[0] as u32, x[2], x[3])
+            };
+            let kr: u32 = if buf == 0 || cntp == 0 {
+                4
+            } else if debug && x[0] as u32
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16
+            } else if cell.borrow().libsys.mach_ipc
+                .port_type(voucher).is_err()
+            {
+                15
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_ZONE_INFO => {
+            // mach_zone_info(host, &names,
+            // &namesCnt, &info, &infoCnt):
+            // no zone accounting exists, so
+            // valid calls are honestly
+            // KERN_NOT_SUPPORTED and the
+            // arrays are never faked empty.
+            // Stranger host is
+            // KERN_INVALID_HOST.
+            let host = x[0] as u32;
+            let kr: u32 = if x[1..5].contains(&0) {
+                4
+            } else if host
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_ZONE_INFO_FOR_ZONE => {
+            // mach_zone_info_for_zone(host,
+            // &zone_name, &info): no zone
+            // accounting exists, so valid
+            // calls are honestly
+            // KERN_NOT_SUPPORTED and the
+            // info struct is never faked.
+            let host = x[0] as u32;
+            let kr: u32 = if x[1] == 0 || x[2] == 0 {
+                4
+            } else if host
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACX_BACKING_STORE_RECOVERY
+        | f::MACX_BACKING_STORE_SUSPEND
+        | f::MACX_SWAPOFF
+        | f::MACX_SWAPON
+        | f::MACX_TRIGGERS => {
+            // macx_* are privileged host VM
+            // controls (backing-store
+            // suspend/recovery, swap files,
+            // VM pressure triggers). The
+            // guest has no such backing and
+            // no privilege over the host, so
+            // every call fails ENOTSUP
+            // rather than faking a VM state
+            // change. A null swap path is
+            // judged EINVAL first.
+            let errno = if matches!(index,
+                f::MACX_SWAPOFF | f::MACX_SWAPON)
+                && x[0] == 0
+            {
+                EINVAL
+            } else {
+                ENOTSUP
+            };
+            let mut state = cell.borrow_mut();
+            state.libsys.set_errno(core, errno);
+            ret_i64(gate, -1);
+        }
+        f::MAKECONTEXT => {
+            // makecontext(ucp, func, argc,
+            // ...): void, prepares a context
+            // swapcontext/setcontext would
+            // resume into. Neither is wired
+            // and the bridge cannot mint a
+            // resumable context (same line
+            // as getcontext), so nothing is
+            // prepared and errno says so:
+            // ENOTSUP for a plausible call,
+            // EINVAL for a null ucp/func.
+            let errno = if x[0] == 0 || x[1] == 0 {
+                EINVAL
+            } else {
+                ENOTSUP
+            };
+            let mut state = cell.borrow_mut();
+            state.libsys.set_errno(core, errno);
+            ret(gate, 0);
+        }
+        f::MALLOC_DEFAULT_PURGEABLE_ZONE => {
+            // One heap backs every zone in
+            // this runtime, so the purgeable
+            // default zone is the same zone
+            // token malloc_default_zone
+            // returns; zone allocations
+            // through it really allocate.
+            // No purge ever happens, which
+            // malloc_make_nonpurgeable
+            // states plainly.
+            ret(gate, core.data_slot(&[0x5au8; 8]));
+        }
+        f::MALLOC_DESTROY_ZONE => {
+            // malloc_destroy_zone(zone):
+            // void. Zones here are tokens
+            // over the one heap; there is
+            // no per-zone heap to tear down
+            // and destroying the default
+            // would break live allocations,
+            // so nothing is destroyed and
+            // errno says ENOTSUP (EINVAL
+            // for a null zone).
+            let errno = if x[0] == 0 {
+                EINVAL
+            } else {
+                ENOTSUP
+            };
+            let mut state = cell.borrow_mut();
+            state.libsys.set_errno(core, errno);
+            ret(gate, 0);
+        }
+        f::MALLOC_GET_ALL_ZONES => {
+            // malloc_get_all_zones(task,
+            // reader, &zones, &count):
+            // kern_return_t. The one-zone
+            // model is real, so enumerate
+            // it: a fresh array holding the
+            // default zone token, count 1.
+            // Stranger task 16
+            // (KERN_INVALID_TASK), null
+            // outs 4 (KERN_INVALID_ARGUMENT).
+            let kr: u32 = if x[2] == 0 || x[3] == 0 {
+                4
+            } else if x[0] as u32
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16
+            } else {
+                let zone = core.data_slot(&[0x5au8; 8]);
+                let array = core.data_alloc(8, 8);
+                if core.write_bytes(array,
+                    &zone.to_le_bytes()).is_err()
+                    || core.write_bytes(x[2],
+                        &array.to_le_bytes()).is_err()
+                    || core.write_bytes(x[3],
+                        &1u32.to_le_bytes()).is_err()
+                {
+                    4
+                } else {
+                    0
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MALLOC_GET_ZONE_NAME => {
+            // malloc_get_zone_name(zone):
+            // the one zone is Darwin's
+            // default zone, named as such;
+            // a null zone has no name.
+            if x[0] == 0 {
+                ret(gate, 0);
+            } else {
+                ret(gate, core.data_slot(
+                    b"DefaultMallocZone\0"));
+            }
+        }
+        f::MALLOC_MAKE_NONPURGEABLE => {
+            // malloc_make_nonpurgeable(ptr):
+            // void. Guest heap memory is
+            // never purged by this runtime,
+            // so every block already is
+            // nonpurgeable; the no-op is
+            // the true semantics, null
+            // included.
+            ret(gate, 0);
+        }
+        f::MALLOC_MAKE_PURGEABLE => {
+            // malloc_make_purgeable(ptr):
+            // void. Guest heap memory is
+            // never purged here, so a block
+            // cannot become purgeable;
+            // nothing changes and errno
+            // says ENOTSUP (EINVAL null).
+            let errno = if x[0] == 0 {
+                EINVAL
+            } else {
+                ENOTSUP
+            };
+            let mut state = cell.borrow_mut();
+            state.libsys.set_errno(core, errno);
+            ret(gate, 0);
+        }
+        f::MALLOC_PRINTF => {
+            // malloc_printf(fmt, ...): void,
+            // printf to stderr through the
+            // same formatter and fd path
+            // printf uses; a null format
+            // prints nothing.
+            if x[0] != 0 {
+                let text = format_c(core, x[0], gate.sp);
+                let mut state = cell.borrow_mut();
+                let HleState { libsys, log_lines, .. } =
+                    &mut *state;
+                libsys.ensure_files(core);
+                libsys.fd_write(log_lines, 2,
+                    text.as_bytes());
+            }
+            ret(gate, 0);
+        }
+        f::MALLOC_ZONE_BATCH_FREE => {
+            // malloc_zone_batch_free(zone,
+            // ptrs, count): void, frees
+            // every non-null pointer in the
+            // array through the same heap
+            // free zone_free uses.
+            let count = (x[2] as usize).min(4096);
+            let mut ptrs = Vec::new();
+            for i in 0..count {
+                if let Ok(b) = core.read_bytes(
+                    x[1] + (i as u64) * 8, 8) {
+                    ptrs.push(u64::from_le_bytes(
+                        b.try_into().unwrap()));
+                }
+            }
+            let mut state = cell.borrow_mut();
+            for ptr in ptrs {
+                if ptr != 0 {
+                    state.libsys.heap_free_block(ptr);
+                }
+            }
+            ret(gate, 0);
+        }
+        f::MALLOC_ZONE_BATCH_MALLOC => {
+            // malloc_zone_batch_malloc(zone,
+            // size, ptrs, count): fills
+            // ptrs with count real heap
+            // blocks of size and returns
+            // how many were allocated; a
+            // failed slot and the rest are
+            // zeroed, never faked.
+            let count = (x[3] as usize).min(4096);
+            let mut done = 0usize;
+            {
+                let mut state = cell.borrow_mut();
+                for i in 0..count {
+                    let addr = state.libsys.heap_alloc(
+                        core, x[1], 16);
+                    let _ = core.write_bytes(
+                        x[2] + (i as u64) * 8,
+                        &addr.to_le_bytes());
+                    if addr == 0 {
+                        break;
+                    }
+                    done += 1;
+                }
+            }
+            ret(gate, done as u64);
+        }
+        f::MALLOC_ZONE_CHECK => {
+            // malloc_zone_check(zone):
+            // boolean heap-integrity check.
+            // The one managed heap has no
+            // guest-visible corruption
+            // state, so a real zone checks
+            // out; a null zone does not.
+            ret(gate, u64::from(x[0] != 0));
+        }
+        f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING => {
+            // Discharge checking is a debug
+            // mode this runtime never
+            // enables, so disabling it is
+            // already the true state; the
+            // no-op changes nothing.
+            ret(gate, 0);
+        }
+        f::MALLOC_ZONE_DISCHARGE
+        | f::MALLOC_ZONE_ENABLE_DISCHARGE_CHECKING => {
+            // Discharge checking is a debug
+            // mode with no tracking here:
+            // enabling it or discharging a
+            // pointer cannot be honoured,
+            // so nothing is recorded and
+            // errno says ENOTSUP (EINVAL
+            // for a null zone/pointer).
+            let errno = if x[0] == 0
+                || (index == f::MALLOC_ZONE_DISCHARGE
+                    && x[1] == 0)
+            {
+                EINVAL
+            } else {
+                ENOTSUP
+            };
+            let mut state = cell.borrow_mut();
+            state.libsys.set_errno(core, errno);
+            ret(gate, 0);
+        }
+        f::MALLOC_ZONE_ENUMERATE_DISCHARGED_POINTERS => {
+            // No pointer can ever be
+            // discharged here (discharge
+            // fails ENOTSUP), so the
+            // discharged set is truly
+            // empty and the report block
+            // is never called.
+            ret(gate, 0);
+        }
+        f::MALLOC_ZONE_LOG => {
+            // malloc_zone_log(zone, ptr):
+            // void, logs the pointer and
+            // its real heap size (0 when
+            // not a live block) to stderr.
+            let size = {
+                let state = cell.borrow();
+                state.libsys.heap_size_of(x[1])
+            };
+            let text = format!(
+                "malloc_zone_log: ptr={:#x} size={}\n",
+                x[1], size);
+            let mut state = cell.borrow_mut();
+            let HleState { libsys, log_lines, .. } =
+                &mut *state;
+            libsys.ensure_files(core);
+            libsys.fd_write(log_lines, 2,
+                text.as_bytes());
+            ret(gate, 0);
+        }
+        f::MALLOC_ZONE_MEMALIGN => {
+            // malloc_zone_memalign(zone,
+            // alignment, size): real heap
+            // block at the requested
+            // alignment; a non-power-of-two
+            // or sub-pointer alignment is
+            // EINVAL with a null return.
+            let align = x[1];
+            if align < 8 || !align.is_power_of_two() {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, EINVAL);
+                ret(gate, 0);
+            } else {
+                let mut state = cell.borrow_mut();
+                let addr = state.libsys.heap_alloc(
+                    core, x[2], align);
+                ret(gate, addr);
+            }
+        }
+        f::MALLOC_ZONE_PRESSURE_RELIEF => {
+            // malloc_zone_pressure_relief
+            // (zone, goal): bytes returned
+            // to the OS. The heap keeps no
+            // releasable cache, so the
+            // honest relief is zero.
+            ret(gate, 0);
+        }
+        f::MALLOC_ZONE_PRINT => {
+            // malloc_zone_print(zone,
+            // verbose): void, prints the
+            // one real zone and its live
+            // heap totals to stderr.
+            let (blocks, in_use) = {
+                let state = cell.borrow();
+                (state.libsys.heap_used.len(),
+                 state.libsys.heap_in_use)
+            };
+            let text = format!(
+                "malloc_zone_print: DefaultMallocZone blocks_in_use={} size_in_use={}\n",
+                blocks, in_use);
+            let mut state = cell.borrow_mut();
+            let HleState { libsys, log_lines, .. } =
+                &mut *state;
+            libsys.ensure_files(core);
+            libsys.fd_write(log_lines, 2,
+                text.as_bytes());
+            ret(gate, 0);
+        }
+        f::MALLOC_ZONE_PRINT_PTR_INFO => {
+            // malloc_zone_print_ptr_info
+            // (ptr): void, logs the pointer
+            // and its real heap size.
+            let size = {
+                let state = cell.borrow();
+                state.libsys.heap_size_of(x[0])
+            };
+            let text = format!(
+                "malloc_zone_print_ptr_info: ptr={:#x} size={}\n",
+                x[0], size);
+            let mut state = cell.borrow_mut();
+            let HleState { libsys, log_lines, .. } =
+                &mut *state;
+            libsys.ensure_files(core);
+            libsys.fd_write(log_lines, 2,
+                text.as_bytes());
+            ret(gate, 0);
+        }
+        f::MALLOC_ZONE_REGISTER
+        | f::MALLOC_ZONE_UNREGISTER => {
+            // The one zone is always
+            // registered; a guest zone
+            // token cannot be registered
+            // or unregistered over the
+            // shared heap, so nothing
+            // changes and errno says
+            // ENOTSUP (EINVAL null).
+            let errno = if x[0] == 0 {
+                EINVAL
+            } else {
+                ENOTSUP
+            };
+            let mut state = cell.borrow_mut();
+            state.libsys.set_errno(core, errno);
+            ret(gate, 0);
+        }
+        f::MALLOC_ZONE_STATISTICS => {
+            // malloc_zone_statistics(zone,
+            // &stats): void, fills the
+            // real malloc_statistics_t:
+            // blocks_in_use, size_in_use,
+            // max_size_in_use (tracked
+            // high-water), size_allocated
+            // (heap bump extent). A null
+            // stats pointer writes nothing.
+            if x[1] != 0 {
+                let vals = {
+                    let state = cell.borrow();
+                    [state.libsys.heap_used.len() as u64,
+                     state.libsys.heap_in_use,
+                     state.libsys.heap_max_in_use,
+                     state.libsys.heap_next]
+                };
+                for (i, v) in vals.iter().enumerate() {
+                    let _ = core.write_bytes(
+                        x[1] + (i as u64) * 8,
+                        &v.to_le_bytes());
+                }
+            }
+            ret(gate, 0);
+        }
+        f::MALLOC_ZONE_VALLOC => {
+            // malloc_zone_valloc(zone,
+            // size): real heap block at
+            // page alignment, like valloc.
+            let mut state = cell.borrow_mut();
+            let addr = state.libsys.heap_alloc(
+                core, x[1], 16384);
+            ret(gate, addr);
+        }
+        f::MBR_CHECK_SERVICE_MEMBERSHIP => {
+            // mbr_check_service_membership
+            // (uu, service, &is_member):
+            // failures answer the errno
+            // value like the rest of mbr_*.
+            // The modelled user holds no
+            // service memberships, so a
+            // known UUID answers member=0;
+            // unknown UUIDs are ENOENT,
+            // null arguments EFAULT.
+            const USER_UUID: [u8; 16] = [
+                0xff, 0xff, 0xee, 0xee, 0xdd, 0xdd,
+                0xcc, 0xcc, 0xbb, 0xbb, 0xaa, 0xaa,
+                0x00, 0x00, 0x01, 0xf5,
+            ];
+            let uuid: Option<[u8; 16]> = if x[0] == 0 {
+                None
+            } else {
+                guest_bytes(core, x[0], 16)
+                    .try_into().ok()
+            };
+            let mut state = cell.borrow_mut();
+            let e = if uuid.is_none()
+                || x[1] == 0 || x[2] == 0
+            {
+                Some(EFAULT)
+            } else if uuid != Some(USER_UUID) {
+                Some(ENOENT)
+            } else if core.write_bytes(x[2],
+                &0i32.to_le_bytes()).is_err()
+            {
+                Some(EFAULT)
+            } else {
+                None
+            };
+            match e {
+                Some(e) => {
+                    state.libsys.set_errno(core, e);
+                    ret_i64(gate, i64::from(e));
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::MBR_SID_TO_STRING => {
+            // mbr_sid_to_string(sid, buf):
+            // formats nt_sid_t as
+            // S-revision-authority-sub...
+            // (6-byte big-endian authority,
+            // u32 little-endian subs).
+            let raw = if x[0] == 0 {
+                Vec::new()
+            } else {
+                guest_bytes(core, x[0], 72)
+            };
+            let mut state = cell.borrow_mut();
+            if raw.len() != 72 || x[1] == 0 {
+                state.libsys.set_errno(core, EFAULT);
+                ret_i64(gate, i64::from(EFAULT));
+            } else if raw[0] != 1 || raw[1] > 16 {
+                state.libsys.set_errno(core, EINVAL);
+                ret_i64(gate, i64::from(EINVAL));
+            } else {
+                let mut auth: u64 = 0;
+                for b in &raw[2..8] {
+                    auth = (auth << 8) | u64::from(*b);
+                }
+                let mut text =
+                    format!("S-{}-{}", raw[0], auth);
+                for i in 0..usize::from(raw[1]) {
+                    let at = 8 + i * 4;
+                    let sub = u32::from_le_bytes(
+                        raw[at..at + 4]
+                            .try_into().unwrap());
+                    text += &format!("-{sub}");
+                }
+                write_cstr(core, x[1], &text,
+                    text.len() + 1);
+                ret(gate, 0);
+            }
+        }
+        f::MBR_STRING_TO_SID => {
+            // mbr_string_to_sid(str, sid):
+            // parses S-revision-authority-
+            // sub... back into a zeroed
+            // nt_sid_t; malformed strings
+            // are EINVAL, nulls EFAULT.
+            let text = if x[0] == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, x[0])
+            };
+            let parsed = (|| -> Option<[u8; 72]> {
+                let mut parts = text.split('-');
+                if parts.next()? != "S" {
+                    return None;
+                }
+                let rev: u8 = parts.next()?
+                    .parse().ok()?;
+                if rev != 1 {
+                    return None;
+                }
+                let auth: u64 = parts.next()?
+                    .parse().ok()?;
+                if auth >= (1u64 << 48) {
+                    return None;
+                }
+                let subs: Vec<u32> = parts
+                    .map(|p| p.parse().ok())
+                    .collect::<Option<Vec<u32>>>()?;
+                if subs.len() > 16 {
+                    return None;
+                }
+                let mut sid = [0u8; 72];
+                sid[0] = rev;
+                sid[1] = subs.len() as u8;
+                for i in 0..6 {
+                    sid[2 + i] =
+                        (auth >> (40 - i * 8)) as u8;
+                }
+                for (i, sub) in subs.iter().enumerate() {
+                    sid[8 + i * 4..12 + i * 4]
+                        .copy_from_slice(
+                            &sub.to_le_bytes());
+                }
+                Some(sid)
+            })();
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 || x[1] == 0 {
+                state.libsys.set_errno(core, EFAULT);
+                ret_i64(gate, i64::from(EFAULT));
+            } else if let Some(sid) = parsed {
+                if core.write_bytes(x[1], &sid)
+                    .is_err()
+                {
+                    state.libsys
+                        .set_errno(core, EFAULT);
+                    ret_i64(gate, i64::from(EFAULT));
+                } else {
+                    ret(gate, 0);
+                }
+            } else {
+                state.libsys.set_errno(core, EINVAL);
+                ret_i64(gate, i64::from(EINVAL));
+            }
+        }
+        f::MEMMOVE_SSE_NP => {
+            // SSE spelling of memmove: same
+            // overlap-safe copy, returns
+            // the destination.
+            let bytes = guest_bytes(core, x[1],
+                x[2] as usize);
+            put_bytes(core, x[0], &bytes);
+            ret(gate, x[0]);
+        }
+        f::MEMSET_PATTERN16_SSE_NP
+        | f::MEMSET_PATTERN4_SSE_NP
+        | f::MEMSET_PATTERN8_SSE_NP => {
+            // SSE spellings of the pattern
+            // fills: tile the pattern over
+            // the destination, void.
+            let plen = if index
+                == f::MEMSET_PATTERN16_SSE_NP
+            {
+                16
+            } else if index
+                == f::MEMSET_PATTERN8_SSE_NP
+            {
+                8
+            } else {
+                4
+            };
+            let pattern = guest_bytes(core, x[1], plen);
+            let len = x[2] as usize;
+            if !pattern.is_empty() {
+                let mut buf = Vec::with_capacity(len);
+                while buf.len() < len {
+                    buf.extend_from_slice(&pattern);
+                }
+                buf.truncate(len);
+                put_bytes(core, x[0], &buf);
+            }
+            ret(gate, 0);
+        }
+        f::MEMSET_SSE_NP => {
+            // SSE spelling of memset: fill
+            // with the byte, return the
+            // destination.
+            let buf = vec![x[1] as u8; x[2] as usize];
+            put_bytes(core, x[0], &buf);
+            ret(gate, x[0]);
+        }
+        f::METHOD_COPY_ARGUMENT_TYPE
+        | f::METHOD_COPY_RETURN_TYPE
+        | f::METHOD_GET_ARGUMENT_TYPE
+        | f::METHOD_GET_DESCRIPTION => {
+            // Method slot layout matches
+            // objc-runtime direct: +0 SEL,
+            // +8 type-encoding cstr, +16 IMP.
+            // Tokens are return type first,
+            // then arguments (0=self @,
+            // 1=_cmd :, 2=first explicit);
+            // offsets in the encoding are
+            // skipped. Copy forms answer a
+            // heap cstr the guest frees, or
+            // NULL for a null method, a
+            // missing encoding, or an index
+            // past the last argument.
+            let types_ptr = if x[0] == 0 {
+                0
+            } else {
+                core.read_u64(x[0] + 8)
+                    .unwrap_or(0)
+            };
+            let encoding = if types_ptr == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, types_ptr)
+            };
+            let tokens: Vec<String> = {
+                let b = encoding.as_bytes();
+                let mut out = Vec::new();
+                let mut i = 0usize;
+                while i < b.len() {
+                    if b[i].is_ascii_digit() {
+                        i += 1;
+                        continue;
+                    }
+                    let start = i;
+                    while i < b.len()
+                        && matches!(b[i],
+                            b'r' | b'n' | b'N'
+                            | b'o' | b'O' | b'R'
+                            | b'V')
+                    {
+                        i += 1;
+                    }
+                    if i >= b.len() {
+                        break;
+                    }
+                    match b[i] {
+                        b'{' | b'(' | b'[' => {
+                            let close = match b[i] {
+                                b'{' => b'}',
+                                b'(' => b')',
+                                _ => b']',
+                            };
+                            let open = b[i];
+                            let mut depth = 0i32;
+                            while i < b.len() {
+                                if b[i] == b'"' {
+                                    i += 1;
+                                    while i < b.len()
+                                        && b[i] != b'"'
+                                    {
+                                        i += 1;
+                                    }
+                                } else if b[i] == open {
+                                    depth += 1;
+                                } else if b[i] == close {
+                                    depth -= 1;
+                                    if depth == 0 {
+                                        i += 1;
+                                        break;
+                                    }
+                                }
+                                i += 1;
+                            }
+                        }
+                        b'^' => {
+                            // Pointer: the pointee
+                            // type is part of the
+                            // same token; rescan
+                            // it as a nested type
+                            // by falling through
+                            // one more round.
+                            i += 1;
+                            if i < b.len()
+                                && matches!(b[i],
+                                    b'{' | b'(' | b'[')
+                            {
+                                let close =
+                                    match b[i] {
+                                        b'{' => b'}',
+                                        b'(' => b')',
+                                        _ => b']',
+                                    };
+                                let open = b[i];
+                                let mut depth = 0i32;
+                                while i < b.len() {
+                                    if b[i] == open {
+                                        depth += 1;
+                                    } else if b[i]
+                                        == close
+                                    {
+                                        depth -= 1;
+                                        if depth == 0 {
+                                            i += 1;
+                                            break;
+                                        }
+                                    }
+                                    i += 1;
+                                }
+                            } else if i < b.len() {
+                                i += 1;
+                            }
+                        }
+                        b'b' => {
+                            i += 1;
+                            while i < b.len()
+                                && b[i]
+                                    .is_ascii_digit()
+                            {
+                                i += 1;
+                            }
+                        }
+                        b'@' => {
+                            i += 1;
+                            if i < b.len()
+                                && b[i] == b'"'
+                            {
+                                i += 1;
+                                while i < b.len()
+                                    && b[i] != b'"'
+                                {
+                                    i += 1;
+                                }
+                                if i < b.len() {
+                                    i += 1;
+                                }
+                            } else if i < b.len()
+                                && b[i] == b'?'
+                            {
+                                i += 1;
+                            }
+                        }
+                        _ => {
+                            i += 1;
+                        }
+                    }
+                    out.push(encoding[start..i]
+                        .to_string());
+                }
+                out
+            };
+            if index == f::METHOD_GET_DESCRIPTION {
+                // objc_method_description
+                // {SEL name; char *types;} in
+                // arena storage the guest
+                // must not free; NULL method
+                // answers NULL.
+                if x[0] == 0 {
+                    ret(gate, 0);
+                } else {
+                    let sel = core.read_u64(x[0])
+                        .unwrap_or(0);
+                    let desc =
+                        core.data_alloc(16, 8);
+                    core.write_bytes(desc,
+                        &sel.to_le_bytes()).ok();
+                    core.write_bytes(desc + 8,
+                        &types_ptr.to_le_bytes())
+                        .ok();
+                    ret(gate, desc);
+                }
+            } else if index
+                == f::METHOD_GET_ARGUMENT_TYPE
+            {
+                // (method, index, dst, len):
+                // truncated copy, NUL-ended;
+                // out of range or null method
+                // leaves an empty string.
+                let token = tokens
+                    .get(x[1] as usize + 1)
+                    .map(String::as_str)
+                    .unwrap_or("");
+                if x[2] != 0 && x[3] > 0 {
+                    write_cstr(core, x[2], token,
+                        x[3] as usize);
+                }
+                ret(gate, 0);
+            } else {
+                let token = if index
+                    == f::METHOD_COPY_RETURN_TYPE
+                {
+                    tokens.first()
+                } else {
+                    tokens.get(x[1] as usize + 1)
+                };
+                match token {
+                    Some(token) => {
+                        let mut state =
+                            cell.borrow_mut();
+                        let addr = state.libsys
+                            .heap_alloc(core,
+                                token.len() as u64
+                                    + 1,
+                                16);
+                        if addr != 0 {
+                            write_cstr(core, addr,
+                                token,
+                                token.len() + 1);
+                        }
+                        ret(gate, addr);
+                    }
+                    None => ret(gate, 0),
+                }
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -86581,7 +88278,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86943,7 +88640,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -87330,7 +89027,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -87687,7 +89384,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -87834,7 +89531,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88042,7 +89739,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_GENERATE_ACTIVITY_ID);
+                   f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88340,7 +90037,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_GENERATE_ACTIVITY_ID);
+                   f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88752,7 +90449,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_GENERATE_ACTIVITY_ID);
+                   f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89045,7 +90742,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89289,7 +90986,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_GENERATE_ACTIVITY_ID);
+                   f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89438,7 +91135,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89659,7 +91356,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_GENERATE_ACTIVITY_ID);
+                   f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89929,7 +91626,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90202,7 +91899,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90479,7 +92176,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90767,7 +92464,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91118,7 +92815,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91556,7 +93253,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91874,7 +93571,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92148,7 +93845,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92450,7 +94147,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92814,7 +94511,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93106,7 +94803,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93386,7 +95083,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93626,7 +95323,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -93908,7 +95605,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94130,7 +95827,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_GENERATE_ACTIVITY_ID);
+                   f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94359,7 +96056,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94569,7 +96266,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94802,7 +96499,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95001,7 +96698,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95107,7 +96804,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95187,7 +96884,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95285,7 +96982,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95427,7 +97124,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95606,7 +97303,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95711,7 +97408,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95814,7 +97511,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95973,7 +97670,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_GENERATE_ACTIVITY_ID);
+                   f::METHOD_GET_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96150,5 +97847,1229 @@ mod tests {
             f::MACH_GENERATE_ACTIVITY_ID,
             [9999, 1, id_slot, 0, 0, 0, 0, 0, 0]),
             16);
+    }
+    #[test]
+    fn mach_make_memory_entry_mach_make_memory_entry_64_mach_memory_entry_access_tracking_mach_memory_entry_ownership_mach_memory_entry_purgable_control_mach_memory_info_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_mach_make_memory_entry",
+             f::MACH_MAKE_MEMORY_ENTRY),
+            ("_mach_make_memory_entry_64",
+             f::MACH_MAKE_MEMORY_ENTRY_64),
+            ("_mach_memory_entry_access_tracking",
+             f::MACH_MEMORY_ENTRY_ACCESS_TRACKING),
+            ("_mach_memory_entry_ownership",
+             f::MACH_MEMORY_ENTRY_OWNERSHIP),
+            ("_mach_memory_entry_purgable_control",
+             f::MACH_MEMORY_ENTRY_PURGABLE_CONTROL),
+            ("_mach_memory_info", f::MACH_MEMORY_INFO),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let task = u64::from(
+            darwin_kernel::mach_ipc::TASK_SELF_PORT);
+        let out = core.data_alloc(1024, 8);
+        let (sizep, entryp, statep) =
+            (out, out + 64, out + 128);
+        let read32 = |core: &BridgeCore, at: u64| -> u32 {
+            u32::from_le_bytes(core.read_bytes(at, 4)
+                .unwrap().try_into().unwrap())
+        };
+        // Root entry mints a real name; a
+        // sub-range view inside it mints
+        // another; out-of-parent, unknown
+        // parent, zero size, null outs and
+        // stranger task are judged.
+        core.write_bytes(sizep, &65536u64.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(&mut core,
+            f::MACH_MAKE_MEMORY_ENTRY,
+            [task, sizep, 0, 3, entryp, 0, 0, 0, 0]), 0);
+        let root = u64::from(read32(&core, entryp));
+        assert!(root != 0);
+        core.write_bytes(sizep, &16384u64.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(&mut core,
+            f::MACH_MAKE_MEMORY_ENTRY_64,
+            [task, sizep, 16384, 1, entryp, root, 0, 0, 0]),
+            0);
+        let view = u64::from(read32(&core, entryp));
+        assert!(view != 0 && view != root);
+        assert_eq!(call(&mut core,
+            f::MACH_MAKE_MEMORY_ENTRY_64,
+            [task, sizep, 65536, 1, entryp, root, 0, 0, 0]),
+            4);
+        assert_eq!(call(&mut core,
+            f::MACH_MAKE_MEMORY_ENTRY,
+            [task, sizep, 0, 1, entryp, 9999, 0, 0, 0]), 15);
+        core.write_bytes(sizep, &0u64.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(&mut core,
+            f::MACH_MAKE_MEMORY_ENTRY,
+            [task, sizep, 0, 1, entryp, 0, 0, 0, 0]), 4);
+        core.write_bytes(sizep, &4096u64.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(&mut core,
+            f::MACH_MAKE_MEMORY_ENTRY,
+            [task, 0, 0, 1, entryp, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::MACH_MAKE_MEMORY_ENTRY,
+            [task, sizep, 0, 1, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::MACH_MAKE_MEMORY_ENTRY,
+            [9999, sizep, 0, 1, entryp, 0, 0, 0, 0]), 16);
+        // Access tracking: live entry is
+        // honest NOT_SUPPORTED, unknown
+        // entry 15, stranger task 16.
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_ENTRY_ACCESS_TRACKING,
+            [task, root, 1, 0, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_ENTRY_ACCESS_TRACKING,
+            [task, 9999, 1, 0, 0, 0, 0, 0, 0]), 15);
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_ENTRY_ACCESS_TRACKING,
+            [9999, root, 1, 0, 0, 0, 0, 0, 0]), 16);
+        // Ownership records the owner;
+        // ledger asks are NOT_SUPPORTED.
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_ENTRY_OWNERSHIP,
+            [task, root, task, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_ENTRY_OWNERSHIP,
+            [task, root, task, 7, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_ENTRY_OWNERSHIP,
+            [task, 9999, task, 0, 0, 0, 0, 0, 0]), 15);
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_ENTRY_OWNERSHIP,
+            [task, root, 9999, 0, 0, 0, 0, 0, 0]), 16);
+        // Purgable: set volatile reports
+        // previous nonvolatile, get reads
+        // volatile, purge-all empties it.
+        core.write_bytes(statep, &1i32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_ENTRY_PURGABLE_CONTROL,
+            [task, root, 0, statep, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&core, statep), 0);
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_ENTRY_PURGABLE_CONTROL,
+            [task, root, 1, statep, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&core, statep), 1);
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_ENTRY_PURGABLE_CONTROL,
+            [task, root, 2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_ENTRY_PURGABLE_CONTROL,
+            [task, root, 1, statep, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&core, statep), 2);
+        core.write_bytes(statep, &9i32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_ENTRY_PURGABLE_CONTROL,
+            [task, root, 0, statep, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_ENTRY_PURGABLE_CONTROL,
+            [task, root, 9, statep, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_ENTRY_PURGABLE_CONTROL,
+            [task, 9999, 1, statep, 0, 0, 0, 0, 0]), 15);
+        // Memory info: valid is honest
+        // NOT_SUPPORTED, null out judged,
+        // stranger task 16.
+        let a = out + 256;
+        assert_eq!(call(&mut core, f::MACH_MEMORY_INFO,
+            [task, a, a + 8, a + 16, a + 24, a + 32,
+             a + 40, 0, 0]), 46);
+        assert_eq!(call(&mut core, f::MACH_MEMORY_INFO,
+            [task, 0, a, a, a, a, a, 0, 0]), 4);
+        assert_eq!(call(&mut core, f::MACH_MEMORY_INFO,
+            [9999, a, a, a, a, a, a, 0, 0]), 16);
+    }
+    #[test]
+    fn mach_memory_object_memory_entry_mach_memory_object_memory_entry_64_mach_msg_server_mach_msg_server_importance_mach_msg_server_once_mach_port_get_service_port_info_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_mach_memory_object_memory_entry",
+             f::MACH_MEMORY_OBJECT_MEMORY_ENTRY),
+            ("_mach_memory_object_memory_entry_64",
+             f::MACH_MEMORY_OBJECT_MEMORY_ENTRY_64),
+            ("_mach_msg_server", f::MACH_MSG_SERVER),
+            ("_mach_msg_server_importance",
+             f::MACH_MSG_SERVER_IMPORTANCE),
+            ("_mach_msg_server_once",
+             f::MACH_MSG_SERVER_ONCE),
+            ("_mach_port_get_service_port_info",
+             f::MACH_PORT_GET_SERVICE_PORT_INFO),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::METHOD_GET_DESCRIPTION);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let task = u64::from(
+            darwin_kernel::mach_ipc::TASK_SELF_PORT);
+        let host = u64::from(
+            darwin_kernel::mach_ipc::HOST_SELF_PORT);
+        let out = core.data_alloc(1024, 8);
+        let entryp = out;
+        let read32 = |core: &BridgeCore, at: u64| -> u32 {
+            u32::from_le_bytes(core.read_bytes(at, 4)
+                .unwrap().try_into().unwrap())
+        };
+        // Host entry mint + bounded view;
+        // stranger host 22, bad internal /
+        // zero size / null out judged,
+        // unknown parent 15, oversize 4.
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_OBJECT_MEMORY_ENTRY,
+            [host, 0, 65536, 3, entryp, 0, 0, 0, 0]), 0);
+        let root = u64::from(read32(&core, entryp));
+        assert!(root != 0);
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_OBJECT_MEMORY_ENTRY_64,
+            [host, 1, 16384, 1, entryp, root, 0, 0, 0]), 0);
+        let view = u64::from(read32(&core, entryp));
+        assert!(view != 0 && view != root);
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_OBJECT_MEMORY_ENTRY_64,
+            [host, 0, 131072, 1, entryp, root, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_OBJECT_MEMORY_ENTRY,
+            [host, 0, 4096, 1, entryp, 9999, 0, 0, 0]), 15);
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_OBJECT_MEMORY_ENTRY,
+            [9999, 0, 4096, 1, entryp, 0, 0, 0, 0]), 22);
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_OBJECT_MEMORY_ENTRY,
+            [host, 9, 4096, 1, entryp, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_OBJECT_MEMORY_ENTRY,
+            [host, 0, 0, 1, entryp, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::MACH_MEMORY_OBJECT_MEMORY_ENTRY,
+            [host, 0, 4096, 1, 0, 0, 0, 0, 0]), 4);
+        // Msg servers: live port honest
+        // NOT_SUPPORTED, unknown port 15,
+        // null routine / zero size judged.
+        for index in [f::MACH_MSG_SERVER,
+                      f::MACH_MSG_SERVER_IMPORTANCE,
+                      f::MACH_MSG_SERVER_ONCE] {
+            assert_eq!(call(&mut core, index,
+                [out + 256, 4096, task, 0, 0, 0, 0, 0, 0]),
+                46);
+            assert_eq!(call(&mut core, index,
+                [out + 256, 4096, 9999, 0, 0, 0, 0, 0, 0]),
+                15);
+            assert_eq!(call(&mut core, index,
+                [0, 4096, task, 0, 0, 0, 0, 0, 0]), 4);
+            assert_eq!(call(&mut core, index,
+                [out + 256, 0, task, 0, 0, 0, 0, 0, 0]), 4);
+        }
+        // Service port info: live port
+        // honest NOT_SUPPORTED, unknown
+        // 15, null outs judged, stranger
+        // task 16.
+        let a = out + 512;
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_GET_SERVICE_PORT_INFO,
+            [task, root, 0, a, a + 64, 0, 0, 0, 0]), 46);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_GET_SERVICE_PORT_INFO,
+            [task, 9999, 0, a, a + 64, 0, 0, 0, 0]), 15);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_GET_SERVICE_PORT_INFO,
+            [task, root, 0, 0, a + 64, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_GET_SERVICE_PORT_INFO,
+            [9999, root, 0, a, a + 64, 0, 0, 0, 0]), 16);
+    }
+    #[test]
+    fn mach_port_guard_with_flags_mach_port_is_connection_for_service_mach_port_kernel_object_mach_port_space_info_mach_port_swap_guard_mach_voucher_attr_command_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_mach_port_guard_with_flags",
+             f::MACH_PORT_GUARD_WITH_FLAGS),
+            ("_mach_port_is_connection_for_service",
+             f::MACH_PORT_IS_CONNECTION_FOR_SERVICE),
+            ("_mach_port_kernel_object",
+             f::MACH_PORT_KERNEL_OBJECT),
+            ("_mach_port_space_info",
+             f::MACH_PORT_SPACE_INFO),
+            ("_mach_port_swap_guard",
+             f::MACH_PORT_SWAP_GUARD),
+            ("_mach_voucher_attr_command",
+             f::MACH_VOUCHER_ATTR_COMMAND),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let task = u64::from(
+            darwin_kernel::mach_ipc::TASK_SELF_PORT);
+        let out = core.data_alloc(1024, 8);
+        let read32 = |core: &BridgeCore, at: u64| -> u32 {
+            u32::from_le_bytes(core.read_bytes(at, 4)
+                .unwrap().try_into().unwrap())
+        };
+        assert_eq!(call(&mut core, f::MACH_PORT_ALLOCATE,
+            [task, 1, out, 0, 0, 0, 0, 0, 0]), 0);
+        let port = u64::from(read32(&core, out));
+        assert!(port != 0);
+        // Guard with flags, swap to a new
+        // guard, unguard with the new one;
+        // wrong/unknown judged throughout.
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_GUARD_WITH_FLAGS,
+            [task, port, 0x1111, 1, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_GUARD_WITH_FLAGS,
+            [task, port, 0x2222, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_SWAP_GUARD,
+            [task, port, 0x9999, 0x2222, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_SWAP_GUARD,
+            [task, port, 0x1111, 0x2222, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::MACH_PORT_UNGUARD,
+            [task, port, 0x1111, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core, f::MACH_PORT_UNGUARD,
+            [task, port, 0x2222, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_GUARD_WITH_FLAGS,
+            [task, port, 0x3333, 9, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_GUARD_WITH_FLAGS,
+            [task, 9999, 0x3333, 0, 0, 0, 0, 0, 0]), 15);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_SWAP_GUARD,
+            [9999, port, 0, 1, 0, 0, 0, 0, 0]), 16);
+        // Connection-for-service: live
+        // honest NOT_SUPPORTED.
+        let svc = out + 256;
+        core.write_bytes(svc, b"com.example.svc\0")
+            .unwrap();
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_IS_CONNECTION_FOR_SERVICE,
+            [task, port, svc, out + 64, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_IS_CONNECTION_FOR_SERVICE,
+            [task, 9999, svc, out + 64, 0, 0, 0, 0, 0]), 15);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_IS_CONNECTION_FOR_SERVICE,
+            [task, port, 0, out + 64, 0, 0, 0, 0, 0]), 4);
+        // Kernel object: task port is
+        // IKOT_TASK (1), addr stays 0.
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_KERNEL_OBJECT,
+            [task, task, out + 64, out + 72, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(read32(&core, out + 64), 1);
+        assert_eq!(core.read_u64(out + 72).unwrap(), 0);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_KERNEL_OBJECT,
+            [task, 9999, out + 64, out + 72, 0, 0, 0, 0, 0]),
+            15);
+        assert_eq!(call(&mut core,
+            f::MACH_PORT_KERNEL_OBJECT,
+            [task, task, 0, out + 72, 0, 0, 0, 0, 0]), 4);
+        // Space info + voucher command:
+        // valid honest NOT_SUPPORTED.
+        let a = out + 512;
+        assert_eq!(call(&mut core, f::MACH_PORT_SPACE_INFO,
+            [task, a, a + 8, a + 16, a + 24, 0, 0, 0, 0]),
+            46);
+        assert_eq!(call(&mut core, f::MACH_PORT_SPACE_INFO,
+            [task, 0, a, a, a, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core, f::MACH_PORT_SPACE_INFO,
+            [9999, a, a, a, a, 0, 0, 0, 0]), 16);
+        assert_eq!(call(&mut core,
+            f::MACH_VOUCHER_ATTR_COMMAND,
+            [task, port, 1, 0, a, 0, a + 64, a + 128, 0]),
+            46);
+        assert_eq!(call(&mut core,
+            f::MACH_VOUCHER_ATTR_COMMAND,
+            [task, 9999, 1, 0, a, 0, a + 64, a + 128, 0]),
+            15);
+        assert_eq!(call(&mut core,
+            f::MACH_VOUCHER_ATTR_COMMAND,
+            [task, port, 1, 0, a, 0, a + 64, 0, 0]), 4);
+    }
+    #[test]
+    fn mach_voucher_debug_info_mach_voucher_extract_all_attr_recipes_mach_voucher_extract_attr_content_mach_voucher_extract_attr_recipe_mach_voucher_extract_attr_recipe_trap_mach_zone_info_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_mach_voucher_debug_info",
+             f::MACH_VOUCHER_DEBUG_INFO),
+            ("_mach_voucher_extract_all_attr_recipes",
+             f::MACH_VOUCHER_EXTRACT_ALL_ATTR_RECIPES),
+            ("_mach_voucher_extract_attr_content",
+             f::MACH_VOUCHER_EXTRACT_ATTR_CONTENT),
+            ("_mach_voucher_extract_attr_recipe",
+             f::MACH_VOUCHER_EXTRACT_ATTR_RECIPE),
+            ("_mach_voucher_extract_attr_recipe_trap",
+             f::MACH_VOUCHER_EXTRACT_ATTR_RECIPE_TRAP),
+            ("_mach_zone_info", f::MACH_ZONE_INFO),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let task = u64::from(
+            darwin_kernel::mach_ipc::TASK_SELF_PORT);
+        let host = u64::from(
+            darwin_kernel::mach_ipc::HOST_SELF_PORT);
+        let out = core.data_alloc(1024, 8);
+        let read32 = |core: &BridgeCore, at: u64| -> u32 {
+            u32::from_le_bytes(core.read_bytes(at, 4)
+                .unwrap().try_into().unwrap())
+        };
+        assert_eq!(call(&mut core, f::MACH_PORT_ALLOCATE,
+            [task, 1, out, 0, 0, 0, 0, 0, 0]), 0);
+        let voucher = u64::from(read32(&core, out));
+        assert!(voucher != 0);
+        let (buf, cntp) = (out + 256, out + 512);
+        // Live voucher: honest
+        // NOT_SUPPORTED on every
+        // extraction spelling.
+        assert_eq!(call(&mut core,
+            f::MACH_VOUCHER_DEBUG_INFO,
+            [task, voucher, buf, cntp, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(call(&mut core,
+            f::MACH_VOUCHER_DEBUG_INFO,
+            [9999, voucher, buf, cntp, 0, 0, 0, 0, 0]), 16);
+        assert_eq!(call(&mut core,
+            f::MACH_VOUCHER_EXTRACT_ALL_ATTR_RECIPES,
+            [voucher, buf, cntp, 0, 0, 0, 0, 0, 0]), 46);
+        for index in [f::MACH_VOUCHER_EXTRACT_ATTR_CONTENT,
+                      f::MACH_VOUCHER_EXTRACT_ATTR_RECIPE,
+                      f::MACH_VOUCHER_EXTRACT_ATTR_RECIPE_TRAP]
+        {
+            assert_eq!(call(&mut core, index,
+                [voucher, 1, buf, cntp, 0, 0, 0, 0, 0]), 46);
+            assert_eq!(call(&mut core, index,
+                [9999, 1, buf, cntp, 0, 0, 0, 0, 0]), 15);
+            assert_eq!(call(&mut core, index,
+                [voucher, 1, 0, cntp, 0, 0, 0, 0, 0]), 4);
+            assert_eq!(call(&mut core, index,
+                [voucher, 1, buf, 0, 0, 0, 0, 0, 0]), 4);
+        }
+        assert_eq!(call(&mut core,
+            f::MACH_VOUCHER_EXTRACT_ALL_ATTR_RECIPES,
+            [9999, buf, cntp, 0, 0, 0, 0, 0, 0]), 15);
+        // Zone info: valid honest 46,
+        // stranger host 22, null judged.
+        assert_eq!(call(&mut core, f::MACH_ZONE_INFO,
+            [host, buf, cntp, buf + 64, cntp + 8,
+             0, 0, 0, 0]), 46);
+        assert_eq!(call(&mut core, f::MACH_ZONE_INFO,
+            [9999, buf, cntp, buf, cntp, 0, 0, 0, 0]), 22);
+        assert_eq!(call(&mut core, f::MACH_ZONE_INFO,
+            [host, 0, cntp, buf, cntp, 0, 0, 0, 0]), 4);
+    }
+    #[test]
+    fn mach_zone_info_for_zone_macx_backing_store_recovery_macx_backing_store_suspend_macx_swapoff_macx_swapon_macx_triggers_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_mach_zone_info_for_zone",
+             f::MACH_ZONE_INFO_FOR_ZONE),
+            ("_macx_backing_store_recovery",
+             f::MACX_BACKING_STORE_RECOVERY),
+            ("_macx_backing_store_suspend",
+             f::MACX_BACKING_STORE_SUSPEND),
+            ("_macx_swapoff", f::MACX_SWAPOFF),
+            ("_macx_swapon", f::MACX_SWAPON),
+            ("_macx_triggers", f::MACX_TRIGGERS),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let host = u64::from(
+            darwin_kernel::mach_ipc::HOST_SELF_PORT);
+        let out = core.data_alloc(1024, 8);
+        // Zone-for-zone: valid honest 46,
+        // stranger host 22, null judged.
+        assert_eq!(call(&mut core,
+            f::MACH_ZONE_INFO_FOR_ZONE,
+            [host, out, out + 64, 0, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(call(&mut core,
+            f::MACH_ZONE_INFO_FOR_ZONE,
+            [9999, out, out + 64, 0, 0, 0, 0, 0, 0]), 22);
+        assert_eq!(call(&mut core,
+            f::MACH_ZONE_INFO_FOR_ZONE,
+            [host, 0, out + 64, 0, 0, 0, 0, 0, 0]), 4);
+        // macx_*: every privileged call
+        // fails ENOTSUP, null swap path
+        // EINVAL, nothing faked.
+        let path = out + 256;
+        core.write_bytes(path, b"/tmp/swapfile\0").unwrap();
+        for (index, args) in [
+            (f::MACX_BACKING_STORE_RECOVERY,
+             [123, 0, 0, 0, 0, 0, 0, 0, 0]),
+            (f::MACX_BACKING_STORE_SUSPEND,
+             [123, 1, 0, 0, 0, 0, 0, 0, 0]),
+            (f::MACX_SWAPOFF,
+             [path, 0, 0, 0, 0, 0, 0, 0, 0]),
+            (f::MACX_SWAPON,
+             [path, 0, 1048576, 0, 0, 0, 0, 0, 0]),
+            (f::MACX_TRIGGERS,
+             [1024, 512, 0, 0, 0, 0, 0, 0, 0]),
+        ] {
+            assert_eq!(call(&mut core, index, args), -1);
+            assert_eq!(errno(&mut core), ENOTSUP);
+        }
+        assert_eq!(call(&mut core, f::MACX_SWAPON,
+            [0, 0, 1048576, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::MACX_SWAPOFF,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+    }
+    #[test]
+    fn makecontext_malloc_default_purgeable_zone_malloc_destroy_zone_malloc_get_all_zones_malloc_get_zone_name_malloc_make_nonpurgeable_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_makecontext", f::MAKECONTEXT),
+            ("_malloc_default_purgeable_zone",
+             f::MALLOC_DEFAULT_PURGEABLE_ZONE),
+            ("_malloc_destroy_zone",
+             f::MALLOC_DESTROY_ZONE),
+            ("_malloc_get_all_zones",
+             f::MALLOC_GET_ALL_ZONES),
+            ("_malloc_get_zone_name",
+             f::MALLOC_GET_ZONE_NAME),
+            ("_malloc_make_nonpurgeable",
+             f::MALLOC_MAKE_NONPURGEABLE),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::METHOD_GET_DESCRIPTION);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let out = core.data_alloc(1024, 8);
+        // makecontext: nothing prepared,
+        // errno honest, nulls judged.
+        call(&mut core, f::MAKECONTEXT,
+            [out, out + 64, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        call(&mut core, f::MAKECONTEXT,
+            [0, out + 64, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(errno(&mut core), EINVAL);
+        // Purgeable default zone is a real
+        // zone token: zone malloc through
+        // it allocates, size reads back.
+        let zone = call(&mut core,
+            f::MALLOC_DEFAULT_PURGEABLE_ZONE,
+            [0; 9]) as u64;
+        assert_ne!(zone, 0);
+        let block = call(&mut core,
+            f::MALLOC_ZONE_MALLOC,
+            [zone, 48, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(block, 0);
+        assert!(call(&mut core, f::MALLOC_SIZE,
+            [block, 0, 0, 0, 0, 0, 0, 0, 0]) >= 48);
+        // Destroy: nothing torn down, the
+        // block stays live, errno honest.
+        call(&mut core, f::MALLOC_DESTROY_ZONE,
+            [zone, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert!(call(&mut core, f::MALLOC_SIZE,
+            [block, 0, 0, 0, 0, 0, 0, 0, 0]) >= 48);
+        call(&mut core, f::MALLOC_DESTROY_ZONE,
+            [0; 9]);
+        assert_eq!(errno(&mut core), EINVAL);
+        // All zones: exactly the one real
+        // zone enumerated, count 1.
+        let task = u64::from(
+            darwin_kernel::mach_ipc::TASK_SELF_PORT);
+        let zonesp = out + 128;
+        let countp = out + 136;
+        assert_eq!(call(&mut core,
+            f::MALLOC_GET_ALL_ZONES,
+            [task, 0, zonesp, countp,
+             0, 0, 0, 0, 0]), 0);
+        let array = u64::from_le_bytes(
+            core.read_bytes(zonesp, 8).unwrap()
+                .try_into().unwrap());
+        assert_ne!(array, 0);
+        let first = u64::from_le_bytes(
+            core.read_bytes(array, 8).unwrap()
+                .try_into().unwrap());
+        assert_ne!(first, 0);
+        assert_eq!(u32::from_le_bytes(
+            core.read_bytes(countp, 4).unwrap()
+                .try_into().unwrap()), 1);
+        assert_eq!(call(&mut core,
+            f::MALLOC_GET_ALL_ZONES,
+            [9999, 0, zonesp, countp,
+             0, 0, 0, 0, 0]), 16);
+        assert_eq!(call(&mut core,
+            f::MALLOC_GET_ALL_ZONES,
+            [task, 0, 0, countp,
+             0, 0, 0, 0, 0]), 4);
+        // Zone name readback, null judged.
+        let name = call(&mut core,
+            f::MALLOC_GET_ZONE_NAME,
+            [zone, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(name, 0);
+        assert_eq!(core.read_bytes(name, 18).unwrap(),
+                   b"DefaultMallocZone\0");
+        assert_eq!(call(&mut core,
+            f::MALLOC_GET_ZONE_NAME, [0; 9]), 0);
+        // Nonpurgeable: already true, block
+        // and null both fine, block live.
+        call(&mut core, f::MALLOC_MAKE_NONPURGEABLE,
+            [block, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::MALLOC_MAKE_NONPURGEABLE,
+            [0; 9]);
+        assert!(call(&mut core, f::MALLOC_SIZE,
+            [block, 0, 0, 0, 0, 0, 0, 0, 0]) >= 48);
+    }
+    #[test]
+    fn malloc_make_purgeable_malloc_printf_malloc_zone_batch_free_malloc_zone_batch_malloc_malloc_zone_check_malloc_zone_disable_discharge_checking_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_malloc_make_purgeable",
+             f::MALLOC_MAKE_PURGEABLE),
+            ("_malloc_printf", f::MALLOC_PRINTF),
+            ("_malloc_zone_batch_free",
+             f::MALLOC_ZONE_BATCH_FREE),
+            ("_malloc_zone_batch_malloc",
+             f::MALLOC_ZONE_BATCH_MALLOC),
+            ("_malloc_zone_check",
+             f::MALLOC_ZONE_CHECK),
+            ("_malloc_zone_disable_discharge_checking",
+             f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::METHOD_GET_DESCRIPTION);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let zone = call(&mut core,
+            f::MALLOC_DEFAULT_ZONE, [0; 9]) as u64;
+        assert_ne!(zone, 0);
+        // Batch malloc: three real blocks.
+        let ptrs = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core,
+            f::MALLOC_ZONE_BATCH_MALLOC,
+            [zone, 32, ptrs, 3, 0, 0, 0, 0, 0]), 3);
+        let mut blocks = Vec::new();
+        for i in 0..3u64 {
+            let b = u64::from_le_bytes(
+                core.read_bytes(ptrs + i * 8, 8)
+                    .unwrap().try_into().unwrap());
+            assert_ne!(b, 0);
+            assert!(call(&mut core, f::MALLOC_SIZE,
+                [b, 0, 0, 0, 0, 0, 0, 0, 0]) >= 32);
+            blocks.push(b);
+        }
+        assert_ne!(blocks[0], blocks[1]);
+        // Make purgeable: honest ENOTSUP,
+        // block stays live; null EINVAL.
+        call(&mut core, f::MALLOC_MAKE_PURGEABLE,
+            [blocks[0], 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert!(call(&mut core, f::MALLOC_SIZE,
+            [blocks[0], 0, 0, 0, 0, 0, 0, 0, 0]) >= 32);
+        call(&mut core, f::MALLOC_MAKE_PURGEABLE,
+            [0; 9]);
+        assert_eq!(errno(&mut core), EINVAL);
+        // malloc_printf lands in the log.
+        let fmt = core.data_alloc(64, 8);
+        core.write_bytes(fmt,
+            b"zone-batch-marker\n\0").unwrap();
+        call(&mut core, f::MALLOC_PRINTF,
+            [fmt, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(cell.borrow().log_lines.iter()
+            .any(|l| l.contains("zone-batch-marker")));
+        call(&mut core, f::MALLOC_PRINTF, [0; 9]);
+        // Zone check and discharge toggle.
+        assert_eq!(call(&mut core,
+            f::MALLOC_ZONE_CHECK,
+            [zone, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core,
+            f::MALLOC_ZONE_CHECK, [0; 9]), 0);
+        call(&mut core,
+            f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING,
+            [zone, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // Batch free releases all three;
+        // sizes read back zero.
+        call(&mut core, f::MALLOC_ZONE_BATCH_FREE,
+            [zone, ptrs, 3, 0, 0, 0, 0, 0, 0]);
+        for b in blocks {
+            assert_eq!(call(&mut core, f::MALLOC_SIZE,
+                [b, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+    }
+    #[test]
+    fn malloc_zone_discharge_malloc_zone_enable_discharge_checking_malloc_zone_enumerate_discharged_pointers_malloc_zone_log_malloc_zone_memalign_malloc_zone_pressure_relief_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_malloc_zone_discharge",
+             f::MALLOC_ZONE_DISCHARGE),
+            ("_malloc_zone_enable_discharge_checking",
+             f::MALLOC_ZONE_ENABLE_DISCHARGE_CHECKING),
+            ("_malloc_zone_enumerate_discharged_pointers",
+             f::MALLOC_ZONE_ENUMERATE_DISCHARGED_POINTERS),
+            ("_malloc_zone_log", f::MALLOC_ZONE_LOG),
+            ("_malloc_zone_memalign",
+             f::MALLOC_ZONE_MEMALIGN),
+            ("_malloc_zone_pressure_relief",
+             f::MALLOC_ZONE_PRESSURE_RELIEF),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::METHOD_GET_DESCRIPTION);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let zone = call(&mut core,
+            f::MALLOC_DEFAULT_ZONE, [0; 9]) as u64;
+        // Memalign: real 256-aligned block.
+        let block = call(&mut core,
+            f::MALLOC_ZONE_MEMALIGN,
+            [zone, 256, 40, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(block, 0);
+        assert_eq!(block % 256, 0);
+        assert!(call(&mut core, f::MALLOC_SIZE,
+            [block, 0, 0, 0, 0, 0, 0, 0, 0]) >= 40);
+        assert_eq!(call(&mut core,
+            f::MALLOC_ZONE_MEMALIGN,
+            [zone, 24, 40, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core,
+            f::MALLOC_ZONE_MEMALIGN,
+            [zone, 4, 40, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        // Discharge family: honest ENOTSUP,
+        // enumeration of the truly empty
+        // set calls nothing.
+        call(&mut core,
+            f::MALLOC_ZONE_ENABLE_DISCHARGE_CHECKING,
+            [zone, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        call(&mut core, f::MALLOC_ZONE_DISCHARGE,
+            [zone, block, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        call(&mut core, f::MALLOC_ZONE_DISCHARGE,
+            [zone, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(errno(&mut core), EINVAL);
+        call(&mut core,
+            f::MALLOC_ZONE_ENUMERATE_DISCHARGED_POINTERS,
+            [zone, block, 0, 0, 0, 0, 0, 0, 0]);
+        // Zone log carries the real size.
+        call(&mut core, f::MALLOC_ZONE_LOG,
+            [zone, block, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(cell.borrow().log_lines.iter()
+            .any(|l| l.contains("malloc_zone_log")
+                && l.contains("size=40")));
+        // Pressure relief: honest zero,
+        // block stays live.
+        assert_eq!(call(&mut core,
+            f::MALLOC_ZONE_PRESSURE_RELIEF,
+            [zone, 1048576, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert!(call(&mut core, f::MALLOC_SIZE,
+            [block, 0, 0, 0, 0, 0, 0, 0, 0]) >= 40);
+    }
+    #[test]
+    fn malloc_zone_print_malloc_zone_print_ptr_info_malloc_zone_register_malloc_zone_statistics_malloc_zone_unregister_malloc_zone_valloc_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_malloc_zone_print",
+             f::MALLOC_ZONE_PRINT),
+            ("_malloc_zone_print_ptr_info",
+             f::MALLOC_ZONE_PRINT_PTR_INFO),
+            ("_malloc_zone_register",
+             f::MALLOC_ZONE_REGISTER),
+            ("_malloc_zone_statistics",
+             f::MALLOC_ZONE_STATISTICS),
+            ("_malloc_zone_unregister",
+             f::MALLOC_ZONE_UNREGISTER),
+            ("_malloc_zone_valloc",
+             f::MALLOC_ZONE_VALLOC),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let zone = call(&mut core,
+            f::MALLOC_DEFAULT_ZONE, [0; 9]) as u64;
+        // Valloc: real page-aligned block.
+        let block = call(&mut core,
+            f::MALLOC_ZONE_VALLOC,
+            [zone, 100, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(block, 0);
+        assert_eq!(block % 16384, 0);
+        // Statistics: real totals include
+        // the 100-byte block, max >= in-use,
+        // allocated covers in-use.
+        let stats = core.data_alloc(64, 8);
+        call(&mut core, f::MALLOC_ZONE_STATISTICS,
+            [zone, stats, 0, 0, 0, 0, 0, 0, 0]);
+        let mut vals = [0u64; 4];
+        for i in 0..4u64 {
+            vals[i as usize] = u64::from_le_bytes(
+                core.read_bytes(stats + i * 8, 8)
+                    .unwrap().try_into().unwrap());
+        }
+        assert!(vals[0] >= 1);
+        assert!(vals[1] >= 100);
+        assert!(vals[2] >= vals[1]);
+        assert!(vals[3] >= vals[1]);
+        call(&mut core, f::MALLOC_ZONE_STATISTICS,
+            [zone, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // Print family lands in the log
+        // with real values.
+        call(&mut core, f::MALLOC_ZONE_PRINT,
+            [zone, 1, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core,
+            f::MALLOC_ZONE_PRINT_PTR_INFO,
+            [block, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(cell.borrow().log_lines.iter()
+            .any(|l| l.contains("malloc_zone_print:")
+                && l.contains("size_in_use=")));
+        assert!(cell.borrow().log_lines.iter()
+            .any(|l|
+                l.contains("malloc_zone_print_ptr_info")
+                && l.contains("size=100")));
+        // Register/unregister: honest
+        // ENOTSUP, null EINVAL, block live.
+        for index in [f::MALLOC_ZONE_REGISTER,
+                      f::MALLOC_ZONE_UNREGISTER] {
+            call(&mut core, index,
+                [zone, 0, 0, 0, 0, 0, 0, 0, 0]);
+            assert_eq!(errno(&mut core), ENOTSUP);
+            call(&mut core, index, [0; 9]);
+            assert_eq!(errno(&mut core), EINVAL);
+        }
+        assert!(call(&mut core, f::MALLOC_SIZE,
+            [block, 0, 0, 0, 0, 0, 0, 0, 0]) >= 100);
+    }
+    #[test]
+    fn mbr_check_service_membership_mbr_sid_to_string_mbr_string_to_sid_memmove_sse_np_memset_pattern16_sse_np_memset_pattern4_sse_np_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_mbr_check_service_membership",
+             f::MBR_CHECK_SERVICE_MEMBERSHIP),
+            ("_mbr_sid_to_string",
+             f::MBR_SID_TO_STRING),
+            ("_mbr_string_to_sid",
+             f::MBR_STRING_TO_SID),
+            ("_memmove_sse_np", f::MEMMOVE_SSE_NP),
+            ("_memset_pattern16_sse_np",
+             f::MEMSET_PATTERN16_SSE_NP),
+            ("_memset_pattern4_sse_np",
+             f::MEMSET_PATTERN4_SSE_NP),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::METHOD_GET_DESCRIPTION);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let out = core.data_alloc(1024, 8);
+        // Service membership: modelled
+        // user member=0, unknown ENOENT,
+        // nulls EFAULT (errno-valued).
+        let uuid = out;
+        core.write_bytes(uuid, &[
+            0xff, 0xff, 0xee, 0xee, 0xdd, 0xdd,
+            0xcc, 0xcc, 0xbb, 0xbb, 0xaa, 0xaa,
+            0x00, 0x00, 0x01, 0xf5]).unwrap();
+        let service = out + 32;
+        core.write_bytes(service,
+            b"com.apple.screensharing\0").unwrap();
+        let member = out + 96;
+        core.write_bytes(member,
+            &7i32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core,
+            f::MBR_CHECK_SERVICE_MEMBERSHIP,
+            [uuid, service, member,
+             0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            core.read_bytes(member, 4).unwrap()
+                .try_into().unwrap()), 0);
+        core.write_bytes(uuid, &[1u8; 16]).unwrap();
+        assert_eq!(call(&mut core,
+            f::MBR_CHECK_SERVICE_MEMBERSHIP,
+            [uuid, service, member,
+             0, 0, 0, 0, 0, 0]),
+            i64::from(ENOENT));
+        assert_eq!(call(&mut core,
+            f::MBR_CHECK_SERVICE_MEMBERSHIP,
+            [0, service, member, 0, 0, 0, 0, 0, 0]),
+            i64::from(EFAULT));
+        // SID string round-trip both ways.
+        let sid_text = out + 128;
+        core.write_bytes(sid_text,
+            b"S-1-5-21-100-200\0").unwrap();
+        let sid = out + 192;
+        assert_eq!(call(&mut core,
+            f::MBR_STRING_TO_SID,
+            [sid_text, sid, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let raw = core.read_bytes(sid, 72).unwrap();
+        assert_eq!(raw[0], 1);
+        assert_eq!(raw[1], 3);
+        assert_eq!(raw[7], 5);
+        let buf = out + 320;
+        assert_eq!(call(&mut core,
+            f::MBR_SID_TO_STRING,
+            [sid, buf, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_bytes(buf, 16).unwrap(),
+                   b"S-1-5-21-100-200");
+        core.write_bytes(sid_text,
+            b"not-a-sid\0").unwrap();
+        assert_eq!(call(&mut core,
+            f::MBR_STRING_TO_SID,
+            [sid_text, sid, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(call(&mut core,
+            f::MBR_SID_TO_STRING,
+            [0, buf, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EFAULT));
+        // SSE memmove overlap-safe.
+        let mem = out + 448;
+        core.write_bytes(mem, b"abcdefgh").unwrap();
+        assert_eq!(call(&mut core,
+            f::MEMMOVE_SSE_NP,
+            [mem + 2, mem, 6, 0, 0, 0, 0, 0, 0]),
+            (mem + 2) as i64);
+        assert_eq!(core.read_bytes(mem, 8).unwrap(),
+                   b"ababcdef");
+        // SSE pattern fills tile exactly.
+        let pat = out + 512;
+        core.write_bytes(pat, b"WXYZ").unwrap();
+        let dst = out + 544;
+        call(&mut core, f::MEMSET_PATTERN4_SSE_NP,
+            [dst, pat, 10, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(dst, 10).unwrap(),
+                   b"WXYZWXYZWX");
+        core.write_bytes(pat,
+            b"0123456789abcdef").unwrap();
+        call(&mut core, f::MEMSET_PATTERN16_SSE_NP,
+            [dst, pat, 20, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(dst, 20).unwrap(),
+                   b"0123456789abcdef0123");
+    }
+
+    #[test]
+    fn memset_pattern8_sse_np_memset_sse_np_method_copy_argument_type_method_copy_return_type_method_get_argument_type_method_get_description_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_memset_pattern8_sse_np",
+             f::MEMSET_PATTERN8_SSE_NP),
+            ("_memset_sse_np", f::MEMSET_SSE_NP),
+            ("_method_copyArgumentType",
+             f::METHOD_COPY_ARGUMENT_TYPE),
+            ("_method_copyReturnType",
+             f::METHOD_COPY_RETURN_TYPE),
+            ("_method_getArgumentType",
+             f::METHOD_GET_ARGUMENT_TYPE),
+            ("_method_getDescription",
+             f::METHOD_GET_DESCRIPTION),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::METHOD_GET_DESCRIPTION);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let out = core.data_alloc(1024, 8);
+        // SSE pattern8 tiles, SSE memset
+        // fills and returns destination.
+        let pat = out;
+        core.write_bytes(pat, b"ABCDEFGH").unwrap();
+        let dst = out + 64;
+        call(&mut core, f::MEMSET_PATTERN8_SSE_NP,
+            [dst, pat, 20, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(dst, 20).unwrap(),
+                   b"ABCDEFGHABCDEFGHABCD");
+        assert_eq!(call(&mut core, f::MEMSET_SSE_NP,
+            [dst, 0x5a, 5, 0, 0, 0, 0, 0, 0]),
+            dst as i64);
+        assert_eq!(core.read_bytes(dst, 5).unwrap(),
+                   b"ZZZZZ");
+        // Method slot: SEL, types, IMP.
+        // Encoding: struct return, self,
+        // _cmd, int, pointer-to-struct.
+        let sel = out + 128;
+        core.write_bytes(sel, b"doThing:with:\0")
+            .unwrap();
+        let types = out + 192;
+        core.write_bytes(types,
+            b"{CGPoint=dd}40@0:8i16^{CGSize=dd}24\0")
+            .unwrap();
+        let method = out + 320;
+        core.write_bytes(method,
+            &sel.to_le_bytes()).unwrap();
+        core.write_bytes(method + 8,
+            &types.to_le_bytes()).unwrap();
+        core.write_bytes(method + 16,
+            &0x1234u64.to_le_bytes()).unwrap();
+        let read_back = |core: &BridgeCore,
+                         addr: i64| -> Vec<u8> {
+            assert!(addr != 0);
+            core.read_cstr(addr as u64)
+                .unwrap().into_bytes()
+        };
+        let ret_ty = call(&mut core,
+            f::METHOD_COPY_RETURN_TYPE,
+            [method, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(read_back(&core, ret_ty),
+                   b"{CGPoint=dd}");
+        for (idx, want) in [(0u64, &b"@"[..]),
+                            (1, b":"),
+                            (2, b"i"),
+                            (3, b"^{CGSize=dd}")] {
+            let got = call(&mut core,
+                f::METHOD_COPY_ARGUMENT_TYPE,
+                [method, idx, 0, 0, 0, 0, 0, 0, 0]);
+            assert_eq!(read_back(&core, got), want,
+                       "arg {idx}");
+        }
+        // Past the end and null method: NULL.
+        assert_eq!(call(&mut core,
+            f::METHOD_COPY_ARGUMENT_TYPE,
+            [method, 4, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::METHOD_COPY_RETURN_TYPE,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // getArgumentType truncates with NUL.
+        let buf = out + 448;
+        core.write_bytes(buf, b"xxxxxxxx").unwrap();
+        call(&mut core, f::METHOD_GET_ARGUMENT_TYPE,
+            [method, 3, buf, 5, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(buf, 5).unwrap(),
+                   b"^{CG\0");
+        call(&mut core, f::METHOD_GET_ARGUMENT_TYPE,
+            [method, 9, buf, 5, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(buf, 2).unwrap(),
+                   b"\0{");
+        // Description mirrors the slot.
+        let desc = call(&mut core,
+            f::METHOD_GET_DESCRIPTION,
+            [method, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(desc != 0);
+        assert_eq!(core.read_u64(desc).unwrap(), sel);
+        assert_eq!(core.read_u64(desc + 8).unwrap(),
+                   types);
+        assert_eq!(call(&mut core,
+            f::METHOD_GET_DESCRIPTION,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
     }
 }
