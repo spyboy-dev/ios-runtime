@@ -6102,7 +6102,21 @@ pub mod libsys_fn {
     pub const MIG_REPLY_SETUP: u32 = 2322;
     pub const MIG_STRNCPY: u32 = 2323;
     pub const MIG_STRNCPY_ZEROFILL: u32 = 2324;
-    pub const LAST: u32 = 2324;
+        // Next named family in registry
+    // order past mig_strncpy_zerofill,
+    // re-verified registry-only and
+    // unwired (mkdir/mkdirat/mkdtemp family already wired, skipped):
+    // mkdirx_np, mkfifox_np, modfl,
+    // mount, mpool_close, mpool_filter.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MKDIRX_NP: u32 = 2325;
+    pub const MKFIFOX_NP: u32 = 2326;
+    pub const MODFL: u32 = 2327;
+    pub const MOUNT: u32 = 2328;
+    pub const MPOOL_CLOSE: u32 = 2329;
+    pub const MPOOL_FILTER: u32 = 2330;
+    pub const LAST: u32 = 2330;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7780,6 +7794,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mig_reply_setup" => f::MIG_REPLY_SETUP,
         "_mig_strncpy" => f::MIG_STRNCPY,
         "_mig_strncpy_zerofill" => f::MIG_STRNCPY_ZEROFILL,
+        "_mkdirx_np" => f::MKDIRX_NP,
+        "_mkfifox_np" => f::MKFIFOX_NP,
+        "_modfl" => f::MODFL,
+        "_mount" => f::MOUNT,
+        "_mpool_close" => f::MPOOL_CLOSE,
+        "_mpool_filter" => f::MPOOL_FILTER,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
