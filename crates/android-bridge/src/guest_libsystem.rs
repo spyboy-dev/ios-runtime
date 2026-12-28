@@ -48615,6 +48615,106 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::KMOD_CREATE | f::KMOD_DESTROY
+        | f::KMOD_GET_INFO => {
+            // kmod_create(host_priv, info,
+            // &id), kmod_destroy(host_priv,
+            // id), kmod_get_info(host_priv,
+            // id, &info): no kernel
+            // modules are modelled, so
+            // KERN_NOT_SUPPORTED with outs
+            // untouched; a null out on
+            // create/get_info is
+            // KERN_INVALID_ARGUMENT, a
+            // stranger host
+            // KERN_INVALID_HOST.
+            let null_out = index != f::KMOD_DESTROY
+                && x[2] == 0;
+            let kr: u32 = if null_out {
+                4 // KERN_INVALID_ARGUMENT
+            } else if x[0] as u32
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::LDEXPL => {
+            // ldexpl(x, n): x * 2^n; long
+            // double is double on arm64
+            // Darwin. Overflow answers
+            // +-inf, underflow a signed
+            // zero/subnormal, both ERANGE
+            // when x is finite nonzero;
+            // NaN/inf/zero pass through.
+            let value = arg_f64(gate, 0);
+            let mut n = x[0] as i32;
+            let mut result = value;
+            while n > 0 && result.is_finite()
+                && result != 0.0
+            {
+                let step = n.min(512);
+                result *= 2f64.powi(step);
+                n -= step;
+            }
+            while n < 0 && result != 0.0
+                && result.is_finite()
+            {
+                let step = (-n).min(512);
+                result /= 2f64.powi(step);
+                n += step;
+            }
+            if value.is_finite() && value != 0.0
+                && (result.is_infinite()
+                    || result == 0.0)
+            {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, ERANGE);
+            }
+            ret_f64(gate, result);
+        }
+        f::LGAMMA | f::LGAMMAF => {
+            // lgamma/lgammaf(x): ln|Gamma|
+            // from the Lanczos core
+            // lgamma_r/gamma use. A pole
+            // (zero or a negative integer)
+            // and overflow answer +inf
+            // with ERANGE, NaN answers
+            // NaN, +-inf answer +inf. The
+            // signgam global is not a
+            // wired data symbol, so only
+            // the value is reported.
+            let value = if index == f::LGAMMAF {
+                f64::from(arg_f32(gate, 0))
+            } else {
+                arg_f64(gate, 0)
+            };
+            let pole = value == 0.0
+                || (value < 0.0
+                    && value.fract() == 0.0
+                    && value.is_finite());
+            let result = if value.is_nan() {
+                f64::NAN
+            } else if pole || value.is_infinite() {
+                f64::INFINITY
+            } else {
+                lgamma_lanczos(value).0
+            };
+            if pole
+                || (result.is_infinite()
+                    && value.is_finite())
+            {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, ERANGE);
+            }
+            if index == f::LGAMMAF {
+                ret_f32(gate, result as f32);
+            } else {
+                ret_f64(gate, result);
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -85090,7 +85190,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -85452,7 +85552,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -85839,7 +85939,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -86196,7 +86296,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -86343,7 +86443,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86551,7 +86651,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::KMOD_CONTROL);
+                   f::LGAMMAF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86849,7 +86949,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::KMOD_CONTROL);
+                   f::LGAMMAF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87261,7 +87361,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::KMOD_CONTROL);
+                   f::LGAMMAF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87554,7 +87654,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87798,7 +87898,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::KMOD_CONTROL);
+                   f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87947,7 +88047,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88168,7 +88268,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::KMOD_CONTROL);
+                   f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88438,7 +88538,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88711,7 +88811,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88988,7 +89088,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89276,7 +89376,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89627,7 +89727,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90065,7 +90165,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90383,7 +90483,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90657,7 +90757,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90959,7 +91059,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91323,7 +91423,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91615,7 +91715,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91895,7 +91995,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92135,7 +92235,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -92417,7 +92517,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92639,7 +92739,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::KMOD_CONTROL);
+                   f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92868,7 +92968,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93078,7 +93178,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93311,7 +93411,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93510,7 +93610,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93616,7 +93716,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93696,7 +93796,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        assert_eq!(f::LAST, f::LGAMMAF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93775,5 +93875,147 @@ mod tests {
             &mut core, f::KMOD_CONTROL,
             [9999, 1, out, 0, 0, 0, 0, 0, 0]),
             22);
+    }
+
+    #[test]
+    fn kmod_create_kmod_destroy_kmod_get_info_ldexpl_lgamma_lgammaf_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_kmod_create", f::KMOD_CREATE),
+            ("_kmod_destroy", f::KMOD_DESTROY),
+            ("_kmod_get_info", f::KMOD_GET_INFO),
+            ("_ldexpl", f::LDEXPL),
+            ("_lgamma", f::LGAMMA),
+            ("_lgammaf", f::LGAMMAF),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::LGAMMAF);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call_f = |core: &mut BridgeCore,
+                      index: u32,
+                      v: u128,
+                      x0: u64|
+         -> u128 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x: [x0, 0, 0, 0, 0, 0, 0, 0, 0],
+                _pad: 0,
+                v: [v, 0, 0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.v[0]
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let host = u64::from(
+            darwin_kernel::mach_ipc::HOST_SELF_PORT,
+        );
+        let out = core.data_alloc(64, 8);
+        core.write_u64(out, 0x5eed);
+        for index in [
+            f::KMOD_CREATE, f::KMOD_DESTROY,
+            f::KMOD_GET_INFO,
+        ] {
+            assert_eq!(call(
+                &mut core, index,
+                [host, 1, out, 0, 0, 0, 0, 0, 0]),
+                46, "{index}");
+            assert_eq!(call(
+                &mut core, index,
+                [9999, 1, out, 0, 0, 0, 0, 0, 0]),
+                22, "{index} stranger");
+        }
+        assert_eq!(
+            core.read_u64(out).unwrap(), 0x5eed);
+        assert_eq!(call(
+            &mut core, f::KMOD_CREATE,
+            [host, 1, 0, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(
+            &mut core, f::KMOD_GET_INFO,
+            [host, 1, 0, 0, 0, 0, 0, 0, 0]), 4);
+        // ldexpl: exact powers, overflow
+        // and underflow with ERANGE.
+        for (value, n, want) in [
+            (1.5f64, 3i64, 12.0f64),
+            (12.0, -3, 1.5),
+            (-2.0, 10, -2048.0),
+            (0.0, 100, 0.0),
+        ] {
+            let got = f64::from_bits(call_f(
+                &mut core, f::LDEXPL,
+                value.to_bits() as u128,
+                n as u64) as u64);
+            assert_eq!(got, want, "ldexpl({value},{n})");
+        }
+        let got = f64::from_bits(call_f(
+            &mut core, f::LDEXPL,
+            1.0f64.to_bits() as u128, 2000) as u64);
+        assert_eq!(got, f64::INFINITY);
+        assert_eq!(errno(&mut core), ERANGE);
+        let got = f64::from_bits(call_f(
+            &mut core, f::LDEXPL,
+            1.0f64.to_bits() as u128,
+            (-2000i64) as u64) as u64);
+        assert_eq!(got, 0.0);
+        assert_eq!(errno(&mut core), ERANGE);
+        // lgamma: ln Gamma(5)=ln 24,
+        // ln Gamma(1)=0, pole +inf.
+        let got = f64::from_bits(call_f(
+            &mut core, f::LGAMMA,
+            5.0f64.to_bits() as u128, 0) as u64);
+        assert!((got - 24f64.ln()).abs() < 1e-9,
+                "lgamma(5)={got}");
+        let got = f64::from_bits(call_f(
+            &mut core, f::LGAMMA,
+            1.0f64.to_bits() as u128, 0) as u64);
+        assert!(got.abs() < 1e-9, "lgamma(1)={got}");
+        let got = f64::from_bits(call_f(
+            &mut core, f::LGAMMA,
+            0.0f64.to_bits() as u128, 0) as u64);
+        assert_eq!(got, f64::INFINITY);
+        assert_eq!(errno(&mut core), ERANGE);
+        let got = f32::from_bits(call_f(
+            &mut core, f::LGAMMAF,
+            5.0f32.to_bits() as u128, 0) as u32);
+        assert!((f64::from(got) - 24f64.ln()).abs()
+                < 1e-5, "lgammaf(5)={got}");
+        let got = f32::from_bits(call_f(
+            &mut core, f::LGAMMAF,
+            f32::NAN.to_bits() as u128, 0) as u32);
+        assert!(got.is_nan());
     }
 }
