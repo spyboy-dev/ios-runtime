@@ -177,6 +177,11 @@ pub fn stub_for_symbol(name: &str) -> Option<(u64, u64)> {
         "_objc_msgSendSuper_stret" => (kind::MSGSEND_SUPER_STRET, 0),
         "_objc_msgSendSuper2" => (kind::MSGSEND_SUPER2, 0),
         "_objc_msgSendSuper2_stret" => (kind::MSGSEND_SUPER2_STRET, 0),
+        // FP-returning dispatch variants: same
+        // MSGSEND path, which already writes FP
+        // results to gate.v[0..].
+        "_objc_msgSend_fpret" => (kind::MSGSEND, 0),
+        "_objc_msgSend_fp2ret" => (kind::MSGSEND, 0),
         "_objc_retain" => (kind::RUNTIME_FN, rf::RETAIN),
         "_objc_release" => (kind::RUNTIME_FN, rf::RELEASE),
         "_objc_autorelease" => (kind::RUNTIME_FN, rf::AUTORELEASE),

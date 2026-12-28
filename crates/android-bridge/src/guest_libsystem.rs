@@ -53661,6 +53661,123 @@ fn call_libsys_fn_tail(
             }
             ret(gate, addrs.len() as u64);
         }
+        f::OBJC_GET_FUTURE_CLASS => {
+            // objc_getFutureClass(name): the
+            // registered class when present,
+            // else a placeholder class pair
+            // under that name so later
+            // references bind to it. Stated
+            // limit: the placeholder is live
+            // in the registry at once (no
+            // separate future-class state),
+            // so a later real registration
+            // under the same name collides
+            // instead of filling it in. An
+            // empty or null name is nil.
+            let name =
+                read_cstr_lossy(core, x[0]);
+            let cls = if name.is_empty() {
+                0
+            } else if let Some(addr) =
+                core.class_object(&name)
+            {
+                addr
+            } else {
+                core.allocate_class_pair(
+                    0, &name, 0)
+            };
+            ret(gate, cls);
+        }
+        f::OBJC_GET_REQUIRED_CLASS => {
+            // objc_getRequiredClass(name):
+            // the registered class, and
+            // never returns when it is
+            // missing (the real runtime
+            // aborts); here that ends the
+            // session with a named error
+            // instead of a faked nil.
+            let name =
+                read_cstr_lossy(core, x[0]);
+            match core.class_object(&name) {
+                Some(addr) => ret(gate, addr),
+                None => {
+                    return Err(
+                        BridgeError::InvalidState(
+                            format!(
+                            "objc_getRequiredClass: {name}")));
+                }
+            }
+        }
+        f::OBJC_IS_FINALIZED => {
+            // objc_is_finalized(obj): GC-era
+            // query whether the collector
+            // finalized obj. No collector
+            // or finalizer runs in this
+            // runtime, so nothing is ever
+            // finalized and the answer is
+            // NO, never a faked GC state.
+            ret(gate, 0);
+        }
+        f::OBJC_LOAD_WEAK => {
+            // objc_loadWeak(&slot): the
+            // weak object retained and
+            // autoreleased, or nil (slot
+            // zeroed) once it has
+            // deallocated, exactly the
+            // weak_load_retained machinery
+            // plus the autorelease. A null
+            // slot address is nil.
+            if x[0] == 0 {
+                ret(gate, 0);
+            } else {
+                let obj =
+                    core.weak_load_retained(x[0]);
+                ret(gate, core.autorelease(obj));
+            }
+        }
+        f::OBJC_MEMMOVE_COLLECTABLE => {
+            // objc_memmove_collectable(dst,
+            // src, size): the GC write
+            // barrier reduced to its real
+            // overlap-safe memmove,
+            // answering dst. No collector
+            // scans the copied words
+            // (stated limit). A null dst or
+            // src copies nothing instead of
+            // faulting the host.
+            if x[0] != 0 && x[1] != 0 {
+                let bytes = guest_bytes(
+                    core, x[1], x[2] as usize);
+                put_bytes(core, x[0], &bytes);
+            }
+            ret(gate, x[0]);
+        }
+        f::OBJC_MSGSEND_FP2RET => {
+            // objc_msgSend_fp2ret(receiver,
+            // sel, ...): FP-pair-returning
+            // dispatch. Guest imports
+            // resolve to the real MSGSEND
+            // stub in objc-runtime
+            // stub_for_symbol, so this
+            // libsys index is only reached
+            // directly: a nil receiver
+            // answers the zero FP pair in
+            // v0/v1 (real nil semantics);
+            // a non-nil receiver cannot be
+            // dispatched from this C-fn
+            // gate and ends the session
+            // with a named error instead
+            // of a faked zero.
+            if x[0] == 0 {
+                gate.v[0] = 0;
+                gate.v[1] = 0;
+                ret(gate, 0);
+            } else {
+                return Err(
+                    BridgeError::InvalidState(
+                        "objc_msgSend_fp2ret".into()));
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -91597,7 +91714,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_GET_CLASS_LIST);
+                   f::OBJC_MSGSEND_FP2RET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -91895,7 +92012,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_GET_CLASS_LIST);
+                   f::OBJC_MSGSEND_FP2RET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -92307,7 +92424,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_GET_CLASS_LIST);
+                   f::OBJC_MSGSEND_FP2RET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -92844,7 +92961,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_GET_CLASS_LIST);
+                   f::OBJC_MSGSEND_FP2RET);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93214,7 +93331,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_GET_CLASS_LIST);
+                   f::OBJC_MSGSEND_FP2RET);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97685,7 +97802,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_GET_CLASS_LIST);
+                   f::OBJC_MSGSEND_FP2RET);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99528,7 +99645,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_GET_CLASS_LIST);
+                   f::OBJC_MSGSEND_FP2RET);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99888,7 +100005,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_GET_CLASS_LIST);
+                   f::OBJC_MSGSEND_FP2RET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100303,7 +100420,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_GET_CLASS_LIST);
+                   f::OBJC_MSGSEND_FP2RET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100424,7 +100541,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_GET_CLASS_LIST);
+            f::OBJC_MSGSEND_FP2RET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100522,7 +100639,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_GET_CLASS_LIST);
+                   f::OBJC_MSGSEND_FP2RET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100707,7 +100824,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_GET_CLASS_LIST);
+                   f::OBJC_MSGSEND_FP2RET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100831,7 +100948,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_GET_CLASS_LIST);
+                   f::OBJC_MSGSEND_FP2RET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100953,7 +101070,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_GET_CLASS_LIST);
+                   f::OBJC_MSGSEND_FP2RET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101086,7 +101203,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_GET_CLASS_LIST);
+                   f::OBJC_MSGSEND_FP2RET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101614,7 +101731,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_GET_CLASS_LIST);
+        assert_eq!(f::LAST, f::OBJC_MSGSEND_FP2RET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101748,7 +101865,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_GET_CLASS_LIST);
+            f::OBJC_MSGSEND_FP2RET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101941,7 +102058,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_GET_CLASS_LIST);
+        assert_eq!(f::LAST, f::OBJC_MSGSEND_FP2RET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102149,7 +102266,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_GET_CLASS_LIST);
+        assert_eq!(f::LAST, f::OBJC_MSGSEND_FP2RET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102306,7 +102423,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_GET_CLASS_LIST);
+            f::OBJC_MSGSEND_FP2RET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102414,7 +102531,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_GET_CLASS_LIST);
+            f::OBJC_MSGSEND_FP2RET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102510,7 +102627,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_GET_CLASS_LIST);
+            f::OBJC_MSGSEND_FP2RET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102674,7 +102791,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_GET_CLASS_LIST);
+            f::OBJC_MSGSEND_FP2RET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102956,6 +103073,185 @@ mod tests {
         assert!(call_libsys_fn(
             &cell, &mut core,
             f::OBJC_EXCEPTION_THROW, &mut gate)
+            .is_err());
+    }
+
+    #[test]
+    fn objc_get_future_class_get_required_class_is_finalized_load_weak_memmove_collectable_msgsend_fp2ret_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_objc_getFutureClass",
+             f::OBJC_GET_FUTURE_CLASS),
+            ("_objc_getRequiredClass",
+             f::OBJC_GET_REQUIRED_CLASS),
+            ("_objc_is_finalized",
+             f::OBJC_IS_FINALIZED),
+            ("_objc_loadWeak",
+             f::OBJC_LOAD_WEAK),
+            ("_objc_memmove_collectable",
+             f::OBJC_MEMMOVE_COLLECTABLE),
+            ("_objc_msgSend_fp2ret",
+             f::OBJC_MSGSEND_FP2RET),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::OBJC_MSGSEND_FP2RET);
+        // Guest imports of the FP dispatch
+        // variants resolve to real MSGSEND.
+        assert_eq!(
+            objc_runtime::direct::stub_for_symbol(
+                "_objc_msgSend_fp2ret"),
+            Some((objc_runtime::direct::kind::MSGSEND, 0)));
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        // getFutureClass: existing class
+        // answers itself; a new name gets
+        // a placeholder pair bound in the
+        // registry, stable across calls;
+        // empty and null names are nil.
+        let nsobject = core
+            .class_object("NSObject").unwrap();
+        let ns_name =
+            write_cstr(&mut core, "NSObject");
+        assert_eq!(call(&mut core,
+            f::OBJC_GET_FUTURE_CLASS,
+            [ns_name, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64, nsobject);
+        let future_name =
+            write_cstr(&mut core, "ZZFutureClass");
+        let future = call(&mut core,
+            f::OBJC_GET_FUTURE_CLASS,
+            [future_name, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert_ne!(future, 0);
+        assert_eq!(
+            core.class_object("ZZFutureClass"),
+            Some(future));
+        assert_eq!(call(&mut core,
+            f::OBJC_GET_FUTURE_CLASS,
+            [future_name, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64, future);
+        let empty = write_cstr(&mut core, "");
+        assert_eq!(call(&mut core,
+            f::OBJC_GET_FUTURE_CLASS,
+            [empty, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::OBJC_GET_FUTURE_CLASS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // getRequiredClass: present class
+        // answers; a missing class never
+        // returns (named session error,
+        // the real runtime aborts).
+        assert_eq!(call(&mut core,
+            f::OBJC_GET_REQUIRED_CLASS,
+            [ns_name, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64, nsobject);
+        let missing_name =
+            write_cstr(&mut core, "ZZNoSuchClass");
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::OBJC_GET_REQUIRED_CLASS as u64,
+            x: [missing_name, 0, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: 0, lr: 0,
+        };
+        assert!(call_libsys_fn(
+            &cell, &mut core,
+            f::OBJC_GET_REQUIRED_CLASS, &mut gate)
+            .is_err());
+        // is_finalized: NO for a live
+        // class object and for nil (no
+        // collector, stated).
+        assert_eq!(call(&mut core,
+            f::OBJC_IS_FINALIZED,
+            [nsobject, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::OBJC_IS_FINALIZED,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // loadWeak: live weak slot answers
+        // the object; a dead slot answers
+        // nil and is zeroed; a null slot
+        // address is nil.
+        let slot = core.data_alloc(8, 8);
+        core.weak_init(slot, nsobject);
+        assert_eq!(call(&mut core,
+            f::OBJC_LOAD_WEAK,
+            [slot, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64, nsobject);
+        let dead_slot = core.data_alloc(8, 8);
+        core.write_u64(dead_slot, 0xdead);
+        assert_eq!(call(&mut core,
+            f::OBJC_LOAD_WEAK,
+            [dead_slot, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(
+            core.read_u64(dead_slot).unwrap(), 0);
+        assert_eq!(call(&mut core,
+            f::OBJC_LOAD_WEAK,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // memmove_collectable: real
+        // overlap-safe copy answering
+        // dst; null src copies nothing.
+        let buf = core.data_alloc(16, 8);
+        core.write_bytes(buf, b"abcdefgh")
+            .unwrap();
+        assert_eq!(call(&mut core,
+            f::OBJC_MEMMOVE_COLLECTABLE,
+            [buf + 2, buf, 6, 0, 0, 0, 0, 0, 0])
+            as u64, buf + 2);
+        assert_eq!(
+            core.read_bytes(buf, 8).unwrap(),
+            b"ababcdef");
+        assert_eq!(call(&mut core,
+            f::OBJC_MEMMOVE_COLLECTABLE,
+            [buf, 0, 4, 0, 0, 0, 0, 0, 0])
+            as u64, buf);
+        assert_eq!(
+            core.read_bytes(buf, 8).unwrap(),
+            b"ababcdef");
+        // msgSend_fp2ret via the libsys
+        // index: nil receiver zeroes the
+        // FP pair; a non-nil receiver is
+        // a named error here (guest
+        // imports take the MSGSEND stub
+        // asserted above).
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::OBJC_MSGSEND_FP2RET as u64,
+            x: [0, 0x1234, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [7; 8], sp: 0, lr: 0,
+        };
+        call_libsys_fn(&cell, &mut core,
+            f::OBJC_MSGSEND_FP2RET, &mut gate)
+            .unwrap();
+        assert_eq!(gate.v[0], 0);
+        assert_eq!(gate.v[1], 0);
+        assert_eq!(gate.x[0], 0);
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::OBJC_MSGSEND_FP2RET as u64,
+            x: [nsobject, 0x1234, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: 0, lr: 0,
+        };
+        assert!(call_libsys_fn(
+            &cell, &mut core,
+            f::OBJC_MSGSEND_FP2RET, &mut gate)
             .is_err());
     }
 
