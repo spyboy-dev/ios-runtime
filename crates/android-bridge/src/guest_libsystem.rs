@@ -5884,7 +5884,28 @@ pub mod libsys_fn {
     pub const MACH_MSG_SERVER_IMPORTANCE: u32 = 2256;
     pub const MACH_MSG_SERVER_ONCE: u32 = 2257;
     pub const MACH_PORT_GET_SERVICE_PORT_INFO: u32 = 2258;
-    pub const LAST: u32 = 2258;
+    // Next named family in registry
+    // order past
+    // mach_port_get_service_port_info,
+    // re-verified registry-only and
+    // unwired (mach_port_guard/unguard,
+    // mach_port_kobject and
+    // mach_port_space_basic_info already
+    // wired): mach_port_guard_with_flags,
+    // mach_port_is_connection_for_service,
+    // mach_port_kernel_object,
+    // mach_port_space_info,
+    // mach_port_swap_guard,
+    // mach_voucher_attr_command.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MACH_PORT_GUARD_WITH_FLAGS: u32 = 2259;
+    pub const MACH_PORT_IS_CONNECTION_FOR_SERVICE: u32 = 2260;
+    pub const MACH_PORT_KERNEL_OBJECT: u32 = 2261;
+    pub const MACH_PORT_SPACE_INFO: u32 = 2262;
+    pub const MACH_PORT_SWAP_GUARD: u32 = 2263;
+    pub const MACH_VOUCHER_ATTR_COMMAND: u32 = 2264;
+    pub const LAST: u32 = 2264;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7447,6 +7468,18 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::MACH_MSG_SERVER_ONCE,
         "_mach_port_get_service_port_info" =>
             f::MACH_PORT_GET_SERVICE_PORT_INFO,
+        "_mach_port_guard_with_flags" =>
+            f::MACH_PORT_GUARD_WITH_FLAGS,
+        "_mach_port_is_connection_for_service" =>
+            f::MACH_PORT_IS_CONNECTION_FOR_SERVICE,
+        "_mach_port_kernel_object" =>
+            f::MACH_PORT_KERNEL_OBJECT,
+        "_mach_port_space_info" =>
+            f::MACH_PORT_SPACE_INFO,
+        "_mach_port_swap_guard" =>
+            f::MACH_PORT_SWAP_GUARD,
+        "_mach_voucher_attr_command" =>
+            f::MACH_VOUCHER_ATTR_COMMAND,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
