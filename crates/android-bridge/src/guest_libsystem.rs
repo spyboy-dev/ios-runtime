@@ -5660,7 +5660,26 @@ pub mod libsys_fn {
     pub const HOST_SECURITY_SET_TASK_TOKEN: u32 = 2178;
     pub const HOST_SET_MULTIUSER_CONFIG_FLAGS: u32 = 2179;
     pub const HOST_SET_SPECIAL_PORT: u32 = 2180;
-    pub const LAST: u32 = 2180;
+    // Next named family in registry
+    // order past host_set_special_
+    // port, re-verified registry-only
+    // and unwired (host_statistics/
+    // host_statistics64/hsearch/
+    // hstrerror/htonl/htons/hypot/
+    // hypotf already wired; hypotl
+    // left for its own slice):
+    // host_swap_exception_ports,
+    // host_virtual_physical_table_
+    // info, ident, ilogb, ilogbf,
+    // ilogbl. Handlers follow next;
+    // nothing faked.
+    pub const HOST_SWAP_EXCEPTION_PORTS: u32 = 2181;
+    pub const HOST_VIRTUAL_PHYSICAL_TABLE_INFO: u32 = 2182;
+    pub const IDENT: u32 = 2183;
+    pub const ILOGB: u32 = 2184;
+    pub const ILOGBF: u32 = 2185;
+    pub const ILOGBL: u32 = 2186;
+    pub const LAST: u32 = 2186;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7123,6 +7142,14 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::HOST_SET_MULTIUSER_CONFIG_FLAGS,
         "_host_set_special_port" =>
             f::HOST_SET_SPECIAL_PORT,
+        "_host_swap_exception_ports" =>
+            f::HOST_SWAP_EXCEPTION_PORTS,
+        "_host_virtual_physical_table_info" =>
+            f::HOST_VIRTUAL_PHYSICAL_TABLE_INFO,
+        "_ident" => f::IDENT,
+        "_ilogb" => f::ILOGB,
+        "_ilogbf" => f::ILOGBF,
+        "_ilogbl" => f::ILOGBL,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -48122,6 +48149,171 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::HOST_SWAP_EXCEPTION_PORTS => {
+            // host_swap_exception_ports(
+            // host_priv, mask, new_port,
+            // behavior, flavor, masks,
+            // &count, old_ports,
+            // old_behaviors, old_flavors):
+            // ten arguments, the last on
+            // the guest stack at gate.sp.
+            // Same host-level table
+            // host_set/get_exception_ports
+            // share: the grouped old
+            // entries land in the out
+            // arrays, then the new
+            // registration replaces them
+            // (a null new_port clears). A
+            // count cap under the grouped
+            // entry count writes the
+            // needed count, answers
+            // KERN_FAILURE and swaps
+            // nothing, the get rule.
+            let (host, mask, new_port, behavior, flavor) = (
+                x[0] as u32, x[1] as u32, x[2] as u32,
+                x[3] as u32, x[4] as i32,
+            );
+            let (masksp, countp, portsp, behaviorsp) =
+                (x[5], x[6], x[7], x[8]);
+            let flavorsp =
+                core.read_u64(gate.sp).unwrap_or(0);
+            let base = behavior & !0x8000_0000;
+            let kr: u32 = if mask == 0
+                || mask & !0x3ffe != 0
+                || !(1..=3).contains(&base)
+                || masksp == 0
+                || countp == 0
+                || portsp == 0
+                || behaviorsp == 0
+                || flavorsp == 0
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else if host
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                let entries = {
+                    let state = cell.borrow();
+                    exception_entries(&state.libsys, 2, mask)
+                };
+                let cap = u32::from_le_bytes(
+                    guest_bytes(core, countp, 4)
+                        .try_into()
+                        .unwrap_or([0; 4]),
+                );
+                put_bytes(
+                    core,
+                    countp,
+                    &(entries.len() as u32).to_le_bytes(),
+                );
+                if (cap as usize) < entries.len() {
+                    5 // KERN_FAILURE, needed count written
+                } else {
+                    for (i, &(m, port, beh, flv))
+                        in entries.iter().enumerate()
+                    {
+                        let off = i as u64 * 4;
+                        put_bytes(
+                            core, masksp + off,
+                            &m.to_le_bytes(),
+                        );
+                        put_bytes(
+                            core, portsp + off,
+                            &port.to_le_bytes(),
+                        );
+                        put_bytes(
+                            core, behaviorsp + off,
+                            &beh.to_le_bytes(),
+                        );
+                        put_bytes(
+                            core, flavorsp + off,
+                            &flv.to_le_bytes(),
+                        );
+                    }
+                    let mut state = cell.borrow_mut();
+                    set_exception_ports(
+                        &mut state.libsys, 2, mask,
+                        new_port, behavior, flavor,
+                    );
+                    0
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::HOST_VIRTUAL_PHYSICAL_TABLE_INFO => {
+            // host_virtual_physical_table_
+            // info(host, &info, &count):
+            // the mach_debug hash-bucket
+            // dump of the kernel virtual-
+            // to-physical table. No such
+            // table is modelled, so a
+            // well-formed call is
+            // KERN_NOT_SUPPORTED with both
+            // out slots untouched, never
+            // an invented bucket array.
+            let (host, infop, countp) = (x[0] as u32, x[1], x[2]);
+            let kr: u32 = if infop == 0 || countp == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if host
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::IDENT => {
+            // ident(const char *): the
+            // registry-only ident-string
+            // registration name, with no
+            // public prototype in the SDK
+            // headers. Embedding an
+            // RCS/SCCS id string has no
+            // runtime effect, so the call
+            // is a real no-op for a string
+            // or NULL alike; no state is
+            // invented for it.
+            ret(gate, 0);
+        }
+        f::ILOGB | f::ILOGBF | f::ILOGBL => {
+            // ilogb/ilogbf/ilogbl(x): the
+            // unbiased exponent of x as an
+            // int. Darwin FP_ILOGB0 is
+            // -INT_MAX for zero and
+            // FP_ILOGBNAN is INT_MAX for
+            // NaN and infinity. long
+            // double is double on arm64
+            // Darwin, so ilogbl reads the
+            // same f64 slot.
+            let value = if index == f::ILOGBF {
+                f64::from(arg_f32(gate, 0))
+            } else {
+                arg_f64(gate, 0)
+            };
+            let result: i32 = if value.is_nan()
+                || value.is_infinite()
+            {
+                i32::MAX
+            } else if value == 0.0 {
+                -i32::MAX
+            } else {
+                let bits = value.abs().to_bits();
+                let exp = ((bits >> 52) & 0x7ff) as i32;
+                if exp != 0 {
+                    exp - 1023
+                } else {
+                    // Subnormal: highest set
+                    // mantissa bit p gives
+                    // floor(log2) = p - 1074.
+                    let mantissa = bits & ((1u64 << 52) - 1);
+                    (63 - mantissa.leading_zeros()) as i32
+                        - 1074
+                }
+            };
+            ret(gate, result as i64 as u64);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -85085,7 +85277,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -85447,7 +85639,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -85834,7 +86026,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -86191,7 +86383,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -86338,7 +86530,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86546,7 +86738,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::HOST_SET_SPECIAL_PORT);
+                   f::ILOGBL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86844,7 +87036,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::HOST_SET_SPECIAL_PORT);
+                   f::ILOGBL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87256,7 +87448,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::HOST_SET_SPECIAL_PORT);
+                   f::ILOGBL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87549,7 +87741,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87793,7 +87985,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::HOST_SET_SPECIAL_PORT);
+                   f::ILOGBL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87942,7 +88134,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88163,7 +88355,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::HOST_SET_SPECIAL_PORT);
+                   f::ILOGBL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88433,7 +88625,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88706,7 +88898,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88983,7 +89175,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89271,7 +89463,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89622,7 +89814,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90060,7 +90252,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90378,7 +90570,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90652,7 +90844,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90954,7 +91146,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91318,7 +91510,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91610,7 +91802,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91890,7 +92082,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92130,7 +92322,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -92412,7 +92604,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92634,7 +92826,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::HOST_SET_SPECIAL_PORT);
+                   f::ILOGBL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92863,7 +93055,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        assert_eq!(f::LAST, f::ILOGBL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93045,5 +93237,239 @@ mod tests {
             &mut core, f::HOST_SET_SPECIAL_PORT,
             [9999, 7, io_main,
              0, 0, 0, 0, 0, 0]), 22);
+    }
+    #[test]
+    fn host_swap_exception_ports_host_virtual_physical_table_info_ident_ilogb_ilogbf_ilogbl_guest_round_trip() {
+        // Swap round-trips the host
+        // exception table through the
+        // set/get pair, the virtual-
+        // physical table dump is
+        // honestly KERN_NOT_SUPPORTED,
+        // ident is a no-op, and the
+        // ilogb family reads real
+        // exponents incl. subnormals.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_host_swap_exception_ports",
+             f::HOST_SWAP_EXCEPTION_PORTS),
+            ("_host_virtual_physical_table_info",
+             f::HOST_VIRTUAL_PHYSICAL_TABLE_INFO),
+            ("_ident", f::IDENT),
+            ("_ilogb", f::ILOGB),
+            ("_ilogbf", f::ILOGBF),
+            ("_ilogbl", f::ILOGBL),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::ILOGBL);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let u32_at = |core: &BridgeCore, at: u64| -> u32 {
+            u32::from_le_bytes(
+                core.read_bytes(at, 4)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        let host = u64::from(
+            darwin_kernel::mach_ipc::HOST_SELF_PORT,
+        );
+        let out = core.data_alloc(256, 8);
+        let (masks, countp, ports, behs, flvs) =
+            (out, out + 64, out + 128, out + 160, out + 192);
+        let stack = out + 224;
+        core.write_u64(stack, flvs);
+        // A real allocated port: io_main.
+        assert_eq!(call(
+            &mut core, f::HOST_GET_IO_MAIN,
+            [host, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let io_main = u64::from(u32_at(&core, out));
+        assert!(io_main != 0);
+        let swap = |core: &mut BridgeCore,
+                    host: u64, mask: u64, port: u64,
+                    beh: u64, flv: u64, cap: u32,
+                    stack: u64|
+         -> i64 {
+            core.write_bytes(
+                countp, &cap.to_le_bytes()).unwrap();
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: f::HOST_SWAP_EXCEPTION_PORTS as u64,
+                x: [host, mask, port, beh, flv,
+                    masks, countp, ports, behs],
+                _pad: 0, v: [0; 8], sp: stack,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           f::HOST_SWAP_EXCEPTION_PORTS,
+                           &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        // Register bits 1+2, then swap:
+        // old grouped entry comes back,
+        // new behavior/flavor stick.
+        assert_eq!(call(
+            &mut core, f::HOST_SET_EXCEPTION_PORTS,
+            [host, 0x6, io_main, 1, 7,
+             0, 0, 0, 0]), 0);
+        assert_eq!(swap(
+            &mut core, host, 0x6, io_main, 2, 9, 4,
+            stack), 0);
+        assert_eq!(u32_at(&core, countp), 1);
+        assert_eq!(u32_at(&core, masks), 0x6);
+        assert_eq!(u64::from(u32_at(&core, ports)),
+                   io_main);
+        assert_eq!(u32_at(&core, behs), 1);
+        assert_eq!(u32_at(&core, flvs), 7);
+        core.write_bytes(countp, &4u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::HOST_GET_EXCEPTION_PORTS,
+            [host, 0x6, masks, countp, ports, behs,
+             flvs, 0, 0]), 0);
+        assert_eq!(u32_at(&core, behs), 2);
+        assert_eq!(u32_at(&core, flvs), 9);
+        // Short cap: KERN_FAILURE, needed
+        // count written, nothing swapped.
+        assert_eq!(swap(
+            &mut core, host, 0x6, 0, 1, 0, 0,
+            stack), 5);
+        assert_eq!(u32_at(&core, countp), 1);
+        core.write_bytes(countp, &4u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::HOST_GET_EXCEPTION_PORTS,
+            [host, 0x6, masks, countp, ports, behs,
+             flvs, 0, 0]), 0);
+        assert_eq!(u32_at(&core, countp), 1);
+        // Clear through swap; table empties.
+        assert_eq!(swap(
+            &mut core, host, 0x6, 0, 1, 0, 4,
+            stack), 0);
+        assert_eq!(u32_at(&core, behs), 2);
+        core.write_bytes(countp, &4u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::HOST_GET_EXCEPTION_PORTS,
+            [host, 0x6, masks, countp, ports, behs,
+             flvs, 0, 0]), 0);
+        assert_eq!(u32_at(&core, countp), 0);
+        // Judged calls: bad mask /
+        // behavior / null flavors 4,
+        // stranger host 22.
+        assert_eq!(swap(
+            &mut core, host, 0, io_main, 1, 0, 4,
+            stack), 4);
+        assert_eq!(swap(
+            &mut core, host, 0x6, io_main, 9, 0, 4,
+            stack), 4);
+        core.write_u64(stack, 0);
+        assert_eq!(swap(
+            &mut core, host, 0x6, io_main, 1, 0, 4,
+            stack), 4);
+        core.write_u64(stack, flvs);
+        assert_eq!(swap(
+            &mut core, 9999, 0x6, io_main, 1, 0, 4,
+            stack), 22);
+        // Virtual-physical table: valid
+        // 46 outs untouched, null 4,
+        // stranger host 22.
+        core.write_bytes(out, &77u32.to_le_bytes())
+            .unwrap();
+        core.write_bytes(out + 8, &78u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core,
+            f::HOST_VIRTUAL_PHYSICAL_TABLE_INFO,
+            [host, out, out + 8, 0, 0, 0, 0, 0, 0]),
+            46);
+        assert_eq!(u32_at(&core, out), 77);
+        assert_eq!(u32_at(&core, out + 8), 78);
+        assert_eq!(call(
+            &mut core,
+            f::HOST_VIRTUAL_PHYSICAL_TABLE_INFO,
+            [host, 0, out + 8, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(
+            &mut core,
+            f::HOST_VIRTUAL_PHYSICAL_TABLE_INFO,
+            [9999, out, out + 8, 0, 0, 0, 0, 0, 0]),
+            22);
+        // ident: string and NULL no-op.
+        core.write_bytes(out, b"$Id: x $\0").unwrap();
+        assert_eq!(call(
+            &mut core, f::IDENT,
+            [out, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::IDENT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // ilogb family via v[0].
+        let call_f = |core: &mut BridgeCore,
+                      index: u32, v0: u128|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x: [0; 9],
+                _pad: 0, v: [v0, 0, 0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        for (value, want) in [
+            (8.0f64, 3i64), (1.0, 0), (0.5, -1),
+            (-4.0, 2), (0.0, -2147483647),
+            (f64::INFINITY, 2147483647),
+            (f64::NAN, 2147483647),
+            (f64::from_bits(1), -1074),
+            (f64::MIN_POSITIVE, -1022),
+        ] {
+            assert_eq!(call_f(
+                &mut core, f::ILOGB,
+                value.to_bits() as u128), want,
+                "ilogb({value})");
+            assert_eq!(call_f(
+                &mut core, f::ILOGBL,
+                value.to_bits() as u128), want,
+                "ilogbl({value})");
+        }
+        for (value, want) in [
+            (8.0f32, 3i64), (0.25, -2),
+            (0.0, -2147483647),
+            (f32::INFINITY, 2147483647),
+            (f32::from_bits(1), -149),
+        ] {
+            assert_eq!(call_f(
+                &mut core, f::ILOGBF,
+                value.to_bits() as u128), want,
+                "ilogbf({value})");
+        }
     }
 }
