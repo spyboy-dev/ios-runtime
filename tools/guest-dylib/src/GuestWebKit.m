@@ -1061,3 +1061,53 @@ static char gw_string_buffer[1024];
         @"<WKOpenPanelParameters: allows_multiple_selection=%d>", (int)_allowsMultipleSelection];
 }
 @end
+
+@implementation WKPDFConfiguration
+// Transparent-background flag and rect width held real. No PDF is created.
+- (id)init {
+    self = [super init];
+    if (self) { _allowTransparentBackground = NO; _rectWidth = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)allowTransparentBackground { return _allowTransparentBackground; }
+- (void)setAllowTransparentBackground:(BOOL)value {
+    _allowTransparentBackground = value;
+}
+- (double)rectWidth { return _rectWidth; }
+- (void)setRectWidth:(double)value {
+    _rectWidth = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKPDFConfiguration: allow_transparent_background=%d>", (int)_allowTransparentBackground];
+}
+@end
+
+@implementation WKPreviewElementInfo
+// Link length and has-image flag held real. No preview is shown.
+- (id)init {
+    self = [super init];
+    if (self) { _linkLength = 0; _hasImage = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)linkLength { return _linkLength; }
+- (void)setLinkLength:(NSUInteger)value {
+    _linkLength = value;
+}
+- (BOOL)hasImage { return _hasImage; }
+- (void)setHasImage:(BOOL)value {
+    _hasImage = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKPreviewElementInfo: link_length=%lu>", (unsigned long)_linkLength];
+}
+@end

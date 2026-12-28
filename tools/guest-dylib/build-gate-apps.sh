@@ -812,3 +812,5 @@ build_one wkjshandle GateWKJSHandleApp com.example.gate.wkjshandle arm64 "-frame
 build_one wknavigationaction GateWKNavigationActionApp com.example.gate.wknavigationaction arm64 "-framework WebKit"
 build_one wknavigationresponse GateWKNavigationResponseApp com.example.gate.wknavigationresponse arm64 "-framework WebKit"
 build_one wkopenpanelparameters GateWKOpenPanelParametersApp com.example.gate.wkopenpanelparameters arm64 "-framework WebKit"
+build_one wkpdfconfiguration GateWKPDFConfigurationApp com.example.gate.wkpdfconfiguration arm64 "-framework WebKit"
+build_one wkpreviewelementinfo GateWKPreviewElementInfoApp com.example.gate.wkpreviewelementinfo arm64 "-framework WebKit"

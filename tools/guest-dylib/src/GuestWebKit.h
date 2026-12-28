@@ -490,4 +490,32 @@ enum {
 - (NSString *)description;
 @end
 
+@interface WKPDFConfiguration : NSObject {
+@public
+    BOOL _allowTransparentBackground;
+    double _rectWidth;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)allowTransparentBackground;
+- (void)setAllowTransparentBackground:(BOOL)value;
+- (double)rectWidth;
+- (void)setRectWidth:(double)value;
+- (NSString *)description;
+@end
+
+@interface WKPreviewElementInfo : NSObject {
+@public
+    NSUInteger _linkLength;
+    BOOL _hasImage;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)linkLength;
+- (void)setLinkLength:(NSUInteger)value;
+- (BOOL)hasImage;
+- (void)setHasImage:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif

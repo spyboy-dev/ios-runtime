@@ -367,6 +367,50 @@ impl WKOpenPanelParameters {
     }
 }
 
+/// A `WKPDFConfiguration`: transparent-background flag and rect width held real as set. No PDF is created.
+#[derive(Debug, Clone, Default, PartialEq, )]
+pub struct WKPDFConfiguration {
+    allow_transparent_background: bool,
+    rect_width: f64,
+}
+
+impl WKPDFConfiguration {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_allow_transparent_background(&mut self, value: bool) {
+        self.allow_transparent_background = value;
+    }
+    pub fn allow_transparent_background(&self) -> bool { self.allow_transparent_background }
+    pub fn set_rect_width(&mut self, value: f64) {
+        self.rect_width = value;
+    }
+    pub fn rect_width(&self) -> f64 { self.rect_width }
+    pub fn description(&self) -> String {
+        format!("<WKPDFConfiguration: allow_transparent_background={}>", self.allow_transparent_background)
+    }
+}
+
+/// A `WKPreviewElementInfo`: link length and has-image flag held real as set. No preview is shown.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKPreviewElementInfo {
+    link_length: usize,
+    has_image: bool,
+}
+
+impl WKPreviewElementInfo {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_link_length(&mut self, value: usize) {
+        self.link_length = value;
+    }
+    pub fn link_length(&self) -> usize { self.link_length }
+    pub fn set_has_image(&mut self, value: bool) {
+        self.has_image = value;
+    }
+    pub fn has_image(&self) -> bool { self.has_image }
+    pub fn description(&self) -> String {
+        format!("<WKPreviewElementInfo: link_length={}>", self.link_length)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -540,5 +584,26 @@ mod tests {
         parameters.set_allows_directories(true);
         assert_eq!(parameters.allows_directories(), true);
         assert!(parameters.description().contains("WKOpenPanelParameters"));
+    }
+
+    #[test]
+    fn pdf_configuration_and_preview_element_info_hold_real_values() {
+        let mut configuration = WKPDFConfiguration::new();
+        assert_eq!(configuration.allow_transparent_background(), false);
+        assert_eq!(configuration.rect_width(), 0.0);
+        configuration.set_allow_transparent_background(true);
+        assert_eq!(configuration.allow_transparent_background(), true);
+        configuration.set_rect_width(612.0);
+        assert_eq!(configuration.rect_width(), 612.0);
+        assert!(configuration.description().contains("WKPDFConfiguration"));
+
+        let mut info = WKPreviewElementInfo::new();
+        assert_eq!(info.link_length(), 0);
+        assert_eq!(info.has_image(), false);
+        info.set_link_length(24);
+        assert_eq!(info.link_length(), 24);
+        info.set_has_image(true);
+        assert_eq!(info.has_image(), true);
+        assert!(info.description().contains("WKPreviewElementInfo"));
     }
 }
