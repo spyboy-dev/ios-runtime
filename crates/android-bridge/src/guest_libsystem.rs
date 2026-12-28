@@ -5905,7 +5905,27 @@ pub mod libsys_fn {
     pub const MACH_PORT_SPACE_INFO: u32 = 2262;
     pub const MACH_PORT_SWAP_GUARD: u32 = 2263;
     pub const MACH_VOUCHER_ATTR_COMMAND: u32 = 2264;
-    pub const LAST: u32 = 2264;
+    // Next named family in registry
+    // order past
+    // mach_voucher_attr_command,
+    // re-verified registry-only and
+    // unwired (mach_voucher_deallocate
+    // already wired):
+    // mach_voucher_debug_info,
+    // mach_voucher_extract_all_attr_recipes,
+    // mach_voucher_extract_attr_content,
+    // mach_voucher_extract_attr_recipe,
+    // mach_voucher_extract_attr_recipe_trap,
+    // mach_zone_info.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MACH_VOUCHER_DEBUG_INFO: u32 = 2265;
+    pub const MACH_VOUCHER_EXTRACT_ALL_ATTR_RECIPES: u32 = 2266;
+    pub const MACH_VOUCHER_EXTRACT_ATTR_CONTENT: u32 = 2267;
+    pub const MACH_VOUCHER_EXTRACT_ATTR_RECIPE: u32 = 2268;
+    pub const MACH_VOUCHER_EXTRACT_ATTR_RECIPE_TRAP: u32 = 2269;
+    pub const MACH_ZONE_INFO: u32 = 2270;
+    pub const LAST: u32 = 2270;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7480,6 +7500,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::MACH_PORT_SWAP_GUARD,
         "_mach_voucher_attr_command" =>
             f::MACH_VOUCHER_ATTR_COMMAND,
+        "_mach_voucher_debug_info" =>
+            f::MACH_VOUCHER_DEBUG_INFO,
+        "_mach_voucher_extract_all_attr_recipes" =>
+            f::MACH_VOUCHER_EXTRACT_ALL_ATTR_RECIPES,
+        "_mach_voucher_extract_attr_content" =>
+            f::MACH_VOUCHER_EXTRACT_ATTR_CONTENT,
+        "_mach_voucher_extract_attr_recipe" =>
+            f::MACH_VOUCHER_EXTRACT_ATTR_RECIPE,
+        "_mach_voucher_extract_attr_recipe_trap" =>
+            f::MACH_VOUCHER_EXTRACT_ATTR_RECIPE_TRAP,
+        "_mach_zone_info" => f::MACH_ZONE_INFO,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
