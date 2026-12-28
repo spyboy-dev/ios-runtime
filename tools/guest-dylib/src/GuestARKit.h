@@ -169,4 +169,33 @@
 - (NSString *)description;
 @end
 
+
+@interface ARLightEstimate : NSObject {
+@public
+    double _ambientIntensity;
+    double _ambientColorTemperature;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)ambientIntensity;
+- (void)setAmbientIntensity:(double)value;
+- (double)ambientColorTemperature;
+- (void)setAmbientColorTemperature:(double)value;
+- (NSString *)description;
+@end
+
+@interface ARMatteGenerator : NSObject {
+@public
+    NSInteger _matteResolution;
+    id _device;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)matteResolution;
+- (void)setMatteResolution:(NSInteger)value;
+- (id)device;
+- (void)setDevice:(id)value;
+- (NSString *)description;
+@end
+
 #endif

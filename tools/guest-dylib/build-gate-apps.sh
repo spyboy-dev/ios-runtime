@@ -879,3 +879,5 @@ build_one argeotrackingstatus GateARGeoTrackingStatusApp com.example.gate.argeot
 build_one argeometryelement GateARGeometryElementApp com.example.gate.argeometryelement arm64 "-framework ARKit"
 build_one argeometrysource GateARGeometrySourceApp com.example.gate.argeometrysource arm64 "-framework ARKit"
 build_one arhittestresult GateARHitTestResultApp com.example.gate.arhittestresult arm64 "-framework ARKit"
+build_one arlightestimate GateARLightEstimateApp com.example.gate.arlightestimate arm64 "-framework ARKit"
+build_one armattegenerator GateARMatteGeneratorApp com.example.gate.armattegenerator arm64 "-framework ARKit"

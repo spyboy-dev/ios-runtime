@@ -300,3 +300,60 @@
         (long)_type];
 }
 @end
+
+@implementation ARLightEstimate
+// Ambient intensity/temperature held real. No light estimated.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _ambientIntensity = 0;
+        _ambientColorTemperature = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)ambientIntensity { return _ambientIntensity; }
+- (void)setAmbientIntensity:(double)value {
+    _ambientIntensity = value;
+}
+- (double)ambientColorTemperature {
+    return _ambientColorTemperature;
+}
+- (void)setAmbientColorTemperature:(double)value {
+    _ambientColorTemperature = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARLightEstimate: ambientIntensity=%f>",
+        _ambientIntensity];
+}
+@end
+
+@implementation ARMatteGenerator
+// Matte resolution/device held real. No matte generated.
+- (id)init {
+    self = [super init];
+    if (self) { _matteResolution = 0; _device = nil; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)matteResolution { return _matteResolution; }
+- (void)setMatteResolution:(NSInteger)value {
+    _matteResolution = value;
+}
+- (id)device { return _device; }
+- (void)setDevice:(id)value {
+    _device = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARMatteGenerator: matteResolution=%ld>",
+        (long)_matteResolution];
+}
+@end

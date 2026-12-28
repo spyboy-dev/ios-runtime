@@ -288,6 +288,60 @@ impl ARHitTestResult {
     }
 }
 
+/// An `ARLightEstimate`: ambient intensity and color temperature
+/// held real as set. No light is estimated and no frame is read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ARLightEstimate {
+    ambient_intensity: f64,
+    ambient_color_temperature: f64,
+}
+
+impl ARLightEstimate {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_ambient_intensity(&mut self, value: f64) {
+        self.ambient_intensity = value;
+    }
+    pub fn ambient_intensity(&self) -> f64 {
+        self.ambient_intensity
+    }
+    pub fn set_ambient_color_temperature(&mut self, value: f64) {
+        self.ambient_color_temperature = value;
+    }
+    pub fn ambient_color_temperature(&self) -> f64 {
+        self.ambient_color_temperature
+    }
+    pub fn description(&self) -> String {
+        format!("<ARLightEstimate: ambient_intensity={}>",
+            self.ambient_intensity)
+    }
+}
+
+/// An `ARMatteGenerator`: matte resolution and device handle held
+/// real as set. No matte is generated and no depth is dilated.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ARMatteGenerator {
+    matte_resolution: i64,
+    device: u64,
+}
+
+impl ARMatteGenerator {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_matte_resolution(&mut self, value: i64) {
+        self.matte_resolution = value;
+    }
+    pub fn matte_resolution(&self) -> i64 {
+        self.matte_resolution
+    }
+    pub fn set_device(&mut self, value: u64) {
+        self.device = value;
+    }
+    pub fn device(&self) -> u64 { self.device }
+    pub fn description(&self) -> String {
+        format!("<ARMatteGenerator: matte_resolution={}>",
+            self.matte_resolution)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -413,5 +467,26 @@ mod tests {
         result.set_distance(1.75);
         assert_eq!(result.distance(), 1.75);
         assert!(result.description().contains("ARHitTestResult"));
+    }
+
+    #[test]
+    fn light_estimate_and_matte_generator_hold_real_values() {
+        let mut estimate = ARLightEstimate::new();
+        assert_eq!(estimate.ambient_intensity(), 0.0);
+        assert_eq!(estimate.ambient_color_temperature(), 0.0);
+        estimate.set_ambient_intensity(850.0);
+        assert_eq!(estimate.ambient_intensity(), 850.0);
+        estimate.set_ambient_color_temperature(6500.0);
+        assert_eq!(estimate.ambient_color_temperature(), 6500.0);
+        assert!(estimate.description().contains("ARLightEstimate"));
+
+        let mut generator = ARMatteGenerator::new();
+        assert_eq!(generator.matte_resolution(), 0);
+        assert_eq!(generator.device(), 0);
+        generator.set_matte_resolution(1);
+        assert_eq!(generator.matte_resolution(), 1);
+        generator.set_device(7);
+        assert_eq!(generator.device(), 7);
+        assert!(generator.description().contains("ARMatteGenerator"));
     }
 }
