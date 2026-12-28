@@ -5516,7 +5516,26 @@ pub mod libsys_fn {
     pub const GETCONTEXT: u32 = 2136;
     pub const GETDIRENTRIES: u32 = 2137;
     pub const GETDIRENTRIESATTR: u32 = 2138;
-    pub const LAST: u32 = 2138;
+    // Next named family in registry
+    // order past getdirentriesattr,
+    // re-verified registry-only and
+    // unwired (getegid/getentropy/
+    // getenv/geteuid/getfsstat*/
+    // getgid/getgrent/getgrgid/
+    // getgrnam/getgrouplist/
+    // getgroups/gethostby*/
+    // gethostname already wired):
+    // getfh, getgruuid, getgruuid_r,
+    // getifaddrs, getifmaddrs,
+    // getiopolicy_np. Handler follow
+    // next; nothing faked.
+    pub const GETFH: u32 = 2139;
+    pub const GETGRUUID: u32 = 2140;
+    pub const GETGRUUID_R: u32 = 2141;
+    pub const GETIFADDRS: u32 = 2142;
+    pub const GETIFMADDRS: u32 = 2143;
+    pub const GETIOPOLICY_NP: u32 = 2144;
+    pub const LAST: u32 = 2144;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6920,6 +6939,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_getdirentries" => f::GETDIRENTRIES,
         "_getdirentriesattr" =>
             f::GETDIRENTRIESATTR,
+        "_getfh" => f::GETFH,
+        "_getgruuid" => f::GETGRUUID,
+        "_getgruuid_r" => f::GETGRUUID_R,
+        "_getifaddrs" => f::GETIFADDRS,
+        "_getifmaddrs" => f::GETIFMADDRS,
+        "_getiopolicy_np" => f::GETIOPOLICY_NP,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
