@@ -48449,7 +48449,7 @@ fn call_libsys_fn_tail(
         | f::ISRUNE | f::ISSPECIAL
         | f::ISWHEXNUMBER | f::ISWIDEOGRAM
         | f::ISWNUMBER | f::ISWPHONOGRAM
-        | f::ISWRUNE => {
+        | f::ISWRUNE | f::ISWSPECIAL => {
             // Darwin rune classes over the
             // Unicode scalar range; EOF and
             // values outside it classify
@@ -48519,7 +48519,7 @@ fn call_libsys_fn_tail(
                         | 0x31f0..=0x31ff
                         | 0xac00..=0xd7af
                 ),
-                f::ISSPECIAL => matches!(
+                f::ISSPECIAL | f::ISWSPECIAL => matches!(
                     // Symbol blocks: Latin-1
                     // signs, currency, arrows
                     // and pictographs; letters,
@@ -48539,6 +48539,59 @@ fn call_libsys_fn_tail(
                 }
             };
             ret_i64(gate, yes as i64);
+        }
+        f::KDEBUG_SIGNPOST
+        | f::KDEBUG_SIGNPOST_END
+        | f::KDEBUG_SIGNPOST_START => {
+            // kdebug_signpost[_start|_end](
+            // code, arg1..arg4): no kdebug
+            // trace buffer is modelled
+            // (kdebug_is_enabled answers
+            // 0), so the signpost is a
+            // no-op success like
+            // kdebug_trace.
+            ret(gate, 0);
+        }
+        f::KEXT_REQUEST => {
+            // kext_request(host_priv,
+            // user_log_flags, request_data,
+            // request_size, &response_data,
+            // &response_size, &log_data,
+            // &log_size, &result): no kext
+            // subsystem is modelled, so a
+            // well-formed request answers
+            // KERN_NOT_SUPPORTED with every
+            // out untouched; a null
+            // request with a nonzero size
+            // is KERN_INVALID_ARGUMENT and
+            // a stranger host
+            // KERN_INVALID_HOST.
+            let kr: u32 = if x[2] == 0 && x[3] != 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if x[0] as u32
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::KMOD_CONTROL => {
+            // kmod_control(host_priv,
+            // flavor, data): no kernel
+            // modules are modelled, so
+            // KERN_NOT_SUPPORTED with data
+            // untouched; a stranger host
+            // is KERN_INVALID_HOST.
+            let kr: u32 = if x[0] as u32
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
         }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
@@ -85015,7 +85068,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -85377,7 +85430,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -85764,7 +85817,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -86121,7 +86174,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -86268,7 +86321,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86476,7 +86529,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::ISWRUNE);
+                   f::KMOD_CONTROL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86774,7 +86827,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::ISWRUNE);
+                   f::KMOD_CONTROL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87186,7 +87239,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::ISWRUNE);
+                   f::KMOD_CONTROL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87479,7 +87532,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87723,7 +87776,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::ISWRUNE);
+                   f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87872,7 +87925,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88093,7 +88146,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::ISWRUNE);
+                   f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88363,7 +88416,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88636,7 +88689,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88913,7 +88966,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89201,7 +89254,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89552,7 +89605,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89990,7 +90043,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90308,7 +90361,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90582,7 +90635,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90884,7 +90937,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91248,7 +91301,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91540,7 +91593,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91820,7 +91873,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92060,7 +92113,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -92342,7 +92395,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92564,7 +92617,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::ISWRUNE);
+                   f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92793,7 +92846,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93003,7 +93056,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93236,7 +93289,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93435,7 +93488,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93541,7 +93594,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ISWRUNE);
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93599,5 +93652,106 @@ mod tests {
                 [0x110000, 0, 0, 0, 0, 0, 0, 0, 0]),
                 0, "{index} past range");
         }
+    }
+
+    #[test]
+    fn iswspecial_kdebug_signpost_kdebug_signpost_end_kdebug_signpost_start_kext_request_kmod_control_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_iswspecial", f::ISWSPECIAL),
+            ("_kdebug_signpost",
+             f::KDEBUG_SIGNPOST),
+            ("_kdebug_signpost_end",
+             f::KDEBUG_SIGNPOST_END),
+            ("_kdebug_signpost_start",
+             f::KDEBUG_SIGNPOST_START),
+            ("_kext_request", f::KEXT_REQUEST),
+            ("_kmod_control", f::KMOD_CONTROL),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::KMOD_CONTROL);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let host = u64::from(
+            darwin_kernel::mach_ipc::HOST_SELF_PORT,
+        );
+        let out = core.data_alloc(256, 8);
+        core.write_u64(out, 0x5eed);
+        assert_eq!(call(
+            &mut core, f::ISWSPECIAL,
+            [0xa9, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(
+            &mut core, f::ISWSPECIAL,
+            [b'a' as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(
+            &mut core, f::ISWSPECIAL,
+            [u64::MAX, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        for index in [
+            f::KDEBUG_SIGNPOST,
+            f::KDEBUG_SIGNPOST_END,
+            f::KDEBUG_SIGNPOST_START,
+        ] {
+            assert_eq!(call(
+                &mut core, index,
+                [0x1234, 1, 2, 3, 4, 0, 0, 0, 0]),
+                0, "{index}");
+        }
+        // kext_request: valid 46 outs
+        // untouched, null request 4,
+        // stranger host 22.
+        assert_eq!(call(
+            &mut core, f::KEXT_REQUEST,
+            [host, 0, out, 8, out + 16,
+             out + 24, out + 32, out + 40,
+             out + 48]), 46);
+        assert_eq!(
+            core.read_u64(out).unwrap(), 0x5eed);
+        assert_eq!(call(
+            &mut core, f::KEXT_REQUEST,
+            [host, 0, 0, 8, out + 16,
+             out + 24, out + 32, out + 40,
+             out + 48]), 4);
+        assert_eq!(call(
+            &mut core, f::KEXT_REQUEST,
+            [9999, 0, out, 8, out + 16,
+             out + 24, out + 32, out + 40,
+             out + 48]), 22);
+        assert_eq!(call(
+            &mut core, f::KMOD_CONTROL,
+            [host, 1, out, 0, 0, 0, 0, 0, 0]),
+            46);
+        assert_eq!(
+            core.read_u64(out).unwrap(), 0x5eed);
+        assert_eq!(call(
+            &mut core, f::KMOD_CONTROL,
+            [9999, 1, out, 0, 0, 0, 0, 0, 0]),
+            22);
     }
 }
