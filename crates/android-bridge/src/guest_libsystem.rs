@@ -6562,7 +6562,23 @@ pub mod libsys_fn {
     pub const POSIX_SPAWNATTR_SETAUDITSESSIONPORT_NP: u32 = 2472;
     pub const POSIX_SPAWNATTR_SETBINPREF_NP: u32 = 2473;
     pub const POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP: u32 = 2474;
-    pub const LAST: u32 = 2474;
+    // Next named family in registry
+    // order past spawnattr
+    // setexceptionports_np,
+    // re-verified registry-only
+    // and unwired: setflags,
+    // setnosmt_np, setpgroup,
+    // setschedparam,
+    // setschedpolicy,
+    // setsigdefault. Handlers
+    // follow next; nothing faked.
+    pub const POSIX_SPAWNATTR_SETFLAGS: u32 = 2475;
+    pub const POSIX_SPAWNATTR_SETNOSMT_NP: u32 = 2476;
+    pub const POSIX_SPAWNATTR_SETPGROUP: u32 = 2477;
+    pub const POSIX_SPAWNATTR_SETSCHEDPARAM: u32 = 2478;
+    pub const POSIX_SPAWNATTR_SETSCHEDPOLICY: u32 = 2479;
+    pub const POSIX_SPAWNATTR_SETSIGDEFAULT: u32 = 2480;
+    pub const LAST: u32 = 2480;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8390,6 +8406,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_posix_spawnattr_setauditsessionport_np" => f::POSIX_SPAWNATTR_SETAUDITSESSIONPORT_NP,
         "_posix_spawnattr_setbinpref_np" => f::POSIX_SPAWNATTR_SETBINPREF_NP,
         "_posix_spawnattr_setexceptionports_np" => f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP,
+        "_posix_spawnattr_setflags" => f::POSIX_SPAWNATTR_SETFLAGS,
+        "_posix_spawnattr_setnosmt_np" => f::POSIX_SPAWNATTR_SETNOSMT_NP,
+        "_posix_spawnattr_setpgroup" => f::POSIX_SPAWNATTR_SETPGROUP,
+        "_posix_spawnattr_setschedparam" => f::POSIX_SPAWNATTR_SETSCHEDPARAM,
+        "_posix_spawnattr_setschedpolicy" => f::POSIX_SPAWNATTR_SETSCHEDPOLICY,
+        "_posix_spawnattr_setsigdefault" => f::POSIX_SPAWNATTR_SETSIGDEFAULT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
