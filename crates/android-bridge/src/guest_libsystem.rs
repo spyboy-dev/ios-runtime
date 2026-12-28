@@ -9776,6 +9776,9 @@ pub struct LibSysState {
     /// allocated.
     glob_allocs: HashMap<u64, (u64, Vec<u64>, u64)>,
     mpools: HashMap<u64, MpoolObject>,
+    msg_queues: HashMap<i32, Vec<(i64, Vec<u8>)>>,
+    msg_keys: HashMap<i32, i32>,
+    next_msg_id: i32,
     /// regcomp(3) compiled patterns by guest
     /// regex_t address; regfree drops the entry.
     regex_compiled: HashMap<u64, CompiledRegex>,
@@ -10267,6 +10270,9 @@ impl LibSysState {
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
             mpools: HashMap::new(),
+            msg_queues: HashMap::new(),
+            msg_keys: HashMap::new(),
+            next_msg_id: 1,
             regex_compiled: HashMap::new(),
             sched_policy: 1,
             sched_priority: 31,
@@ -51738,6 +51744,256 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+
+        f::MSGGET => {
+            // msgget(key, msgflg): SysV
+            // message queue id. Queues are
+            // in-memory in this process;
+            // IPC_PRIVATE (0) always mints
+            // a fresh queue, a named key
+            // reuses its queue, IPC_CREAT
+            // (0o1000) creates, IPC_EXCL
+            // (0o2000) with CREAT on an
+            // existing key is EEXIST, and
+            // no-CREAT on an absent key is
+            // ENOENT.
+            let key = x[0] as i32;
+            let flg = x[1] as i32;
+            let mut state = cell.borrow_mut();
+            let existing = if key == 0 {
+                None
+            } else {
+                state.libsys.msg_keys.get(&key)
+                    .copied()
+                    .filter(|id| state.libsys
+                        .msg_queues.contains_key(id))
+            };
+            match existing {
+                Some(id) => {
+                    if flg & 0o1000 != 0
+                        && flg & 0o2000 != 0
+                    {
+                        state.libsys
+                            .set_errno(core, EEXIST);
+                        ret_i64(gate, -1);
+                    } else {
+                        ret(gate, id as u64);
+                    }
+                }
+                None => {
+                    if key != 0 && flg & 0o1000 == 0 {
+                        state.libsys
+                            .set_errno(core, ENOENT);
+                        ret_i64(gate, -1);
+                    } else {
+                        let id = state.libsys
+                            .next_msg_id;
+                        state.libsys.next_msg_id += 1;
+                        state.libsys.msg_queues
+                            .insert(id, Vec::new());
+                        if key != 0 {
+                            state.libsys.msg_keys
+                                .insert(key, id);
+                        }
+                        ret(gate, id as u64);
+                    }
+                }
+            }
+        }
+        f::MSGSND => {
+            // msgsnd(id, msgp, msgsz,
+            // msgflg): queue mtype (first
+            // word) plus msgsz payload
+            // bytes. Bad id or mtype <= 0
+            // is EINVAL, null msgp EFAULT.
+            // The queue is unbounded here,
+            // so IPC_NOWAIT never bites.
+            let id = x[0] as i32;
+            let mut state = cell.borrow_mut();
+            if x[1] == 0 {
+                state.libsys.set_errno(core, EFAULT);
+                ret_i64(gate, -1);
+            } else if !state.libsys.msg_queues
+                .contains_key(&id)
+            {
+                state.libsys.set_errno(core, EINVAL);
+                ret_i64(gate, -1);
+            } else {
+                let mtype = core.read_u64(x[1])
+                    .unwrap_or(0) as i64;
+                if mtype <= 0 {
+                    state.libsys
+                        .set_errno(core, EINVAL);
+                    ret_i64(gate, -1);
+                } else {
+                    let size = (x[2] as usize)
+                        .min(1 << 20);
+                    let payload = guest_bytes(core,
+                        x[1] + 8, size);
+                    if let Some(queue) = state
+                        .libsys.msg_queues.get_mut(&id)
+                    {
+                        queue.push((mtype, payload));
+                    }
+                    ret(gate, 0);
+                }
+            }
+        }
+        f::MSGRCV => {
+            // msgrcv(id, msgp, msgsz,
+            // msgtyp, msgflg): take the
+            // first message matching
+            // msgtyp (0 any, >0 exact type,
+            // <0 lowest type at most
+            // |msgtyp|), copy mtype plus
+            // min(msgsz, payload) bytes,
+            // return payload bytes copied.
+            // No match is ENOMSG: blocking
+            // waits are not modelled, with
+            // or without IPC_NOWAIT, stated
+            // plainly. Bad id EINVAL, null
+            // msgp EFAULT.
+            const ENOMSG: i32 = 83;
+            let id = x[0] as i32;
+            let mut state = cell.borrow_mut();
+            if x[1] == 0 {
+                state.libsys.set_errno(core, EFAULT);
+                ret_i64(gate, -1);
+            } else if !state.libsys.msg_queues
+                .contains_key(&id)
+            {
+                state.libsys.set_errno(core, EINVAL);
+                ret_i64(gate, -1);
+            } else {
+                let typ = x[3] as i64;
+                let pick = state.libsys.msg_queues
+                    .get(&id)
+                    .and_then(|queue| {
+                        if typ == 0 {
+                            (!queue.is_empty())
+                                .then_some(0)
+                        } else if typ > 0 {
+                            queue.iter().position(
+                                |(t, _)| *t == typ)
+                        } else {
+                            queue.iter().enumerate()
+                                .filter(|(_, (t, _))| {
+                                    *t <= -typ
+                                })
+                                .min_by_key(
+                                    |(_, (t, _))| *t)
+                                .map(|(i, _)| i)
+                        }
+                    });
+                match pick {
+                    Some(i) => {
+                        let (mtype, payload) = state
+                            .libsys.msg_queues
+                            .get_mut(&id)
+                            .map(|queue| {
+                                queue.remove(i)
+                            })
+                            .unwrap_or((0, Vec::new()));
+                        let size = (x[2] as usize)
+                            .min(payload.len());
+                        put_bytes(core, x[1],
+                            &mtype.to_le_bytes());
+                        put_bytes(core, x[1] + 8,
+                            &payload[..size]);
+                        ret(gate, size as u64);
+                    }
+                    None => {
+                        state.libsys
+                            .set_errno(core, ENOMSG);
+                        ret_i64(gate, -1);
+                    }
+                }
+            }
+        }
+        f::MSGCTL => {
+            // msgctl(id, cmd, buf): IPC_RMID
+            // (0) removes the queue,
+            // IPC_SET (1) accepts and keeps
+            // state, IPC_STAT (2) writes a
+            // zeroed msqid_ds window (the
+            // modelled fields guest code
+            // reads are the queue counts,
+            // written at msg_qnum offset
+            // 96 in the Darwin layout used
+            // here). Bad id or cmd EINVAL.
+            let id = x[0] as i32;
+            let mut state = cell.borrow_mut();
+            if !state.libsys.msg_queues
+                .contains_key(&id)
+            {
+                state.libsys.set_errno(core, EINVAL);
+                ret_i64(gate, -1);
+            } else {
+                match x[1] as i32 {
+                    0 => {
+                        state.libsys.msg_queues
+                            .remove(&id);
+                        state.libsys.msg_keys
+                            .retain(|_, v| *v != id);
+                        ret(gate, 0);
+                    }
+                    1 => ret(gate, 0),
+                    2 => {
+                        if x[2] != 0 {
+                            let qnum = state.libsys
+                                .msg_queues.get(&id)
+                                .map(|q| q.len())
+                                .unwrap_or(0);
+                            put_bytes(core, x[2],
+                                &[0u8; 128]);
+                            put_bytes(core, x[2] + 96,
+                                &(qnum as u64)
+                                    .to_le_bytes());
+                        }
+                        ret(gate, 0);
+                    }
+                    _ => {
+                        state.libsys
+                            .set_errno(core, EINVAL);
+                        ret_i64(gate, -1);
+                    }
+                }
+            }
+        }
+        f::MSGSYS => {
+            // msgsys(...): the SysV syscall
+            // multiplexor behind the msg*
+            // calls. The individual calls
+            // are wired directly here, so
+            // the multiplexor itself is
+            // ENOTSUP rather than a second
+            // dispatch path.
+            let mut state = cell.borrow_mut();
+            state.libsys.set_errno(core, ENOTSUP);
+            ret_i64(gate, -1);
+        }
+        f::MSTATS => {
+            // mstats(s): print malloc
+            // statistics prefixed by s on
+            // Darwin. The summary is real
+            // heap state; it is written
+            // into s as a C string when s
+            // is non-null instead of
+            // printed, and void either way.
+            if x[0] != 0 {
+                let text = {
+                    let state = cell.borrow();
+                    format!(
+                        "heap in use {} bytes, \
+                         {} live blocks",
+                        state.libsys.heap_in_use,
+                        state.libsys.heap_used.len())
+                };
+                write_cstr(core, x[0], &text,
+                    text.len() + 1);
+            }
+            ret(gate, 0);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -89674,7 +89930,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_SYNC);
+                   f::MSTATS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89972,7 +90228,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_SYNC);
+                   f::MSTATS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90384,7 +90640,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_SYNC);
+                   f::MSTATS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90921,7 +91177,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_SYNC);
+                   f::MSTATS);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91291,7 +91547,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_SYNC);
+                   f::MSTATS);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95762,7 +96018,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_SYNC);
+                   f::MSTATS);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97605,7 +97861,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_SYNC);
+                   f::MSTATS);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97965,7 +98221,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_SYNC);
+                   f::MSTATS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98380,7 +98636,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_SYNC);
+                   f::MSTATS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98501,7 +98757,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::MPOOL_SYNC);
+            f::MSTATS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98599,7 +98855,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_SYNC);
+                   f::MSTATS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98784,7 +99040,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_SYNC);
+                   f::MSTATS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98908,7 +99164,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_SYNC);
+                   f::MSTATS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99030,7 +99286,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_SYNC);
+                   f::MSTATS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99163,7 +99419,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MPOOL_SYNC);
+                   f::MSTATS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99443,6 +99699,127 @@ mod tests {
             [mp, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
         assert_eq!(call(&mut core, f::MPOOL_OPEN,
             [mp, out, 0, 0, 0, 0, 0, 0, 0]), -1);
+    }
+
+
+    #[test]
+    fn msgctl_msgget_msgrcv_msgsnd_msgsys_mstats_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_msgctl", f::MSGCTL),
+            ("_msgget", f::MSGGET),
+            ("_msgrcv", f::MSGRCV),
+            ("_msgsnd", f::MSGSND),
+            ("_msgsys", f::MSGSYS),
+            ("_mstats", f::MSTATS),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::MSTATS);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            let addr = call(core, f::ERROR_FN,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+            i32::from_le_bytes(core
+                .read_bytes(addr, 4).unwrap()
+                .try_into().unwrap())
+        };
+        // Absent key without CREAT: ENOENT.
+        // With CREAT mints, repeat reuses,
+        // CREAT|EXCL then EEXIST.
+        assert_eq!(call(&mut core, f::MSGGET,
+            [4242, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOENT);
+        let id = call(&mut core, f::MSGGET,
+            [4242, 0o1000, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(id > 0);
+        assert_eq!(call(&mut core, f::MSGGET,
+            [4242, 0, 0, 0, 0, 0, 0, 0, 0]), id);
+        assert_eq!(call(&mut core, f::MSGGET,
+            [4242, 0o3000, 0, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EEXIST);
+        // Send type 2 then type 1; receive
+        // exact type first, then any.
+        let out = core.data_alloc(1024, 8);
+        let msg = out;
+        core.write_bytes(msg,
+            &2i64.to_le_bytes()).unwrap();
+        core.write_bytes(msg + 8, b"second")
+            .unwrap();
+        assert_eq!(call(&mut core, f::MSGSND,
+            [id as u64, msg, 6, 0, 0, 0, 0, 0, 0]),
+            0);
+        core.write_bytes(msg,
+            &1i64.to_le_bytes()).unwrap();
+        core.write_bytes(msg + 8, b"first!")
+            .unwrap();
+        assert_eq!(call(&mut core, f::MSGSND,
+            [id as u64, msg, 6, 0, 0, 0, 0, 0, 0]),
+            0);
+        // IPC_STAT qnum counts both.
+        let ds = out + 256;
+        assert_eq!(call(&mut core, f::MSGCTL,
+            [id as u64, 2, ds, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(ds + 96).unwrap(),
+                   2);
+        let rcv = out + 512;
+        assert_eq!(call(&mut core, f::MSGRCV,
+            [id as u64, rcv, 16, 1, 0, 0, 0, 0, 0]),
+            6);
+        assert_eq!(core.read_u64(rcv).unwrap(), 1);
+        assert_eq!(core.read_bytes(rcv + 8, 6)
+            .unwrap(), b"first!");
+        assert_eq!(call(&mut core, f::MSGRCV,
+            [id as u64, rcv, 16, 0, 0, 0, 0, 0, 0]),
+            6);
+        assert_eq!(core.read_bytes(rcv + 8, 6)
+            .unwrap(), b"second");
+        // Empty: ENOMSG. Bad id: EINVAL.
+        assert_eq!(call(&mut core, f::MSGRCV,
+            [id as u64, rcv, 16, 0, 0o4000,
+             0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), 83);
+        assert_eq!(call(&mut core, f::MSGSND,
+            [9999, msg, 6, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // IPC_RMID removes; key gone after.
+        assert_eq!(call(&mut core, f::MSGCTL,
+            [id as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::MSGGET,
+            [4242, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOENT);
+        // msgsys multiplexor: ENOTSUP.
+        assert_eq!(call(&mut core, f::MSGSYS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        // mstats writes the heap summary.
+        let buf = out + 768;
+        call(&mut core, f::MSTATS,
+            [buf, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let text = read_cstr_lossy(&core, buf);
+        assert!(text.starts_with("heap in use "),
+                "{text}");
+        call(&mut core, f::MSTATS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]);
     }
 
 }
