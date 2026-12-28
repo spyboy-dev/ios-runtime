@@ -5963,7 +5963,27 @@ pub mod libsys_fn {
     pub const MALLOC_GET_ALL_ZONES: u32 = 2280;
     pub const MALLOC_GET_ZONE_NAME: u32 = 2281;
     pub const MALLOC_MAKE_NONPURGEABLE: u32 = 2282;
-    pub const LAST: u32 = 2282;
+    // Next named family in registry
+    // order past malloc_make_nonpurgeable,
+    // re-verified registry-only and
+    // unwired (malloc_set_zone_name
+    // NOOP_ZERO, malloc_size and
+    // malloc_zone_calloc already wired):
+    // malloc_make_purgeable,
+    // malloc_printf,
+    // malloc_zone_batch_free,
+    // malloc_zone_batch_malloc,
+    // malloc_zone_check,
+    // malloc_zone_disable_discharge_checking.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MALLOC_MAKE_PURGEABLE: u32 = 2283;
+    pub const MALLOC_PRINTF: u32 = 2284;
+    pub const MALLOC_ZONE_BATCH_FREE: u32 = 2285;
+    pub const MALLOC_ZONE_BATCH_MALLOC: u32 = 2286;
+    pub const MALLOC_ZONE_CHECK: u32 = 2287;
+    pub const MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING: u32 = 2288;
+    pub const LAST: u32 = 2288;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7569,6 +7589,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::MALLOC_GET_ZONE_NAME,
         "_malloc_make_nonpurgeable" =>
             f::MALLOC_MAKE_NONPURGEABLE,
+        "_malloc_make_purgeable" =>
+            f::MALLOC_MAKE_PURGEABLE,
+        "_malloc_printf" => f::MALLOC_PRINTF,
+        "_malloc_zone_batch_free" =>
+            f::MALLOC_ZONE_BATCH_FREE,
+        "_malloc_zone_batch_malloc" =>
+            f::MALLOC_ZONE_BATCH_MALLOC,
+        "_malloc_zone_check" =>
+            f::MALLOC_ZONE_CHECK,
+        "_malloc_zone_disable_discharge_checking" =>
+            f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
