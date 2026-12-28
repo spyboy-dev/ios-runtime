@@ -574,4 +574,32 @@ enum {
 - (NSString *)description;
 @end
 
+@interface WKWebExtensionContext : NSObject {
+@public
+    NSUInteger _tabCount;
+    NSUInteger _windowCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)tabCount;
+- (void)setTabCount:(NSUInteger)value;
+- (NSUInteger)windowCount;
+- (void)setWindowCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WKWebExtensionController : NSObject {
+@public
+    NSUInteger _contextCount;
+    BOOL _loaded;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)contextCount;
+- (void)setContextCount:(NSUInteger)value;
+- (BOOL)loaded;
+- (void)setLoaded:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif

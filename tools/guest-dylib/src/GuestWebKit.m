@@ -1211,3 +1211,53 @@ static char gw_string_buffer[1024];
         @"<WKWebExtension: permission_count=%lu>", (unsigned long)_permissionCount];
 }
 @end
+
+@implementation WKWebExtensionContext
+// Tab and window counts held real. No extension context is created.
+- (id)init {
+    self = [super init];
+    if (self) { _tabCount = 0; _windowCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)tabCount { return _tabCount; }
+- (void)setTabCount:(NSUInteger)value {
+    _tabCount = value;
+}
+- (NSUInteger)windowCount { return _windowCount; }
+- (void)setWindowCount:(NSUInteger)value {
+    _windowCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKWebExtensionContext: tab_count=%lu>", (unsigned long)_tabCount];
+}
+@end
+
+@implementation WKWebExtensionController
+// Context count and loaded flag held real. No extension controller is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _contextCount = 0; _loaded = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)contextCount { return _contextCount; }
+- (void)setContextCount:(NSUInteger)value {
+    _contextCount = value;
+}
+- (BOOL)loaded { return _loaded; }
+- (void)setLoaded:(BOOL)value {
+    _loaded = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKWebExtensionController: context_count=%lu>", (unsigned long)_contextCount];
+}
+@end

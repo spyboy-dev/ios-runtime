@@ -499,6 +499,50 @@ impl WKWebExtension {
     }
 }
 
+/// A `WKWebExtensionContext`: tab and window counts held real as set. No extension context is created.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKWebExtensionContext {
+    tab_count: usize,
+    window_count: usize,
+}
+
+impl WKWebExtensionContext {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_tab_count(&mut self, value: usize) {
+        self.tab_count = value;
+    }
+    pub fn tab_count(&self) -> usize { self.tab_count }
+    pub fn set_window_count(&mut self, value: usize) {
+        self.window_count = value;
+    }
+    pub fn window_count(&self) -> usize { self.window_count }
+    pub fn description(&self) -> String {
+        format!("<WKWebExtensionContext: tab_count={}>", self.tab_count)
+    }
+}
+
+/// A `WKWebExtensionController`: context count and loaded flag held real as set. No extension controller is loaded.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKWebExtensionController {
+    context_count: usize,
+    loaded: bool,
+}
+
+impl WKWebExtensionController {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_context_count(&mut self, value: usize) {
+        self.context_count = value;
+    }
+    pub fn context_count(&self) -> usize { self.context_count }
+    pub fn set_loaded(&mut self, value: bool) {
+        self.loaded = value;
+    }
+    pub fn loaded(&self) -> bool { self.loaded }
+    pub fn description(&self) -> String {
+        format!("<WKWebExtensionController: context_count={}>", self.context_count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -735,5 +779,26 @@ mod tests {
         extension.set_content_script_count(2);
         assert_eq!(extension.content_script_count(), 2);
         assert!(extension.description().contains("WKWebExtension"));
+    }
+
+    #[test]
+    fn web_extension_context_and_controller_hold_real_values() {
+        let mut context = WKWebExtensionContext::new();
+        assert_eq!(context.tab_count(), 0);
+        assert_eq!(context.window_count(), 0);
+        context.set_tab_count(2);
+        assert_eq!(context.tab_count(), 2);
+        context.set_window_count(1);
+        assert_eq!(context.window_count(), 1);
+        assert!(context.description().contains("WKWebExtensionContext"));
+
+        let mut controller = WKWebExtensionController::new();
+        assert_eq!(controller.context_count(), 0);
+        assert_eq!(controller.loaded(), false);
+        controller.set_context_count(2);
+        assert_eq!(controller.context_count(), 2);
+        controller.set_loaded(true);
+        assert_eq!(controller.loaded(), true);
+        assert!(controller.description().contains("WKWebExtensionController"));
     }
 }

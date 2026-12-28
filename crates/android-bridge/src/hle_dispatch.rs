@@ -1447,6 +1447,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "WKSecurityOrigin" => "NSObject",
         "WKSnapshotConfiguration" => "NSObject",
         "WKWebExtension" => "NSObject",
+        "WKWebExtensionContext" => "NSObject",
+        "WKWebExtensionController" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

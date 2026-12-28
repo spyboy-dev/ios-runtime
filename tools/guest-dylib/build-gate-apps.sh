@@ -818,3 +818,5 @@ build_one wkscriptmessage GateWKScriptMessageApp com.example.gate.wkscriptmessag
 build_one wksecurityorigin GateWKSecurityOriginApp com.example.gate.wksecurityorigin arm64 "-framework WebKit"
 build_one wksnapshotconfiguration GateWKSnapshotConfigurationApp com.example.gate.wksnapshotconfiguration arm64 "-framework WebKit"
 build_one wkwebextension GateWKWebExtensionApp com.example.gate.wkwebextension arm64 "-framework WebKit"
+build_one wkwebextensioncontext GateWKWebExtensionContextApp com.example.gate.wkwebextensioncontext arm64 "-framework WebKit"
+build_one wkwebextensioncontroller GateWKWebExtensionControllerApp com.example.gate.wkwebextensioncontroller arm64 "-framework WebKit"
