@@ -5732,7 +5732,27 @@ pub mod libsys_fn {
     pub const ISWNUMBER: u32 = 2202;
     pub const ISWPHONOGRAM: u32 = 2203;
     pub const ISWRUNE: u32 = 2204;
-    pub const LAST: u32 = 2204;
+    // Next named family in registry
+    // order past iswrune, re-verified
+    // registry-only and unwired
+    // (iswxdigit wired; ivar_getName/
+    // ivar_getOffset/
+    // ivar_getTypeEncoding already
+    // wired via objc runtime; j0/j1/
+    // jn/jrand48 wired): iswspecial,
+    // kdebug_signpost,
+    // kdebug_signpost_end,
+    // kdebug_signpost_start,
+    // kext_request, kmod_control.
+    // Handlers follow next; nothing
+    // faked.
+    pub const ISWSPECIAL: u32 = 2205;
+    pub const KDEBUG_SIGNPOST: u32 = 2206;
+    pub const KDEBUG_SIGNPOST_END: u32 = 2207;
+    pub const KDEBUG_SIGNPOST_START: u32 = 2208;
+    pub const KEXT_REQUEST: u32 = 2209;
+    pub const KMOD_CONTROL: u32 = 2210;
+    pub const LAST: u32 = 2210;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7222,6 +7242,14 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_iswnumber" => f::ISWNUMBER,
         "_iswphonogram" => f::ISWPHONOGRAM,
         "_iswrune" => f::ISWRUNE,
+        "_iswspecial" => f::ISWSPECIAL,
+        "_kdebug_signpost" => f::KDEBUG_SIGNPOST,
+        "_kdebug_signpost_end" =>
+            f::KDEBUG_SIGNPOST_END,
+        "_kdebug_signpost_start" =>
+            f::KDEBUG_SIGNPOST_START,
+        "_kext_request" => f::KEXT_REQUEST,
+        "_kmod_control" => f::KMOD_CONTROL,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
