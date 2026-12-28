@@ -596,3 +596,78 @@
         @"<ARReferenceImage: physicalWidth=%f>", _physicalWidth];
 }
 @end
+
+@implementation ARReferenceObject
+// Handles/vectors/scale held real. No tracking.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _name = nil;
+        _resourceGroupName = nil;
+        _center.x = 0; _center.y = 0; _center.z = 0;
+        _extent.x = 0; _extent.y = 0; _extent.z = 0;
+        _scale = 0;
+        _rawFeaturePoints = nil;
+        _usdzFile = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)name { return _name; }
+- (void)setName:(id)value { _name = value; }
+- (id)resourceGroupName { return _resourceGroupName; }
+- (void)setResourceGroupName:(id)value { _resourceGroupName = value; }
+- (ARFloat3)center { return _center; }
+- (void)setCenter:(ARFloat3)value { _center = value; }
+- (ARFloat3)extent { return _extent; }
+- (void)setExtent:(ARFloat3)value { _extent = value; }
+- (float)scale { return _scale; }
+- (void)setScale:(float)value { _scale = value; }
+- (id)rawFeaturePoints { return _rawFeaturePoints; }
+- (void)setRawFeaturePoints:(id)value { _rawFeaturePoints = value; }
+- (id)usdzFile { return _usdzFile; }
+- (void)setUsdzFile:(id)value { _usdzFile = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARReferenceObject: scale=%f>", _scale];
+}
+@end
+
+@implementation ARSession
+// Handles/angle held real. No session run.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _delegate = nil;
+        _delegateQueue = nil;
+        _configuration = nil;
+        _currentFrame = nil;
+        _identifier = nil;
+        _viewRotationAngle = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (id)delegateQueue { return _delegateQueue; }
+- (void)setDelegateQueue:(id)value { _delegateQueue = value; }
+- (id)configuration { return _configuration; }
+- (void)setConfiguration:(id)value { _configuration = value; }
+- (id)currentFrame { return _currentFrame; }
+- (void)setCurrentFrame:(id)value { _currentFrame = value; }
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (double)viewRotationAngle { return _viewRotationAngle; }
+- (void)setViewRotationAngle:(double)value { _viewRotationAngle = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARSession: viewRotationAngle=%f>", _viewRotationAngle];
+}
+@end

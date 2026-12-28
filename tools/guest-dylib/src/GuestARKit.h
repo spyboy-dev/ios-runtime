@@ -384,4 +384,59 @@ typedef struct ARSize {
 - (NSString *)description;
 @end
 
+@interface ARReferenceObject : NSObject {
+@public
+    id _name;
+    id _resourceGroupName;
+    ARFloat3 _center;
+    ARFloat3 _extent;
+    float _scale;
+    id _rawFeaturePoints;
+    id _usdzFile;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)name;
+- (void)setName:(id)value;
+- (id)resourceGroupName;
+- (void)setResourceGroupName:(id)value;
+- (ARFloat3)center;
+- (void)setCenter:(ARFloat3)value;
+- (ARFloat3)extent;
+- (void)setExtent:(ARFloat3)value;
+- (float)scale;
+- (void)setScale:(float)value;
+- (id)rawFeaturePoints;
+- (void)setRawFeaturePoints:(id)value;
+- (id)usdzFile;
+- (void)setUsdzFile:(id)value;
+- (NSString *)description;
+@end
+
+@interface ARSession : NSObject {
+@public
+    id _delegate;
+    id _delegateQueue;
+    id _configuration;
+    id _currentFrame;
+    id _identifier;
+    double _viewRotationAngle;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (id)delegateQueue;
+- (void)setDelegateQueue:(id)value;
+- (id)configuration;
+- (void)setConfiguration:(id)value;
+- (id)currentFrame;
+- (void)setCurrentFrame:(id)value;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (double)viewRotationAngle;
+- (void)setViewRotationAngle:(double)value;
+- (NSString *)description;
+@end
+
 #endif

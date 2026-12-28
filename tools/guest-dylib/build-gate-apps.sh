@@ -889,3 +889,5 @@ build_one arquicklookpreviewitem GateARQuickLookPreviewItemApp com.example.gate.
 build_one arraycastquery GateARRaycastQueryApp com.example.gate.arraycastquery arm64 "-framework ARKit"
 build_one arraycastresult GateARRaycastResultApp com.example.gate.arraycastresult arm64 "-framework ARKit"
 build_one arreferenceimage GateARReferenceImageApp com.example.gate.arreferenceimage arm64 "-framework ARKit"
+build_one arreferenceobject GateARReferenceObjectApp com.example.gate.arreferenceobject arm64 "-framework ARKit"
+build_one arsession GateARSessionApp com.example.gate.arsession arm64 "-framework ARKit"

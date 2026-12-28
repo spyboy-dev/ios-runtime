@@ -595,6 +595,73 @@ impl ARReferenceImage {
     }
 }
 
+/// An `ARReferenceObject`: name/group/feature-points/usdz handles,
+/// center/extent vectors and scale held real as set. No object
+/// is scanned or tracked.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ARReferenceObject {
+    name: u64,
+    resource_group_name: u64,
+    center: [f32; 3],
+    extent: [f32; 3],
+    scale: f32,
+    raw_feature_points: u64,
+    usdz_file: u64,
+}
+
+impl ARReferenceObject {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_name(&mut self, value: u64) { self.name = value; }
+    pub fn name(&self) -> u64 { self.name }
+    pub fn set_resource_group_name(&mut self, value: u64) { self.resource_group_name = value; }
+    pub fn resource_group_name(&self) -> u64 { self.resource_group_name }
+    pub fn set_center(&mut self, value: [f32; 3]) { self.center = value; }
+    pub fn center(&self) -> [f32; 3] { self.center }
+    pub fn set_extent(&mut self, value: [f32; 3]) { self.extent = value; }
+    pub fn extent(&self) -> [f32; 3] { self.extent }
+    pub fn set_scale(&mut self, value: f32) { self.scale = value; }
+    pub fn scale(&self) -> f32 { self.scale }
+    pub fn set_raw_feature_points(&mut self, value: u64) { self.raw_feature_points = value; }
+    pub fn raw_feature_points(&self) -> u64 { self.raw_feature_points }
+    pub fn set_usdz_file(&mut self, value: u64) { self.usdz_file = value; }
+    pub fn usdz_file(&self) -> u64 { self.usdz_file }
+    pub fn description(&self) -> String {
+        format!("<ARReferenceObject: scale={}>", self.scale)
+    }
+}
+
+/// An `ARSession`: delegate/queue/configuration/frame/identifier
+/// handles and view rotation angle held real as set. No session
+/// is run and no frame is captured.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ARSession {
+    delegate: u64,
+    delegate_queue: u64,
+    configuration: u64,
+    current_frame: u64,
+    identifier: u64,
+    view_rotation_angle: f64,
+}
+
+impl ARSession {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn set_delegate_queue(&mut self, value: u64) { self.delegate_queue = value; }
+    pub fn delegate_queue(&self) -> u64 { self.delegate_queue }
+    pub fn set_configuration(&mut self, value: u64) { self.configuration = value; }
+    pub fn configuration(&self) -> u64 { self.configuration }
+    pub fn set_current_frame(&mut self, value: u64) { self.current_frame = value; }
+    pub fn current_frame(&self) -> u64 { self.current_frame }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_view_rotation_angle(&mut self, value: f64) { self.view_rotation_angle = value; }
+    pub fn view_rotation_angle(&self) -> f64 { self.view_rotation_angle }
+    pub fn description(&self) -> String {
+        format!("<ARSession: view_rotation_angle={}>", self.view_rotation_angle)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -884,6 +951,54 @@ mod tests {
         image.set_resource_group_name(23);
         assert_eq!(image.resource_group_name(), 23);
         assert!(image.description().contains("ARReferenceImage"));
+    }
+
+    #[test]
+    fn reference_object_and_session_hold_real_values() {
+        let mut subject = ARReferenceObject::new();
+        assert_eq!(subject.name(), 0);
+        assert_eq!(subject.resource_group_name(), 0);
+        assert_eq!(subject.center(), [0.0; 3]);
+        assert_eq!(subject.extent(), [0.0; 3]);
+        assert_eq!(subject.scale(), 0.0);
+        assert_eq!(subject.raw_feature_points(), 0);
+        assert_eq!(subject.usdz_file(), 0);
+        subject.set_name(11);
+        assert_eq!(subject.name(), 11);
+        subject.set_resource_group_name(21);
+        assert_eq!(subject.resource_group_name(), 21);
+        subject.set_center([1.0, 2.0, 3.0]);
+        assert_eq!(subject.center(), [1.0, 2.0, 3.0]);
+        subject.set_extent([1.0, 2.0, 3.0]);
+        assert_eq!(subject.extent(), [1.0, 2.0, 3.0]);
+        subject.set_scale(1.5);
+        assert_eq!(subject.scale(), 1.5);
+        subject.set_raw_feature_points(61);
+        assert_eq!(subject.raw_feature_points(), 61);
+        subject.set_usdz_file(71);
+        assert_eq!(subject.usdz_file(), 71);
+        assert!(subject.description().contains("ARReferenceObject"));
+
+        let mut other = ARSession::new();
+        assert_eq!(other.delegate(), 0);
+        assert_eq!(other.delegate_queue(), 0);
+        assert_eq!(other.configuration(), 0);
+        assert_eq!(other.current_frame(), 0);
+        assert_eq!(other.identifier(), 0);
+        assert_eq!(other.view_rotation_angle(), 0.0);
+        other.set_delegate(11);
+        assert_eq!(other.delegate(), 11);
+        other.set_delegate_queue(21);
+        assert_eq!(other.delegate_queue(), 21);
+        other.set_configuration(31);
+        assert_eq!(other.configuration(), 31);
+        other.set_current_frame(41);
+        assert_eq!(other.current_frame(), 41);
+        other.set_identifier(51);
+        assert_eq!(other.identifier(), 51);
+        other.set_view_rotation_angle(0.5);
+        assert_eq!(other.view_rotation_angle(), 0.5);
+        assert!(other.description().contains("ARSession"));
     }
 
 }
