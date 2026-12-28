@@ -5815,7 +5815,21 @@ pub mod libsys_fn {
     pub const LONGJMP: u32 = 2232;
     pub const LONGJMPERROR: u32 = 2233;
     pub const LRINT: u32 = 2234;
-    pub const LAST: u32 = 2234;
+    // Next named family in registry
+    // order past lrint, re-verified
+    // registry-only and unwired
+    // (lsearch/lseek/lstat/lstat64
+    // already wired): lrintf, lrintl,
+    // lround, lroundf, lroundl,
+    // lstatx64_np. Handlers follow
+    // next; nothing faked.
+    pub const LRINTF: u32 = 2235;
+    pub const LRINTL: u32 = 2236;
+    pub const LROUND: u32 = 2237;
+    pub const LROUNDF: u32 = 2238;
+    pub const LROUNDL: u32 = 2239;
+    pub const LSTATX64_NP: u32 = 2240;
+    pub const LAST: u32 = 2240;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7338,6 +7352,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_longjmp" => f::LONGJMP,
         "_longjmperror" => f::LONGJMPERROR,
         "_lrint" => f::LRINT,
+        "_lrintf" => f::LRINTF,
+        "_lrintl" => f::LRINTL,
+        "_lround" => f::LROUND,
+        "_lroundf" => f::LROUNDF,
+        "_lroundl" => f::LROUNDL,
+        "_lstatx64_np" => f::LSTATX64_NP,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
