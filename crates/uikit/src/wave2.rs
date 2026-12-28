@@ -436,6 +436,8 @@ pub struct Wave2State {
     pub view_reserved_regions: HashMap<u64, ViewReservedRegionState>,
     pub view_reserved_region_identifiers: HashMap<u64, ViewReservedRegionIdentifierState>,
     pub view_reserved_region_kinds: HashMap<u64, ViewReservedRegionKindState>,
+    pub web_views: HashMap<u64, WebViewState>,
+    pub window_scene_activation_actions: HashMap<u64, WindowSceneActivationActionState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -5173,6 +5175,69 @@ pub struct ViewReservedRegionIdentifierState {}
 #[derive(Debug, Clone, Default)]
 pub struct ViewReservedRegionKindState {
     pub kind: i64,
+}
+
+/// A UIWebView (gate widening 378).
+/// Delegate and playback/pagination
+/// values held real; no web engine,
+/// loading or JavaScript faked.
+#[derive(Debug, Clone)]
+pub struct WebViewState {
+    pub delegate: u64,
+    pub scroll_view: u64,
+    pub request: u64,
+    pub scales_page_to_fit: bool,
+    pub data_detector_types: i64,
+    pub allows_inline_media_playback: bool,
+    pub media_playback_requires_user_action: bool,
+    pub media_playback_allows_air_play: bool,
+    pub suppresses_incremental_rendering: bool,
+    pub keyboard_display_requires_user_action: bool,
+    pub pagination_mode: i64,
+    pub pagination_breaking_mode: i64,
+    pub page_length: f64,
+    pub gap_between_pages: f64,
+    pub allows_picture_in_picture_media_playback: bool,
+    pub allows_link_preview: bool,
+}
+
+impl Default for WebViewState {
+    fn default() -> Self {
+        Self {
+            delegate: 0,
+            scroll_view: 0,
+            request: 0,
+            scales_page_to_fit: false,
+            data_detector_types: 1,
+            allows_inline_media_playback: false,
+            media_playback_requires_user_action: true,
+            media_playback_allows_air_play: true,
+            suppresses_incremental_rendering: false,
+            keyboard_display_requires_user_action: true,
+            pagination_mode: 0,
+            pagination_breaking_mode: 0,
+            page_length: 0.0,
+            gap_between_pages: 0.0,
+            allows_picture_in_picture_media_playback: true,
+            allows_link_preview: true,
+        }
+    }
+}
+
+/// A UIWindowSceneActivationAction
+/// (gate widening 379). Title, image,
+/// identifier, handler, alternate
+/// action and configuration provider
+/// held real; no scene activation
+/// faked.
+#[derive(Debug, Clone, Default)]
+pub struct WindowSceneActivationActionState {
+    pub title: String,
+    pub image: u64,
+    pub identifier: String,
+    pub handler_block: u64,
+    pub alternate_action: u64,
+    pub configuration_provider_block: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -11031,6 +11096,10 @@ impl UIKitRuntime {
             Some("UIViewReservedRegionIdentifier")
         } else if w.view_reserved_region_kinds.contains_key(&handle) {
             Some("UIViewReservedRegionKind")
+        } else if w.web_views.contains_key(&handle) {
+            Some("UIWebView")
+        } else if w.window_scene_activation_actions.contains_key(&handle) {
+            Some("UIWindowSceneActivationAction")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

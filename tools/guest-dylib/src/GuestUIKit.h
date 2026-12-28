@@ -8381,6 +8381,108 @@ typedef struct {
 - (NSString *)description;
 @end
 
+@interface UIWebView : UIView {
+@public
+    id _delegate;
+    UIScrollView *_scrollView;
+    id _request;
+    BOOL _scalesPageToFit;
+    NSUInteger _dataDetectorTypes;
+    BOOL _allowsInlineMediaPlayback;
+    BOOL _mediaPlaybackRequiresUserAction;
+    BOOL _mediaPlaybackAllowsAirPlay;
+    BOOL _suppressesIncrementalRendering;
+    BOOL _keyboardDisplayRequiresUserAction;
+    NSInteger _paginationMode;
+    NSInteger _paginationBreakingMode;
+    double _pageLength;
+    double _gapBetweenPages;
+    BOOL _allowsPictureInPictureMediaPlayback;
+    BOOL _allowsLinkPreview;
+}
+- (id)init;
+- (id)initWithFrame:(CGRect)frame;
+- (id)initWithCoder:(id)coder;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (UIScrollView *)scrollView;
+- (id)request;
+- (void)loadRequest:(id)request;
+- (void)loadHTMLString:(NSString *)string baseURL:(id)baseURL;
+- (void)loadData:(id)data MIMEType:(NSString *)mimeType
+    textEncodingName:(NSString *)encoding baseURL:(id)baseURL;
+- (void)goBack;
+- (void)goForward;
+- (void)reload;
+- (void)stopLoading;
+- (BOOL)canGoBack;
+- (BOOL)canGoForward;
+- (BOOL)isLoading;
+- (NSUInteger)pageCount;
+- (NSString *)stringByEvaluatingJavaScriptFromString:(NSString *)script;
+- (BOOL)scalesPageToFit;
+- (void)setScalesPageToFit:(BOOL)value;
+- (NSUInteger)dataDetectorTypes;
+- (void)setDataDetectorTypes:(NSUInteger)value;
+- (BOOL)detectsPhoneNumbers;
+- (void)setDetectsPhoneNumbers:(BOOL)value;
+- (BOOL)allowsInlineMediaPlayback;
+- (void)setAllowsInlineMediaPlayback:(BOOL)value;
+- (BOOL)mediaPlaybackRequiresUserAction;
+- (void)setMediaPlaybackRequiresUserAction:(BOOL)value;
+- (BOOL)mediaPlaybackAllowsAirPlay;
+- (void)setMediaPlaybackAllowsAirPlay:(BOOL)value;
+- (BOOL)suppressesIncrementalRendering;
+- (void)setSuppressesIncrementalRendering:(BOOL)value;
+- (BOOL)keyboardDisplayRequiresUserAction;
+- (void)setKeyboardDisplayRequiresUserAction:(BOOL)value;
+- (NSInteger)paginationMode;
+- (void)setPaginationMode:(NSInteger)value;
+- (NSInteger)paginationBreakingMode;
+- (void)setPaginationBreakingMode:(NSInteger)value;
+- (double)pageLength;
+- (void)setPageLength:(double)value;
+- (double)gapBetweenPages;
+- (void)setGapBetweenPages:(double)value;
+- (BOOL)allowsPictureInPictureMediaPlayback;
+- (void)setAllowsPictureInPictureMediaPlayback:(BOOL)value;
+- (BOOL)allowsLinkPreview;
+- (void)setAllowsLinkPreview:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface UIWindowSceneActivationAction : NSObject {
+@public
+    NSString *_title;
+    id _image;
+    NSString *_identifier;
+    id _handler;
+    id _alternateAction;
+    id _configurationProvider;
+}
++ (id)actionWithHandler:(id)handler;
++ (id)actionWithTitle:(NSString *)title image:(id)image
+    identifier:(NSString *)identifier handler:(id)handler;
++ (id)actionWithIdentifier:(NSString *)identifier
+    alternateAction:(id)alternateAction
+    configurationProvider:(id)provider;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)title;
+- (void)setTitle:(NSString *)title;
+- (id)image;
+- (void)setImage:(id)image;
+- (NSString *)identifier;
+- (void)setIdentifier:(NSString *)identifier;
+- (id)handler;
+- (void)setHandler:(id)handler;
+- (id)alternateAction;
+- (void)setAlternateAction:(id)action;
+- (id)configurationProvider;
+- (void)setConfigurationProvider:(id)provider;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

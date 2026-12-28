@@ -18520,6 +18520,211 @@ fn view_reserved_region_kind_dispatch(rt: &mut UIKitRuntime, handle: u64, select
     Some(Ok(result))
 }
 
+fn web_view_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 378. Values held
+    // real; no web engine, loading
+    // or JavaScript faked.
+    let state = rt.wave2.web_views.get(&handle).cloned().unwrap_or_default();
+    macro_rules! set_bool {
+        ($field:ident) => {{
+            if let Some(s) = rt.wave2.web_views.get_mut(&handle) {
+                s.$field = bool_arg(args, 0);
+            }
+            DispatchValue::Void
+        }};
+    }
+    macro_rules! set_int {
+        ($field:ident) => {{
+            if let Some(s) = rt.wave2.web_views.get_mut(&handle) {
+                s.$field = int_arg(args, 0);
+            }
+            DispatchValue::Void
+        }};
+    }
+    macro_rules! set_float {
+        ($field:ident) => {{
+            if let Some(s) = rt.wave2.web_views.get_mut(&handle) {
+                s.$field = float_arg(args, 0);
+            }
+            DispatchValue::Void
+        }};
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.web_views.entry(handle).or_insert_with(WebViewState::default);
+            DispatchValue::Object(handle)
+        }
+        "initWithFrame:" => {
+            rt.wave2.web_views.entry(handle).or_insert_with(WebViewState::default);
+            DispatchValue::Object(handle)
+        }
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            if let Some(s) = rt.wave2.web_views.get_mut(&handle) {
+                s.delegate = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "scrollView" => {
+            if state.scroll_view == 0 {
+                let scroll = rt.alloc_aux("UIScrollView");
+                rt.setup_aux_state(scroll, "UIScrollView");
+                if let Some(s) = rt.wave2.web_views.get_mut(&handle) {
+                    s.scroll_view = scroll;
+                }
+                DispatchValue::Object(scroll)
+            } else {
+                DispatchValue::Object(state.scroll_view)
+            }
+        }
+        "request" => DispatchValue::Object(state.request),
+        "loadRequest:" => {
+            if let Some(s) = rt.wave2.web_views.get_mut(&handle) {
+                s.request = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "loadHTMLString:baseURL:" | "loadData:MIMEType:textEncodingName:baseURL:"
+        | "load:mimeType:textEncodingName:baseURL:" => DispatchValue::Void,
+        "goBack" | "goForward" | "reload" | "stopLoading" => DispatchValue::Void,
+        "canGoBack" | "canGoForward" | "isLoading" | "loading" => dv_int(0),
+        "pageCount" => dv_int(0),
+        "stringByEvaluatingJavaScriptFromString:"
+        | "stringByEvaluatingJavaScriptFrom:" => DispatchValue::Object(0),
+        "scalesPageToFit" => dv_int(i64::from(state.scales_page_to_fit)),
+        "setScalesPageToFit:" => set_bool!(scales_page_to_fit),
+        "dataDetectorTypes" => dv_int(state.data_detector_types),
+        "setDataDetectorTypes:" => set_int!(data_detector_types),
+        "detectsPhoneNumbers" => dv_int(i64::from(state.data_detector_types & 1 != 0)),
+        "setDetectsPhoneNumbers:" => {
+            if let Some(s) = rt.wave2.web_views.get_mut(&handle) {
+                if bool_arg(args, 0) {
+                    s.data_detector_types |= 1;
+                } else {
+                    s.data_detector_types &= !1;
+                }
+            }
+            DispatchValue::Void
+        }
+        "allowsInlineMediaPlayback" => dv_int(i64::from(state.allows_inline_media_playback)),
+        "setAllowsInlineMediaPlayback:" => set_bool!(allows_inline_media_playback),
+        "mediaPlaybackRequiresUserAction" => {
+            dv_int(i64::from(state.media_playback_requires_user_action))
+        }
+        "setMediaPlaybackRequiresUserAction:" => {
+            set_bool!(media_playback_requires_user_action)
+        }
+        "mediaPlaybackAllowsAirPlay" => dv_int(i64::from(state.media_playback_allows_air_play)),
+        "setMediaPlaybackAllowsAirPlay:" => set_bool!(media_playback_allows_air_play),
+        "suppressesIncrementalRendering" => {
+            dv_int(i64::from(state.suppresses_incremental_rendering))
+        }
+        "setSuppressesIncrementalRendering:" => set_bool!(suppresses_incremental_rendering),
+        "keyboardDisplayRequiresUserAction" => {
+            dv_int(i64::from(state.keyboard_display_requires_user_action))
+        }
+        "setKeyboardDisplayRequiresUserAction:" => {
+            set_bool!(keyboard_display_requires_user_action)
+        }
+        "paginationMode" => dv_int(state.pagination_mode),
+        "setPaginationMode:" => set_int!(pagination_mode),
+        "paginationBreakingMode" => dv_int(state.pagination_breaking_mode),
+        "setPaginationBreakingMode:" => set_int!(pagination_breaking_mode),
+        "pageLength" => DispatchValue::Double(state.page_length),
+        "setPageLength:" => set_float!(page_length),
+        "gapBetweenPages" => DispatchValue::Double(state.gap_between_pages),
+        "setGapBetweenPages:" => set_float!(gap_between_pages),
+        "allowsPictureInPictureMediaPlayback" => {
+            dv_int(i64::from(state.allows_picture_in_picture_media_playback))
+        }
+        "setAllowsPictureInPictureMediaPlayback:" => {
+            set_bool!(allows_picture_in_picture_media_playback)
+        }
+        "allowsLinkPreview" => dv_int(i64::from(state.allows_link_preview)),
+        "setAllowsLinkPreview:" => set_bool!(allows_link_preview),
+        "description" => DispatchValue::Text(format!(
+            "<UIWebView: scalesPageToFit={} paginationMode={}>",
+            i64::from(state.scales_page_to_fit), state.pagination_mode)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn window_scene_activation_action_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 379. Values held
+    // real; no scene activation
+    // faked.
+    let state = rt.wave2.window_scene_activation_actions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.window_scene_activation_actions.entry(handle)
+                .or_insert_with(WindowSceneActivationActionState::default);
+            DispatchValue::Object(handle)
+        }
+        "title" => {
+            if state.title.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.title.clone())
+            }
+        }
+        "setTitle:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_actions.get_mut(&handle) {
+                s.title = text_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "image" => DispatchValue::Object(state.image),
+        "setImage:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_actions.get_mut(&handle) {
+                s.image = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "identifier" => {
+            if state.identifier.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.identifier.clone())
+            }
+        }
+        "setIdentifier:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_actions.get_mut(&handle) {
+                s.identifier = text_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "handler" => DispatchValue::Object(state.handler_block),
+        "setHandler:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_actions.get_mut(&handle) {
+                s.handler_block = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "alternateAction" => DispatchValue::Object(state.alternate_action),
+        "setAlternateAction:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_actions.get_mut(&handle) {
+                s.alternate_action = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "configurationProvider" => {
+            DispatchValue::Object(state.configuration_provider_block)
+        }
+        "setConfigurationProvider:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_actions.get_mut(&handle) {
+                s.configuration_provider_block = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "description" => DispatchValue::Text(format!(
+            "<UIWindowSceneActivationAction: title={:?} identifier={:?}>",
+            state.title, state.identifier)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -19765,6 +19970,12 @@ pub fn setup_view_state(rt: &mut UIKitRuntime, view: ViewId, class_name: &str) {
             .color_wells
             .entry(view.0 as u64)
             .or_insert_with(ColorWellState::default);
+    }
+    if rt.class_inherits(class_name, "UIWebView") {
+        rt.wave2
+            .web_views
+            .entry(view.0 as u64)
+            .or_insert_with(WebViewState::default);
     }
     if rt.class_inherits(class_name, "UIVisualEffectView") {
         if !rt.visual_effect_views.contains_key(&view) {
@@ -21094,6 +21305,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(ViewReservedRegionKindState::default);
     }
+    if rt.class_inherits(class_name, "UIWebView") {
+        rt.wave2
+            .web_views
+            .entry(handle)
+            .or_insert_with(WebViewState::default);
+    }
+    if rt.class_inherits(class_name, "UIWindowSceneActivationAction") {
+        rt.wave2
+            .window_scene_activation_actions
+            .entry(handle)
+            .or_insert_with(WindowSceneActivationActionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -21498,6 +21721,35 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             let handle = rt.alloc_aux("UIViewReservedRegionKind");
             rt.wave2.view_reserved_region_kinds.insert(handle,
                 ViewReservedRegionKindState { kind: 2 });
+            DispatchValue::Object(handle)
+        }
+        ("UIWindowSceneActivationAction", "actionWithHandler:") => {
+            let handle = rt.alloc_aux("UIWindowSceneActivationAction");
+            rt.setup_aux_state(handle, "UIWindowSceneActivationAction");
+            if let Some(s) = rt.wave2.window_scene_activation_actions.get_mut(&handle) {
+                s.handler_block = object_arg(args, 0);
+            }
+            DispatchValue::Object(handle)
+        }
+        ("UIWindowSceneActivationAction", "actionWithTitle:image:identifier:handler:") => {
+            let handle = rt.alloc_aux("UIWindowSceneActivationAction");
+            rt.setup_aux_state(handle, "UIWindowSceneActivationAction");
+            if let Some(s) = rt.wave2.window_scene_activation_actions.get_mut(&handle) {
+                s.title = text_arg(args, 0);
+                s.image = object_arg(args, 1);
+                s.identifier = text_arg(args, 2);
+                s.handler_block = object_arg(args, 3);
+            }
+            DispatchValue::Object(handle)
+        }
+        ("UIWindowSceneActivationAction", "actionWithIdentifier:alternateAction:configurationProvider:") => {
+            let handle = rt.alloc_aux("UIWindowSceneActivationAction");
+            rt.setup_aux_state(handle, "UIWindowSceneActivationAction");
+            if let Some(s) = rt.wave2.window_scene_activation_actions.get_mut(&handle) {
+                s.identifier = text_arg(args, 0);
+                s.alternate_action = object_arg(args, 1);
+                s.configuration_provider_block = object_arg(args, 2);
+            }
             DispatchValue::Object(handle)
         }
         ("UIUpdateInfo", "currentFor:") => {
@@ -23554,6 +23806,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.web_views.contains_key(&object) {
+        if let Some(result) = web_view_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_activation_actions.contains_key(&object) {
+        if let Some(result) = window_scene_activation_action_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -23582,6 +23844,16 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
             && rt.wave2.aux_class.get(&object).map(|c| rt.class_inherits(c, "UIGestureRecognizer")).unwrap_or(false))
     {
         return gesture_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.window_scene_activation_actions.contains_key(&object) {
+        if let Some(result) = window_scene_activation_action_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.web_views.contains_key(&object) {
+        if let Some(result) = web_view_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
     }
     if rt.wave2.menu_elements.contains_key(&object) {
         return menu_dispatch(rt, object, selector, args);
@@ -28243,6 +28515,76 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("copy", "@@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIWebView" => vec![
+            ("init", "@@:"),
+            ("initWithFrame:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("initWithCoder:", "@@:@"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("scrollView", "@@:"),
+            ("request", "@@:"),
+            ("loadRequest:", "v@:@"),
+            ("loadHTMLString:baseURL:", "v@:@@"),
+            ("loadData:MIMEType:textEncodingName:baseURL:", "v@:@@@@"),
+            ("goBack", "v@:"),
+            ("goForward", "v@:"),
+            ("reload", "v@:"),
+            ("stopLoading", "v@:"),
+            ("canGoBack", "B@:"),
+            ("canGoForward", "B@:"),
+            ("isLoading", "B@:"),
+            ("pageCount", "Q@:"),
+            ("stringByEvaluatingJavaScriptFromString:", "@@:@"),
+            ("scalesPageToFit", "B@:"),
+            ("setScalesPageToFit:", "v@:B"),
+            ("dataDetectorTypes", "Q@:"),
+            ("setDataDetectorTypes:", "v@:Q"),
+            ("detectsPhoneNumbers", "B@:"),
+            ("setDetectsPhoneNumbers:", "v@:B"),
+            ("allowsInlineMediaPlayback", "B@:"),
+            ("setAllowsInlineMediaPlayback:", "v@:B"),
+            ("mediaPlaybackRequiresUserAction", "B@:"),
+            ("setMediaPlaybackRequiresUserAction:", "v@:B"),
+            ("mediaPlaybackAllowsAirPlay", "B@:"),
+            ("setMediaPlaybackAllowsAirPlay:", "v@:B"),
+            ("suppressesIncrementalRendering", "B@:"),
+            ("setSuppressesIncrementalRendering:", "v@:B"),
+            ("keyboardDisplayRequiresUserAction", "B@:"),
+            ("setKeyboardDisplayRequiresUserAction:", "v@:B"),
+            ("paginationMode", "q@:"),
+            ("setPaginationMode:", "v@:q"),
+            ("paginationBreakingMode", "q@:"),
+            ("setPaginationBreakingMode:", "v@:q"),
+            ("pageLength", "d@:"),
+            ("setPageLength:", "v@:d"),
+            ("gapBetweenPages", "d@:"),
+            ("setGapBetweenPages:", "v@:d"),
+            ("allowsPictureInPictureMediaPlayback", "B@:"),
+            ("setAllowsPictureInPictureMediaPlayback:", "v@:B"),
+            ("allowsLinkPreview", "B@:"),
+            ("setAllowsLinkPreview:", "v@:B"),
+            ("description", "@@:"),
+        ],
+        "UIWindowSceneActivationAction" => vec![
+            ("actionWithHandler:", "@@:@?"),
+            ("actionWithTitle:image:identifier:handler:", "@@:@@@?"),
+            ("actionWithIdentifier:alternateAction:configurationProvider:", "@@:@@@?"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("title", "@@:"),
+            ("setTitle:", "v@:@"),
+            ("image", "@@:"),
+            ("setImage:", "v@:@"),
+            ("identifier", "@@:"),
+            ("setIdentifier:", "v@:@"),
+            ("handler", "@@:@?"),
+            ("setHandler:", "v@:@?"),
+            ("alternateAction", "@@:"),
+            ("setAlternateAction:", "v@:@"),
+            ("configurationProvider", "@@:@?"),
+            ("setConfigurationProvider:", "v@:@?"),
             ("description", "@@:"),
         ],
         "UIEvent" => vec![

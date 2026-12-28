@@ -26170,3 +26170,197 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         @"<UIViewReservedRegionKind: kind=%ld>", (long)_kind];
 }
 @end
+
+@implementation UIWebView
+// Values held real; no web
+// engine, loading or JavaScript
+// faked.
+- (void)gu_defaults {
+    _dataDetectorTypes = 1;
+    _mediaPlaybackRequiresUserAction = YES;
+    _mediaPlaybackAllowsAirPlay = YES;
+    _keyboardDisplayRequiresUserAction = YES;
+    _allowsPictureInPictureMediaPlayback = YES;
+    _allowsLinkPreview = YES;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_defaults];
+    return self;
+}
+- (id)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) [self gu_defaults];
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate { _delegate = delegate; }
+- (UIScrollView *)scrollView {
+    if (!_scrollView) {
+        _scrollView = [[UIScrollView alloc] init];
+    }
+    return _scrollView;
+}
+- (id)request { return _request; }
+- (void)loadRequest:(id)request { _request = request; }
+- (void)loadHTMLString:(NSString *)string baseURL:(id)baseURL {
+    (void)string; (void)baseURL;
+}
+- (void)loadData:(id)data MIMEType:(NSString *)mimeType
+    textEncodingName:(NSString *)encoding baseURL:(id)baseURL {
+    (void)data; (void)mimeType; (void)encoding; (void)baseURL;
+}
+- (void)goBack {}
+- (void)goForward {}
+- (void)reload {}
+- (void)stopLoading {}
+- (BOOL)canGoBack { return NO; }
+- (BOOL)canGoForward { return NO; }
+- (BOOL)isLoading { return NO; }
+- (NSUInteger)pageCount { return 0; }
+- (NSString *)stringByEvaluatingJavaScriptFromString:(NSString *)script {
+    (void)script;
+    return nil;
+}
+- (BOOL)scalesPageToFit { return _scalesPageToFit; }
+- (void)setScalesPageToFit:(BOOL)value { _scalesPageToFit = value; }
+- (NSUInteger)dataDetectorTypes { return _dataDetectorTypes; }
+- (void)setDataDetectorTypes:(NSUInteger)value {
+    _dataDetectorTypes = value;
+}
+- (BOOL)detectsPhoneNumbers {
+    return (_dataDetectorTypes & 1) != 0;
+}
+- (void)setDetectsPhoneNumbers:(BOOL)value {
+    if (value) _dataDetectorTypes |= 1;
+    else _dataDetectorTypes &= ~(NSUInteger)1;
+}
+- (BOOL)allowsInlineMediaPlayback {
+    return _allowsInlineMediaPlayback;
+}
+- (void)setAllowsInlineMediaPlayback:(BOOL)value {
+    _allowsInlineMediaPlayback = value;
+}
+- (BOOL)mediaPlaybackRequiresUserAction {
+    return _mediaPlaybackRequiresUserAction;
+}
+- (void)setMediaPlaybackRequiresUserAction:(BOOL)value {
+    _mediaPlaybackRequiresUserAction = value;
+}
+- (BOOL)mediaPlaybackAllowsAirPlay {
+    return _mediaPlaybackAllowsAirPlay;
+}
+- (void)setMediaPlaybackAllowsAirPlay:(BOOL)value {
+    _mediaPlaybackAllowsAirPlay = value;
+}
+- (BOOL)suppressesIncrementalRendering {
+    return _suppressesIncrementalRendering;
+}
+- (void)setSuppressesIncrementalRendering:(BOOL)value {
+    _suppressesIncrementalRendering = value;
+}
+- (BOOL)keyboardDisplayRequiresUserAction {
+    return _keyboardDisplayRequiresUserAction;
+}
+- (void)setKeyboardDisplayRequiresUserAction:(BOOL)value {
+    _keyboardDisplayRequiresUserAction = value;
+}
+- (NSInteger)paginationMode { return _paginationMode; }
+- (void)setPaginationMode:(NSInteger)value {
+    _paginationMode = value;
+}
+- (NSInteger)paginationBreakingMode {
+    return _paginationBreakingMode;
+}
+- (void)setPaginationBreakingMode:(NSInteger)value {
+    _paginationBreakingMode = value;
+}
+- (double)pageLength { return _pageLength; }
+- (void)setPageLength:(double)value { _pageLength = value; }
+- (double)gapBetweenPages { return _gapBetweenPages; }
+- (void)setGapBetweenPages:(double)value {
+    _gapBetweenPages = value;
+}
+- (BOOL)allowsPictureInPictureMediaPlayback {
+    return _allowsPictureInPictureMediaPlayback;
+}
+- (void)setAllowsPictureInPictureMediaPlayback:(BOOL)value {
+    _allowsPictureInPictureMediaPlayback = value;
+}
+- (BOOL)allowsLinkPreview { return _allowsLinkPreview; }
+- (void)setAllowsLinkPreview:(BOOL)value {
+    _allowsLinkPreview = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIWebView: scalesPageToFit=%d paginationMode=%ld>",
+        _scalesPageToFit, (long)_paginationMode];
+}
+@end
+
+@implementation UIWindowSceneActivationAction
+// Values held real; no scene
+// activation faked. Guest has no
+// UIAction, so this flattens to
+// NSObject guest-side.
++ (id)actionWithHandler:(id)handler {
+    UIWindowSceneActivationAction *action =
+        [[UIWindowSceneActivationAction alloc] init];
+    action->_handler = handler;
+    return action;
+}
++ (id)actionWithTitle:(NSString *)title image:(id)image
+    identifier:(NSString *)identifier handler:(id)handler {
+    UIWindowSceneActivationAction *action =
+        [[UIWindowSceneActivationAction alloc] init];
+    action->_title = title;
+    action->_image = image;
+    action->_identifier = identifier;
+    action->_handler = handler;
+    return action;
+}
++ (id)actionWithIdentifier:(NSString *)identifier
+    alternateAction:(id)alternateAction
+    configurationProvider:(id)provider {
+    UIWindowSceneActivationAction *action =
+        [[UIWindowSceneActivationAction alloc] init];
+    action->_identifier = identifier;
+    action->_alternateAction = alternateAction;
+    action->_configurationProvider = provider;
+    return action;
+}
+- (id)init {
+    return [super init];
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)title { return _title; }
+- (void)setTitle:(NSString *)title { _title = title; }
+- (id)image { return _image; }
+- (void)setImage:(id)image { _image = image; }
+- (NSString *)identifier { return _identifier; }
+- (void)setIdentifier:(NSString *)identifier {
+    _identifier = identifier;
+}
+- (id)handler { return _handler; }
+- (void)setHandler:(id)handler { _handler = handler; }
+- (id)alternateAction { return _alternateAction; }
+- (void)setAlternateAction:(id)action {
+    _alternateAction = action;
+}
+- (id)configurationProvider { return _configurationProvider; }
+- (void)setConfigurationProvider:(id)provider {
+    _configurationProvider = provider;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIWindowSceneActivationAction: title=%@ identifier=%@>",
+        _title, _identifier];
+}
+@end

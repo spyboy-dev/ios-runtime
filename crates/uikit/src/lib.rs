@@ -3937,6 +3937,8 @@ impl UIKitRuntime {
             ("UIViewReservedRegion", Some("NSObject")),
             ("UIViewReservedRegionIdentifier", Some("NSObject")),
             ("UIViewReservedRegionKind", Some("NSObject")),
+            ("UIWebView", Some("UIView")),
+            ("UIWindowSceneActivationAction", Some("UIAction")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19354,6 +19356,152 @@ mod tests {
 
 
 
+
+    #[test]
+    fn web_view_and_window_scene_activation_action_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let web = "UIWebView";
+        let action = "UIWindowSceneActivationAction";
+
+        let a = rt.alloc_aux(web);
+        rt.setup_aux_state(a, web);
+        send(&mut rt, web, "init", a, &[]);
+        assert_eq!(send(&mut rt, web, "delegate", a, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, web, "scalesPageToFit", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, web, "dataDetectorTypes", a, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, web, "detectsPhoneNumbers", a, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, web, "allowsInlineMediaPlayback", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, web, "mediaPlaybackRequiresUserAction", a, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, web, "mediaPlaybackAllowsAirPlay", a, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, web, "suppressesIncrementalRendering", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, web, "keyboardDisplayRequiresUserAction", a, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, web, "paginationMode", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, web, "pageLength", a, &[]),
+            DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, web, "allowsLinkPreview", a, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, web, "canGoBack", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, web, "isLoading", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, web, "pageCount", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, web, "request", a, &[]),
+            DispatchValue::Object(0));
+        let scroll = obj(send(&mut rt, web, "scrollView", a, &[]));
+        assert_ne!(scroll, 0);
+        assert_eq!(obj(send(&mut rt, web, "scrollView", a, &[])), scroll);
+        send(&mut rt, web, "setDelegate:", a, &[DispatchArg::Object(4242)]);
+        assert_eq!(send(&mut rt, web, "delegate", a, &[]),
+            DispatchValue::Object(4242));
+        send(&mut rt, web, "setScalesPageToFit:", a, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, web, "scalesPageToFit", a, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, web, "setDataDetectorTypes:", a, &[DispatchArg::Int(10)]);
+        assert_eq!(send(&mut rt, web, "detectsPhoneNumbers", a, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, web, "setDetectsPhoneNumbers:", a, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, web, "dataDetectorTypes", a, &[]),
+            DispatchValue::Int(11));
+        send(&mut rt, web, "setPaginationMode:", a, &[DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, web, "paginationMode", a, &[]),
+            DispatchValue::Int(2));
+        send(&mut rt, web, "setPaginationBreakingMode:", a, &[DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, web, "paginationBreakingMode", a, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, web, "setPageLength:", a, &[DispatchArg::Number(612.5)]);
+        assert_eq!(send(&mut rt, web, "pageLength", a, &[]),
+            DispatchValue::Double(612.5));
+        send(&mut rt, web, "setGapBetweenPages:", a, &[DispatchArg::Number(12.25)]);
+        assert_eq!(send(&mut rt, web, "gapBetweenPages", a, &[]),
+            DispatchValue::Double(12.25));
+        send(&mut rt, web, "loadRequest:", a, &[DispatchArg::Object(777)]);
+        assert_eq!(send(&mut rt, web, "request", a, &[]),
+            DispatchValue::Object(777));
+        assert_eq!(send(&mut rt, web, "isLoading", a, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, web, "loadHTMLString:baseURL:", a,
+            &[DispatchArg::Text("<p>x</p>".into()), DispatchArg::Object(0)]);
+        send(&mut rt, web, "goBack", a, &[]);
+        send(&mut rt, web, "reload", a, &[]);
+        send(&mut rt, web, "stopLoading", a, &[]);
+        assert_eq!(send(&mut rt, web,
+            "stringByEvaluatingJavaScriptFromString:", a,
+            &[DispatchArg::Text("1".into())]), DispatchValue::Object(0));
+        match send(&mut rt, web, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("UIWebView"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+
+        let b = rt.alloc_aux(action);
+        rt.setup_aux_state(b, action);
+        send(&mut rt, action, "init", b, &[]);
+        assert_eq!(send(&mut rt, action, "title", b, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, action, "identifier", b, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, action, "alternateAction", b, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, action, "setTitle:", b,
+            &[DispatchArg::Text("Main".into())]);
+        assert_eq!(send(&mut rt, action, "title", b, &[]),
+            DispatchValue::Text("Main".into()));
+        let made = obj(rt.dispatch_class(action,
+            "actionWithTitle:image:identifier:handler:",
+            &[DispatchArg::Text("Open".into()), DispatchArg::Object(11),
+              DispatchArg::Text("open.id".into()),
+              DispatchArg::Object(22)]).unwrap());
+        assert_ne!(made, b);
+        assert_eq!(send(&mut rt, action, "title", made, &[]),
+            DispatchValue::Text("Open".into()));
+        assert_eq!(send(&mut rt, action, "image", made, &[]),
+            DispatchValue::Object(11));
+        assert_eq!(send(&mut rt, action, "identifier", made, &[]),
+            DispatchValue::Text("open.id".into()));
+        assert_eq!(send(&mut rt, action, "handler", made, &[]),
+            DispatchValue::Object(22));
+        let plain = obj(rt.dispatch_class(action, "actionWithHandler:",
+            &[DispatchArg::Object(33)]).unwrap());
+        assert_eq!(send(&mut rt, action, "handler", plain, &[]),
+            DispatchValue::Object(33));
+        assert_eq!(send(&mut rt, action, "title", plain, &[]),
+            DispatchValue::Object(0));
+        let scene = obj(rt.dispatch_class(action,
+            "actionWithIdentifier:alternateAction:configurationProvider:",
+            &[DispatchArg::Text("scene.id".into()),
+              DispatchArg::Object(made),
+              DispatchArg::Object(44)]).unwrap());
+        assert_eq!(send(&mut rt, action, "identifier", scene, &[]),
+            DispatchValue::Text("scene.id".into()));
+        assert_eq!(send(&mut rt, action, "alternateAction", scene, &[]),
+            DispatchValue::Object(made));
+        assert_eq!(send(&mut rt, action, "configurationProvider", scene, &[]),
+            DispatchValue::Object(44));
+        match send(&mut rt, action, "description", scene, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIWindowSceneActivationAction"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert!(rt.dispatch_value(web, "actionWithHandler:", a, &[]).is_err());
+        assert!(rt.dispatch_value(action, "loadRequest:", b, &[]).is_err());
+    }
 
     #[test]
     fn view_reserved_region_identifier_and_kind_hold_real_values() {
