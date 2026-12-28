@@ -719,6 +719,50 @@ impl WebHistoryItem {
     }
 }
 
+/// A `WebPreferences`: minimum font size and loads-images flag held real as set. No preferences are applied.
+#[derive(Debug, Clone, Default, PartialEq, )]
+pub struct WebPreferences {
+    minimum_font_size: f64,
+    loads_images_automatically: bool,
+}
+
+impl WebPreferences {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_minimum_font_size(&mut self, value: f64) {
+        self.minimum_font_size = value;
+    }
+    pub fn minimum_font_size(&self) -> f64 { self.minimum_font_size }
+    pub fn set_loads_images_automatically(&mut self, value: bool) {
+        self.loads_images_automatically = value;
+    }
+    pub fn loads_images_automatically(&self) -> bool { self.loads_images_automatically }
+    pub fn description(&self) -> String {
+        format!("<WebPreferences: minimum_font_size={}>", self.minimum_font_size)
+    }
+}
+
+/// A `WebResource`: data and frame-name lengths held real as set. No resource is loaded.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WebResource {
+    data_length: usize,
+    frame_name_length: usize,
+}
+
+impl WebResource {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_data_length(&mut self, value: usize) {
+        self.data_length = value;
+    }
+    pub fn data_length(&self) -> usize { self.data_length }
+    pub fn set_frame_name_length(&mut self, value: usize) {
+        self.frame_name_length = value;
+    }
+    pub fn frame_name_length(&self) -> usize { self.frame_name_length }
+    pub fn description(&self) -> String {
+        format!("<WebResource: data_length={}>", self.data_length)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1060,5 +1104,26 @@ mod tests {
         item.set_last_visit_day(28);
         assert_eq!(item.last_visit_day(), 28);
         assert!(item.description().contains("WebHistoryItem"));
+    }
+
+    #[test]
+    fn web_preferences_and_resource_hold_real_values() {
+        let mut preferences = WebPreferences::new();
+        assert_eq!(preferences.minimum_font_size(), 0.0);
+        assert_eq!(preferences.loads_images_automatically(), false);
+        preferences.set_minimum_font_size(12.0);
+        assert_eq!(preferences.minimum_font_size(), 12.0);
+        preferences.set_loads_images_automatically(true);
+        assert_eq!(preferences.loads_images_automatically(), true);
+        assert!(preferences.description().contains("WebPreferences"));
+
+        let mut resource = WebResource::new();
+        assert_eq!(resource.data_length(), 0);
+        assert_eq!(resource.frame_name_length(), 0);
+        resource.set_data_length(2048);
+        assert_eq!(resource.data_length(), 2048);
+        resource.set_frame_name_length(4);
+        assert_eq!(resource.frame_name_length(), 4);
+        assert!(resource.description().contains("WebResource"));
     }
 }

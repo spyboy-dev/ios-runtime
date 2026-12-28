@@ -1461,3 +1461,53 @@ static char gw_string_buffer[1024];
         @"<WebHistoryItem: visit_count=%lu>", (unsigned long)_visitCount];
 }
 @end
+
+@implementation WebPreferences
+// Minimum font size and loads-images flag held real. No preferences are applied.
+- (id)init {
+    self = [super init];
+    if (self) { _minimumFontSize = 0; _loadsImagesAutomatically = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)minimumFontSize { return _minimumFontSize; }
+- (void)setMinimumFontSize:(double)value {
+    _minimumFontSize = value;
+}
+- (BOOL)loadsImagesAutomatically { return _loadsImagesAutomatically; }
+- (void)setLoadsImagesAutomatically:(BOOL)value {
+    _loadsImagesAutomatically = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebPreferences: minimum_font_size=%f>", (double)_minimumFontSize];
+}
+@end
+
+@implementation WebResource
+// Data and frame-name lengths held real. No resource is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _dataLength = 0; _frameNameLength = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)dataLength { return _dataLength; }
+- (void)setDataLength:(NSUInteger)value {
+    _dataLength = value;
+}
+- (NSUInteger)frameNameLength { return _frameNameLength; }
+- (void)setFrameNameLength:(NSUInteger)value {
+    _frameNameLength = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebResource: data_length=%lu>", (unsigned long)_dataLength];
+}
+@end

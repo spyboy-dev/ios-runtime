@@ -71,6 +71,7 @@ pub use webkit::{
     WebArchive, WebBackForwardList,
     WebDataSource, WebFrame,
     WebHistory, WebHistoryItem,
+    WebPreferences, WebResource,
 };
 pub use video_subscriber::{
     VSUserAccountManager,

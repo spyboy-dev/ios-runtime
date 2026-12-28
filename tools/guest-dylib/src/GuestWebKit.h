@@ -714,4 +714,32 @@ enum {
 - (NSString *)description;
 @end
 
+@interface WebPreferences : NSObject {
+@public
+    double _minimumFontSize;
+    BOOL _loadsImagesAutomatically;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)minimumFontSize;
+- (void)setMinimumFontSize:(double)value;
+- (BOOL)loadsImagesAutomatically;
+- (void)setLoadsImagesAutomatically:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WebResource : NSObject {
+@public
+    NSUInteger _dataLength;
+    NSUInteger _frameNameLength;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)dataLength;
+- (void)setDataLength:(NSUInteger)value;
+- (NSUInteger)frameNameLength;
+- (void)setFrameNameLength:(NSUInteger)value;
+- (NSString *)description;
+@end
+
 #endif

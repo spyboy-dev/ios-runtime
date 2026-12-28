@@ -828,3 +828,5 @@ build_one webdatasource GateWebDataSourceApp com.example.gate.webdatasource arm6
 build_one webframe GateWebFrameApp com.example.gate.webframe arm64 "-framework WebKit"
 build_one webhistory GateWebHistoryApp com.example.gate.webhistory arm64 "-framework WebKit"
 build_one webhistoryitem GateWebHistoryItemApp com.example.gate.webhistoryitem arm64 "-framework WebKit"
+build_one webpreferences GateWebPreferencesApp com.example.gate.webpreferences arm64 "-framework WebKit"
+build_one webresource GateWebResourceApp com.example.gate.webresource arm64 "-framework WebKit"
