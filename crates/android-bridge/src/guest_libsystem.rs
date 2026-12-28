@@ -5535,7 +5535,26 @@ pub mod libsys_fn {
     pub const GETIFADDRS: u32 = 2142;
     pub const GETIFMADDRS: u32 = 2143;
     pub const GETIOPOLICY_NP: u32 = 2144;
-    pub const LAST: u32 = 2144;
+    // Next named family in registry
+    // order past getiopolicy_np,
+    // re-verified registry-only and
+    // unwired (getitimer/getlastlogx*/
+    // getline/getloadavg/getlogin*/
+    // getmntinfo*/getmode/getnameinfo/
+    // getnetby*/getnetent/getnetgrent/
+    // getopt*/getpagesize already
+    // wired): getipnodebyaddr,
+    // getipnodebyname,
+    // getipv4sourcefilter, getlcid,
+    // getpass, getpeereid. Handler
+    // follow next; nothing faked.
+    pub const GETIPNODEBYADDR: u32 = 2145;
+    pub const GETIPNODEBYNAME: u32 = 2146;
+    pub const GETIPV4SOURCEFILTER: u32 = 2147;
+    pub const GETLCID: u32 = 2148;
+    pub const GETPASS: u32 = 2149;
+    pub const GETPEEREID: u32 = 2150;
+    pub const LAST: u32 = 2150;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6945,6 +6964,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_getifaddrs" => f::GETIFADDRS,
         "_getifmaddrs" => f::GETIFMADDRS,
         "_getiopolicy_np" => f::GETIOPOLICY_NP,
+        "_getipnodebyaddr" => f::GETIPNODEBYADDR,
+        "_getipnodebyname" => f::GETIPNODEBYNAME,
+        "_getipv4sourcefilter" =>
+            f::GETIPV4SOURCEFILTER,
+        "_getlcid" => f::GETLCID,
+        "_getpass" => f::GETPASS,
+        "_getpeereid" => f::GETPEEREID,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
