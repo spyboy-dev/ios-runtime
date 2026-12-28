@@ -286,4 +286,47 @@
 - (NSString *)description;
 @end
 
+typedef struct ARFloat3 {
+    float x;
+    float y;
+    float z;
+} ARFloat3;
+
+@interface ARQuickLookPreviewItem : NSObject {
+@public
+    id _fileURL;
+    id _canonicalWebPageURL;
+    BOOL _allowsContentScaling;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)fileURL;
+- (void)setFileURL:(id)value;
+- (id)canonicalWebPageURL;
+- (void)setCanonicalWebPageURL:(id)value;
+- (BOOL)allowsContentScaling;
+- (void)setAllowsContentScaling:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface ARRaycastQuery : NSObject {
+@public
+    ARFloat3 _origin;
+    ARFloat3 _direction;
+    long _target;
+    long _targetAlignment;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (ARFloat3)origin;
+- (void)setOrigin:(ARFloat3)value;
+- (ARFloat3)direction;
+- (void)setDirection:(ARFloat3)value;
+- (long)target;
+- (void)setTarget:(long)value;
+- (long)targetAlignment;
+- (void)setTargetAlignment:(long)value;
+- (NSString *)description;
+@end
+
 #endif

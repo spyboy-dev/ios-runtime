@@ -466,6 +466,66 @@ impl ARPointCloud {
     }
 }
 
+/// An `ARQuickLookPreviewItem`: file/canonical URL handles and
+/// content-scaling flag held real as set. No preview is shown.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ARQuickLookPreviewItem {
+    file_url: u64,
+    canonical_web_page_url: u64,
+    allows_content_scaling: bool,
+}
+
+impl ARQuickLookPreviewItem {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_file_url(&mut self, value: u64) { self.file_url = value; }
+    pub fn file_url(&self) -> u64 { self.file_url }
+    pub fn set_canonical_web_page_url(&mut self, value: u64) {
+        self.canonical_web_page_url = value;
+    }
+    pub fn canonical_web_page_url(&self) -> u64 {
+        self.canonical_web_page_url
+    }
+    pub fn set_allows_content_scaling(&mut self, value: bool) {
+        self.allows_content_scaling = value;
+    }
+    pub fn allows_content_scaling(&self) -> bool {
+        self.allows_content_scaling
+    }
+    pub fn description(&self) -> String {
+        format!("<ARQuickLookPreviewItem: allowsContentScaling={}>",
+            self.allows_content_scaling)
+    }
+}
+
+/// An `ARRaycastQuery`: origin/direction vectors and target/
+/// alignment values held real as set. No raycast is run.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ARRaycastQuery {
+    origin: [f32; 3],
+    direction: [f32; 3],
+    target: i64,
+    target_alignment: i64,
+}
+
+impl ARRaycastQuery {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_origin(&mut self, value: [f32; 3]) { self.origin = value; }
+    pub fn origin(&self) -> [f32; 3] { self.origin }
+    pub fn set_direction(&mut self, value: [f32; 3]) {
+        self.direction = value;
+    }
+    pub fn direction(&self) -> [f32; 3] { self.direction }
+    pub fn set_target(&mut self, value: i64) { self.target = value; }
+    pub fn target(&self) -> i64 { self.target }
+    pub fn set_target_alignment(&mut self, value: i64) {
+        self.target_alignment = value;
+    }
+    pub fn target_alignment(&self) -> i64 { self.target_alignment }
+    pub fn description(&self) -> String {
+        format!("<ARRaycastQuery: target={}>", self.target)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -685,4 +745,34 @@ mod tests {
         assert_eq!(cloud.identifiers(), 23);
         assert!(cloud.description().contains("ARPointCloud"));
     }
+    #[test]
+    fn quick_look_preview_item_and_raycast_query_hold_real_values() {
+        let mut item = ARQuickLookPreviewItem::new();
+        assert_eq!(item.file_url(), 0);
+        assert_eq!(item.canonical_web_page_url(), 0);
+        assert!(!item.allows_content_scaling());
+        item.set_file_url(11);
+        assert_eq!(item.file_url(), 11);
+        item.set_canonical_web_page_url(12);
+        assert_eq!(item.canonical_web_page_url(), 12);
+        item.set_allows_content_scaling(true);
+        assert!(item.allows_content_scaling());
+        assert!(item.description().contains("ARQuickLookPreviewItem"));
+
+        let mut query = ARRaycastQuery::new();
+        assert_eq!(query.origin(), [0.0, 0.0, 0.0]);
+        assert_eq!(query.direction(), [0.0, 0.0, 0.0]);
+        assert_eq!(query.target(), 0);
+        assert_eq!(query.target_alignment(), 0);
+        query.set_origin([1.0, 2.0, 3.0]);
+        assert_eq!(query.origin(), [1.0, 2.0, 3.0]);
+        query.set_direction([0.0, 0.0, -1.0]);
+        assert_eq!(query.direction(), [0.0, 0.0, -1.0]);
+        query.set_target(2);
+        assert_eq!(query.target(), 2);
+        query.set_target_alignment(1);
+        assert_eq!(query.target_alignment(), 1);
+        assert!(query.description().contains("ARRaycastQuery"));
+    }
+
 }

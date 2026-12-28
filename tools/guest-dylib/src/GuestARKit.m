@@ -475,3 +475,63 @@
         @"<ARPointCloud: count=%ld>", _count];
 }
 @end
+
+@implementation ARQuickLookPreviewItem
+// URL handles and scaling flag held real. No preview shown.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _fileURL = nil; _canonicalWebPageURL = nil;
+        _allowsContentScaling = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)fileURL { return _fileURL; }
+- (void)setFileURL:(id)value { _fileURL = value; }
+- (id)canonicalWebPageURL { return _canonicalWebPageURL; }
+- (void)setCanonicalWebPageURL:(id)value {
+    _canonicalWebPageURL = value;
+}
+- (BOOL)allowsContentScaling { return _allowsContentScaling; }
+- (void)setAllowsContentScaling:(BOOL)value {
+    _allowsContentScaling = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARQuickLookPreviewItem: allowsContentScaling=%d>",
+        (int)_allowsContentScaling];
+}
+@end
+
+@implementation ARRaycastQuery
+// Origin/direction and target values held real. No raycast run.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _origin.x = 0; _origin.y = 0; _origin.z = 0;
+        _direction.x = 0; _direction.y = 0; _direction.z = 0;
+        _target = 0; _targetAlignment = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (ARFloat3)origin { return _origin; }
+- (void)setOrigin:(ARFloat3)value { _origin = value; }
+- (ARFloat3)direction { return _direction; }
+- (void)setDirection:(ARFloat3)value { _direction = value; }
+- (long)target { return _target; }
+- (void)setTarget:(long)value { _target = value; }
+- (long)targetAlignment { return _targetAlignment; }
+- (void)setTargetAlignment:(long)value { _targetAlignment = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARRaycastQuery: target=%ld>", _target];
+}
+@end
