@@ -54150,6 +54150,140 @@ fn call_libsys_fn_tail(
             // a faked GC.
             ret(gate, 0);
         }
+        f::OBJC_UNRETAINED_OBJECT
+        | f::OBJC_UNRETAINED_POINTER => {
+            // objc_unretainedObject(ptr) /
+            // objc_unretainedPointer(obj):
+            // the __bridge casts, identity
+            // with no retain or release.
+            // Nil answers nil.
+            ret(gate, x[0]);
+        }
+        f::OBJECT_COPY
+        | f::OBJECT_COPY_FROM_ZONE => {
+            // object_copy(obj, size) /
+            // object_copyFromZone(obj,
+            // size, zone): a new object of
+            // the same class holding a byte
+            // copy of obj; size 0 means the
+            // class instance size, and the
+            // zone is ignored (one guest
+            // heap). Nil answers nil, as
+            // does an object whose class
+            // and size are both unknown.
+            // Guest/dynamic classes copy
+            // into a refcount-registered
+            // allocation; other classes
+            // copy into a plain guest
+            // allocation (stated limit: no
+            // refcount registration there).
+            let copied = if x[0] == 0 {
+                0
+            } else {
+                let isa = core.read_ptr(x[0])
+                    .unwrap_or(0);
+                let class = core.class_name(isa)
+                    .map(|n| n.to_string());
+                let instance_size = class
+                    .as_deref()
+                    .and_then(|n| {
+                        core.guest_class(n)
+                            .map(|g| g.instance_size)
+                    })
+                    .unwrap_or(if class.is_some() {
+                        16
+                    } else {
+                        0
+                    });
+                let size = if x[1] != 0 {
+                    x[1]
+                } else {
+                    instance_size
+                };
+                if size == 0 {
+                    0
+                } else {
+                    let bytes = core
+                        .read_bytes(x[0], size as usize)
+                        .unwrap_or_default();
+                    let extra = size
+                        .saturating_sub(instance_size)
+                        as usize;
+                    let addr = class
+                        .as_deref()
+                        .and_then(|n| {
+                            core.alloc_guest_object_sized(
+                                n, extra)
+                                .ok()
+                        })
+                        .unwrap_or_else(|| {
+                            core.data_alloc(
+                                size as usize, 16)
+                        });
+                    core.write_bytes(addr, &bytes)
+                        .ok();
+                    addr
+                }
+            };
+            ret(gate, copied);
+        }
+        f::OBJECT_GET_INDEXED_IVARS => {
+            // object_getIndexedIvars(obj):
+            // the indexed-ivar area right
+            // past the instance, obj plus
+            // the class instance size. Nil
+            // answers null; a class with
+            // no known instance size also
+            // answers null rather than a
+            // guessed offset (stated).
+            let addr = if x[0] == 0 {
+                0
+            } else {
+                let isa = core.read_ptr(x[0])
+                    .unwrap_or(0);
+                match core.class_name(isa)
+                    .and_then(|n| {
+                        core.guest_class(n)
+                            .map(|g| g.instance_size)
+                    }) {
+                    Some(size) => x[0] + size,
+                    None => 0,
+                }
+            };
+            ret(gate, addr);
+        }
+        f::OBJECT_GET_INSTANCE_VARIABLE => {
+            // object_getInstanceVariable(
+            // obj, name, outValue): the
+            // Ivar for name on obj's class
+            // (superclasses walked by
+            // get_instance_variable), with
+            // the pointer-sized value at
+            // its offset written to
+            // *outValue when non-null.
+            // Nil obj, empty name or an
+            // unknown ivar answers null
+            // and writes nothing.
+            let name = read_cstr_lossy(core, x[1]);
+            let slot = if x[0] == 0
+                || name.is_empty()
+            {
+                0
+            } else {
+                let isa = core.read_ptr(x[0])
+                    .unwrap_or(0);
+                core.get_instance_variable(
+                    isa, &name)
+            };
+            if slot != 0 && x[2] != 0 {
+                let offset = core.ivar_offset(slot);
+                let value = core
+                    .read_u64(x[0] + offset)
+                    .unwrap_or(0);
+                core.write_u64(x[2], value);
+            }
+            ret(gate, slot);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -92086,7 +92220,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+                   f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -92384,7 +92518,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+                   f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -92796,7 +92930,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+                   f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -93333,7 +93467,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+                   f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93703,7 +93837,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+                   f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -98174,7 +98308,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+                   f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -100017,7 +100151,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+                   f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -100377,7 +100511,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+                   f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100792,7 +100926,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+                   f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100913,7 +101047,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+            f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101011,7 +101145,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+                   f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101196,7 +101330,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+                   f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101320,7 +101454,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+                   f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101442,7 +101576,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+                   f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101575,7 +101709,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+                   f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102103,7 +102237,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+        assert_eq!(f::LAST, f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102237,7 +102371,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+            f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102430,7 +102564,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+        assert_eq!(f::LAST, f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102638,7 +102772,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+        assert_eq!(f::LAST, f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102795,7 +102929,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+            f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102903,7 +103037,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+            f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102999,7 +103133,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+            f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103163,7 +103297,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+            f::OBJECT_GET_INSTANCE_VARIABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103472,7 +103606,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+            f::OBJECT_GET_INSTANCE_VARIABLE);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -103651,7 +103785,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+            f::OBJECT_GET_INSTANCE_VARIABLE);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -103811,7 +103945,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+            f::OBJECT_GET_INSTANCE_VARIABLE);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -103939,7 +104073,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+            f::OBJECT_GET_INSTANCE_VARIABLE);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -104025,6 +104159,165 @@ mod tests {
             assert_eq!(call(&mut core, index,
                 [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
         }
+    }
+
+    #[test]
+    fn objc_unretained_object_unretained_pointer_object_copy_copy_from_zone_get_indexed_ivars_get_instance_variable_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_objc_unretainedObject",
+             f::OBJC_UNRETAINED_OBJECT),
+            ("_objc_unretainedPointer",
+             f::OBJC_UNRETAINED_POINTER),
+            ("_object_copy", f::OBJECT_COPY),
+            ("_object_copyFromZone",
+             f::OBJECT_COPY_FROM_ZONE),
+            ("_object_getIndexedIvars",
+             f::OBJECT_GET_INDEXED_IVARS),
+            ("_object_getInstanceVariable",
+             f::OBJECT_GET_INSTANCE_VARIABLE),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::OBJECT_GET_INSTANCE_VARIABLE);
+        // object_dispose/object_getClass/
+        // object_getClassName between
+        // them are already wired in
+        // objc-runtime, skipped here.
+        for symbol in [
+            "_object_dispose",
+            "_object_getClass",
+            "_object_getClassName",
+        ] {
+            assert_eq!(
+                objc_runtime::direct::stub_for_symbol(
+                    symbol)
+                    .map(|(kind, _)| kind),
+                Some(objc_runtime::direct::kind::RUNTIME_FN),
+                "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let nsobject = core
+            .class_object("NSObject").unwrap();
+        // unretainedObject/Pointer: the
+        // __bridge identity, nil stays nil.
+        for index in [
+            f::OBJC_UNRETAINED_OBJECT,
+            f::OBJC_UNRETAINED_POINTER,
+        ] {
+            assert_eq!(call(&mut core, index,
+                [nsobject, 0, 0, 0, 0, 0, 0, 0, 0])
+                as u64, nsobject);
+            assert_eq!(call(&mut core, index,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        // A dynamic class with one ivar
+        // and a live instance of it.
+        let cls = core.allocate_class_pair(
+            nsobject, "CopyProbe2421", 0);
+        assert_ne!(cls, 0);
+        assert!(core.class_add_ivar(
+            cls, "_value", 8, 3, "@"));
+        let obj = core
+            .alloc_guest_object("CopyProbe2421")
+            .unwrap();
+        let instance_size = core
+            .guest_class("CopyProbe2421")
+            .unwrap().instance_size;
+        let slot = core
+            .get_instance_variable(cls, "_value");
+        assert_ne!(slot, 0);
+        let offset = core.ivar_offset(slot);
+        core.write_u64(obj + offset, 0x4242);
+        // object_copy size 0: same class,
+        // byte copy, later writes to the
+        // original do not move the copy.
+        let copy = call(&mut core, f::OBJECT_COPY,
+            [obj, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(copy, 0);
+        assert_ne!(copy, obj);
+        assert_eq!(core.read_ptr(copy).unwrap(), cls);
+        assert_eq!(
+            core.read_u64(copy + offset).unwrap(),
+            0x4242);
+        core.write_u64(obj + offset, 0x9999);
+        assert_eq!(
+            core.read_u64(copy + offset).unwrap(),
+            0x4242);
+        // copyFromZone: explicit size,
+        // zone ignored, nil stays nil.
+        let copy2 = call(&mut core,
+            f::OBJECT_COPY_FROM_ZONE,
+            [obj, instance_size, 0x1234,
+             0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(copy2, 0);
+        assert_eq!(
+            core.read_u64(copy2 + offset).unwrap(),
+            0x9999);
+        for index in [
+            f::OBJECT_COPY,
+            f::OBJECT_COPY_FROM_ZONE,
+        ] {
+            assert_eq!(call(&mut core, index,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        // getIndexedIvars: obj plus the
+        // instance size; nil is null.
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_INDEXED_IVARS,
+            [obj, 0, 0, 0, 0, 0, 0, 0, 0]) as u64,
+            obj + instance_size);
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_INDEXED_IVARS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // getInstanceVariable: real Ivar
+        // slot and value through
+        // outValue; unknown name and nil
+        // obj answer null, writing
+        // nothing.
+        let name = core.data_alloc(8, 1);
+        core.write_bytes(name, b"_value\0").ok();
+        let out = core.data_alloc(8, 8);
+        core.write_u64(out, 0x7777);
+        let got = call(&mut core,
+            f::OBJECT_GET_INSTANCE_VARIABLE,
+            [obj, name, out, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert_ne!(got, 0);
+        assert_eq!(core.ivar_offset(got), offset);
+        assert_eq!(core.read_u64(out).unwrap(),
+            0x9999);
+        let missing = core.data_alloc(8, 1);
+        core.write_bytes(missing, b"_nope\0").ok();
+        core.write_u64(out, 0x7777);
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_INSTANCE_VARIABLE,
+            [obj, missing, out, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(core.read_u64(out).unwrap(),
+            0x7777);
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_INSTANCE_VARIABLE,
+            [0, name, out, 0, 0, 0, 0, 0, 0]), 0);
     }
 
 }
