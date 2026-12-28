@@ -5615,7 +5615,29 @@ pub mod libsys_fn {
     pub const HOST_CREATE_MACH_VOUCHER_TRAP: u32 = 2166;
     pub const HOST_DEFAULT_MEMORY_MANAGER: u32 = 2167;
     pub const HOST_GET_IO_MAIN: u32 = 2168;
-    pub const LAST: u32 = 2168;
+    // Next named family in registry
+    // order past host_get_io_main,
+    // re-verified registry-only and
+    // unwired (host_info/
+    // host_kernel_version/
+    // host_page_size/
+    // host_processor_* already
+    // wired): host_get_multiuser_
+    // config_flags,
+    // host_get_special_port,
+    // host_lockgroup_info,
+    // host_priv_statistics,
+    // host_reboot, host_register_
+    // mach_voucher_attr_manager.
+    // Handlers follow next; nothing
+    // faked.
+    pub const HOST_GET_MULTIUSER_CONFIG_FLAGS: u32 = 2169;
+    pub const HOST_GET_SPECIAL_PORT: u32 = 2170;
+    pub const HOST_LOCKGROUP_INFO: u32 = 2171;
+    pub const HOST_PRIV_STATISTICS: u32 = 2172;
+    pub const HOST_REBOOT: u32 = 2173;
+    pub const HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER: u32 = 2174;
+    pub const LAST: u32 = 2174;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7055,6 +7077,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_host_default_memory_manager" =>
             f::HOST_DEFAULT_MEMORY_MANAGER,
         "_host_get_io_main" => f::HOST_GET_IO_MAIN,
+        "_host_get_multiuser_config_flags" =>
+            f::HOST_GET_MULTIUSER_CONFIG_FLAGS,
+        "_host_get_special_port" =>
+            f::HOST_GET_SPECIAL_PORT,
+        "_host_lockgroup_info" =>
+            f::HOST_LOCKGROUP_INFO,
+        "_host_priv_statistics" =>
+            f::HOST_PRIV_STATISTICS,
+        "_host_reboot" => f::HOST_REBOOT,
+        "_host_register_mach_voucher_attr_manager" =>
+            f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
