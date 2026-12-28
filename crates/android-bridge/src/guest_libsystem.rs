@@ -6144,7 +6144,21 @@ pub mod libsys_fn {
     pub const MSGSND: u32 = 2340;
     pub const MSGSYS: u32 = 2341;
     pub const MSTATS: u32 = 2342;
-    pub const LAST: u32 = 2342;
+        // Next named family in registry
+    // order past mstats,
+    // re-verified registry-only and
+    // unwired (nan/nanf/nanosleep/nearbyint/nearbyintf/newlocale already wired, skipped):
+    // nanl, nearbyintl, new_printf_comp,
+    // new_printf_domain, nextafterl, nexttoward.
+    // Handlers follow next; nothing
+    // faked.
+    pub const NANL: u32 = 2343;
+    pub const NEARBYINTL: u32 = 2344;
+    pub const NEW_PRINTF_COMP: u32 = 2345;
+    pub const NEW_PRINTF_DOMAIN: u32 = 2346;
+    pub const NEXTAFTERL: u32 = 2347;
+    pub const NEXTTOWARD: u32 = 2348;
+    pub const LAST: u32 = 2348;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7840,6 +7854,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_msgsnd" => f::MSGSND,
         "_msgsys" => f::MSGSYS,
         "_mstats" => f::MSTATS,
+        "_nanl" => f::NANL,
+        "_nearbyintl" => f::NEARBYINTL,
+        "_new_printf_comp" => f::NEW_PRINTF_COMP,
+        "_new_printf_domain" => f::NEW_PRINTF_DOMAIN,
+        "_nextafterl" => f::NEXTAFTERL,
+        "_nexttoward" => f::NEXTTOWARD,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
