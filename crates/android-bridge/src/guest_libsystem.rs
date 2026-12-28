@@ -5679,7 +5679,174 @@ pub mod libsys_fn {
     pub const ILOGB: u32 = 2184;
     pub const ILOGBF: u32 = 2185;
     pub const ILOGBL: u32 = 2186;
-    pub const LAST: u32 = 2186;
+    // Next named family in registry
+    // order past ilogbl, re-verified
+    // registry-only and unwired
+    // (imaxabs/imaxdiv/index/inet_*
+    // through inet_network and
+    // inet_ntoa/ntop/pton already
+    // wired; _int is a registry-only
+    // non-function name, skipped):
+    // imp_getBlock,
+    // imp_implementationWithBlock,
+    // imp_removeBlock, inet_nsap_addr,
+    // inet_nsap_ntoa, iruserok.
+    // Handlers follow next; nothing
+    // faked.
+    pub const IMP_GET_BLOCK: u32 = 2187;
+    pub const IMP_IMPLEMENTATION_WITH_BLOCK: u32 = 2188;
+    pub const IMP_REMOVE_BLOCK: u32 = 2189;
+    pub const INET_NSAP_ADDR: u32 = 2190;
+    pub const INET_NSAP_NTOA: u32 = 2191;
+    pub const IRUSEROK: u32 = 2192;
+    // Next named family in registry
+    // order past iruserok, re-verified
+    // registry-only and unwired
+    // (isalnum/isalpha/isascii/isatty/
+    // isblank/iscntrl/isdigit/isgraph/
+    // islower already wired):
+    // iruserok_sa, ishexnumber,
+    // isideogram, isnumber,
+    // isphonogram, isrune.
+    // Handlers follow next; nothing
+    // faked.
+    pub const IRUSEROK_SA: u32 = 2193;
+    pub const ISHEXNUMBER: u32 = 2194;
+    pub const ISIDEOGRAM: u32 = 2195;
+    pub const ISNUMBER: u32 = 2196;
+    pub const ISPHONOGRAM: u32 = 2197;
+    pub const ISRUNE: u32 = 2198;
+    // Next named family in registry
+    // order past isrune, re-verified
+    // registry-only and unwired
+    // (issetugid/isspace/isupper and
+    // iswalnum..iswxdigit already
+    // wired): isspecial, iswhexnumber,
+    // iswideogram, iswnumber,
+    // iswphonogram, iswrune.
+    // Handlers follow next; nothing
+    // faked.
+    pub const ISSPECIAL: u32 = 2199;
+    pub const ISWHEXNUMBER: u32 = 2200;
+    pub const ISWIDEOGRAM: u32 = 2201;
+    pub const ISWNUMBER: u32 = 2202;
+    pub const ISWPHONOGRAM: u32 = 2203;
+    pub const ISWRUNE: u32 = 2204;
+    // Next named family in registry
+    // order past iswrune, re-verified
+    // registry-only and unwired
+    // (iswxdigit wired; ivar_getName/
+    // ivar_getOffset/
+    // ivar_getTypeEncoding already
+    // wired via objc runtime; j0/j1/
+    // jn/jrand48 wired): iswspecial,
+    // kdebug_signpost,
+    // kdebug_signpost_end,
+    // kdebug_signpost_start,
+    // kext_request, kmod_control.
+    // Handlers follow next; nothing
+    // faked.
+    pub const ISWSPECIAL: u32 = 2205;
+    pub const KDEBUG_SIGNPOST: u32 = 2206;
+    pub const KDEBUG_SIGNPOST_END: u32 = 2207;
+    pub const KDEBUG_SIGNPOST_START: u32 = 2208;
+    pub const KEXT_REQUEST: u32 = 2209;
+    pub const KMOD_CONTROL: u32 = 2210;
+    // Next named family in registry
+    // order past kmod_control,
+    // re-verified registry-only and
+    // unwired (kevent/kevent64/kill/
+    // killpg/kqueue and l64a..ldexpf
+    // already wired): kmod_create,
+    // kmod_destroy, kmod_get_info,
+    // ldexpl, lgamma, lgammaf.
+    // Handlers follow next; nothing
+    // faked.
+    pub const KMOD_CREATE: u32 = 2211;
+    pub const KMOD_DESTROY: u32 = 2212;
+    pub const KMOD_GET_INFO: u32 = 2213;
+    pub const LDEXPL: u32 = 2214;
+    pub const LGAMMA: u32 = 2215;
+    pub const LGAMMAF: u32 = 2216;
+    // Next named family in registry
+    // order past lgammaf, re-verified
+    // registry-only and unwired
+    // (lgamma_r/lgammaf_r and link/
+    // linkat already wired): lgammal,
+    // lgammal_r, lio_listio, llrint,
+    // llrintf, llrintl. Handlers
+    // follow next; nothing faked.
+    pub const LGAMMAL: u32 = 2217;
+    pub const LGAMMAL_R: u32 = 2218;
+    pub const LIO_LISTIO: u32 = 2219;
+    pub const LLRINT: u32 = 2220;
+    pub const LLRINTF: u32 = 2221;
+    pub const LLRINTL: u32 = 2222;
+    // Next named family in registry
+    // order past llrintl, re-verified
+    // registry-only and unwired
+    // (localeconv/localeconv_l/
+    // localtime/localtime_r/
+    // lock_set_create/destroy/lockf
+    // and log/log10/log10f/log1p/
+    // log1pf/log2/log2f already
+    // wired): llround, llroundf,
+    // llroundl, log10l, log1pl, log2l.
+    // Handlers follow next; nothing
+    // faked.
+    pub const LLROUND: u32 = 2223;
+    pub const LLROUNDF: u32 = 2224;
+    pub const LLROUNDL: u32 = 2225;
+    pub const LOG10L: u32 = 2226;
+    pub const LOG1PL: u32 = 2227;
+    pub const LOG2L: u32 = 2228;
+    // Next named family in registry
+    // order past log2l, re-verified
+    // registry-only and unwired
+    // (logb/logf/login_tty/logwtmp
+    // and lrand48 already wired):
+    // log_data_as_kernel, logbl, logl,
+    // longjmp, longjmperror, lrint.
+    // Handlers follow next; nothing
+    // faked.
+    pub const LOG_DATA_AS_KERNEL: u32 = 2229;
+    pub const LOGBL: u32 = 2230;
+    pub const LOGL: u32 = 2231;
+    pub const LONGJMP: u32 = 2232;
+    pub const LONGJMPERROR: u32 = 2233;
+    pub const LRINT: u32 = 2234;
+    // Next named family in registry
+    // order past lrint, re-verified
+    // registry-only and unwired
+    // (lsearch/lseek/lstat/lstat64
+    // already wired): lrintf, lrintl,
+    // lround, lroundf, lroundl,
+    // lstatx64_np. Handlers follow
+    // next; nothing faked.
+    pub const LRINTF: u32 = 2235;
+    pub const LRINTL: u32 = 2236;
+    pub const LROUND: u32 = 2237;
+    pub const LROUNDF: u32 = 2238;
+    pub const LROUNDL: u32 = 2239;
+    pub const LSTATX64_NP: u32 = 2240;
+    // Next named family in registry
+    // order past lstatx64_np,
+    // re-verified registry-only and
+    // unwired: lstatx_np,
+    // mach_eventlink_associate,
+    // mach_eventlink_create,
+    // mach_eventlink_destroy,
+    // mach_eventlink_disassociate,
+    // mach_generate_activity_id.
+    // Handlers follow next; nothing
+    // faked.
+    pub const LSTATX_NP: u32 = 2241;
+    pub const MACH_EVENTLINK_ASSOCIATE: u32 = 2242;
+    pub const MACH_EVENTLINK_CREATE: u32 = 2243;
+    pub const MACH_EVENTLINK_DESTROY: u32 = 2244;
+    pub const MACH_EVENTLINK_DISASSOCIATE: u32 = 2245;
+    pub const MACH_GENERATE_ACTIVITY_ID: u32 = 2246;
+    pub const LAST: u32 = 2246;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7150,6 +7317,75 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_ilogb" => f::ILOGB,
         "_ilogbf" => f::ILOGBF,
         "_ilogbl" => f::ILOGBL,
+        "_imp_getBlock" => f::IMP_GET_BLOCK,
+        "_imp_implementationWithBlock" =>
+            f::IMP_IMPLEMENTATION_WITH_BLOCK,
+        "_imp_removeBlock" => f::IMP_REMOVE_BLOCK,
+        "_inet_nsap_addr" => f::INET_NSAP_ADDR,
+        "_inet_nsap_ntoa" => f::INET_NSAP_NTOA,
+        "_iruserok" => f::IRUSEROK,
+        "_iruserok_sa" => f::IRUSEROK_SA,
+        "_ishexnumber" => f::ISHEXNUMBER,
+        "_isideogram" => f::ISIDEOGRAM,
+        "_isnumber" => f::ISNUMBER,
+        "_isphonogram" => f::ISPHONOGRAM,
+        "_isrune" => f::ISRUNE,
+        "_isspecial" => f::ISSPECIAL,
+        "_iswhexnumber" => f::ISWHEXNUMBER,
+        "_iswideogram" => f::ISWIDEOGRAM,
+        "_iswnumber" => f::ISWNUMBER,
+        "_iswphonogram" => f::ISWPHONOGRAM,
+        "_iswrune" => f::ISWRUNE,
+        "_iswspecial" => f::ISWSPECIAL,
+        "_kdebug_signpost" => f::KDEBUG_SIGNPOST,
+        "_kdebug_signpost_end" =>
+            f::KDEBUG_SIGNPOST_END,
+        "_kdebug_signpost_start" =>
+            f::KDEBUG_SIGNPOST_START,
+        "_kext_request" => f::KEXT_REQUEST,
+        "_kmod_control" => f::KMOD_CONTROL,
+        "_kmod_create" => f::KMOD_CREATE,
+        "_kmod_destroy" => f::KMOD_DESTROY,
+        "_kmod_get_info" => f::KMOD_GET_INFO,
+        "_ldexpl" => f::LDEXPL,
+        "_lgamma" => f::LGAMMA,
+        "_lgammaf" => f::LGAMMAF,
+        "_lgammal" => f::LGAMMAL,
+        "_lgammal_r" => f::LGAMMAL_R,
+        "_lio_listio" => f::LIO_LISTIO,
+        "_llrint" => f::LLRINT,
+        "_llrintf" => f::LLRINTF,
+        "_llrintl" => f::LLRINTL,
+        "_llround" => f::LLROUND,
+        "_llroundf" => f::LLROUNDF,
+        "_llroundl" => f::LLROUNDL,
+        "_log10l" => f::LOG10L,
+        "_log1pl" => f::LOG1PL,
+        "_log2l" => f::LOG2L,
+        "_log_data_as_kernel" =>
+            f::LOG_DATA_AS_KERNEL,
+        "_logbl" => f::LOGBL,
+        "_logl" => f::LOGL,
+        "_longjmp" => f::LONGJMP,
+        "_longjmperror" => f::LONGJMPERROR,
+        "_lrint" => f::LRINT,
+        "_lrintf" => f::LRINTF,
+        "_lrintl" => f::LRINTL,
+        "_lround" => f::LROUND,
+        "_lroundf" => f::LROUNDF,
+        "_lroundl" => f::LROUNDL,
+        "_lstatx64_np" => f::LSTATX64_NP,
+        "_lstatx_np" => f::LSTATX_NP,
+        "_mach_eventlink_associate" =>
+            f::MACH_EVENTLINK_ASSOCIATE,
+        "_mach_eventlink_create" =>
+            f::MACH_EVENTLINK_CREATE,
+        "_mach_eventlink_destroy" =>
+            f::MACH_EVENTLINK_DESTROY,
+        "_mach_eventlink_disassociate" =>
+            f::MACH_EVENTLINK_DISASSOCIATE,
+        "_mach_generate_activity_id" =>
+            f::MACH_GENERATE_ACTIVITY_ID,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -9122,6 +9358,12 @@ pub struct LibSysState {
     /// host_set_special_port; unset ids
     /// read back MACH_PORT_NULL.
     special_ports: HashMap<u32, u32>,
+    /// Block IMPs minted by
+    /// imp_implementationWithBlock:
+    /// trampoline address -> block
+    /// address, read by imp_getBlock
+    /// and dropped by imp_removeBlock.
+    imp_blocks: HashMap<u64, u64>,
     /// ATM diagnostic flag word, 0 until set.
     atm_diagnostic_flag: u32,
     /// Mach lock sets by namespace name: held
@@ -9145,6 +9387,13 @@ pub struct LibSysState {
     /// shared by the voucher/task/thread
     /// spellings on the one guest thread.
     current_voucher: u32,
+    /// Live mach_eventlink names ->
+    /// associated thread port (0 = none).
+    eventlinks: HashMap<u32, u32>,
+    /// Next mach_generate_activity_id
+    /// value; ids are handed out in
+    /// monotonic blocks, never reused.
+    next_activity_id: u64,
     /// task/thread suspend counts (one guest
     /// thread: counted, never parked).
     task_suspend_count: u32,
@@ -9549,6 +9798,7 @@ impl LibSysState {
             io_main_port: 0,
             multiuser_config_flags: 0,
             special_ports: HashMap::new(),
+            imp_blocks: HashMap::new(),
             atm_diagnostic_flag: 0,
             lock_sets: HashMap::new(),
             exception_ports: [Vec::new(), Vec::new(), Vec::new()],
@@ -9558,6 +9808,8 @@ impl LibSysState {
             port_qlimits: HashMap::new(),
             port_seqnos: HashMap::new(),
             current_voucher: 0,
+            eventlinks: HashMap::new(),
+            next_activity_id: 1,
             task_suspend_count: 0,
             thread_suspend_count: 0,
             thread_states: HashMap::new(),
@@ -48314,6 +48566,1058 @@ fn call_libsys_fn_tail(
             };
             ret(gate, result as i64 as u64);
         }
+        f::IMP_IMPLEMENTATION_WITH_BLOCK => {
+            // imp_implementationWithBlock(
+            // block): mint an IMP whose
+            // trampoline drops _cmd and
+            // tail-branches to the block
+            // invoke as invoke(block, self,
+            // args...); register and stack
+            // arguments keep their slots.
+            // The trampoline words are the
+            // real shift sequence, but they
+            // live in the RW data region:
+            // no executable trampoline pool
+            // exists yet, so a direct guest
+            // call into the IMP is not
+            // backed. imp_getBlock and
+            // imp_removeBlock round-trip
+            // the minted identity for real.
+            // A null block or null invoke
+            // word mints nothing (NULL).
+            let block = x[0];
+            let invoke = if block == 0 {
+                0
+            } else {
+                core.read_u64(block + 16).unwrap_or(0)
+            };
+            if invoke == 0 {
+                ret(gate, 0);
+            } else {
+                let imp = core.data_alloc(32, 8);
+                // ldr x9, [pc, #24]; ldr x16,
+                // [x9, #16]; mov x1, x0;
+                // mov x0, x9; br x16; nop;
+                // then the block literal.
+                let words: [u32; 6] = [
+                    0x5800_00c9, 0xf940_0930,
+                    0xaa00_03e1, 0xaa09_03e0,
+                    0xd61f_0200, 0xd503_201f,
+                ];
+                for (i, w) in words.iter().enumerate() {
+                    put_bytes(
+                        core, imp + i as u64 * 4,
+                        &w.to_le_bytes(),
+                    );
+                }
+                put_bytes(
+                    core, imp + 24, &block.to_le_bytes(),
+                );
+                cell.borrow_mut()
+                    .libsys.imp_blocks.insert(imp, block);
+                ret(gate, imp);
+            }
+        }
+        f::IMP_GET_BLOCK => {
+            // imp_getBlock(imp): the block
+            // a minted IMP was made from,
+            // NULL for any other IMP.
+            let block = cell.borrow()
+                .libsys.imp_blocks
+                .get(&x[0]).copied().unwrap_or(0);
+            ret(gate, block);
+        }
+        f::IMP_REMOVE_BLOCK => {
+            // imp_removeBlock(imp): YES
+            // only when a minted block IMP
+            // was actually dropped.
+            let removed = cell.borrow_mut()
+                .libsys.imp_blocks.remove(&x[0])
+                .is_some();
+            ret(gate, u64::from(removed));
+        }
+        f::INET_NSAP_ADDR => {
+            // inet_nsap_addr(cp, buf,
+            // buflen): dotted hex NSAP text
+            // to binary, byte count or -1.
+            // Dots separate hex groups and
+            // carry no nibble; the nibble
+            // count must be even, the
+            // result 1..=20 bytes and fit
+            // buflen. Malformed is EINVAL,
+            // overlong EMSGSIZE.
+            let mut state = cell.borrow_mut();
+            let parsed: Option<Vec<u8>> =
+                if x[0] == 0 {
+                    None
+                } else {
+                    core.read_cstr(x[0]).ok()
+                        .and_then(|t| {
+                            if t.is_empty()
+                                || t.starts_with('.')
+                                || t.ends_with('.')
+                                || t.contains("..")
+                                || !t.bytes().all(|c| {
+                                    c == b'.'
+                                        || c.is_ascii_hexdigit()
+                                })
+                            {
+                                return None;
+                            }
+                            let hex: String = t.chars()
+                                .filter(|c| *c != '.')
+                                .collect();
+                            if hex.len() % 2 != 0 {
+                                return None;
+                            }
+                            (0..hex.len()).step_by(2)
+                                .map(|i| u8::from_str_radix(
+                                    &hex[i..i + 2], 16,
+                                ).ok())
+                                .collect()
+                        })
+                };
+            match parsed {
+                Some(bytes)
+                    if !bytes.is_empty()
+                        && bytes.len() <= 20 =>
+                {
+                    if x[1] == 0 {
+                        state.libsys.set_errno(core, EFAULT);
+                        ret_i64(gate, -1);
+                    } else if bytes.len()
+                        > x[2] as i32 as usize
+                        || (x[2] as i32) <= 0
+                    {
+                        state.libsys.set_errno(
+                            core,
+                            crate::guest_sockets::EMSGSIZE,
+                        );
+                        ret_i64(gate, -1);
+                    } else {
+                        put_bytes(core, x[1], &bytes);
+                        ret_i64(gate, bytes.len() as i64);
+                    }
+                }
+                Some(_) => {
+                    state.libsys.set_errno(
+                        core, crate::guest_sockets::EMSGSIZE,
+                    );
+                    ret_i64(gate, -1);
+                }
+                None => {
+                    state.libsys.set_errno(core, EINVAL);
+                    ret_i64(gate, -1);
+                }
+            }
+        }
+        f::INET_NSAP_NTOA => {
+            // inet_nsap_ntoa(binlen, bin,
+            // buf): binary NSAP to dotted
+            // hex text in buf, buf or
+            // NULL. Grouping is the BIND
+            // shape 1/2/1/3 then pairs;
+            // binlen outside 1..=20 or a
+            // null pointer is NULL/EINVAL.
+            let mut state = cell.borrow_mut();
+            let binlen = x[0] as i32;
+            if !(1..=20).contains(&binlen)
+                || x[1] == 0 || x[2] == 0
+            {
+                state.libsys.set_errno(core, EINVAL);
+                ret(gate, 0);
+            } else {
+                let bytes = guest_bytes(
+                    core, x[1], binlen as usize,
+                );
+                let mut text = String::new();
+                for (i, b) in bytes.iter().enumerate() {
+                    if matches!(
+                        i, 1 | 3 | 4 | 7 | 9 | 11
+                        | 13 | 15 | 17 | 19
+                    ) {
+                        text.push('.');
+                    }
+                    text.push_str(&format!("{b:02x}"));
+                }
+                write_cstr(
+                    core, x[2], &text, text.len() + 1,
+                );
+                ret(gate, x[2]);
+            }
+        }
+        f::IRUSEROK => {
+            // iruserok(raddr, superuser,
+            // ruser, luser): rsh trust
+            // check. No hosts.equiv or
+            // .rhosts trust is modelled
+            // for the guest, so no remote
+            // user is ever trusted: -1,
+            // EINVAL for null/empty names,
+            // EACCES otherwise. Nothing is
+            // granted on the superuser
+            // flag alone.
+            let mut state = cell.borrow_mut();
+            let names_ok = [x[2], x[3]].iter().all(|&p| {
+                p != 0
+                    && core.read_cstr(p)
+                        .map(|t| !t.is_empty())
+                        .unwrap_or(false)
+            });
+            state.libsys.set_errno(
+                core,
+                if names_ok { EACCES } else { EINVAL },
+            );
+            ret_i64(gate, -1);
+        }
+        f::IRUSEROK_SA => {
+            // iruserok_sa(raddr, superuser,
+            // ruser, luser): sockaddr form
+            // of iruserok. No trust files
+            // are modelled, so never
+            // trusted: -1, EINVAL for
+            // null/empty names or a null
+            // address, EACCES otherwise.
+            let mut state = cell.borrow_mut();
+            let names_ok = x[0] != 0
+                && [x[2], x[3]].iter().all(|&p| {
+                    p != 0
+                        && core.read_cstr(p)
+                            .map(|t| !t.is_empty())
+                            .unwrap_or(false)
+                });
+            state.libsys.set_errno(
+                core,
+                if names_ok { EACCES } else { EINVAL },
+            );
+            ret_i64(gate, -1);
+        }
+        f::ISHEXNUMBER | f::ISIDEOGRAM
+        | f::ISNUMBER | f::ISPHONOGRAM
+        | f::ISRUNE | f::ISSPECIAL
+        | f::ISWHEXNUMBER | f::ISWIDEOGRAM
+        | f::ISWNUMBER | f::ISWPHONOGRAM
+        | f::ISWRUNE | f::ISWSPECIAL => {
+            // Darwin rune classes over the
+            // Unicode scalar range; EOF and
+            // values outside it classify
+            // false. Hex is ASCII hex,
+            // ideogram the CJK blocks,
+            // number decimal digits (ASCII
+            // plus the common Nd blocks),
+            // phonogram kana/hangul/
+            // bopomofo, rune any printable
+            // scalar (ASCII print plus
+            // non-ASCII outside surrogates).
+            let c = x[0] as i32;
+            let yes = match index {
+                f::ISHEXNUMBER | f::ISWHEXNUMBER => {
+                    (b'0' as i32..=b'9' as i32).contains(&c)
+                        || (b'a' as i32..=b'f' as i32)
+                            .contains(&c)
+                        || (b'A' as i32..=b'F' as i32)
+                            .contains(&c)
+                }
+                f::ISIDEOGRAM | f::ISWIDEOGRAM => matches!(
+                    c, 0x3400..=0x4dbf
+                        | 0x4e00..=0x9fff
+                        | 0xf900..=0xfaff
+                        | 0x20000..=0x2fa1f
+                ),
+                f::ISNUMBER | f::ISWNUMBER => matches!(
+                    c, 0x30..=0x39 | 0x660..=0x669
+                        | 0x6f0..=0x6f9
+                        | 0x966..=0x96f
+                        | 0x9e6..=0x9ef
+                        | 0xa66..=0xa6f
+                        | 0xae6..=0xaef
+                        | 0xb66..=0xb6f
+                        | 0xbe6..=0xbef
+                        | 0xc66..=0xc6f
+                        | 0xce6..=0xcef
+                        | 0xd66..=0xd6f
+                        | 0xde6..=0xdef
+                        | 0xe50..=0xe59
+                        | 0xed0..=0xed9
+                        | 0xf20..=0xf29
+                        | 0x1040..=0x1049
+                        | 0x17e0..=0x17e9
+                        | 0x1810..=0x1819
+                        | 0x1946..=0x194f
+                        | 0x19d0..=0x19d9
+                        | 0x1a80..=0x1a89
+                        | 0x1a90..=0x1a99
+                        | 0x1b50..=0x1b59
+                        | 0x1bb0..=0x1bb9
+                        | 0x1c40..=0x1c49
+                        | 0x1c50..=0x1c59
+                        | 0xa620..=0xa629
+                        | 0xa8d0..=0xa8d9
+                        | 0xa900..=0xa909
+                        | 0xa9d0..=0xa9d9
+                        | 0xa9f0..=0xa9f9
+                        | 0xaa50..=0xaa59
+                        | 0xabf0..=0xabf9
+                        | 0xff10..=0xff19
+                ),
+                f::ISPHONOGRAM | f::ISWPHONOGRAM => matches!(
+                    c, 0x1100..=0x11ff
+                        | 0x3040..=0x30ff
+                        | 0x3100..=0x312f
+                        | 0x31f0..=0x31ff
+                        | 0xac00..=0xd7af
+                ),
+                f::ISSPECIAL | f::ISWSPECIAL => matches!(
+                    // Symbol blocks: Latin-1
+                    // signs, currency, arrows
+                    // and pictographs; letters,
+                    // digits and ASCII punct
+                    // are not special.
+                    c, 0xa1..=0xbf | 0xd7 | 0xf7
+                        | 0x2010..=0x205f
+                        | 0x20a0..=0x20bf
+                        | 0x2190..=0x2bff
+                        | 0x1f300..=0x1f64f
+                ),
+                _ => {
+                    (0x20..=0x7e).contains(&c)
+                        || (0xa0..=0x10ffff).contains(&c)
+                            && !(0xd800..=0xdfff)
+                                .contains(&c)
+                }
+            };
+            ret_i64(gate, yes as i64);
+        }
+        f::KDEBUG_SIGNPOST
+        | f::KDEBUG_SIGNPOST_END
+        | f::KDEBUG_SIGNPOST_START => {
+            // kdebug_signpost[_start|_end](
+            // code, arg1..arg4): no kdebug
+            // trace buffer is modelled
+            // (kdebug_is_enabled answers
+            // 0), so the signpost is a
+            // no-op success like
+            // kdebug_trace.
+            ret(gate, 0);
+        }
+        f::KEXT_REQUEST => {
+            // kext_request(host_priv,
+            // user_log_flags, request_data,
+            // request_size, &response_data,
+            // &response_size, &log_data,
+            // &log_size, &result): no kext
+            // subsystem is modelled, so a
+            // well-formed request answers
+            // KERN_NOT_SUPPORTED with every
+            // out untouched; a null
+            // request with a nonzero size
+            // is KERN_INVALID_ARGUMENT and
+            // a stranger host
+            // KERN_INVALID_HOST.
+            let kr: u32 = if x[2] == 0 && x[3] != 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if x[0] as u32
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::KMOD_CONTROL => {
+            // kmod_control(host_priv,
+            // flavor, data): no kernel
+            // modules are modelled, so
+            // KERN_NOT_SUPPORTED with data
+            // untouched; a stranger host
+            // is KERN_INVALID_HOST.
+            let kr: u32 = if x[0] as u32
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::KMOD_CREATE | f::KMOD_DESTROY
+        | f::KMOD_GET_INFO => {
+            // kmod_create(host_priv, info,
+            // &id), kmod_destroy(host_priv,
+            // id), kmod_get_info(host_priv,
+            // id, &info): no kernel
+            // modules are modelled, so
+            // KERN_NOT_SUPPORTED with outs
+            // untouched; a null out on
+            // create/get_info is
+            // KERN_INVALID_ARGUMENT, a
+            // stranger host
+            // KERN_INVALID_HOST.
+            let null_out = index != f::KMOD_DESTROY
+                && x[2] == 0;
+            let kr: u32 = if null_out {
+                4 // KERN_INVALID_ARGUMENT
+            } else if x[0] as u32
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::LDEXPL => {
+            // ldexpl(x, n): x * 2^n; long
+            // double is double on arm64
+            // Darwin. Overflow answers
+            // +-inf, underflow a signed
+            // zero/subnormal, both ERANGE
+            // when x is finite nonzero;
+            // NaN/inf/zero pass through.
+            let value = arg_f64(gate, 0);
+            let mut n = x[0] as i32;
+            let mut result = value;
+            while n > 0 && result.is_finite()
+                && result != 0.0
+            {
+                let step = n.min(512);
+                result *= 2f64.powi(step);
+                n -= step;
+            }
+            while n < 0 && result != 0.0
+                && result.is_finite()
+            {
+                let step = (-n).min(512);
+                result /= 2f64.powi(step);
+                n += step;
+            }
+            if value.is_finite() && value != 0.0
+                && (result.is_infinite()
+                    || result == 0.0)
+            {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, ERANGE);
+            }
+            ret_f64(gate, result);
+        }
+        f::LGAMMA | f::LGAMMAF => {
+            // lgamma/lgammaf(x): ln|Gamma|
+            // from the Lanczos core
+            // lgamma_r/gamma use. A pole
+            // (zero or a negative integer)
+            // and overflow answer +inf
+            // with ERANGE, NaN answers
+            // NaN, +-inf answer +inf. The
+            // signgam global is not a
+            // wired data symbol, so only
+            // the value is reported.
+            let value = if index == f::LGAMMAF {
+                f64::from(arg_f32(gate, 0))
+            } else {
+                arg_f64(gate, 0)
+            };
+            let pole = value == 0.0
+                || (value < 0.0
+                    && value.fract() == 0.0
+                    && value.is_finite());
+            let result = if value.is_nan() {
+                f64::NAN
+            } else if pole || value.is_infinite() {
+                f64::INFINITY
+            } else {
+                lgamma_lanczos(value).0
+            };
+            if pole
+                || (result.is_infinite()
+                    && value.is_finite())
+            {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, ERANGE);
+            }
+            if index == f::LGAMMAF {
+                ret_f32(gate, result as f32);
+            } else {
+                ret_f64(gate, result);
+            }
+        }
+        f::LGAMMAL | f::LGAMMAL_R => {
+            // lgammal(x) / lgammal_r(x,
+            // &signgam): ln|Gamma| from
+            // the Lanczos core; long
+            // double is double on arm64
+            // Darwin. The _r form writes
+            // the sign of Gamma(x) (+1/-1)
+            // through the pointer when
+            // non-null. Pole/overflow
+            // +inf with ERANGE, NaN NaN.
+            let value = arg_f64(gate, 0);
+            let pole = value == 0.0
+                || (value < 0.0
+                    && value.fract() == 0.0
+                    && value.is_finite());
+            let (result, sign) = if value.is_nan() {
+                (f64::NAN, 1)
+            } else if pole || value.is_infinite() {
+                (f64::INFINITY, 1)
+            } else {
+                lgamma_lanczos(value)
+            };
+            if index == f::LGAMMAL_R && x[0] != 0 {
+                put_bytes(
+                    core, x[0], &sign.to_le_bytes());
+            }
+            if pole
+                || (result.is_infinite()
+                    && value.is_finite())
+            {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, ERANGE);
+            }
+            ret_f64(gate, result);
+        }
+        f::LIO_LISTIO => {
+            // lio_listio(mode, list, nent,
+            // sig): submit a list of aiocb
+            // operations. Like aio_read/
+            // aio_write they complete
+            // synchronously here, so
+            // LIO_WAIT (1) and LIO_NOWAIT
+            // (2) both answer with every
+            // entry done and its result in
+            // the aio_done table aio_error/
+            // aio_return read; no signal
+            // is delivered. aio_lio_opcode
+            // sits at aiocb+72 (past
+            // reqprio and the 32-byte
+            // sigevent): LIO_READ 0,
+            // LIO_WRITE 1, LIO_NOP 2 (a
+            // NULL entry is also skipped).
+            // A bad mode or nent is
+            // -1/EINVAL, a null/short list
+            // -1/EFAULT; any entry that
+            // cannot be initiated (bad
+            // opcode or short aiocb) makes
+            // the call -1/EIO after the
+            // rest are submitted.
+            let mode = x[0] as i32;
+            let nent = x[2] as i32;
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(core);
+            if mode != 1 && mode != 2 || nent < 0 {
+                fail(core, &mut state, gate, EINVAL);
+                return Ok(());
+            }
+            if nent > 0 && x[1] == 0 {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            let raw = guest_bytes(
+                core, x[1], nent as usize * 8);
+            if raw.len() != nent as usize * 8 {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            let entries: Vec<u64> = raw
+                .chunks_exact(8)
+                .map(|chunk| {
+                    u64::from_le_bytes(
+                        chunk.try_into().unwrap())
+                })
+                .collect();
+            let mut any_bad = false;
+            for cb in entries {
+                if cb == 0 {
+                    continue;
+                }
+                let head = guest_bytes(core, cb, 76);
+                if head.len() != 76 {
+                    any_bad = true;
+                    continue;
+                }
+                let fd = i32::from_le_bytes(
+                    head[0..4].try_into().unwrap());
+                let offset = i64::from_le_bytes(
+                    head[8..16].try_into().unwrap());
+                let buf = u64::from_le_bytes(
+                    head[16..24].try_into().unwrap());
+                let nbytes = u64::from_le_bytes(
+                    head[24..32].try_into().unwrap());
+                let opcode = i32::from_le_bytes(
+                    head[72..76].try_into().unwrap());
+                if opcode == 2 {
+                    continue;
+                }
+                if opcode != 0 && opcode != 1 {
+                    any_bad = true;
+                    state.libsys.aio_done.insert(
+                        cb, (EINVAL, -1, fd));
+                    continue;
+                }
+                let done: (i32, i64) =
+                    if offset < 0
+                        || nbytes > i64::MAX as u64
+                    {
+                        (EINVAL, -1)
+                    } else if buf == 0 && nbytes > 0 {
+                        (EFAULT, -1)
+                    } else {
+                        match state.libsys.fds.get(&fd) {
+                            Some(Fd::File(file)) => {
+                                use std::os::unix::fs::FileExt;
+                                let at = offset as u64;
+                                let result = if opcode == 0 {
+                                    let mut data = vec![
+                                        0u8;
+                                        nbytes as usize
+                                    ];
+                                    let read = file
+                                        .read_at(&mut data, at);
+                                    if let Ok(n) = read {
+                                        put_bytes(
+                                            core, buf,
+                                            &data[..n]);
+                                    }
+                                    read
+                                } else {
+                                    let data = guest_bytes(
+                                        core, buf,
+                                        nbytes as usize);
+                                    if data.len()
+                                        != nbytes as usize
+                                    {
+                                        Err(std::io::Error::
+                                            from_raw_os_error(
+                                                EFAULT))
+                                    } else {
+                                        file.write_at(&data, at)
+                                    }
+                                };
+                                match result {
+                                    Ok(n) => (0, n as i64),
+                                    Err(e) => {
+                                        (errno_of(&e), -1)
+                                    }
+                                }
+                            }
+                            Some(_) => (ESPIPE, -1),
+                            None => (EBADF, -1),
+                        }
+                    };
+                state.libsys.aio_done.insert(
+                    cb, (done.0, done.1, fd));
+            }
+            if any_bad {
+                fail(
+                    core, &mut state, gate,
+                    EIO);
+            } else {
+                ret(gate, 0);
+            }
+        }
+        f::LLRINT | f::LLRINTF | f::LLRINTL
+        | f::LRINTF | f::LRINTL => {
+            // llrint/llrintf/llrintl(x):
+            // round to nearest, ties to
+            // even (the default rounding
+            // mode), as a long long.
+            // Out-of-range clamps to the
+            // i64 ends and NaN answers 0;
+            // the C standard leaves both
+            // undefined, so nothing is
+            // faked as a trap. long double
+            // is double on arm64 Darwin.
+            let value = if index == f::LLRINTF
+                || index == f::LRINTF
+            {
+                f64::from(arg_f32(gate, 0))
+            } else {
+                arg_f64(gate, 0)
+            };
+            let result: i64 = if value.is_nan() {
+                0
+            } else {
+                let rounded = value.round_ties_even();
+                if rounded >= 9.223_372_036_854_776e18 {
+                    i64::MAX
+                } else if rounded
+                    <= -9.223_372_036_854_776e18
+                {
+                    i64::MIN
+                } else {
+                    rounded as i64
+                }
+            };
+            ret_i64(gate, result);
+        }
+        f::LLROUND | f::LLROUNDF | f::LLROUNDL
+        | f::LROUND | f::LROUNDF | f::LROUNDL => {
+            // llround/llroundf/llroundl(x):
+            // round halfway away from zero
+            // as a long long. Out-of-range
+            // clamps to the i64 ends and
+            // NaN answers 0 (undefined in
+            // C, no trap faked). long
+            // double is double on arm64.
+            let value = if index == f::LLROUNDF
+                || index == f::LROUNDF
+            {
+                f64::from(arg_f32(gate, 0))
+            } else {
+                arg_f64(gate, 0)
+            };
+            let result: i64 = if value.is_nan() {
+                0
+            } else {
+                let rounded = value.round();
+                if rounded >= 9.223_372_036_854_776e18 {
+                    i64::MAX
+                } else if rounded
+                    <= -9.223_372_036_854_776e18
+                {
+                    i64::MIN
+                } else {
+                    rounded as i64
+                }
+            };
+            ret_i64(gate, result);
+        }
+        f::LOG10L | f::LOG1PL | f::LOG2L => {
+            // log10l/log1pl/log2l(x): the
+            // long-double logs; long
+            // double is double on arm64
+            // Darwin. A negative argument
+            // (below -1 for log1pl) is NaN
+            // with EDOM, the pole at 0
+            // (at -1 for log1pl) -inf with
+            // ERANGE, NaN/+inf pass.
+            let value = arg_f64(gate, 0);
+            let shifted = if index == f::LOG1PL {
+                value + 1.0
+            } else {
+                value
+            };
+            let result = match index {
+                f::LOG10L => value.log10(),
+                f::LOG1PL => value.ln_1p(),
+                _ => value.log2(),
+            };
+            if shifted < 0.0 {
+                let mut state = cell.borrow_mut();
+                // EDOM on Darwin.
+                state.libsys.set_errno(core, 33);
+            } else if shifted == 0.0 {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, ERANGE);
+            }
+            ret_f64(gate, result);
+        }
+        f::LOG_DATA_AS_KERNEL => {
+            // log_data_as_kernel(): marks
+            // the process log data as
+            // kernel-owned; no kernel log
+            // is modelled, so a void
+            // no-op.
+            ret(gate, 0);
+        }
+        f::LOGBL => {
+            // logbl(x): the unbiased
+            // exponent of x as a long
+            // double (double on arm64
+            // Darwin). Zero answers -inf
+            // with ERANGE, inf/NaN pass.
+            let value = arg_f64(gate, 0);
+            let result = if value.is_nan()
+                || value.is_infinite()
+            {
+                value.abs()
+            } else if value == 0.0 {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, ERANGE);
+                f64::NEG_INFINITY
+            } else {
+                let bits = value.abs().to_bits();
+                let exp = ((bits >> 52) & 0x7ff) as i32;
+                if exp != 0 {
+                    f64::from(exp - 1023)
+                } else {
+                    let mantissa =
+                        bits & ((1u64 << 52) - 1);
+                    f64::from(
+                        (63 - mantissa.leading_zeros())
+                            as i32 - 1074)
+                }
+            };
+            ret_f64(gate, result);
+        }
+        f::LOGL => {
+            // logl(x): natural log, long
+            // double is double on arm64.
+            // Negative is NaN/EDOM, zero
+            // -inf/ERANGE.
+            let value = arg_f64(gate, 0);
+            if value < 0.0 {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, 33);
+            } else if value == 0.0 {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, ERANGE);
+            }
+            ret_f64(gate, value.ln());
+        }
+        f::LONGJMP | f::LONGJMPERROR => {
+            // longjmp(env, val) never
+            // returns, and longjmperror()
+            // is Darwin's "longjmp botch"
+            // abort. No setjmp is wired on
+            // this bridge, so no guest
+            // jmp_buf can hold a resumable
+            // context the bridge minted,
+            // and the gate cannot restore
+            // callee-saved registers or
+            // the stack: resuming would be
+            // faked. Both abort the guest
+            // dispatch like abort itself,
+            // rather than returning.
+            return Err(BridgeError::Dispatch(
+                if index == f::LONGJMP {
+                    "guest longjmp with no wired setjmp"
+                        .into()
+                } else {
+                    "guest longjmperror".into()
+                },
+            ));
+        }
+        f::LRINT => {
+            // lrint(x): round to nearest,
+            // ties to even, as a long
+            // (64-bit on arm64 Darwin).
+            // Clamp/NaN rule as llrint.
+            let value = arg_f64(gate, 0);
+            let result: i64 = if value.is_nan() {
+                0
+            } else {
+                let rounded = value.round_ties_even();
+                if rounded >= 9.223_372_036_854_776e18 {
+                    i64::MAX
+                } else if rounded
+                    <= -9.223_372_036_854_776e18
+                {
+                    i64::MIN
+                } else {
+                    rounded as i64
+                }
+            };
+            ret_i64(gate, result);
+        }
+        f::LSTATX64_NP | f::LSTATX_NP => {
+            // lstatx64_np(path, sb, fsec):
+            // lstat plus the filesec
+            // property bag. The stat
+            // struct is filled exactly as
+            // lstat fills it; a non-null
+            // fsec must be a filesec_init
+            // handle (else -1/EINVAL) and
+            // gains OWNER/GROUP/MODE from
+            // the host metadata. No ACL
+            // storage exists, so no ACL
+            // property is invented.
+            let path = read_cstr_lossy(core, x[0]);
+            let mut state = cell.borrow_mut();
+            if x[2] != 0
+                && !state.libsys.filesecs
+                    .contains_key(&x[2])
+            {
+                fail(core, &mut state, gate, EINVAL);
+                return Ok(());
+            }
+            let (host, _) = match state
+                .libsys
+                .resolve_path_checked(&path, false)
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    fail(core, &mut state, gate, e);
+                    return Ok(());
+                }
+            };
+            match std::fs::symlink_metadata(&host) {
+                Ok(m) => {
+                    use std::os::unix::fs::MetadataExt;
+                    fill_stat(core, x[1], &m);
+                    if x[2] != 0 {
+                        if let Some(obj) = state
+                            .libsys
+                            .filesecs
+                            .get_mut(&x[2])
+                        {
+                            obj.owner = Some(m.uid());
+                            obj.group = Some(m.gid());
+                            obj.mode =
+                                Some(m.mode() & 0o7777);
+                        }
+                    }
+                    ret(gate, 0);
+                }
+                Err(e) => {
+                    fail(core, &mut state, gate,
+                         errno_of(&e))
+                }
+            }
+        }
+        f::MACH_EVENTLINK_CREATE => {
+            // mach_eventlink_create(task,
+            // &eventlink): mint a real port
+            // name in the Mach namespace and
+            // record it unassociated. No
+            // kernel wait queue exists, so
+            // association is bookkeeping
+            // only; nothing signals or
+            // parks a thread here.
+            let (task, outp) = (x[0] as u32, x[1]);
+            let kr: u32 = if outp == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else {
+                let name = {
+                    let mut state = cell.borrow_mut();
+                    let name = host_service_port(
+                        &mut state.libsys, 0,
+                    );
+                    if name != 0 {
+                        state
+                            .libsys
+                            .eventlinks
+                            .insert(name, 0);
+                    }
+                    name
+                };
+                if name == 0 {
+                    6 // KERN_RESOURCE_SHORTAGE
+                } else {
+                    put_bytes(
+                        core, outp, &name.to_le_bytes(),
+                    );
+                    0
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_EVENTLINK_ASSOCIATE
+        | f::MACH_EVENTLINK_DISASSOCIATE => {
+            // mach_eventlink_associate(task,
+            // eventlink, thread, wait_option)
+            // / mach_eventlink_disassociate(
+            // task, eventlink, thread): the
+            // one guest thread associates
+            // with / disassociates from a
+            // live eventlink. Wait options
+            // are 0..=2; re-associating the
+            // same thread is a no-op success,
+            // disassociating an unassociated
+            // link likewise. Unknown link
+            // is KERN_INVALID_NAME, stranger
+            // task/thread judged as elsewhere.
+            let associate =
+                index == f::MACH_EVENTLINK_ASSOCIATE;
+            let (task, link, thread, option) = (
+                x[0] as u32,
+                x[1] as u32,
+                x[2] as u32,
+                x[3] as u32,
+            );
+            let kr: u32 = if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else if thread
+                != darwin_kernel::mach_ipc::THREAD_SELF_PORT
+                || (associate && option > 2)
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else {
+                let mut state = cell.borrow_mut();
+                match state.libsys.eventlinks.get_mut(&link)
+                {
+                    Some(slot) => {
+                        *slot = if associate {
+                            thread
+                        } else {
+                            0
+                        };
+                        0
+                    }
+                    None => 15, // KERN_INVALID_NAME
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_EVENTLINK_DESTROY => {
+            // mach_eventlink_destroy(task,
+            // eventlink): drop the record
+            // and deallocate the name, so a
+            // second destroy (or associate)
+            // is KERN_INVALID_NAME.
+            let (task, link) = (x[0] as u32, x[1] as u32);
+            let kr: u32 = if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else {
+                let mut state = cell.borrow_mut();
+                if state
+                    .libsys
+                    .eventlinks
+                    .remove(&link)
+                    .is_some()
+                {
+                    let _ = state
+                        .libsys
+                        .mach_ipc
+                        .deallocate(link);
+                    0
+                } else {
+                    15 // KERN_INVALID_NAME
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_GENERATE_ACTIVITY_ID => {
+            // mach_generate_activity_id(task,
+            // count, &activity_id): reserve a
+            // block of count activity ids and
+            // write the first. Ids are
+            // monotonic and never reused, the
+            // only property callers rely on;
+            // no activity registry is faked.
+            let (task, count, outp) =
+                (x[0] as u32, x[1], x[2]);
+            let kr: u32 = if outp == 0 || count == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else {
+                let mut state = cell.borrow_mut();
+                let first = state.libsys.next_activity_id;
+                match first.checked_add(count) {
+                    Some(next) => {
+                        state.libsys.next_activity_id = next;
+                        put_bytes(
+                            core, outp,
+                            &first.to_le_bytes(),
+                        );
+                        0
+                    }
+                    None => 6, // KERN_RESOURCE_SHORTAGE
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -85277,7 +86581,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -85639,7 +86943,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -86026,7 +87330,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -86383,7 +87687,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -86530,7 +87834,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86738,7 +88042,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::ILOGBL);
+                   f::MACH_GENERATE_ACTIVITY_ID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87036,7 +88340,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::ILOGBL);
+                   f::MACH_GENERATE_ACTIVITY_ID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87448,7 +88752,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::ILOGBL);
+                   f::MACH_GENERATE_ACTIVITY_ID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87741,7 +89045,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87985,7 +89289,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::ILOGBL);
+                   f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88134,7 +89438,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88355,7 +89659,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::ILOGBL);
+                   f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88625,7 +89929,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88898,7 +90202,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89175,7 +90479,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89463,7 +90767,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89814,7 +91118,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90252,7 +91556,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90570,7 +91874,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90844,7 +92148,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91146,7 +92450,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91510,7 +92814,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91802,7 +93106,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92082,7 +93386,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92322,7 +93626,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -92604,7 +93908,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92826,7 +94130,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::ILOGBL);
+                   f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93055,7 +94359,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93265,7 +94569,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93471,5 +94775,1380 @@ mod tests {
                 value.to_bits() as u128), want,
                 "ilogbf({value})");
         }
+    }
+
+    #[test]
+    fn imp_get_block_imp_implementation_with_block_imp_remove_block_inet_nsap_addr_inet_nsap_ntoa_iruserok_guest_round_trip() {
+        // Block IMPs mint/get/remove for
+        // real, NSAP text and binary
+        // round-trip, and rsh trust is
+        // never granted.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_imp_getBlock", f::IMP_GET_BLOCK),
+            ("_imp_implementationWithBlock",
+             f::IMP_IMPLEMENTATION_WITH_BLOCK),
+            ("_imp_removeBlock",
+             f::IMP_REMOVE_BLOCK),
+            ("_inet_nsap_addr",
+             f::INET_NSAP_ADDR),
+            ("_inet_nsap_ntoa",
+             f::INET_NSAP_NTOA),
+            ("_iruserok", f::IRUSEROK),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let out = core.data_alloc(512, 8);
+        // Block with a nonzero invoke
+        // word mints an IMP; getBlock
+        // returns the block, a second
+        // mint is a distinct IMP, and
+        // removeBlock drops exactly one.
+        let block = out;
+        core.write_u64(block + 16, 0x1000);
+        let imp = call(
+            &mut core,
+            f::IMP_IMPLEMENTATION_WITH_BLOCK,
+            [block, 0, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert!(imp != 0);
+        assert_eq!(
+            core.read_u64(imp + 24).unwrap(),
+            block);
+        assert_eq!(call(
+            &mut core, f::IMP_GET_BLOCK,
+            [imp, 0, 0, 0, 0, 0, 0, 0, 0]),
+            block as i64);
+        let imp2 = call(
+            &mut core,
+            f::IMP_IMPLEMENTATION_WITH_BLOCK,
+            [block, 0, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert!(imp2 != 0 && imp2 != imp);
+        assert_eq!(call(
+            &mut core, f::IMP_REMOVE_BLOCK,
+            [imp, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(
+            &mut core, f::IMP_GET_BLOCK,
+            [imp, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::IMP_REMOVE_BLOCK,
+            [imp, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::IMP_GET_BLOCK,
+            [imp2, 0, 0, 0, 0, 0, 0, 0, 0]),
+            block as i64);
+        // Null block / null invoke mint
+        // nothing; stranger IMPs get
+        // NULL / NO.
+        assert_eq!(call(
+            &mut core,
+            f::IMP_IMPLEMENTATION_WITH_BLOCK,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        core.write_u64(block + 16, 0);
+        assert_eq!(call(
+            &mut core,
+            f::IMP_IMPLEMENTATION_WITH_BLOCK,
+            [block, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::IMP_GET_BLOCK,
+            [0xdead, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::IMP_REMOVE_BLOCK,
+            [0xdead, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // NSAP: dotted hex to binary and
+        // back with BIND grouping.
+        let text_at = out + 64;
+        let bin_at = out + 192;
+        let back_at = out + 256;
+        core.write_bytes(
+            text_at,
+            b"47.0005.80.005a00.0000.0001.e183.0000.0001.00\0",
+        ).unwrap();
+        assert_eq!(call(
+            &mut core, f::INET_NSAP_ADDR,
+            [text_at, bin_at, 20, 0, 0, 0, 0, 0, 0]),
+            18);
+        assert_eq!(
+            core.read_bytes(bin_at, 8).unwrap(),
+            vec![0x47, 0x00, 0x05, 0x80,
+                 0x00, 0x5a, 0x00, 0x00]);
+        assert_eq!(call(
+            &mut core, f::INET_NSAP_NTOA,
+            [18, bin_at, back_at, 0, 0, 0, 0, 0, 0]),
+            back_at as i64);
+        assert_eq!(
+            core.read_cstr(back_at).unwrap(),
+            "47.0005.80.005a00.0000.0001.e183.0000.0001.00");
+        // Short buflen EMSGSIZE,
+        // malformed EINVAL, null buf
+        // EFAULT; ntoa judged lengths.
+        assert_eq!(call(
+            &mut core, f::INET_NSAP_ADDR,
+            [text_at, bin_at, 4, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(
+            errno(&mut core),
+            crate::guest_sockets::EMSGSIZE);
+        core.write_bytes(text_at, b"47.zz\0")
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::INET_NSAP_ADDR,
+            [text_at, bin_at, 20, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        core.write_bytes(text_at, b"470\0")
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::INET_NSAP_ADDR,
+            [text_at, bin_at, 20, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        core.write_bytes(text_at, b"47.00\0")
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::INET_NSAP_ADDR,
+            [text_at, 0, 20, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        for bad in [0i64, 21, -1] {
+            assert_eq!(call(
+                &mut core, f::INET_NSAP_NTOA,
+                [bad as u64, bin_at, back_at,
+                 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(errno(&mut core), EINVAL);
+        }
+        assert_eq!(call(
+            &mut core, f::INET_NSAP_NTOA,
+            [1, bin_at, back_at, 0, 0, 0, 0, 0, 0]),
+            back_at as i64);
+        assert_eq!(
+            core.read_cstr(back_at).unwrap(),
+            "47");
+        // iruserok: never trusted, names
+        // judged.
+        let ruser = out + 384;
+        let luser = out + 416;
+        core.write_bytes(ruser, b"root\0")
+            .unwrap();
+        core.write_bytes(luser, b"mobile\0")
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::IRUSEROK,
+            [0x7f00_0001, 1, ruser, luser,
+             0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EACCES);
+        assert_eq!(call(
+            &mut core, f::IRUSEROK,
+            [0x7f00_0001, 0, 0, luser,
+             0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        core.write_bytes(ruser, b"\0").unwrap();
+        assert_eq!(call(
+            &mut core, f::IRUSEROK,
+            [0x7f00_0001, 0, ruser, luser,
+             0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+    }
+
+    #[test]
+    fn iruserok_sa_ishexnumber_isideogram_isnumber_isphonogram_isrune_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_iruserok_sa", f::IRUSEROK_SA),
+            ("_ishexnumber", f::ISHEXNUMBER),
+            ("_isideogram", f::ISIDEOGRAM),
+            ("_isnumber", f::ISNUMBER),
+            ("_isphonogram", f::ISPHONOGRAM),
+            ("_isrune", f::ISRUNE),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let out = core.data_alloc(256, 8);
+        core.write_bytes(out, b"root\0").unwrap();
+        core.write_bytes(out + 32, b"mobile\0")
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::IRUSEROK_SA,
+            [out + 64, 1, out, out + 32,
+             0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EACCES);
+        assert_eq!(call(
+            &mut core, f::IRUSEROK_SA,
+            [0, 0, out, out + 32,
+             0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(
+            &mut core, f::IRUSEROK_SA,
+            [out + 64, 0, 0, out + 32,
+             0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        for (index, yes, no) in [
+            (f::ISHEXNUMBER, b'f' as u64,
+             b'g' as u64),
+            (f::ISHEXNUMBER, b'9' as u64,
+             b'/' as u64),
+            (f::ISIDEOGRAM, 0x4e2d, b'a' as u64),
+            (f::ISIDEOGRAM, 0x20000, 0x30a2),
+            (f::ISNUMBER, b'7' as u64,
+             b'a' as u64),
+            (f::ISNUMBER, 0x966, 0x4e2d),
+            (f::ISNUMBER, 0xff15, 0xff21),
+            (f::ISPHONOGRAM, 0x30a2, 0x4e2d),
+            (f::ISPHONOGRAM, 0xac00, b'a' as u64),
+            (f::ISRUNE, b'a' as u64, 0x1f),
+            (f::ISRUNE, 0x4e2d, 0xd800),
+        ] {
+            assert_eq!(call(
+                &mut core, index,
+                [yes, 0, 0, 0, 0, 0, 0, 0, 0]),
+                1, "{index} {yes:#x}");
+            assert_eq!(call(
+                &mut core, index,
+                [no, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0, "{index} {no:#x}");
+        }
+        for index in [
+            f::ISHEXNUMBER, f::ISIDEOGRAM,
+            f::ISNUMBER, f::ISPHONOGRAM,
+            f::ISRUNE,
+        ] {
+            assert_eq!(call(
+                &mut core, index,
+                [u64::MAX, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0, "{index} EOF");
+            assert_eq!(call(
+                &mut core, index,
+                [0x110000, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0, "{index} past range");
+        }
+    }
+
+    #[test]
+    fn isspecial_iswhexnumber_iswideogram_iswnumber_iswphonogram_iswrune_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_isspecial", f::ISSPECIAL),
+            ("_iswhexnumber", f::ISWHEXNUMBER),
+            ("_iswideogram", f::ISWIDEOGRAM),
+            ("_iswnumber", f::ISWNUMBER),
+            ("_iswphonogram", f::ISWPHONOGRAM),
+            ("_iswrune", f::ISWRUNE),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        for (index, yes, no) in [
+            (f::ISSPECIAL, 0xa9, b'a' as u64),
+            (f::ISSPECIAL, 0x20ac, b'!' as u64),
+            (f::ISSPECIAL, 0x2192, b'5' as u64),
+            (f::ISWHEXNUMBER, b'F' as u64,
+             b'g' as u64),
+            (f::ISWIDEOGRAM, 0x4e2d, 0x30a2),
+            (f::ISWNUMBER, 0x966, b'a' as u64),
+            (f::ISWPHONOGRAM, 0x30a2, 0x4e2d),
+            (f::ISWRUNE, 0x4e2d, 0xd800),
+            (f::ISWRUNE, b'a' as u64, 0x7f),
+        ] {
+            assert_eq!(call(
+                &mut core, index,
+                [yes, 0, 0, 0, 0, 0, 0, 0, 0]),
+                1, "{index} {yes:#x}");
+            assert_eq!(call(
+                &mut core, index,
+                [no, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0, "{index} {no:#x}");
+        }
+        for index in [
+            f::ISSPECIAL, f::ISWHEXNUMBER,
+            f::ISWIDEOGRAM, f::ISWNUMBER,
+            f::ISWPHONOGRAM, f::ISWRUNE,
+        ] {
+            assert_eq!(call(
+                &mut core, index,
+                [u64::MAX, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0, "{index} WEOF");
+            assert_eq!(call(
+                &mut core, index,
+                [0x110000, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0, "{index} past range");
+        }
+    }
+
+    #[test]
+    fn iswspecial_kdebug_signpost_kdebug_signpost_end_kdebug_signpost_start_kext_request_kmod_control_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_iswspecial", f::ISWSPECIAL),
+            ("_kdebug_signpost",
+             f::KDEBUG_SIGNPOST),
+            ("_kdebug_signpost_end",
+             f::KDEBUG_SIGNPOST_END),
+            ("_kdebug_signpost_start",
+             f::KDEBUG_SIGNPOST_START),
+            ("_kext_request", f::KEXT_REQUEST),
+            ("_kmod_control", f::KMOD_CONTROL),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let host = u64::from(
+            darwin_kernel::mach_ipc::HOST_SELF_PORT,
+        );
+        let out = core.data_alloc(256, 8);
+        core.write_u64(out, 0x5eed);
+        assert_eq!(call(
+            &mut core, f::ISWSPECIAL,
+            [0xa9, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(
+            &mut core, f::ISWSPECIAL,
+            [b'a' as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(
+            &mut core, f::ISWSPECIAL,
+            [u64::MAX, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        for index in [
+            f::KDEBUG_SIGNPOST,
+            f::KDEBUG_SIGNPOST_END,
+            f::KDEBUG_SIGNPOST_START,
+        ] {
+            assert_eq!(call(
+                &mut core, index,
+                [0x1234, 1, 2, 3, 4, 0, 0, 0, 0]),
+                0, "{index}");
+        }
+        // kext_request: valid 46 outs
+        // untouched, null request 4,
+        // stranger host 22.
+        assert_eq!(call(
+            &mut core, f::KEXT_REQUEST,
+            [host, 0, out, 8, out + 16,
+             out + 24, out + 32, out + 40,
+             out + 48]), 46);
+        assert_eq!(
+            core.read_u64(out).unwrap(), 0x5eed);
+        assert_eq!(call(
+            &mut core, f::KEXT_REQUEST,
+            [host, 0, 0, 8, out + 16,
+             out + 24, out + 32, out + 40,
+             out + 48]), 4);
+        assert_eq!(call(
+            &mut core, f::KEXT_REQUEST,
+            [9999, 0, out, 8, out + 16,
+             out + 24, out + 32, out + 40,
+             out + 48]), 22);
+        assert_eq!(call(
+            &mut core, f::KMOD_CONTROL,
+            [host, 1, out, 0, 0, 0, 0, 0, 0]),
+            46);
+        assert_eq!(
+            core.read_u64(out).unwrap(), 0x5eed);
+        assert_eq!(call(
+            &mut core, f::KMOD_CONTROL,
+            [9999, 1, out, 0, 0, 0, 0, 0, 0]),
+            22);
+    }
+
+    #[test]
+    fn kmod_create_kmod_destroy_kmod_get_info_ldexpl_lgamma_lgammaf_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_kmod_create", f::KMOD_CREATE),
+            ("_kmod_destroy", f::KMOD_DESTROY),
+            ("_kmod_get_info", f::KMOD_GET_INFO),
+            ("_ldexpl", f::LDEXPL),
+            ("_lgamma", f::LGAMMA),
+            ("_lgammaf", f::LGAMMAF),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call_f = |core: &mut BridgeCore,
+                      index: u32,
+                      v: u128,
+                      x0: u64|
+         -> u128 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x: [x0, 0, 0, 0, 0, 0, 0, 0, 0],
+                _pad: 0,
+                v: [v, 0, 0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.v[0]
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let host = u64::from(
+            darwin_kernel::mach_ipc::HOST_SELF_PORT,
+        );
+        let out = core.data_alloc(64, 8);
+        core.write_u64(out, 0x5eed);
+        for index in [
+            f::KMOD_CREATE, f::KMOD_DESTROY,
+            f::KMOD_GET_INFO,
+        ] {
+            assert_eq!(call(
+                &mut core, index,
+                [host, 1, out, 0, 0, 0, 0, 0, 0]),
+                46, "{index}");
+            assert_eq!(call(
+                &mut core, index,
+                [9999, 1, out, 0, 0, 0, 0, 0, 0]),
+                22, "{index} stranger");
+        }
+        assert_eq!(
+            core.read_u64(out).unwrap(), 0x5eed);
+        assert_eq!(call(
+            &mut core, f::KMOD_CREATE,
+            [host, 1, 0, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(
+            &mut core, f::KMOD_GET_INFO,
+            [host, 1, 0, 0, 0, 0, 0, 0, 0]), 4);
+        // ldexpl: exact powers, overflow
+        // and underflow with ERANGE.
+        for (value, n, want) in [
+            (1.5f64, 3i64, 12.0f64),
+            (12.0, -3, 1.5),
+            (-2.0, 10, -2048.0),
+            (0.0, 100, 0.0),
+        ] {
+            let got = f64::from_bits(call_f(
+                &mut core, f::LDEXPL,
+                value.to_bits() as u128,
+                n as u64) as u64);
+            assert_eq!(got, want, "ldexpl({value},{n})");
+        }
+        let got = f64::from_bits(call_f(
+            &mut core, f::LDEXPL,
+            1.0f64.to_bits() as u128, 2000) as u64);
+        assert_eq!(got, f64::INFINITY);
+        assert_eq!(errno(&mut core), ERANGE);
+        let got = f64::from_bits(call_f(
+            &mut core, f::LDEXPL,
+            1.0f64.to_bits() as u128,
+            (-2000i64) as u64) as u64);
+        assert_eq!(got, 0.0);
+        assert_eq!(errno(&mut core), ERANGE);
+        // lgamma: ln Gamma(5)=ln 24,
+        // ln Gamma(1)=0, pole +inf.
+        let got = f64::from_bits(call_f(
+            &mut core, f::LGAMMA,
+            5.0f64.to_bits() as u128, 0) as u64);
+        assert!((got - 24f64.ln()).abs() < 1e-9,
+                "lgamma(5)={got}");
+        let got = f64::from_bits(call_f(
+            &mut core, f::LGAMMA,
+            1.0f64.to_bits() as u128, 0) as u64);
+        assert!(got.abs() < 1e-9, "lgamma(1)={got}");
+        let got = f64::from_bits(call_f(
+            &mut core, f::LGAMMA,
+            0.0f64.to_bits() as u128, 0) as u64);
+        assert_eq!(got, f64::INFINITY);
+        assert_eq!(errno(&mut core), ERANGE);
+        let got = f32::from_bits(call_f(
+            &mut core, f::LGAMMAF,
+            5.0f32.to_bits() as u128, 0) as u32);
+        assert!((f64::from(got) - 24f64.ln()).abs()
+                < 1e-5, "lgammaf(5)={got}");
+        let got = f32::from_bits(call_f(
+            &mut core, f::LGAMMAF,
+            f32::NAN.to_bits() as u128, 0) as u32);
+        assert!(got.is_nan());
+    }
+
+    #[test]
+    fn lgammal_lgammal_r_lio_listio_llrint_llrintf_llrintl_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_lgammal", f::LGAMMAL),
+            ("_lgammal_r", f::LGAMMAL_R),
+            ("_lio_listio", f::LIO_LISTIO),
+            ("_llrint", f::LLRINT),
+            ("_llrintf", f::LLRINTF),
+            ("_llrintl", f::LLRINTL),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call_f = |core: &mut BridgeCore,
+                      index: u32,
+                      v: u128,
+                      x0: u64|
+         -> (i64, u128) {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x: [x0, 0, 0, 0, 0, 0, 0, 0, 0],
+                _pad: 0,
+                v: [v, 0, 0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            (gate.x[0] as i64, gate.v[0])
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let out = core.data_alloc(1024, 8);
+        // lgammal / lgammal_r sign.
+        let (_, v) = call_f(
+            &mut core, f::LGAMMAL,
+            5.0f64.to_bits() as u128, 0);
+        let got = f64::from_bits(v as u64);
+        assert!((got - 24f64.ln()).abs() < 1e-9,
+                "lgammal(5)={got}");
+        let (_, v) = call_f(
+            &mut core, f::LGAMMAL_R,
+            (-0.5f64).to_bits() as u128, out);
+        let got = f64::from_bits(v as u64);
+        assert!(got.is_finite());
+        let sign = i32::from_le_bytes(
+            core.read_bytes(out, 4).unwrap()
+                .try_into().unwrap());
+        assert_eq!(sign, -1);
+        let (_, v) = call_f(
+            &mut core, f::LGAMMAL_R,
+            0.5f64.to_bits() as u128, out);
+        let sign = i32::from_le_bytes(
+            core.read_bytes(out, 4).unwrap()
+                .try_into().unwrap());
+        assert_eq!(sign, 1);
+        assert!(f64::from_bits(v as u64).is_finite());
+        // lio_listio over a real guest
+        // file: open/write/read through
+        // the wired fd table first.
+        let path = out + 512;
+        core.write_bytes(
+            path, format!("/tmp/iosrt-lio-test-{}\0", std::process::id()).as_bytes())
+            .unwrap();
+        let fd = call(
+            &mut core, f::OPEN,
+            [path, 0x602, 0o644, 0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 0, "open fd={fd}");
+        let wcb = out + 128;
+        let rcb = out + 256;
+        let wbuf = out + 384;
+        let rbuf = out + 448;
+        core.write_bytes(wbuf, b"hello").unwrap();
+        for (cb, opcode, buf) in [
+            (wcb, 1i32, wbuf), (rcb, 0i32, rbuf),
+        ] {
+            core.write_bytes(
+                cb, &[0u8; 128]).unwrap();
+            core.write_bytes(
+                cb, &(fd as i32).to_le_bytes())
+                .unwrap();
+            core.write_bytes(
+                cb + 16, &buf.to_le_bytes())
+                .unwrap();
+            core.write_bytes(
+                cb + 24, &5u64.to_le_bytes())
+                .unwrap();
+            core.write_bytes(
+                cb + 72, &opcode.to_le_bytes())
+                .unwrap();
+        }
+        let list = out + 576;
+        core.write_bytes(
+            list, &wcb.to_le_bytes()).unwrap();
+        core.write_bytes(
+            list + 8, &rcb.to_le_bytes()).unwrap();
+        core.write_bytes(
+            list + 16, &0u64.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::LIO_LISTIO,
+            [1, list, 3, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::AIO_ERROR,
+            [wcb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::AIO_RETURN,
+            [wcb, 0, 0, 0, 0, 0, 0, 0, 0]), 5);
+        assert_eq!(call(
+            &mut core, f::AIO_RETURN,
+            [rcb, 0, 0, 0, 0, 0, 0, 0, 0]), 5);
+        assert_eq!(
+            core.read_bytes(rbuf, 5).unwrap(),
+            b"hello".to_vec());
+        assert_eq!(call(
+            &mut core, f::LIO_LISTIO,
+            [9, list, 1, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(
+            &mut core, f::LIO_LISTIO,
+            [2, 0, 1, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call(
+            &mut core, f::CLOSE,
+            [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        // llrint ties to even.
+        for (value, want) in [
+            (2.5f64, 2i64), (3.5, 4), (-2.5, -2),
+            (0.4, 0), (0.6, 1), (-0.6, -1),
+            (1e19, i64::MAX), (f64::NAN, 0),
+        ] {
+            let (got, _) = call_f(
+                &mut core, f::LLRINT,
+                value.to_bits() as u128, 0);
+            assert_eq!(got, want, "llrint({value})");
+            let (got, _) = call_f(
+                &mut core, f::LLRINTL,
+                value.to_bits() as u128, 0);
+            assert_eq!(got, want, "llrintl({value})");
+        }
+        let (got, _) = call_f(
+            &mut core, f::LLRINTF,
+            3.5f32.to_bits() as u128, 0);
+        assert_eq!(got, 4);
+    }
+
+    #[test]
+    fn llround_llroundf_llroundl_log10l_log1pl_log2l_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_llround", f::LLROUND),
+            ("_llroundf", f::LLROUNDF),
+            ("_llroundl", f::LLROUNDL),
+            ("_log10l", f::LOG10L),
+            ("_log1pl", f::LOG1PL),
+            ("_log2l", f::LOG2L),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call_f = |core: &mut BridgeCore,
+                      index: u32,
+                      v: u128|
+         -> (i64, u128) {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x: [0; 9], _pad: 0,
+                v: [v, 0, 0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            (gate.x[0] as i64, gate.v[0])
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        for (value, want) in [
+            (2.5f64, 3i64), (3.5, 4), (-2.5, -3),
+            (0.4, 0), (0.5, 1), (-0.5, -1),
+            (1e19, i64::MAX), (f64::NAN, 0),
+        ] {
+            let (got, _) = call_f(
+                &mut core, f::LLROUND,
+                value.to_bits() as u128);
+            assert_eq!(got, want, "llround({value})");
+            let (got, _) = call_f(
+                &mut core, f::LLROUNDL,
+                value.to_bits() as u128);
+            assert_eq!(got, want, "llroundl({value})");
+        }
+        let (got, _) = call_f(
+            &mut core, f::LLROUNDF,
+            (-2.5f32).to_bits() as u128);
+        assert_eq!(got, -3);
+        for (index, value, want) in [
+            (f::LOG10L, 1000.0f64, 3.0f64),
+            (f::LOG10L, 1.0, 0.0),
+            (f::LOG1PL, 0.0, 0.0),
+            (f::LOG2L, 8.0, 3.0),
+            (f::LOG2L, 0.5, -1.0),
+        ] {
+            let (_, v) = call_f(
+                &mut core, index,
+                value.to_bits() as u128);
+            let got = f64::from_bits(v as u64);
+            assert!((got - want).abs() < 1e-12,
+                    "{index}({value})={got}");
+        }
+        let (_, v) = call_f(
+            &mut core, f::LOG1PL,
+            (std::f64::consts::E - 1.0)
+                .to_bits() as u128);
+        assert!((f64::from_bits(v as u64) - 1.0)
+                .abs() < 1e-12);
+        let (_, v) = call_f(
+            &mut core, f::LOG10L,
+            (-1.0f64).to_bits() as u128);
+        assert!(f64::from_bits(v as u64).is_nan());
+        assert_eq!(errno(&mut core), 33);
+        let (_, v) = call_f(
+            &mut core, f::LOG2L,
+            0.0f64.to_bits() as u128);
+        assert_eq!(f64::from_bits(v as u64),
+                   f64::NEG_INFINITY);
+        assert_eq!(errno(&mut core), ERANGE);
+        let (_, v) = call_f(
+            &mut core, f::LOG1PL,
+            (-1.0f64).to_bits() as u128);
+        assert_eq!(f64::from_bits(v as u64),
+                   f64::NEG_INFINITY);
+        assert_eq!(errno(&mut core), ERANGE);
+    }
+
+    #[test]
+    fn log_data_as_kernel_logbl_logl_longjmp_longjmperror_lrint_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_log_data_as_kernel",
+             f::LOG_DATA_AS_KERNEL),
+            ("_logbl", f::LOGBL),
+            ("_logl", f::LOGL),
+            ("_longjmp", f::LONGJMP),
+            ("_longjmperror", f::LONGJMPERROR),
+            ("_lrint", f::LRINT),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call_f = |core: &mut BridgeCore,
+                      index: u32,
+                      v: u128|
+         -> (i64, u128) {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x: [0; 9], _pad: 0,
+                v: [v, 0, 0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            (gate.x[0] as i64, gate.v[0])
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let (got, _) = call_f(
+            &mut core, f::LOG_DATA_AS_KERNEL, 0);
+        assert_eq!(got, 0);
+        for (value, want) in [
+            (8.0f64, 3.0f64), (1.0, 0.0),
+            (0.5, -1.0), (-4.0, 2.0),
+            (f64::INFINITY, f64::INFINITY),
+            (f64::from_bits(1), -1074.0),
+        ] {
+            let (_, v) = call_f(
+                &mut core, f::LOGBL,
+                value.to_bits() as u128);
+            assert_eq!(f64::from_bits(v as u64),
+                       want, "logbl({value})");
+        }
+        let (_, v) = call_f(
+            &mut core, f::LOGBL,
+            0.0f64.to_bits() as u128);
+        assert_eq!(f64::from_bits(v as u64),
+                   f64::NEG_INFINITY);
+        assert_eq!(errno(&mut core), ERANGE);
+        let (_, v) = call_f(
+            &mut core, f::LOGL,
+            std::f64::consts::E.to_bits() as u128);
+        assert!((f64::from_bits(v as u64) - 1.0)
+                .abs() < 1e-12);
+        let (_, v) = call_f(
+            &mut core, f::LOGL,
+            (-1.0f64).to_bits() as u128);
+        assert!(f64::from_bits(v as u64).is_nan());
+        assert_eq!(errno(&mut core), 33);
+        // longjmp/longjmperror never
+        // return: dispatch aborts.
+        for index in [f::LONGJMP, f::LONGJMPERROR] {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x: [0x1000, 7, 0, 0, 0, 0, 0, 0, 0],
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            assert!(call_libsys_fn(
+                &cell, &mut core, index, &mut gate)
+                .is_err(), "{index}");
+        }
+        for (value, want) in [
+            (2.5f64, 2i64), (3.5, 4), (-2.5, -2),
+            (0.6, 1), (f64::NAN, 0),
+            (1e19, i64::MAX),
+        ] {
+            let (got, _) = call_f(
+                &mut core, f::LRINT,
+                value.to_bits() as u128);
+            assert_eq!(got, want, "lrint({value})");
+        }
+    }
+
+    #[test]
+    fn lrintf_lrintl_lround_lroundf_lroundl_lstatx64_np_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_lrintf", f::LRINTF),
+            ("_lrintl", f::LRINTL),
+            ("_lround", f::LROUND),
+            ("_lroundf", f::LROUNDF),
+            ("_lroundl", f::LROUNDL),
+            ("_lstatx64_np", f::LSTATX64_NP),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call_f = |core: &mut BridgeCore,
+                      index: u32,
+                      v: u128|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x: [0; 9], _pad: 0,
+                v: [v, 0, 0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        for (value, want) in [
+            (2.5f64, 2i64), (3.5, 4), (-2.5, -2),
+        ] {
+            assert_eq!(call_f(
+                &mut core, f::LRINTL,
+                value.to_bits() as u128), want);
+        }
+        assert_eq!(call_f(
+            &mut core, f::LRINTF,
+            3.5f32.to_bits() as u128), 4);
+        for (value, want) in [
+            (2.5f64, 3i64), (-2.5, -3), (0.4, 0),
+        ] {
+            assert_eq!(call_f(
+                &mut core, f::LROUND,
+                value.to_bits() as u128), want);
+            assert_eq!(call_f(
+                &mut core, f::LROUNDL,
+                value.to_bits() as u128), want);
+        }
+        assert_eq!(call_f(
+            &mut core, f::LROUNDF,
+            (-2.5f32).to_bits() as u128), -3);
+        // lstatx64_np on a real guest
+        // file with a filesec bag.
+        let out = core.data_alloc(1024, 8);
+        let path = out + 512;
+        core.write_bytes(
+            path,
+            format!("/tmp/iosrt-lstatx-{}\0",
+                    std::process::id())
+                .as_bytes(),
+        ).unwrap();
+        let fd = call(
+            &mut core, f::OPEN,
+            [path, 0x602, 0o640, 0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 0, "open fd={fd}");
+        assert_eq!(call(
+            &mut core, f::CLOSE,
+            [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        let fsec = call(
+            &mut core, f::FILESEC_INIT,
+            [0; 9]) as u64;
+        assert!(fsec != 0);
+        assert_eq!(call(
+            &mut core, f::LSTATX64_NP,
+            [path, out, fsec, 0, 0, 0, 0, 0, 0]),
+            0);
+        // MODE property (5) reads back
+        // the file mode bits.
+        let prop = out + 768;
+        assert_eq!(call(
+            &mut core, f::FILESEC_GET_PROPERTY,
+            [fsec, 5, prop, 0, 0, 0, 0, 0, 0]),
+            0);
+        let mode = u32::from_le_bytes(
+            core.read_bytes(prop, 4).unwrap()
+                .try_into().unwrap());
+        // Host umask may strip group
+        // bits from the 0o640 create.
+        assert_eq!(mode & 0o600, 0o600,
+                   "mode {mode:o}");
+        assert_eq!(call(
+            &mut core, f::FILESEC_QUERY_PROPERTY,
+            [fsec, 1, prop, 0, 0, 0, 0, 0, 0]),
+            0);
+        // Null fsec is plain lstat; an
+        // unknown fsec is EINVAL; a
+        // missing path is ENOENT.
+        assert_eq!(call(
+            &mut core, f::LSTATX64_NP,
+            [path, out, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(
+            &mut core, f::LSTATX64_NP,
+            [path, out, 0xdead, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        core.write_bytes(
+            path,
+            format!("/tmp/iosrt-lstatx-missing-{}\0",
+                    std::process::id())
+                .as_bytes(),
+        ).unwrap();
+        assert_eq!(call(
+            &mut core, f::LSTATX64_NP,
+            [path, out, fsec, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), ENOENT);
+    }
+    #[test]
+    fn lstatx_np_mach_eventlink_associate_mach_eventlink_create_mach_eventlink_destroy_mach_eventlink_disassociate_mach_generate_activity_id_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_lstatx_np", f::LSTATX_NP),
+            ("_mach_eventlink_associate",
+             f::MACH_EVENTLINK_ASSOCIATE),
+            ("_mach_eventlink_create",
+             f::MACH_EVENTLINK_CREATE),
+            ("_mach_eventlink_destroy",
+             f::MACH_EVENTLINK_DESTROY),
+            ("_mach_eventlink_disassociate",
+             f::MACH_EVENTLINK_DISASSOCIATE),
+            ("_mach_generate_activity_id",
+             f::MACH_GENERATE_ACTIVITY_ID),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::MACH_GENERATE_ACTIVITY_ID);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let task = u64::from(
+            darwin_kernel::mach_ipc::TASK_SELF_PORT);
+        let thread = u64::from(
+            darwin_kernel::mach_ipc::THREAD_SELF_PORT);
+        // lstatx_np: same stat+filesec
+        // fill as lstatx64_np on a real
+        // guest file; unknown fsec
+        // EINVAL, missing path ENOENT.
+        let out = core.data_alloc(1024, 8);
+        let path = out + 512;
+        core.write_bytes(
+            path,
+            format!("/tmp/iosrt-lstatxnp-{}\0",
+                    std::process::id())
+                .as_bytes(),
+        ).unwrap();
+        let fd = call(
+            &mut core, f::OPEN,
+            [path, 0x602, 0o640, 0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 0, "open fd={fd}");
+        assert_eq!(call(
+            &mut core, f::CLOSE,
+            [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        let fsec = call(
+            &mut core, f::FILESEC_INIT,
+            [0; 9]) as u64;
+        assert!(fsec != 0);
+        assert_eq!(call(
+            &mut core, f::LSTATX_NP,
+            [path, out, fsec, 0, 0, 0, 0, 0, 0]),
+            0);
+        let prop = out + 768;
+        assert_eq!(call(
+            &mut core, f::FILESEC_GET_PROPERTY,
+            [fsec, 5, prop, 0, 0, 0, 0, 0, 0]),
+            0);
+        let mode = u32::from_le_bytes(
+            core.read_bytes(prop, 4).unwrap()
+                .try_into().unwrap());
+        assert_eq!(mode & 0o600, 0o600,
+                   "mode {mode:o}");
+        assert_eq!(call(
+            &mut core, f::LSTATX_NP,
+            [path, out, 0xdead, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // Eventlink create/associate/
+        // disassociate/destroy round
+        // trip; stranger task/thread,
+        // bad option and unknown link
+        // judged, second destroy is
+        // KERN_INVALID_NAME.
+        let slot = out + 800;
+        core.write_bytes(slot, &0u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::MACH_EVENTLINK_CREATE,
+            [task, slot, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let link = u64::from(u32::from_le_bytes(
+            core.read_bytes(slot, 4).unwrap()
+                .try_into().unwrap()));
+        assert!(link != 0);
+        assert_eq!(call(
+            &mut core, f::MACH_EVENTLINK_CREATE,
+            [9999, slot, 0, 0, 0, 0, 0, 0, 0]),
+            16);
+        assert_eq!(call(
+            &mut core, f::MACH_EVENTLINK_CREATE,
+            [task, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_EVENTLINK_ASSOCIATE,
+            [task, link, thread, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_EVENTLINK_ASSOCIATE,
+            [task, link, thread, 2, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_EVENTLINK_ASSOCIATE,
+            [task, link, thread, 9, 0, 0, 0, 0, 0]),
+            4);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_EVENTLINK_ASSOCIATE,
+            [task, link, 9999, 0, 0, 0, 0, 0, 0]),
+            4);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_EVENTLINK_ASSOCIATE,
+            [9999, link, thread, 0, 0, 0, 0, 0, 0]),
+            16);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_EVENTLINK_DISASSOCIATE,
+            [task, link, thread, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(
+            &mut core, f::MACH_EVENTLINK_DESTROY,
+            [task, link, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::MACH_EVENTLINK_DESTROY,
+            [task, link, 0, 0, 0, 0, 0, 0, 0]),
+            15);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_EVENTLINK_ASSOCIATE,
+            [task, link, thread, 0, 0, 0, 0, 0, 0]),
+            15);
+        // Activity ids: monotonic blocks,
+        // never reused; count 0 / null
+        // out judged, stranger task 16.
+        let id_slot = out + 816;
+        assert_eq!(call(
+            &mut core,
+            f::MACH_GENERATE_ACTIVITY_ID,
+            [task, 3, id_slot, 0, 0, 0, 0, 0, 0]),
+            0);
+        let first = u64::from_le_bytes(
+            core.read_bytes(id_slot, 8).unwrap()
+                .try_into().unwrap());
+        assert!(first != 0);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_GENERATE_ACTIVITY_ID,
+            [task, 1, id_slot, 0, 0, 0, 0, 0, 0]),
+            0);
+        let second = u64::from_le_bytes(
+            core.read_bytes(id_slot, 8).unwrap()
+                .try_into().unwrap());
+        assert_eq!(second, first + 3);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_GENERATE_ACTIVITY_ID,
+            [task, 0, id_slot, 0, 0, 0, 0, 0, 0]),
+            4);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_GENERATE_ACTIVITY_ID,
+            [task, 1, 0, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_GENERATE_ACTIVITY_ID,
+            [9999, 1, id_slot, 0, 0, 0, 0, 0, 0]),
+            16);
     }
 }
