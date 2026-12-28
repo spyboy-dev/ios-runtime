@@ -9822,6 +9822,7 @@ pub struct LibSysState {
     msg_keys: HashMap<i32, i32>,
     next_msg_id: i32,
     printf_domains: HashMap<u64, HashMap<i32, u64>>,
+    notify_tokens: HashMap<i32, bool>,
     /// regcomp(3) compiled patterns by guest
     /// regex_t address; regfree drops the entry.
     regex_compiled: HashMap<u64, CompiledRegex>,
@@ -10317,6 +10318,7 @@ impl LibSysState {
             msg_keys: HashMap::new(),
             next_msg_id: 1,
             printf_domains: HashMap::new(),
+            notify_tokens: HashMap::new(),
             regex_compiled: HashMap::new(),
             sched_policy: 1,
             sched_priority: 31,
@@ -52114,6 +52116,125 @@ fn call_libsys_fn_tail(
             };
             ret_f64(gate, value);
         }
+        f::NEXTTOWARDF => {
+            // nexttowardf(x, y): one f32 ULP
+            // from x toward the long double
+            // y (double on arm64 Darwin):
+            // equal returns x, NaN
+            // propagates, zero steps to the
+            // smallest f32 subnormal with
+            // y's sign.
+            let a = arg_f32(gate, 0);
+            let b = arg_f64(gate, 1);
+            let value = if a.is_nan() || b.is_nan() {
+                f32::NAN
+            } else if a as f64 == b {
+                a
+            } else if a == 0.0 {
+                f32::from_bits(
+                    (((b.to_bits() >> 63) as u32)
+                        << 31) | 1)
+            } else if (b > a as f64) == (a > 0.0) {
+                f32::from_bits(a.to_bits() + 1)
+            } else {
+                f32::from_bits(a.to_bits() - 1)
+            };
+            ret_f32(gate, value);
+        }
+        f::NEXTTOWARDL => {
+            // nexttowardl(x, y): long double
+            // is double on arm64 Darwin, the
+            // nexttoward one-ULP step.
+            let a = arg_f64(gate, 0);
+            let b = arg_f64(gate, 1);
+            let value = if a.is_nan() || b.is_nan() {
+                f64::NAN
+            } else if a == b {
+                b
+            } else if a == 0.0 {
+                f64::from_bits(
+                    (b.to_bits() & (1 << 63)) | 1)
+            } else if (b > a) == (a > 0.0) {
+                f64::from_bits(a.to_bits() + 1)
+            } else {
+                f64::from_bits(a.to_bits() - 1)
+            };
+            ret_f64(gate, value);
+        }
+        f::NEXTWCTYPE => {
+            // nextwctype(wct): enumerate the
+            // C-locale wctype descriptors
+            // (bridge ids 1..=12, the wctype
+            // model): 0 answers the first,
+            // each id answers the next, the
+            // last and any unknown id answer
+            // 0 (end of enumeration).
+            let next = match x[0] {
+                0..=11 => x[0] + 1,
+                _ => 0,
+            };
+            ret(gate, next);
+        }
+        f::NFSSVC => {
+            // nfssvc(flags, argp): the NFS
+            // server syscall. No NFS server
+            // runs in this runtime and a
+            // guest may not start one, so
+            // refuse plainly with EPERM; no
+            // faked server.
+            let mut state = cell.borrow_mut();
+            state.libsys.set_errno(core, EPERM);
+            ret_i64(gate, -1);
+        }
+        f::NOTIFY_CANCEL => {
+            // notify_cancel(token): drop a
+            // registered token, answering
+            // NOTIFY_STATUS_OK (0). Unknown
+            // tokens (no notify_register_*
+            // has minted one yet) answer
+            // NOTIFY_STATUS_INVALID_TOKEN
+            // (2), the notify.h values.
+            let mut state = cell.borrow_mut();
+            let status = if state.libsys.notify_tokens
+                .remove(&(x[0] as i32)).is_some()
+            {
+                0
+            } else {
+                2
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_CHECK => {
+            // notify_check(token, &check):
+            // write whether a notification
+            // arrived since the last check
+            // and clear the flag, answering
+            // NOTIFY_STATUS_OK (0). A null
+            // check pointer answers
+            // NOTIFY_STATUS_NULL_INPUT (10);
+            // an unknown token answers
+            // NOTIFY_STATUS_INVALID_TOKEN
+            // (2) and writes nothing.
+            let mut state = cell.borrow_mut();
+            let status = if x[1] == 0 {
+                10
+            } else {
+                match state.libsys.notify_tokens
+                    .get_mut(&(x[0] as i32))
+                {
+                    Some(flag) => {
+                        let value = *flag as i32;
+                        *flag = false;
+                        let _ = core.write_bytes(
+                            x[1],
+                            &value.to_le_bytes());
+                        0
+                    }
+                    None => 2,
+                }
+            };
+            ret_i64(gate, status);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -90050,7 +90171,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NEXTTOWARD);
+                   f::NOTIFY_CHECK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90348,7 +90469,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NEXTTOWARD);
+                   f::NOTIFY_CHECK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90760,7 +90881,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NEXTTOWARD);
+                   f::NOTIFY_CHECK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -91297,7 +91418,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NEXTTOWARD);
+                   f::NOTIFY_CHECK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91667,7 +91788,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NEXTTOWARD);
+                   f::NOTIFY_CHECK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96138,7 +96259,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NEXTTOWARD);
+                   f::NOTIFY_CHECK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97981,7 +98102,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NEXTTOWARD);
+                   f::NOTIFY_CHECK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -98341,7 +98462,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NEXTTOWARD);
+                   f::NOTIFY_CHECK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98756,7 +98877,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NEXTTOWARD);
+                   f::NOTIFY_CHECK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98877,7 +98998,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::NEXTTOWARD);
+            f::NOTIFY_CHECK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98975,7 +99096,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NEXTTOWARD);
+                   f::NOTIFY_CHECK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99160,7 +99281,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NEXTTOWARD);
+                   f::NOTIFY_CHECK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99284,7 +99405,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NEXTTOWARD);
+                   f::NOTIFY_CHECK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99406,7 +99527,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NEXTTOWARD);
+                   f::NOTIFY_CHECK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99539,7 +99660,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NEXTTOWARD);
+                   f::NOTIFY_CHECK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100047,6 +100168,134 @@ mod tests {
             [domain, 'Q' as u64, 0,
              0, 0, 0, 0, 0, 0]), -1);
         assert_eq!(errno(&mut core), EINVAL);
+    }
+
+
+    #[test]
+    fn nexttowardf_nexttowardl_nextwctype_nfssvc_notify_cancel_notify_check_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_nexttowardf", f::NEXTTOWARDF),
+            ("_nexttowardl", f::NEXTTOWARDL),
+            ("_nextwctype", f::NEXTWCTYPE),
+            ("_nfssvc", f::NFSSVC),
+            ("_notify_cancel", f::NOTIFY_CANCEL),
+            ("_notify_check", f::NOTIFY_CHECK),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::NOTIFY_CHECK);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call_f = |core: &mut BridgeCore,
+                      index: u32,
+                      a: f64, b: f64| -> f64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x: [0; 9],
+                _pad: 0,
+                v: [a.to_bits() as u128,
+                    b.to_bits() as u128,
+                    0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            f64::from_bits(gate.v[0] as u64)
+        };
+        let call_ff = |core: &mut BridgeCore,
+                       a: f32, b: f64| -> f32 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: f::NEXTTOWARDF as u64,
+                x: [0; 9], _pad: 0,
+                v: [a.to_bits() as u128,
+                    b.to_bits() as u128,
+                    0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                f::NEXTTOWARDF, &mut gate).unwrap();
+            f32::from_bits(gate.v[0] as u32)
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            let addr = call(core, f::ERROR_FN,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+            i32::from_le_bytes(core
+                .read_bytes(addr, 4).unwrap()
+                .try_into().unwrap())
+        };
+        // nexttowardf: one f32 ULP each
+        // way, equal, zero, NaN.
+        assert_eq!(call_ff(&mut core, 1.0, 2.0)
+            .to_bits(), 1.0f32.to_bits() + 1);
+        assert_eq!(call_ff(&mut core, 1.0, 0.0)
+            .to_bits(), 1.0f32.to_bits() - 1);
+        assert_eq!(call_ff(&mut core, 1.5, 1.5), 1.5);
+        assert_eq!(call_ff(&mut core, 0.0, -1.0)
+            .to_bits(), (1u32 << 31) | 1);
+        assert!(call_ff(&mut core, f32::NAN, 1.0)
+            .is_nan());
+        // nexttowardl: the double step.
+        assert_eq!(call_f(&mut core, f::NEXTTOWARDL,
+            1.0, 2.0).to_bits(),
+            1.0f64.to_bits() + 1);
+        assert_eq!(call_f(&mut core, f::NEXTTOWARDL,
+            -1.0, -2.0).to_bits(),
+            (-1.0f64).to_bits() + 1);
+        assert_eq!(call_f(&mut core, f::NEXTTOWARDL,
+            1.5, 1.5), 1.5);
+        assert!(call_f(&mut core, f::NEXTTOWARDL,
+            1.0, f64::NAN).is_nan());
+        // nextwctype enumerates 1..=12.
+        assert_eq!(call(&mut core, f::NEXTWCTYPE,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, f::NEXTWCTYPE,
+            [1, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::NEXTWCTYPE,
+            [11, 0, 0, 0, 0, 0, 0, 0, 0]), 12);
+        assert_eq!(call(&mut core, f::NEXTWCTYPE,
+            [12, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NEXTWCTYPE,
+            [99, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // nfssvc refuses with EPERM.
+        assert_eq!(call(&mut core, f::NFSSVC,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EPERM);
+        // No token was ever registered:
+        // cancel/check judge invalid (2),
+        // a null check pointer judges
+        // null input (10), and the check
+        // slot stays untouched.
+        assert_eq!(call(&mut core, f::NOTIFY_CANCEL,
+            [7, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+        let slot = core.data_alloc(4, 4);
+        core.write_bytes(slot,
+            &(-1i32).to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [7, slot, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(i32::from_le_bytes(core
+            .read_bytes(slot, 4).unwrap()
+            .try_into().unwrap()), -1);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [7, 0, 0, 0, 0, 0, 0, 0, 0]), 10);
     }
 
 }
