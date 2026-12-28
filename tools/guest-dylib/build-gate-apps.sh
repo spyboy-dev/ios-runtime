@@ -824,3 +824,5 @@ build_one wkwebsitedatarecord GateWKWebsiteDataRecordApp com.example.gate.wkwebs
 build_one wkwindowfeatures GateWKWindowFeaturesApp com.example.gate.wkwindowfeatures arm64 "-framework WebKit"
 build_one webarchive GateWebArchiveApp com.example.gate.webarchive arm64 "-framework WebKit"
 build_one webbackforwardlist GateWebBackForwardListApp com.example.gate.webbackforwardlist arm64 "-framework WebKit"
+build_one webdatasource GateWebDataSourceApp com.example.gate.webdatasource arm64 "-framework WebKit"
+build_one webframe GateWebFrameApp com.example.gate.webframe arm64 "-framework WebKit"

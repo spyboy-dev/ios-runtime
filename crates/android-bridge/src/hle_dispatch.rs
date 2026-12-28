@@ -1453,6 +1453,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "WKWindowFeatures" => "NSObject",
         "WebArchive" => "NSObject",
         "WebBackForwardList" => "NSObject",
+        "WebDataSource" => "NSObject",
+        "WebFrame" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

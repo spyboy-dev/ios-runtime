@@ -1361,3 +1361,53 @@ static char gw_string_buffer[1024];
         @"<WebBackForwardList: back_item_count=%lu>", (unsigned long)_backItemCount];
 }
 @end
+
+@implementation WebDataSource
+// Resource count and loading flag held real. No data is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _resourceCount = 0; _loading = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)resourceCount { return _resourceCount; }
+- (void)setResourceCount:(NSUInteger)value {
+    _resourceCount = value;
+}
+- (BOOL)loading { return _loading; }
+- (void)setLoading:(BOOL)value {
+    _loading = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebDataSource: resource_count=%lu>", (unsigned long)_resourceCount];
+}
+@end
+
+@implementation WebFrame
+// Child-frame and load counts held real. No frame is rendered.
+- (id)init {
+    self = [super init];
+    if (self) { _childFrameCount = 0; _loadCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)childFrameCount { return _childFrameCount; }
+- (void)setChildFrameCount:(NSUInteger)value {
+    _childFrameCount = value;
+}
+- (NSUInteger)loadCount { return _loadCount; }
+- (void)setLoadCount:(NSUInteger)value {
+    _loadCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebFrame: child_frame_count=%lu>", (unsigned long)_childFrameCount];
+}
+@end

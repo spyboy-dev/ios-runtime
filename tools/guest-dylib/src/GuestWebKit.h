@@ -658,4 +658,32 @@ enum {
 - (NSString *)description;
 @end
 
+@interface WebDataSource : NSObject {
+@public
+    NSUInteger _resourceCount;
+    BOOL _loading;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)resourceCount;
+- (void)setResourceCount:(NSUInteger)value;
+- (BOOL)loading;
+- (void)setLoading:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WebFrame : NSObject {
+@public
+    NSUInteger _childFrameCount;
+    NSUInteger _loadCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)childFrameCount;
+- (void)setChildFrameCount:(NSUInteger)value;
+- (NSUInteger)loadCount;
+- (void)setLoadCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
 #endif

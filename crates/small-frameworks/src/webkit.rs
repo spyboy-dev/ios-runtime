@@ -631,6 +631,50 @@ impl WebBackForwardList {
     }
 }
 
+/// A `WebDataSource`: resource count and loading flag held real as set. No data is loaded.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WebDataSource {
+    resource_count: usize,
+    loading: bool,
+}
+
+impl WebDataSource {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_resource_count(&mut self, value: usize) {
+        self.resource_count = value;
+    }
+    pub fn resource_count(&self) -> usize { self.resource_count }
+    pub fn set_loading(&mut self, value: bool) {
+        self.loading = value;
+    }
+    pub fn loading(&self) -> bool { self.loading }
+    pub fn description(&self) -> String {
+        format!("<WebDataSource: resource_count={}>", self.resource_count)
+    }
+}
+
+/// A `WebFrame`: child-frame and load counts held real as set. No frame is rendered.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WebFrame {
+    child_frame_count: usize,
+    load_count: usize,
+}
+
+impl WebFrame {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_child_frame_count(&mut self, value: usize) {
+        self.child_frame_count = value;
+    }
+    pub fn child_frame_count(&self) -> usize { self.child_frame_count }
+    pub fn set_load_count(&mut self, value: usize) {
+        self.load_count = value;
+    }
+    pub fn load_count(&self) -> usize { self.load_count }
+    pub fn description(&self) -> String {
+        format!("<WebFrame: child_frame_count={}>", self.child_frame_count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -930,5 +974,26 @@ mod tests {
         list.set_forward_item_count(1);
         assert_eq!(list.forward_item_count(), 1);
         assert!(list.description().contains("WebBackForwardList"));
+    }
+
+    #[test]
+    fn web_data_source_and_frame_hold_real_values() {
+        let mut source = WebDataSource::new();
+        assert_eq!(source.resource_count(), 0);
+        assert_eq!(source.loading(), false);
+        source.set_resource_count(5);
+        assert_eq!(source.resource_count(), 5);
+        source.set_loading(true);
+        assert_eq!(source.loading(), true);
+        assert!(source.description().contains("WebDataSource"));
+
+        let mut frame = WebFrame::new();
+        assert_eq!(frame.child_frame_count(), 0);
+        assert_eq!(frame.load_count(), 0);
+        frame.set_child_frame_count(2);
+        assert_eq!(frame.child_frame_count(), 2);
+        frame.set_load_count(1);
+        assert_eq!(frame.load_count(), 1);
+        assert!(frame.description().contains("WebFrame"));
     }
 }

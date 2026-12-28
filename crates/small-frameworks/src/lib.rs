@@ -69,6 +69,7 @@ pub use webkit::{
     WKWebExtensionContext, WKWebExtensionController,
     WKWebsiteDataRecord, WKWindowFeatures,
     WebArchive, WebBackForwardList,
+    WebDataSource, WebFrame,
 };
 pub use video_subscriber::{
     VSUserAccountManager,
