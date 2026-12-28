@@ -90,7 +90,7 @@ pub use xctest::{
     XCTestObserver, XCTestProbe,
     XCTStorageMetric, XCTestRun,
 };
-pub use iad_os::{ADClient, OSLog};
+pub use iad_os::{ADClient, OSLog, OSObject};
 pub use video_subscriber::{
     VSUserAccountManager,
     VSSubscriptionRegistrationCenter, VSUserAccount,

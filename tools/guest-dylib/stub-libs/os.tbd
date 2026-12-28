@@ -4,5 +4,5 @@ targets: [ arm64-ios ]
 install-name: '/System/Library/Frameworks/os.framework/os'
 exports:
   - targets: [ arm64-ios ]
-    symbols: [ _OBJC_CLASS_$_OSLog, _OBJC_METACLASS_$_OSLog ]
+    symbols: [ _OBJC_CLASS_$_OSLog, _OBJC_METACLASS_$_OSLog, _OBJC_CLASS_$_OS_object, _OBJC_METACLASS_$_OS_object ]
 ...

@@ -16,4 +16,18 @@
 - (NSString *)description;
 @end
 
+@interface OS_object : NSObject {
+@public
+    NSInteger _retainCount;
+    BOOL _disposed;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)retainCount;
+- (void)setRetainCount:(NSInteger)value;
+- (BOOL)disposed;
+- (void)setDisposed:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif

@@ -864,3 +864,4 @@ build_one xctstoragemetric GateXCTStorageMetricApp com.example.gate.xctstorageme
 build_one xctestrun GateXCTestRunApp com.example.gate.xctestrun arm64 "-framework XCTest"
 build_one adclient GateADClientApp com.example.gate.adclient arm64 "-framework iAd"
 build_one oslog GateOSLogApp com.example.gate.oslog arm64 "-framework os"
+build_one osobject GateOSObjectApp com.example.gate.osobject arm64 "-framework os"
