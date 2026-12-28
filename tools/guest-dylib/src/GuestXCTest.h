@@ -86,4 +86,32 @@
 - (NSString *)description;
 @end
 
+@interface XCTIssueReference : NSObject {
+@public
+    NSUInteger _referenceCount;
+    BOOL _isCompact;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)referenceCount;
+- (void)setReferenceCount:(NSUInteger)value;
+- (BOOL)isCompact;
+- (void)setIsCompact:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface XCTMeasureOptions : NSObject {
+@public
+    NSInteger _iterationCount;
+    NSUInteger _measureCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)iterationCount;
+- (void)setIterationCount:(NSInteger)value;
+- (NSUInteger)measureCount;
+- (void)setMeasureCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
 #endif

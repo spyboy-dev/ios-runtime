@@ -149,3 +149,53 @@
         @"<XCTHitchMetric: hitch_count=%lu>", (unsigned long)_hitchCount];
 }
 @end
+
+@implementation XCTIssueReference
+// Reference count and compact flag held real. No issue is recorded.
+- (id)init {
+    self = [super init];
+    if (self) { _referenceCount = 0; _isCompact = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)referenceCount { return _referenceCount; }
+- (void)setReferenceCount:(NSUInteger)value {
+    _referenceCount = value;
+}
+- (BOOL)isCompact { return _isCompact; }
+- (void)setIsCompact:(BOOL)value {
+    _isCompact = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTIssueReference: reference_count=%lu>", (unsigned long)_referenceCount];
+}
+@end
+
+@implementation XCTMeasureOptions
+// Iteration count and measure count held real. No measurement is run.
+- (id)init {
+    self = [super init];
+    if (self) { _iterationCount = 0; _measureCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)iterationCount { return _iterationCount; }
+- (void)setIterationCount:(NSInteger)value {
+    _iterationCount = value;
+}
+- (NSUInteger)measureCount { return _measureCount; }
+- (void)setMeasureCount:(NSUInteger)value {
+    _measureCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTMeasureOptions: iteration_count=%ld>", (long)_iterationCount];
+}
+@end

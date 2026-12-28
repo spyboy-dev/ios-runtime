@@ -79,6 +79,7 @@ pub use xctest::{
     XCTApplicationLaunchMetric, XCTAttachment,
     XCTCPUMetric, XCTContext,
     XCTExpectedFailure, XCTHitchMetric,
+    XCTIssueReference, XCTMeasureOptions,
 };
 pub use video_subscriber::{
     VSUserAccountManager,

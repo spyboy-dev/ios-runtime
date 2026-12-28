@@ -135,6 +135,50 @@ impl XCTHitchMetric {
     }
 }
 
+/// A `XCTIssueReference`: reference count and compact flag held real as set. No issue is recorded.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct XCTIssueReference {
+    reference_count: usize,
+    is_compact: bool,
+}
+
+impl XCTIssueReference {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_reference_count(&mut self, value: usize) {
+        self.reference_count = value;
+    }
+    pub fn reference_count(&self) -> usize { self.reference_count }
+    pub fn set_is_compact(&mut self, value: bool) {
+        self.is_compact = value;
+    }
+    pub fn is_compact(&self) -> bool { self.is_compact }
+    pub fn description(&self) -> String {
+        format!("<XCTIssueReference: reference_count={}>", self.reference_count)
+    }
+}
+
+/// A `XCTMeasureOptions`: iteration count and measure count held real as set. No measurement is run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct XCTMeasureOptions {
+    iteration_count: i64,
+    measure_count: usize,
+}
+
+impl XCTMeasureOptions {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_iteration_count(&mut self, value: i64) {
+        self.iteration_count = value;
+    }
+    pub fn iteration_count(&self) -> i64 { self.iteration_count }
+    pub fn set_measure_count(&mut self, value: usize) {
+        self.measure_count = value;
+    }
+    pub fn measure_count(&self) -> usize { self.measure_count }
+    pub fn description(&self) -> String {
+        format!("<XCTMeasureOptions: iteration_count={}>", self.iteration_count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,5 +244,26 @@ mod tests {
         metric.set_hitch_ratio(0.25);
         assert_eq!(metric.hitch_ratio(), 0.25);
         assert!(metric.description().contains("XCTHitchMetric"));
+    }
+
+    #[test]
+    fn issue_reference_and_measure_options_hold_real_values() {
+        let mut reference = XCTIssueReference::new();
+        assert_eq!(reference.reference_count(), 0);
+        assert_eq!(reference.is_compact(), false);
+        reference.set_reference_count(4);
+        assert_eq!(reference.reference_count(), 4);
+        reference.set_is_compact(true);
+        assert_eq!(reference.is_compact(), true);
+        assert!(reference.description().contains("XCTIssueReference"));
+
+        let mut options = XCTMeasureOptions::new();
+        assert_eq!(options.iteration_count(), 0);
+        assert_eq!(options.measure_count(), 0);
+        options.set_iteration_count(10);
+        assert_eq!(options.iteration_count(), 10);
+        options.set_measure_count(3);
+        assert_eq!(options.measure_count(), 3);
+        assert!(options.description().contains("XCTMeasureOptions"));
     }
 }
