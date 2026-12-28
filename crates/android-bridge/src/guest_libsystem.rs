@@ -50426,6 +50426,83 @@ fn call_libsys_fn_tail(
             // no-op changes nothing.
             ret(gate, 0);
         }
+        f::MALLOC_ZONE_DISCHARGE
+        | f::MALLOC_ZONE_ENABLE_DISCHARGE_CHECKING => {
+            // Discharge checking is a debug
+            // mode with no tracking here:
+            // enabling it or discharging a
+            // pointer cannot be honoured,
+            // so nothing is recorded and
+            // errno says ENOTSUP (EINVAL
+            // for a null zone/pointer).
+            let errno = if x[0] == 0
+                || (index == f::MALLOC_ZONE_DISCHARGE
+                    && x[1] == 0)
+            {
+                EINVAL
+            } else {
+                ENOTSUP
+            };
+            let mut state = cell.borrow_mut();
+            state.libsys.set_errno(core, errno);
+            ret(gate, 0);
+        }
+        f::MALLOC_ZONE_ENUMERATE_DISCHARGED_POINTERS => {
+            // No pointer can ever be
+            // discharged here (discharge
+            // fails ENOTSUP), so the
+            // discharged set is truly
+            // empty and the report block
+            // is never called.
+            ret(gate, 0);
+        }
+        f::MALLOC_ZONE_LOG => {
+            // malloc_zone_log(zone, ptr):
+            // void, logs the pointer and
+            // its real heap size (0 when
+            // not a live block) to stderr.
+            let size = {
+                let state = cell.borrow();
+                state.libsys.heap_size_of(x[1])
+            };
+            let text = format!(
+                "malloc_zone_log: ptr={:#x} size={}\n",
+                x[1], size);
+            let mut state = cell.borrow_mut();
+            let HleState { libsys, log_lines, .. } =
+                &mut *state;
+            libsys.ensure_files(core);
+            libsys.fd_write(log_lines, 2,
+                text.as_bytes());
+            ret(gate, 0);
+        }
+        f::MALLOC_ZONE_MEMALIGN => {
+            // malloc_zone_memalign(zone,
+            // alignment, size): real heap
+            // block at the requested
+            // alignment; a non-power-of-two
+            // or sub-pointer alignment is
+            // EINVAL with a null return.
+            let align = x[1];
+            if align < 8 || !align.is_power_of_two() {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, EINVAL);
+                ret(gate, 0);
+            } else {
+                let mut state = cell.borrow_mut();
+                let addr = state.libsys.heap_alloc(
+                    core, x[2], align);
+                ret(gate, addr);
+            }
+        }
+        f::MALLOC_ZONE_PRESSURE_RELIEF => {
+            // malloc_zone_pressure_relief
+            // (zone, goal): bytes returned
+            // to the OS. The heap keeps no
+            // releasable cache, so the
+            // honest relief is zero.
+            ret(gate, 0);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -86901,7 +86978,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87263,7 +87340,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -87650,7 +87727,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -88007,7 +88084,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -88154,7 +88231,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88362,7 +88439,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+                   f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88660,7 +88737,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+                   f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89072,7 +89149,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+                   f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89365,7 +89442,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89609,7 +89686,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+                   f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89758,7 +89835,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89979,7 +90056,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+                   f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90249,7 +90326,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90522,7 +90599,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90799,7 +90876,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91087,7 +91164,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91438,7 +91515,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91876,7 +91953,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92194,7 +92271,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92468,7 +92545,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92770,7 +92847,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93134,7 +93211,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93426,7 +93503,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93706,7 +93783,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93946,7 +94023,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -94228,7 +94305,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94450,7 +94527,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+                   f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94679,7 +94756,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94889,7 +94966,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95122,7 +95199,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95321,7 +95398,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95427,7 +95504,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95507,7 +95584,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95605,7 +95682,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95747,7 +95824,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95926,7 +96003,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96031,7 +96108,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96134,7 +96211,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96293,7 +96370,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+                   f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96493,7 +96570,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96653,7 +96730,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+                   f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96769,7 +96846,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96897,7 +96974,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96985,7 +97062,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97068,7 +97145,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+                   f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97189,7 +97266,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+            f::MALLOC_ZONE_PRESSURE_RELIEF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97263,5 +97340,95 @@ mod tests {
             assert_eq!(call(&mut core, f::MALLOC_SIZE,
                 [b, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
         }
+    }
+    #[test]
+    fn malloc_zone_discharge_malloc_zone_enable_discharge_checking_malloc_zone_enumerate_discharged_pointers_malloc_zone_log_malloc_zone_memalign_malloc_zone_pressure_relief_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_malloc_zone_discharge",
+             f::MALLOC_ZONE_DISCHARGE),
+            ("_malloc_zone_enable_discharge_checking",
+             f::MALLOC_ZONE_ENABLE_DISCHARGE_CHECKING),
+            ("_malloc_zone_enumerate_discharged_pointers",
+             f::MALLOC_ZONE_ENUMERATE_DISCHARGED_POINTERS),
+            ("_malloc_zone_log", f::MALLOC_ZONE_LOG),
+            ("_malloc_zone_memalign",
+             f::MALLOC_ZONE_MEMALIGN),
+            ("_malloc_zone_pressure_relief",
+             f::MALLOC_ZONE_PRESSURE_RELIEF),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::MALLOC_ZONE_PRESSURE_RELIEF);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let zone = call(&mut core,
+            f::MALLOC_DEFAULT_ZONE, [0; 9]) as u64;
+        // Memalign: real 256-aligned block.
+        let block = call(&mut core,
+            f::MALLOC_ZONE_MEMALIGN,
+            [zone, 256, 40, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(block, 0);
+        assert_eq!(block % 256, 0);
+        assert!(call(&mut core, f::MALLOC_SIZE,
+            [block, 0, 0, 0, 0, 0, 0, 0, 0]) >= 40);
+        assert_eq!(call(&mut core,
+            f::MALLOC_ZONE_MEMALIGN,
+            [zone, 24, 40, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core,
+            f::MALLOC_ZONE_MEMALIGN,
+            [zone, 4, 40, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        // Discharge family: honest ENOTSUP,
+        // enumeration of the truly empty
+        // set calls nothing.
+        call(&mut core,
+            f::MALLOC_ZONE_ENABLE_DISCHARGE_CHECKING,
+            [zone, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        call(&mut core, f::MALLOC_ZONE_DISCHARGE,
+            [zone, block, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        call(&mut core, f::MALLOC_ZONE_DISCHARGE,
+            [zone, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(errno(&mut core), EINVAL);
+        call(&mut core,
+            f::MALLOC_ZONE_ENUMERATE_DISCHARGED_POINTERS,
+            [zone, block, 0, 0, 0, 0, 0, 0, 0]);
+        // Zone log carries the real size.
+        call(&mut core, f::MALLOC_ZONE_LOG,
+            [zone, block, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(cell.borrow().log_lines.iter()
+            .any(|l| l.contains("malloc_zone_log")
+                && l.contains("size=40")));
+        // Pressure relief: honest zero,
+        // block stays live.
+        assert_eq!(call(&mut core,
+            f::MALLOC_ZONE_PRESSURE_RELIEF,
+            [zone, 1048576, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert!(call(&mut core, f::MALLOC_SIZE,
+            [block, 0, 0, 0, 0, 0, 0, 0, 0]) >= 40);
     }
 }
