@@ -53261,6 +53261,138 @@ fn call_libsys_fn_tail(
             // faked GC.
             ret(gate, 0);
         }
+        f::OBJC_COLLECTABLE_ZONE
+        | f::OBJC_COLLECTING_ENABLED
+        | f::OBJC_COLLECTING_ENABLED_LEGACY => {
+            // objc_collectableZone() answers
+            // the GC allocation zone and
+            // objc_collectingEnabled() /
+            // objc_collecting_enabled()
+            // answer whether the collector
+            // is on. No collector runs in
+            // this runtime, so the zone is
+            // nil and collecting is NO
+            // under both spellings, never a
+            // faked GC.
+            ret(gate, 0);
+        }
+        f::OBJC_COPY_CLASS_LIST => {
+            // objc_copyClassList(&count):
+            // malloc'd array of every
+            // registered class, count in
+            // *outCount when non-null. Real
+            // list from the class registry
+            // (name-sorted for determinism,
+            // nil-terminated); the array is
+            // arena-backed, so guest free()
+            // does not reclaim it (stated
+            // limit).
+            let mut names = core.class_names();
+            names.sort();
+            let addrs: Vec<u64> = names
+                .iter()
+                .filter_map(|name| {
+                    core.class_object(name)
+                })
+                .collect();
+            let array = core.data_alloc(
+                (addrs.len() + 1) * 8, 8);
+            for (i, addr) in
+                addrs.iter().enumerate()
+            {
+                core.write_u64(
+                    array + (i as u64) * 8,
+                    *addr);
+            }
+            core.write_u64(
+                array + (addrs.len() as u64) * 8,
+                0);
+            if x[0] != 0 {
+                core.write_u32(
+                    x[0], addrs.len() as u32);
+            }
+            ret(gate, array);
+        }
+        f::OBJC_COPY_CLASS_NAMES_FOR_IMAGE => {
+            // objc_copyClassNamesForImage(
+            // image, &count): malloc'd
+            // NULL-terminated array of the
+            // class names defined in image.
+            // A null or unloaded image
+            // answers NULL with count 0.
+            // Per-image class attribution
+            // is not tracked in the class
+            // registry, so a loaded image
+            // answers an empty array with
+            // count 0 (stated limit, never
+            // invented names); the array
+            // is arena-backed, so guest
+            // free() does not reclaim it.
+            let image =
+                read_cstr_lossy(core, x[0]);
+            let loaded = !image.is_empty()
+                && core.dyld_images.iter().any(
+                    |img| img.name == image);
+            if x[1] != 0 {
+                core.write_u32(x[1], 0);
+            }
+            if !loaded {
+                ret(gate, 0);
+            } else {
+                let array =
+                    core.data_alloc(8, 8);
+                core.write_u64(array, 0);
+                ret(gate, array);
+            }
+        }
+        f::OBJC_COPY_IMAGE_NAMES => {
+            // objc_copyImageNames(&count):
+            // malloc'd NULL-terminated array
+            // of the loaded image names,
+            // count in *outCount when
+            // non-null. Real list from the
+            // dyld image table in load
+            // order; the array is
+            // arena-backed, so guest free()
+            // does not reclaim it (stated
+            // limit).
+            let images: Vec<(String, u64)> =
+                core.dyld_images
+                    .iter()
+                    .map(|img| {
+                        (img.name.clone(),
+                         img.name_addr)
+                    })
+                    .collect();
+            let array = core.data_alloc(
+                (images.len() + 1) * 8, 8);
+            for (i, (name, name_addr)) in
+                images.iter().enumerate()
+            {
+                let addr = if *name_addr != 0 {
+                    *name_addr
+                } else {
+                    let addr = core.data_alloc(
+                        name.len() + 1, 1);
+                    write_cstr(
+                        core, addr, name,
+                        name.len() + 1);
+                    addr
+                };
+                core.write_u64(
+                    array + (i as u64) * 8,
+                    addr);
+            }
+            core.write_u64(
+                array
+                    + (images.len() as u64) * 8,
+                0);
+            if x[0] != 0 {
+                core.write_u32(
+                    x[0], images.len() as u32);
+            }
+            ret(gate, array);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -91197,7 +91329,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COLLECT);
+                   f::OBJC_COPY_IMAGE_NAMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -91495,7 +91627,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COLLECT);
+                   f::OBJC_COPY_IMAGE_NAMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -91907,7 +92039,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COLLECT);
+                   f::OBJC_COPY_IMAGE_NAMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -92444,7 +92576,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COLLECT);
+                   f::OBJC_COPY_IMAGE_NAMES);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92814,7 +92946,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COLLECT);
+                   f::OBJC_COPY_IMAGE_NAMES);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97285,7 +97417,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COLLECT);
+                   f::OBJC_COPY_IMAGE_NAMES);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99128,7 +99260,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COLLECT);
+                   f::OBJC_COPY_IMAGE_NAMES);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99488,7 +99620,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COLLECT);
+                   f::OBJC_COPY_IMAGE_NAMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99903,7 +100035,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COLLECT);
+                   f::OBJC_COPY_IMAGE_NAMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100024,7 +100156,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_COLLECT);
+            f::OBJC_COPY_IMAGE_NAMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100122,7 +100254,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COLLECT);
+                   f::OBJC_COPY_IMAGE_NAMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100307,7 +100439,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COLLECT);
+                   f::OBJC_COPY_IMAGE_NAMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100431,7 +100563,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COLLECT);
+                   f::OBJC_COPY_IMAGE_NAMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100553,7 +100685,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COLLECT);
+                   f::OBJC_COPY_IMAGE_NAMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100686,7 +100818,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_COLLECT);
+                   f::OBJC_COPY_IMAGE_NAMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101214,7 +101346,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_COLLECT);
+        assert_eq!(f::LAST, f::OBJC_COPY_IMAGE_NAMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101348,7 +101480,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_COLLECT);
+            f::OBJC_COPY_IMAGE_NAMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101541,7 +101673,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_COLLECT);
+        assert_eq!(f::LAST, f::OBJC_COPY_IMAGE_NAMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101749,7 +101881,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_COLLECT);
+        assert_eq!(f::LAST, f::OBJC_COPY_IMAGE_NAMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101906,7 +102038,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_COLLECT);
+            f::OBJC_COPY_IMAGE_NAMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102014,7 +102146,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_COLLECT);
+            f::OBJC_COPY_IMAGE_NAMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102082,6 +102214,171 @@ mod tests {
                     0);
             }
             assert_eq!(word(&mut core, slot), 0x7777);
+        }
+    }
+
+
+    #[test]
+    fn objc_collectable_zone_collecting_enabled_copy_class_list_copy_class_names_for_image_copy_image_names_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_objc_collectableZone",
+             f::OBJC_COLLECTABLE_ZONE),
+            ("_objc_collectingEnabled",
+             f::OBJC_COLLECTING_ENABLED),
+            ("_objc_collecting_enabled",
+             f::OBJC_COLLECTING_ENABLED_LEGACY),
+            ("_objc_copyClassList",
+             f::OBJC_COPY_CLASS_LIST),
+            ("_objc_copyClassNamesForImage",
+             f::OBJC_COPY_CLASS_NAMES_FOR_IMAGE),
+            ("_objc_copyImageNames",
+             f::OBJC_COPY_IMAGE_NAMES),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::OBJC_COPY_IMAGE_NAMES);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let word = |core: &mut BridgeCore,
+                    at: u64| -> u64 {
+            u64::from_le_bytes(core
+                .read_bytes(at, 8).unwrap()
+                .try_into().unwrap())
+        };
+        let count_at = |core: &mut BridgeCore,
+                        at: u64| -> u32 {
+            u32::from_le_bytes(core
+                .read_bytes(at, 4).unwrap()
+                .try_into().unwrap())
+        };
+        // No collector: zone nil and
+        // collecting NO under both
+        // spellings.
+        for index in [
+            f::OBJC_COLLECTABLE_ZONE,
+            f::OBJC_COLLECTING_ENABLED,
+            f::OBJC_COLLECTING_ENABLED_LEGACY,
+        ] {
+            assert_eq!(call(&mut core, index,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        // copyClassList: real registry
+        // list, count matches the
+        // nil-terminated entries and the
+        // probe class is present; a null
+        // outCount still answers a list.
+        let probe = core.register_hle_class(
+            "ZZCopyListProbe", Some("NSObject"));
+        assert_ne!(probe, 0);
+        let count_slot = core.data_alloc(4, 4);
+        core.write_bytes(count_slot,
+            &99u32.to_le_bytes()).unwrap();
+        let list = call(&mut core,
+            f::OBJC_COPY_CLASS_LIST,
+            [count_slot, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert_ne!(list, 0);
+        let count = count_at(&mut core, count_slot);
+        assert!(count >= 1);
+        let mut seen_probe = false;
+        for i in 0..count as u64 {
+            let entry =
+                word(&mut core, list + i * 8);
+            assert_ne!(entry, 0);
+            seen_probe |= entry == probe;
+        }
+        assert!(seen_probe);
+        assert_eq!(word(&mut core,
+            list + count as u64 * 8), 0);
+        assert_ne!(call(&mut core,
+            f::OBJC_COPY_CLASS_LIST,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // copyImageNames: real dyld image
+        // table in load order, names
+        // readable, NULL-terminated; a
+        // null outCount still answers.
+        let image_name =
+            "/probe/ZZCopyImage.dylib";
+        let name_addr =
+            write_cstr(&mut core, image_name);
+        core.dyld_images.push(
+            objc_runtime::direct::DyldImageInfo {
+                name: image_name.to_string(),
+                name_addr,
+                header: 0x1000,
+                slide: 0,
+                end: 0x2000,
+            });
+        let image_count =
+            core.dyld_images.len() as u32;
+        core.write_bytes(count_slot,
+            &99u32.to_le_bytes()).unwrap();
+        let names = call(&mut core,
+            f::OBJC_COPY_IMAGE_NAMES,
+            [count_slot, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert_ne!(names, 0);
+        assert_eq!(
+            count_at(&mut core, count_slot),
+            image_count);
+        let last = word(&mut core,
+            names + (image_count as u64 - 1) * 8);
+        assert_eq!(
+            core.read_cstr(last).unwrap(),
+            image_name);
+        assert_eq!(word(&mut core,
+            names + image_count as u64 * 8), 0);
+        assert_ne!(call(&mut core,
+            f::OBJC_COPY_IMAGE_NAMES,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // copyClassNamesForImage: loaded
+        // image answers an empty array
+        // (per-image attribution is a
+        // stated limit); unknown or null
+        // image answers NULL, count 0
+        // either way.
+        core.write_bytes(count_slot,
+            &99u32.to_le_bytes()).unwrap();
+        let class_names = call(&mut core,
+            f::OBJC_COPY_CLASS_NAMES_FOR_IMAGE,
+            [name_addr, count_slot,
+             0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(class_names, 0);
+        assert_eq!(
+            count_at(&mut core, count_slot), 0);
+        assert_eq!(word(&mut core, class_names), 0);
+        let unknown = "/probe/NoSuchImage.dylib";
+        let unknown_addr =
+            write_cstr(&mut core, unknown);
+        for image in [unknown_addr, 0] {
+            core.write_bytes(count_slot,
+                &99u32.to_le_bytes()).unwrap();
+            assert_eq!(call(&mut core,
+                f::OBJC_COPY_CLASS_NAMES_FOR_IMAGE,
+                [image, count_slot,
+                 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(
+                count_at(&mut core, count_slot),
+                0);
         }
     }
 
