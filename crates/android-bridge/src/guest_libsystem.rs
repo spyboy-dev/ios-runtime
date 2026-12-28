@@ -5716,7 +5716,23 @@ pub mod libsys_fn {
     pub const ISNUMBER: u32 = 2196;
     pub const ISPHONOGRAM: u32 = 2197;
     pub const ISRUNE: u32 = 2198;
-    pub const LAST: u32 = 2198;
+    // Next named family in registry
+    // order past isrune, re-verified
+    // registry-only and unwired
+    // (issetugid/isspace/isupper and
+    // iswalnum..iswxdigit already
+    // wired): isspecial, iswhexnumber,
+    // iswideogram, iswnumber,
+    // iswphonogram, iswrune.
+    // Handlers follow next; nothing
+    // faked.
+    pub const ISSPECIAL: u32 = 2199;
+    pub const ISWHEXNUMBER: u32 = 2200;
+    pub const ISWIDEOGRAM: u32 = 2201;
+    pub const ISWNUMBER: u32 = 2202;
+    pub const ISWPHONOGRAM: u32 = 2203;
+    pub const ISWRUNE: u32 = 2204;
+    pub const LAST: u32 = 2204;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7200,6 +7216,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_isnumber" => f::ISNUMBER,
         "_isphonogram" => f::ISPHONOGRAM,
         "_isrune" => f::ISRUNE,
+        "_isspecial" => f::ISSPECIAL,
+        "_iswhexnumber" => f::ISWHEXNUMBER,
+        "_iswideogram" => f::ISWIDEOGRAM,
+        "_iswnumber" => f::ISWNUMBER,
+        "_iswphonogram" => f::ISWPHONOGRAM,
+        "_iswrune" => f::ISWRUNE,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
