@@ -806,3 +806,5 @@ build_one wkforminfo GateWKFormInfoApp com.example.gate.wkforminfo arm64 "-frame
 build_one wkframeinfo GateWKFrameInfoApp com.example.gate.wkframeinfo arm64 "-framework WebKit"
 build_one vnpoint3d GateVNPoint3DApp com.example.gate.vnpoint3d arm64 "-framework Vision"
 build_one vnrecognizedpoint3d GateVNRecognizedPoint3DApp com.example.gate.vnrecognizedpoint3d arm64 "-framework Vision"
+build_one wkhttpcookiestore GateWKHTTPCookieStoreApp com.example.gate.wkhttpcookiestore arm64 "-framework WebKit"
+build_one wkimmersiveenvironment GateWKImmersiveEnvironmentApp com.example.gate.wkimmersiveenvironment arm64 "-framework WebKit"

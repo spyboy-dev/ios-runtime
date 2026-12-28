@@ -907,3 +907,53 @@ static char gw_string_buffer[1024];
         @"<WKFrameInfo: is_main_frame=%d>", (int)_isMainFrame];
 }
 @end
+
+@implementation WKHTTPCookieStore
+// Cookie and observer counts held real. No cookie is stored or fetched.
+- (id)init {
+    self = [super init];
+    if (self) { _cookieCount = 0; _observerCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)cookieCount { return _cookieCount; }
+- (void)setCookieCount:(NSUInteger)value {
+    _cookieCount = value;
+}
+- (NSUInteger)observerCount { return _observerCount; }
+- (void)setObserverCount:(NSUInteger)value {
+    _observerCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKHTTPCookieStore: cookie_count=%lu>", (unsigned long)_cookieCount];
+}
+@end
+
+@implementation WKImmersiveEnvironment
+// Active flag and source frame length held real. No environment is presented.
+- (id)init {
+    self = [super init];
+    if (self) { _isActive = NO; _sourceFrameLength = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)isActive { return _isActive; }
+- (void)setIsActive:(BOOL)value {
+    _isActive = value;
+}
+- (NSUInteger)sourceFrameLength { return _sourceFrameLength; }
+- (void)setSourceFrameLength:(NSUInteger)value {
+    _sourceFrameLength = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKImmersiveEnvironment: is_active=%d>", (int)_isActive];
+}
+@end

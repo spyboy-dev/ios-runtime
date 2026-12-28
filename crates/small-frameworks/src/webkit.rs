@@ -230,6 +230,50 @@ impl WKFrameInfo {
     }
 }
 
+/// A `WKHTTPCookieStore`: cookie and observer counts held real as set. No cookie is stored or fetched.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKHTTPCookieStore {
+    cookie_count: usize,
+    observer_count: usize,
+}
+
+impl WKHTTPCookieStore {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_cookie_count(&mut self, value: usize) {
+        self.cookie_count = value;
+    }
+    pub fn cookie_count(&self) -> usize { self.cookie_count }
+    pub fn set_observer_count(&mut self, value: usize) {
+        self.observer_count = value;
+    }
+    pub fn observer_count(&self) -> usize { self.observer_count }
+    pub fn description(&self) -> String {
+        format!("<WKHTTPCookieStore: cookie_count={}>", self.cookie_count)
+    }
+}
+
+/// A `WKImmersiveEnvironment`: active flag and source frame length held real as set. No environment is presented.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKImmersiveEnvironment {
+    is_active: bool,
+    source_frame_length: usize,
+}
+
+impl WKImmersiveEnvironment {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_is_active(&mut self, value: bool) {
+        self.is_active = value;
+    }
+    pub fn is_active(&self) -> bool { self.is_active }
+    pub fn set_source_frame_length(&mut self, value: usize) {
+        self.source_frame_length = value;
+    }
+    pub fn source_frame_length(&self) -> usize { self.source_frame_length }
+    pub fn description(&self) -> String {
+        format!("<WKImmersiveEnvironment: is_active={}>", self.is_active)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -337,5 +381,26 @@ mod tests {
         frame.set_request_length(24);
         assert_eq!(frame.request_length(), 24);
         assert!(frame.description().contains("WKFrameInfo"));
+    }
+
+    #[test]
+    fn http_cookie_store_and_immersive_environment_hold_real_values() {
+        let mut store = WKHTTPCookieStore::new();
+        assert_eq!(store.cookie_count(), 0);
+        assert_eq!(store.observer_count(), 0);
+        store.set_cookie_count(5);
+        assert_eq!(store.cookie_count(), 5);
+        store.set_observer_count(2);
+        assert_eq!(store.observer_count(), 2);
+        assert!(store.description().contains("WKHTTPCookieStore"));
+
+        let mut environment = WKImmersiveEnvironment::new();
+        assert_eq!(environment.is_active(), false);
+        assert_eq!(environment.source_frame_length(), 0);
+        environment.set_is_active(true);
+        assert_eq!(environment.is_active(), true);
+        environment.set_source_frame_length(18);
+        assert_eq!(environment.source_frame_length(), 18);
+        assert!(environment.description().contains("WKImmersiveEnvironment"));
     }
 }

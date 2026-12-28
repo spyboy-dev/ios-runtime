@@ -403,4 +403,32 @@ enum {
 - (NSString *)description;
 @end
 
+@interface WKHTTPCookieStore : NSObject {
+@public
+    NSUInteger _cookieCount;
+    NSUInteger _observerCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)cookieCount;
+- (void)setCookieCount:(NSUInteger)value;
+- (NSUInteger)observerCount;
+- (void)setObserverCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WKImmersiveEnvironment : NSObject {
+@public
+    BOOL _isActive;
+    NSUInteger _sourceFrameLength;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isActive;
+- (void)setIsActive:(BOOL)value;
+- (NSUInteger)sourceFrameLength;
+- (void)setSourceFrameLength:(NSUInteger)value;
+- (NSString *)description;
+@end
+
 #endif

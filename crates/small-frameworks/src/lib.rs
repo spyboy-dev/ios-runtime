@@ -60,6 +60,7 @@ pub use webkit::{
     WKDOMNodeSnapshot, WKDownload,
     WKFindConfiguration, WKFindResult,
     WKFormInfo, WKFrameInfo,
+    WKHTTPCookieStore, WKImmersiveEnvironment,
 };
 pub use video_subscriber::{
     VSUserAccountManager,
