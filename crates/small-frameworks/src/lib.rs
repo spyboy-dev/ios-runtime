@@ -40,6 +40,7 @@ pub use safari::SafariViewController;
 pub use tracking::{TrackingManager, TrackingStatus};
 pub use uniform_type::UTType;
 pub use video_subscriber::{
+    VSSubscriptionRegistrationCenter, VSUserAccount,
     VSAppleSubscription, VSSubscription,
     VSAccountMetadataRequest, VSAccountProviderResponse,
     VSAccountManagerResult, VSAccountMetadata,

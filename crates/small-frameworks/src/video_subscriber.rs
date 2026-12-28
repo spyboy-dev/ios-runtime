@@ -302,6 +302,88 @@ impl VSSubscription {
     }
 }
 
+
+/// A `VSSubscriptionRegistrationCenter`: whether a
+/// current subscription is registered, held real.
+/// Registering grants no entitlement.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VSSubscriptionRegistrationCenter {
+    has_current_subscription: bool,
+}
+
+impl VSSubscriptionRegistrationCenter {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_has_current_subscription(&mut self, has: bool) {
+        self.has_current_subscription = has;
+    }
+    pub fn has_current_subscription(&self) -> bool {
+        self.has_current_subscription
+    }
+    pub fn description(&self) -> String {
+        format!(
+            "<VSSubscriptionRegistrationCenter: current={}>",
+            if self.has_current_subscription {
+                "set"
+            } else {
+                "none"
+            }
+        )
+    }
+}
+
+/// A `VSUserAccount`: identifiers, account type and
+/// flags held real as set; no account is signed in
+/// or trusted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VSUserAccount {
+    identifier: String,
+    account_provider_identifier: String,
+    billing_identifier: String,
+    account_type: i64,
+    signed_out: bool,
+    requires_system_trust: bool,
+}
+
+impl VSUserAccount {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_identifier(&mut self, id: &str) {
+        self.identifier = id.to_string();
+    }
+    pub fn identifier(&self) -> &str { &self.identifier }
+    pub fn set_account_provider_identifier(&mut self, id: &str) {
+        self.account_provider_identifier = id.to_string();
+    }
+    pub fn account_provider_identifier(&self) -> &str {
+        &self.account_provider_identifier
+    }
+    pub fn set_billing_identifier(&mut self, id: &str) {
+        self.billing_identifier = id.to_string();
+    }
+    pub fn billing_identifier(&self) -> &str {
+        &self.billing_identifier
+    }
+    pub fn set_account_type(&mut self, account_type: i64) {
+        self.account_type = account_type;
+    }
+    pub fn account_type(&self) -> i64 { self.account_type }
+    pub fn set_signed_out(&mut self, signed_out: bool) {
+        self.signed_out = signed_out;
+    }
+    pub fn is_signed_out(&self) -> bool { self.signed_out }
+    pub fn set_requires_system_trust(&mut self, trust: bool) {
+        self.requires_system_trust = trust;
+    }
+    pub fn requires_system_trust(&self) -> bool {
+        self.requires_system_trust
+    }
+    pub fn description(&self) -> String {
+        format!(
+            "<VSUserAccount: identifier={} type={}>",
+            self.identifier, self.account_type
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,5 +494,37 @@ mod tests {
         assert_eq!(sub.access_level(), 2);
         assert_eq!(sub.tier_identifiers().len(), 1);
         assert!(sub.description().contains("VSSubscription"));
+    }
+
+    #[test]
+    fn registration_center_and_user_account_hold_real_values() {
+        let mut center = VSSubscriptionRegistrationCenter::new();
+        assert!(!center.has_current_subscription());
+        center.set_has_current_subscription(true);
+        assert!(center.has_current_subscription());
+        center.set_has_current_subscription(false);
+        assert!(!center.has_current_subscription());
+        assert!(center
+            .description()
+            .contains("VSSubscriptionRegistrationCenter"));
+
+        let mut account = VSUserAccount::new();
+        assert_eq!(account.identifier(), "");
+        assert!(!account.is_signed_out());
+        account.set_identifier("user.1");
+        account.set_account_provider_identifier("com.example.tv");
+        account.set_billing_identifier("bill.1");
+        account.set_account_type(1);
+        account.set_signed_out(true);
+        assert_eq!(account.identifier(), "user.1");
+        assert_eq!(
+            account.account_provider_identifier(),
+            "com.example.tv"
+        );
+        assert_eq!(account.billing_identifier(), "bill.1");
+        assert_eq!(account.account_type(), 1);
+        assert!(account.is_signed_out());
+        assert!(!account.requires_system_trust());
+        assert!(account.description().contains("VSUserAccount"));
     }
 }

@@ -148,4 +148,40 @@
 - (void)setExpirationDate:(id)date;
 - (NSString *)description;
 @end
+@interface VSSubscriptionRegistrationCenter : NSObject {
+@public
+    id _currentSubscription;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
++ (id)defaultSubscriptionRegistrationCenter;
+- (id)currentSubscription;
+- (void)setCurrentSubscription:(id)subscription;
+- (NSString *)description;
+@end
+@interface VSUserAccount : NSObject {
+@public
+    NSString *_identifier;
+    NSString *_accountProviderIdentifier;
+    NSString *_billingIdentifier;
+    NSInteger _accountType;
+    BOOL _signedOut;
+    BOOL _requiresSystemTrust;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)identifier;
+- (void)setIdentifier:(NSString *)identifier;
+- (NSString *)accountProviderIdentifier;
+- (void)setAccountProviderIdentifier:(NSString *)identifier;
+- (NSString *)billingIdentifier;
+- (void)setBillingIdentifier:(NSString *)identifier;
+- (NSInteger)accountType;
+- (void)setAccountType:(NSInteger)type;
+- (BOOL)isSignedOut;
+- (void)setSignedOut:(BOOL)signedOut;
+- (BOOL)requiresSystemTrust;
+- (void)setRequiresSystemTrust:(BOOL)trust;
+- (NSString *)description;
+@end
 #endif

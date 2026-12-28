@@ -299,3 +299,86 @@
         _billingIdentifier, (long)_accessLevel];
 }
 @end
+
+@implementation VSSubscriptionRegistrationCenter
+// Current subscription held real as set; registering
+// it grants no entitlement and contacts no service.
+- (id)init {
+    self = [super init];
+    if (self) { _currentSubscription = nil; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
++ (id)defaultSubscriptionRegistrationCenter {
+    static VSSubscriptionRegistrationCenter *center = nil;
+    if (!center) {
+        center = [[VSSubscriptionRegistrationCenter alloc]
+            init];
+    }
+    return center;
+}
+- (id)currentSubscription { return _currentSubscription; }
+- (void)setCurrentSubscription:(id)subscription {
+    _currentSubscription = subscription;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VSSubscriptionRegistrationCenter: current=%@>",
+        _currentSubscription ? @"set" : @"none"];
+}
+@end
+
+@implementation VSUserAccount
+// Identifiers, account type and flags held real as
+// set; no account is signed in or trusted here.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _identifier = @"";
+        _accountProviderIdentifier = @"";
+        _billingIdentifier = @"";
+        _accountType = 0;
+        _signedOut = NO;
+        _requiresSystemTrust = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)identifier { return _identifier; }
+- (void)setIdentifier:(NSString *)identifier {
+    _identifier = identifier;
+}
+- (NSString *)accountProviderIdentifier {
+    return _accountProviderIdentifier;
+}
+- (void)setAccountProviderIdentifier:(NSString *)identifier {
+    _accountProviderIdentifier = identifier;
+}
+- (NSString *)billingIdentifier { return _billingIdentifier; }
+- (void)setBillingIdentifier:(NSString *)identifier {
+    _billingIdentifier = identifier;
+}
+- (NSInteger)accountType { return _accountType; }
+- (void)setAccountType:(NSInteger)type {
+    _accountType = type;
+}
+- (BOOL)isSignedOut { return _signedOut; }
+- (void)setSignedOut:(BOOL)signedOut {
+    _signedOut = signedOut;
+}
+- (BOOL)requiresSystemTrust { return _requiresSystemTrust; }
+- (void)setRequiresSystemTrust:(BOOL)trust {
+    _requiresSystemTrust = trust;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VSUserAccount: identifier=%@ type=%ld>",
+        _identifier, (long)_accountType];
+}
+@end
