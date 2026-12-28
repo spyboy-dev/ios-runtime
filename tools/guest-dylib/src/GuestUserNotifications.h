@@ -154,4 +154,73 @@
 - (NSString *)description;
 @end
 
+@interface UNNotificationAttributedMessageContext : NSObject {
+@public
+    id _sendMessageIntent;
+    id _attributedContent;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithSendMessageIntent:(id)intent
+              attributedContent:(id)content;
+- (id)sendMessageIntent;
+- (id)attributedContent;
+- (NSString *)description;
+@end
+
+@class NSArray;
+
+@interface UNNotificationCategory : NSObject {
+@public
+    NSString *_identifier;
+    NSArray *_actions;
+    NSArray *_intentIdentifiers;
+    NSString *_hiddenPreviewsBodyPlaceholder;
+    NSString *_categorySummaryFormat;
+    NSUInteger _options;
+}
++ (UNNotificationCategory *)
+    categoryWithIdentifier:(NSString *)identifier
+                   actions:(NSArray *)actions
+         intentIdentifiers:(NSArray *)intentIdentifiers
+                   options:(NSUInteger)options;
++ (UNNotificationCategory *)
+    categoryWithIdentifier:(NSString *)identifier
+                   actions:(NSArray *)actions
+         intentIdentifiers:(NSArray *)intentIdentifiers
+hiddenPreviewsBodyPlaceholder:(NSString *)placeholder
+                   options:(NSUInteger)options;
++ (UNNotificationCategory *)
+    categoryWithIdentifier:(NSString *)identifier
+                   actions:(NSArray *)actions
+         intentIdentifiers:(NSArray *)intentIdentifiers
+hiddenPreviewsBodyPlaceholder:(NSString *)placeholder
+     categorySummaryFormat:(NSString *)summaryFormat
+                   options:(NSUInteger)options;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithIdentifier:(NSString *)identifier
+                 actions:(NSArray *)actions
+       intentIdentifiers:(NSArray *)intentIdentifiers
+                 options:(NSUInteger)options;
+- (id)initWithIdentifier:(NSString *)identifier
+                 actions:(NSArray *)actions
+       intentIdentifiers:(NSArray *)intentIdentifiers
+hiddenPreviewsBodyPlaceholder:(NSString *)placeholder
+                 options:(NSUInteger)options;
+- (id)initWithIdentifier:(NSString *)identifier
+                 actions:(NSArray *)actions
+       intentIdentifiers:(NSArray *)intentIdentifiers
+hiddenPreviewsBodyPlaceholder:(NSString *)placeholder
+   categorySummaryFormat:(NSString *)summaryFormat
+                 options:(NSUInteger)options;
+- (NSString *)identifier;
+- (NSArray *)actions;
+- (NSArray *)intentIdentifiers;
+- (NSString *)hiddenPreviewsBodyPlaceholder;
+- (NSString *)categorySummaryFormat;
+- (NSUInteger)options;
+- (NSString *)description;
+@end
+
 #endif

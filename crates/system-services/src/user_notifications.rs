@@ -366,6 +366,104 @@ impl UNNotificationAttachment {
     }
 }
 
+
+/// A `UNNotificationAttributedMessageContext`: the send
+/// message intent and attributed content held real as
+/// supplied labels. No message is sent and no intent is
+/// donated or executed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UNNotificationAttributedMessageContext {
+    send_message_intent: Option<String>,
+    attributed_content: Option<String>,
+}
+
+impl UNNotificationAttributedMessageContext {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn with_send_message_intent_and_attributed_content(
+        send_message_intent: Option<&str>,
+        attributed_content: Option<&str>,
+    ) -> Self {
+        Self {
+            send_message_intent: send_message_intent.map(str::to_string),
+            attributed_content: attributed_content.map(str::to_string),
+        }
+    }
+
+    pub fn send_message_intent(&self) -> Option<&str> {
+        self.send_message_intent.as_deref()
+    }
+    pub fn attributed_content(&self) -> Option<&str> {
+        self.attributed_content.as_deref()
+    }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNNotificationAttributedMessageContext: intent={:?} content={:?}>",
+            self.send_message_intent, self.attributed_content
+        )
+    }
+}
+
+/// A `UNNotificationCategory`: identifier, action and
+/// intent identifiers, placeholders and options held real.
+/// No category is registered and no notification is shown.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UNNotificationCategory {
+    identifier: String,
+    action_identifiers: Vec<String>,
+    intent_identifiers: Vec<String>,
+    hidden_previews_body_placeholder: Option<String>,
+    category_summary_format: Option<String>,
+    options: u64,
+}
+
+impl UNNotificationCategory {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn with_identifier_actions_intents_placeholder_summary_options(
+        identifier: &str,
+        action_identifiers: Vec<String>,
+        intent_identifiers: Vec<String>,
+        hidden_previews_body_placeholder: Option<&str>,
+        category_summary_format: Option<&str>,
+        options: u64,
+    ) -> Self {
+        Self {
+            identifier: identifier.to_string(),
+            action_identifiers,
+            intent_identifiers,
+            hidden_previews_body_placeholder:
+                hidden_previews_body_placeholder.map(str::to_string),
+            category_summary_format:
+                category_summary_format.map(str::to_string),
+            options,
+        }
+    }
+
+    pub fn identifier(&self) -> &str { &self.identifier }
+    pub fn action_identifiers(&self) -> &[String] {
+        &self.action_identifiers
+    }
+    pub fn intent_identifiers(&self) -> &[String] {
+        &self.intent_identifiers
+    }
+    pub fn hidden_previews_body_placeholder(&self) -> Option<&str> {
+        self.hidden_previews_body_placeholder.as_deref()
+    }
+    pub fn category_summary_format(&self) -> Option<&str> {
+        self.category_summary_format.as_deref()
+    }
+    pub fn options(&self) -> u64 { self.options }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNNotificationCategory: identifier={} actions={} options={}>",
+            self.identifier, self.action_identifiers.len(), self.options
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -480,5 +578,42 @@ mod tests {
         assert!(attachment
             .description()
             .contains("UNNotificationAttachment"));
+    }
+
+    #[test]
+    fn attributed_message_context_and_category_hold_real_values() {
+        let context =
+            UNNotificationAttributedMessageContext::with_send_message_intent_and_attributed_content(
+                Some("intent-1"), Some("content-1"),
+            );
+        assert_eq!(context.send_message_intent(), Some("intent-1"));
+        assert_eq!(context.attributed_content(), Some("content-1"));
+        assert!(context
+            .description()
+            .contains("UNNotificationAttributedMessageContext"));
+        let empty = UNNotificationAttributedMessageContext::new();
+        assert_eq!(empty.send_message_intent(), None);
+        assert_eq!(empty.attributed_content(), None);
+
+        let category =
+            UNNotificationCategory::with_identifier_actions_intents_placeholder_summary_options(
+                "cat-1",
+                vec!["reply".to_string(), "like".to_string()],
+                vec!["SendMessageIntent".to_string()],
+                Some("Hidden"),
+                Some("%u messages"),
+                2,
+            );
+        assert_eq!(category.identifier(), "cat-1");
+        assert_eq!(category.action_identifiers().len(), 2);
+        assert_eq!(category.action_identifiers()[0], "reply");
+        assert_eq!(category.intent_identifiers()[0], "SendMessageIntent");
+        assert_eq!(category.hidden_previews_body_placeholder(), Some("Hidden"));
+        assert_eq!(category.category_summary_format(), Some("%u messages"));
+        assert_eq!(category.options(), 2);
+        let empty = UNNotificationCategory::new();
+        assert_eq!(empty.identifier(), "");
+        assert!(empty.action_identifiers().is_empty());
+        assert_eq!(empty.options(), 0);
     }
 }

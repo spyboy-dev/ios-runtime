@@ -36,7 +36,9 @@ pub use user_notifications::{
     DateMatchingComponents, UNCalendarNotificationTrigger,
     UNLocationNotificationTrigger, UNMutableNotificationContent,
     UNNotification, UNNotificationAction, UNNotificationActionIcon,
-    UNNotificationAttachment, UNNotificationContent,
+    UNNotificationAttachment,
+    UNNotificationAttributedMessageContext, UNNotificationCategory,
+    UNNotificationContent,
     UNNotificationTrigger,
 };
 pub use visits::{CLVisit, CLVisitMonitor};

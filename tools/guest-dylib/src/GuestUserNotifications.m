@@ -261,3 +261,141 @@
         _identifier, _url];
 }
 @end
+
+@implementation UNNotificationAttributedMessageContext
+// Intent and attributed content held real as supplied;
+// no message is sent and no intent is executed.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _sendMessageIntent = nil;
+        _attributedContent = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)initWithSendMessageIntent:(id)intent
+              attributedContent:(id)content {
+    self = [super init];
+    if (self) {
+        _sendMessageIntent = intent;
+        _attributedContent = content;
+    }
+    return self;
+}
+- (id)sendMessageIntent { return _sendMessageIntent; }
+- (id)attributedContent { return _attributedContent; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UNNotificationAttributedMessageContext: intent=%@ content=%@>",
+        _sendMessageIntent, _attributedContent];
+}
+@end
+
+@implementation UNNotificationCategory
+// Identifier, actions, intent identifiers, placeholders
+// and options held real; nothing is registered or shown.
++ (UNNotificationCategory *)
+    categoryWithIdentifier:(NSString *)identifier
+                   actions:(NSArray *)actions
+         intentIdentifiers:(NSArray *)intentIdentifiers
+                   options:(NSUInteger)options {
+    return [[UNNotificationCategory alloc]
+        initWithIdentifier:identifier actions:actions
+        intentIdentifiers:intentIdentifiers options:options];
+}
++ (UNNotificationCategory *)
+    categoryWithIdentifier:(NSString *)identifier
+                   actions:(NSArray *)actions
+         intentIdentifiers:(NSArray *)intentIdentifiers
+hiddenPreviewsBodyPlaceholder:(NSString *)placeholder
+                   options:(NSUInteger)options {
+    return [[UNNotificationCategory alloc]
+        initWithIdentifier:identifier actions:actions
+        intentIdentifiers:intentIdentifiers
+        hiddenPreviewsBodyPlaceholder:placeholder options:options];
+}
++ (UNNotificationCategory *)
+    categoryWithIdentifier:(NSString *)identifier
+                   actions:(NSArray *)actions
+         intentIdentifiers:(NSArray *)intentIdentifiers
+hiddenPreviewsBodyPlaceholder:(NSString *)placeholder
+     categorySummaryFormat:(NSString *)summaryFormat
+                   options:(NSUInteger)options {
+    return [[UNNotificationCategory alloc]
+        initWithIdentifier:identifier actions:actions
+        intentIdentifiers:intentIdentifiers
+        hiddenPreviewsBodyPlaceholder:placeholder
+        categorySummaryFormat:summaryFormat options:options];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _identifier = @"";
+        _actions = nil;
+        _intentIdentifiers = nil;
+        _hiddenPreviewsBodyPlaceholder = nil;
+        _categorySummaryFormat = nil;
+        _options = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)initWithIdentifier:(NSString *)identifier
+                 actions:(NSArray *)actions
+       intentIdentifiers:(NSArray *)intentIdentifiers
+                 options:(NSUInteger)options {
+    return [self initWithIdentifier:identifier actions:actions
+        intentIdentifiers:intentIdentifiers
+        hiddenPreviewsBodyPlaceholder:nil
+        categorySummaryFormat:nil options:options];
+}
+- (id)initWithIdentifier:(NSString *)identifier
+                 actions:(NSArray *)actions
+       intentIdentifiers:(NSArray *)intentIdentifiers
+hiddenPreviewsBodyPlaceholder:(NSString *)placeholder
+                 options:(NSUInteger)options {
+    return [self initWithIdentifier:identifier actions:actions
+        intentIdentifiers:intentIdentifiers
+        hiddenPreviewsBodyPlaceholder:placeholder
+        categorySummaryFormat:nil options:options];
+}
+- (id)initWithIdentifier:(NSString *)identifier
+                 actions:(NSArray *)actions
+       intentIdentifiers:(NSArray *)intentIdentifiers
+hiddenPreviewsBodyPlaceholder:(NSString *)placeholder
+   categorySummaryFormat:(NSString *)summaryFormat
+                 options:(NSUInteger)options {
+    self = [super init];
+    if (self) {
+        _identifier = identifier;
+        _actions = actions;
+        _intentIdentifiers = intentIdentifiers;
+        _hiddenPreviewsBodyPlaceholder = placeholder;
+        _categorySummaryFormat = summaryFormat;
+        _options = options;
+    }
+    return self;
+}
+- (NSString *)identifier { return _identifier; }
+- (NSArray *)actions { return _actions; }
+- (NSArray *)intentIdentifiers { return _intentIdentifiers; }
+- (NSString *)hiddenPreviewsBodyPlaceholder {
+    return _hiddenPreviewsBodyPlaceholder;
+}
+- (NSString *)categorySummaryFormat {
+    return _categorySummaryFormat;
+}
+- (NSUInteger)options { return _options; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UNNotificationCategory: identifier=%@ options=%lu>",
+        _identifier, (unsigned long)_options];
+}
+@end
