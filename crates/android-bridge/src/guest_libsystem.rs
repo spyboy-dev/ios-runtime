@@ -47746,6 +47746,179 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::HOST_REGISTER_WELL_KNOWN_MACH_VOUCHER_ATTR_MANAGER => {
+            // host_register_well_known_
+            // mach_voucher_attr_manager(
+            // host, manager, key): the
+            // well-known-key twin of
+            // host_register_mach_voucher_
+            // attr_manager. Keys 1..=8
+            // (ATM/BANK/PERSONA and kin);
+            // managers are not modelled,
+            // so a well-formed call is
+            // KERN_NOT_SUPPORTED, never a
+            // faked registration.
+            let (host, manager, key) =
+                (x[0] as u32, x[1] as u32, x[2] as u32);
+            let allocated = manager != 0 && cell
+                .borrow()
+                .libsys
+                .mach_ipc
+                .rights()
+                .is_allocated(manager);
+            let kr: u32 = if manager == 0
+                || !(1..=8).contains(&key)
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else if host
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else if !allocated {
+                15 // KERN_INVALID_NAME
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::HOST_REQUEST_NOTIFICATION => {
+            // host_request_notification(
+            // host_priv, notify_type,
+            // port). Types HOST_NOTIFY_
+            // CALENDAR_CHANGE (0) and
+            // CALENDAR_SET (1) only. No
+            // calendar-change source fires
+            // in the guest, so registering
+            // is honestly
+            // KERN_NOT_SUPPORTED rather
+            // than a notification that
+            // never arrives; a port name
+            // never allocated is
+            // KERN_INVALID_NAME.
+            let (host, kind, port) =
+                (x[0] as u32, x[1] as u32, x[2] as u32);
+            let allocated = port != 0 && cell
+                .borrow()
+                .libsys
+                .mach_ipc
+                .rights()
+                .is_allocated(port);
+            let kr: u32 = if kind > 1 || port == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if host
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else if !allocated {
+                15 // KERN_INVALID_NAME
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::HOST_SECURITY_CREATE_TASK_TOKEN
+        | f::HOST_SECURITY_SET_TASK_TOKEN => {
+            // host_security_create_task_
+            // token(host_security, task,
+            // sec_token, audit_token,
+            // &new_task) and host_security_
+            // set_task_token(host_security,
+            // task, sec_token,
+            // audit_token). Token-minting
+            // host security is not
+            // modelled (the guest is the
+            // one mobile task), so a
+            // well-formed call is
+            // KERN_NOT_SUPPORTED with the
+            // out slot untouched, never a
+            // faked task port.
+            let (host, task, outp) =
+                (x[0] as u32, x[1] as u32, x[4]);
+            let kr: u32 = if index
+                == f::HOST_SECURITY_CREATE_TASK_TOKEN
+                && outp == 0
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else if host
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::HOST_SET_MULTIUSER_CONFIG_FLAGS => {
+            // host_set_multiuser_config_
+            // flags(host_priv, flags):
+            // stores the config word
+            // host_get_multiuser_config_
+            // flags reads back. The flags
+            // alone do not enable
+            // multiuser mode.
+            let (host, flags) = (x[0] as u32, x[1] as u32);
+            let kr: u32 = if host
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                cell.borrow_mut()
+                    .libsys
+                    .multiuser_config_flags = flags;
+                0
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::HOST_SET_SPECIAL_PORT => {
+            // host_set_special_port(
+            // host_priv, which, port):
+            // ids 4..=28 land in the table
+            // host_get_special_port reads;
+            // MACH_PORT_NULL clears. The
+            // host/priv/io-master ids
+            // 1..=3 are kernel-owned and
+            // refuse with
+            // KERN_INVALID_ARGUMENT, as do
+            // ids past the table; a port
+            // name never allocated is
+            // KERN_INVALID_NAME.
+            let (host, which, port) =
+                (x[0] as u32, x[1] as u32, x[2] as u32);
+            let allocated = port == 0 || cell
+                .borrow()
+                .libsys
+                .mach_ipc
+                .rights()
+                .is_allocated(port);
+            let kr: u32 = if !(4..=28).contains(&which) {
+                4 // KERN_INVALID_ARGUMENT
+            } else if host
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else if !allocated {
+                15 // KERN_INVALID_NAME
+            } else {
+                let mut state = cell.borrow_mut();
+                if port == 0 {
+                    state
+                        .libsys
+                        .special_ports
+                        .remove(&which);
+                } else {
+                    state
+                        .libsys
+                        .special_ports
+                        .insert(which, port);
+                }
+                0
+            };
+            ret(gate, u64::from(kr));
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -84221,7 +84394,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -84583,7 +84756,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -84970,7 +85143,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -85327,7 +85500,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -85474,7 +85647,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -85682,7 +85855,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+                   f::HOST_SET_SPECIAL_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -85980,7 +86153,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+                   f::HOST_SET_SPECIAL_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86392,7 +86565,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+                   f::HOST_SET_SPECIAL_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86685,7 +86858,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86929,7 +87102,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+                   f::HOST_SET_SPECIAL_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87078,7 +87251,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87299,7 +87472,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+                   f::HOST_SET_SPECIAL_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87569,7 +87742,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87842,7 +88015,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88119,7 +88292,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88407,7 +88580,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88758,7 +88931,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89196,7 +89369,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89514,7 +89687,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89788,7 +89961,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90090,7 +90263,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90454,7 +90627,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90746,7 +90919,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91026,7 +91199,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91266,7 +91439,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -91548,7 +91721,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91770,7 +91943,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER);
+                   f::HOST_SET_SPECIAL_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91967,5 +92140,219 @@ mod tests {
             f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER,
             [9999, u64::from(io_main), 0, out,
              0, 0, 0, 0, 0]), 22);
+    }
+
+    #[test]
+    fn host_register_well_known_mach_voucher_attr_manager_host_request_notification_host_security_create_task_token_host_security_set_task_token_host_set_multiuser_config_flags_host_set_special_port_guest_round_trip() {
+        // Well-known voucher manager,
+        // host notification and task
+        // token minting are honestly
+        // KERN_NOT_SUPPORTED; multiuser
+        // flags and special ports
+        // round-trip through their
+        // getters for real.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_host_register_well_known_mach_voucher_attr_manager",
+             f::HOST_REGISTER_WELL_KNOWN_MACH_VOUCHER_ATTR_MANAGER),
+            ("_host_request_notification",
+             f::HOST_REQUEST_NOTIFICATION),
+            ("_host_security_create_task_token",
+             f::HOST_SECURITY_CREATE_TASK_TOKEN),
+            ("_host_security_set_task_token",
+             f::HOST_SECURITY_SET_TASK_TOKEN),
+            ("_host_set_multiuser_config_flags",
+             f::HOST_SET_MULTIUSER_CONFIG_FLAGS),
+            ("_host_set_special_port",
+             f::HOST_SET_SPECIAL_PORT),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::HOST_SET_SPECIAL_PORT);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let u32_at = |core: &BridgeCore, at: u64| -> u32 {
+            u32::from_le_bytes(
+                core.read_bytes(at, 4)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        let host = u64::from(
+            darwin_kernel::mach_ipc::HOST_SELF_PORT,
+        );
+        let task = u64::from(
+            darwin_kernel::mach_ipc::TASK_SELF_PORT,
+        );
+        let out = core.data_alloc(64, 8);
+        // A real allocated port to
+        // register / install: io_main.
+        assert_eq!(call(
+            &mut core, f::HOST_GET_IO_MAIN,
+            [host, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let io_main = u64::from(u32_at(&core, out));
+        assert!(io_main != 0);
+        // Well-known manager: valid 46,
+        // bad key 4, stranger name 15,
+        // stranger host 22.
+        assert_eq!(call(
+            &mut core,
+            f::HOST_REGISTER_WELL_KNOWN_MACH_VOUCHER_ATTR_MANAGER,
+            [host, io_main, 1,
+             0, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(call(
+            &mut core,
+            f::HOST_REGISTER_WELL_KNOWN_MACH_VOUCHER_ATTR_MANAGER,
+            [host, io_main, 0,
+             0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(
+            &mut core,
+            f::HOST_REGISTER_WELL_KNOWN_MACH_VOUCHER_ATTR_MANAGER,
+            [host, io_main, 99,
+             0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(
+            &mut core,
+            f::HOST_REGISTER_WELL_KNOWN_MACH_VOUCHER_ATTR_MANAGER,
+            [host, 9999, 1, 0, 0, 0, 0, 0, 0]), 15);
+        assert_eq!(call(
+            &mut core,
+            f::HOST_REGISTER_WELL_KNOWN_MACH_VOUCHER_ATTR_MANAGER,
+            [9999, io_main, 1,
+             0, 0, 0, 0, 0, 0]), 22);
+        // Host notification: valid 46,
+        // bad type / null port 4,
+        // stranger name 15, host 22.
+        assert_eq!(call(
+            &mut core, f::HOST_REQUEST_NOTIFICATION,
+            [host, 0, io_main,
+             0, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(call(
+            &mut core, f::HOST_REQUEST_NOTIFICATION,
+            [host, 2, io_main,
+             0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(
+            &mut core, f::HOST_REQUEST_NOTIFICATION,
+            [host, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(
+            &mut core, f::HOST_REQUEST_NOTIFICATION,
+            [host, 0, 9999, 0, 0, 0, 0, 0, 0]), 15);
+        assert_eq!(call(
+            &mut core, f::HOST_REQUEST_NOTIFICATION,
+            [9999, 0, io_main,
+             0, 0, 0, 0, 0, 0]), 22);
+        // Task tokens: valid 46 with
+        // out untouched, null out 4,
+        // stranger task 16, host 22.
+        core.write_bytes(out, &77u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core,
+            f::HOST_SECURITY_CREATE_TASK_TOKEN,
+            [host, task, 0, 0, out,
+             0, 0, 0, 0]), 46);
+        assert_eq!(u32_at(&core, out), 77);
+        assert_eq!(call(
+            &mut core,
+            f::HOST_SECURITY_CREATE_TASK_TOKEN,
+            [host, task, 0, 0, 0,
+             0, 0, 0, 0]), 4);
+        assert_eq!(call(
+            &mut core,
+            f::HOST_SECURITY_CREATE_TASK_TOKEN,
+            [host, 9999, 0, 0, out,
+             0, 0, 0, 0]), 16);
+        assert_eq!(call(
+            &mut core,
+            f::HOST_SECURITY_SET_TASK_TOKEN,
+            [host, task, 0, 0, 0,
+             0, 0, 0, 0]), 46);
+        assert_eq!(call(
+            &mut core,
+            f::HOST_SECURITY_SET_TASK_TOKEN,
+            [host, 9999, 0, 0, 0,
+             0, 0, 0, 0]), 16);
+        assert_eq!(call(
+            &mut core,
+            f::HOST_SECURITY_SET_TASK_TOKEN,
+            [9999, task, 0, 0, 0,
+             0, 0, 0, 0]), 22);
+        // Multiuser flags round-trip;
+        // mode itself stays off.
+        assert_eq!(call(
+            &mut core,
+            f::HOST_SET_MULTIUSER_CONFIG_FLAGS,
+            [host, 0x5, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core,
+            f::HOST_GET_MULTIUSER_CONFIG_FLAGS,
+            [host, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(u32_at(&core, out), 0x5);
+        assert_eq!(call(
+            &mut core, f::HOST_CHECK_MULTIUSER_MODE,
+            [host, 0, 0, 0, 0, 0, 0, 0, 0]), 5);
+        assert_eq!(call(
+            &mut core,
+            f::HOST_SET_MULTIUSER_CONFIG_FLAGS,
+            [9999, 0x5, 0, 0, 0, 0, 0, 0, 0]), 22);
+        // Special port round-trip:
+        // install io_main at id 7,
+        // read it back, clear to null;
+        // kernel-owned ids refuse.
+        assert_eq!(call(
+            &mut core, f::HOST_SET_SPECIAL_PORT,
+            [host, 7, io_main,
+             0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::HOST_GET_SPECIAL_PORT,
+            [host, 0, 7, out,
+             0, 0, 0, 0, 0]), 0);
+        assert_eq!(u64::from(u32_at(&core, out)),
+                   io_main);
+        assert_eq!(call(
+            &mut core, f::HOST_SET_SPECIAL_PORT,
+            [host, 7, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::HOST_GET_SPECIAL_PORT,
+            [host, 0, 7, out,
+             0, 0, 0, 0, 0]), 0);
+        assert_eq!(u32_at(&core, out), 0);
+        for which in [1u64, 2, 3, 29] {
+            assert_eq!(call(
+                &mut core, f::HOST_SET_SPECIAL_PORT,
+                [host, which, io_main,
+                 0, 0, 0, 0, 0, 0]), 4);
+        }
+        assert_eq!(call(
+            &mut core, f::HOST_SET_SPECIAL_PORT,
+            [host, 7, 9999, 0, 0, 0, 0, 0, 0]), 15);
+        assert_eq!(call(
+            &mut core, f::HOST_SET_SPECIAL_PORT,
+            [9999, 7, io_main,
+             0, 0, 0, 0, 0, 0]), 22);
     }
 }
