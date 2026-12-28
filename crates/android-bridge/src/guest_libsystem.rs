@@ -5768,7 +5768,21 @@ pub mod libsys_fn {
     pub const LDEXPL: u32 = 2214;
     pub const LGAMMA: u32 = 2215;
     pub const LGAMMAF: u32 = 2216;
-    pub const LAST: u32 = 2216;
+    // Next named family in registry
+    // order past lgammaf, re-verified
+    // registry-only and unwired
+    // (lgamma_r/lgammaf_r and link/
+    // linkat already wired): lgammal,
+    // lgammal_r, lio_listio, llrint,
+    // llrintf, llrintl. Handlers
+    // follow next; nothing faked.
+    pub const LGAMMAL: u32 = 2217;
+    pub const LGAMMAL_R: u32 = 2218;
+    pub const LIO_LISTIO: u32 = 2219;
+    pub const LLRINT: u32 = 2220;
+    pub const LLRINTF: u32 = 2221;
+    pub const LLRINTL: u32 = 2222;
+    pub const LAST: u32 = 2222;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7272,6 +7286,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_ldexpl" => f::LDEXPL,
         "_lgamma" => f::LGAMMA,
         "_lgammaf" => f::LGAMMAF,
+        "_lgammal" => f::LGAMMAL,
+        "_lgammal_r" => f::LGAMMAL_R,
+        "_lio_listio" => f::LIO_LISTIO,
+        "_llrint" => f::LLRINT,
+        "_llrintf" => f::LLRINTF,
+        "_llrintl" => f::LLRINTL,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
