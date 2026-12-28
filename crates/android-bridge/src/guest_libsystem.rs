@@ -951,9 +951,9 @@ pub mod libsys_fn {
     // moves: wait/waitpid/wait3/wait4 had no
     // symbol alias and answered ENOSYS. The guest
     // is one process and nothing on this bridge
-    // creates a child (fork, vfork,
-    // posix_spawn and system stay unmapped and
-    // popen answers ENOSYS), so
+    // creates a child (fork, vfork and
+    // system stay unmapped and posix_spawn
+    // and popen answer ENOSYS), so
     // the honest answer is the kernel's own for a
     // childless process: -1 with ECHILD, status
     // and rusage untouched, WNOHANG included (0
@@ -3690,8 +3690,9 @@ pub mod libsys_fn {
     // exits, the child setsids, chdirs to / unless
     // nochdir, and redirects 0/1/2 to /dev/null
     // unless noclose. The guest is one process
-    // with no fork (fork/vfork/posix_spawn stay
-    // unmapped ENOSYS, wait answers ECHILD), so
+    // with no fork (fork/vfork stay unmapped
+    // and posix_spawn answers ENOSYS, wait
+    // answers ECHILD), so
     // there is no parent to exit and no child to
     // detach. Returning 0 in place would fake a
     // daemon the caller then trusts (pid files,
@@ -8826,6 +8827,65 @@ struct PtyChan {
     holders: [usize; 2],
 }
 
+/// One recorded posix_spawn file
+/// action, in add order. Actions
+/// are recorded exactly as added;
+/// posix_spawn itself answers
+/// ENOSYS (no child process), so
+/// no action is ever applied to a
+/// child, stated at POSIX_SPAWN.
+#[derive(Clone, Debug, PartialEq)]
+enum SpawnFileAction {
+    Open { fd: i32, path: String, flags: i32, mode: i32 },
+    Close { fd: i32 },
+    Dup2 { from: i32, to: i32 },
+    Chdir { path: String },
+    Fchdir { fd: i32 },
+    Inherit { fd: i32 },
+}
+
+/// posix_spawnattr_t contents:
+/// flags/pgroup/signal sets/sched
+/// pair the getters read back,
+/// binpref and archpref cpu lists
+/// (kept in sync by their
+/// setters), audit-session and
+/// exception ports, CSM flags.
+/// Defaults are the guest model:
+/// no flags, pgroup 0, empty
+/// signal sets and cpu lists,
+/// SCHED_OTHER (1) at priority 31.
+#[derive(Clone, Debug)]
+struct SpawnAttr {
+    flags: u16,
+    pgroup: i32,
+    sigdefault: u32,
+    sigmask: u32,
+    sched_priority: i32,
+    sched_policy: i32,
+    binpref: Vec<i32>,
+    archpref: Vec<(i32, i32)>,
+    audit_session_port: u32,
+    exception_ports: Vec<(u32, u32, i32, i32)>,
+    csm_flags: u32,
+}
+
+impl Default for SpawnAttr {
+    fn default() -> Self {
+        Self {
+            flags: 0, pgroup: 0,
+            sigdefault: 0, sigmask: 0,
+            sched_priority: 31,
+            sched_policy: 1,
+            binpref: Vec::new(),
+            archpref: Vec::new(),
+            audit_session_port: 0,
+            exception_ports: Vec::new(),
+            csm_flags: 0,
+        }
+    }
+}
+
 /// One fmemopen stream: a fixed-size guest
 /// buffer mirrored host-side. `data` is the
 /// whole buffer, `len` the logical end reads
@@ -10448,6 +10508,13 @@ pub struct LibSysState {
     /// 31 until setscheduler/setparam move them.
     sched_policy: i32,
     sched_priority: i32,
+    /// Live posix_spawn file-action
+    /// lists and spawn attributes by
+    /// guest heap handle; see
+    /// POSIX_SPAWN.
+    spawn_file_actions:
+        HashMap<u64, Vec<SpawnFileAction>>,
+    spawn_attrs: HashMap<u64, SpawnAttr>,
     /// pthread_setconcurrency level, 0 (system
     /// default) until set; moves nothing else.
     pthread_concurrency: i32,
@@ -10949,6 +11016,8 @@ impl LibSysState {
             regex_compiled: HashMap::new(),
             sched_policy: 1,
             sched_priority: 31,
+            spawn_file_actions: HashMap::new(),
+            spawn_attrs: HashMap::new(),
             pthread_concurrency: 0,
             processor_ports: [0; 4],
             processor_set_port: 0,
@@ -44591,6 +44660,24 @@ fn write_cmtime_range(core: &mut BridgeCore, addr: u64, start: CmTime, duration:
     write_cmtime(core, addr + 24, duration);
 }
 
+/// The opaque handle behind a
+/// posix_spawnattr_t* /
+/// posix_spawn_file_actions_t*
+/// argument: the guest variable
+/// the init call filled. NULL
+/// pointer, NULL handle and an
+/// unreadable slot are all None;
+/// callers answer EINVAL, the
+/// spawn family's invalid-attr
+/// error, and check the handle
+/// against the live map.
+fn spawn_handle(core: &BridgeCore, addr: u64) -> Option<u64> {
+    if addr == 0 {
+        return None;
+    }
+    core.read_u64(addr).ok().filter(|h| *h != 0)
+}
+
 fn call_libsys_fn_tail(
     cell: &HleCell,
     core: &mut BridgeCore,
@@ -55230,6 +55317,111 @@ fn call_libsys_fn_tail(
                 },
             );
             ret_i64(gate, master as i64);
+        }
+        f::POSIX_SPAWN => {
+            // posix_spawn(pid, path,
+            // file_actions, attr, argv,
+            // envp): create a child
+            // running path. The guest
+            // is one process with no
+            // child creation, so a
+            // well-formed call returns
+            // ENOSYS as the error
+            // number itself, *pid
+            // untouched and no file
+            // action applied, stated,
+            // never a faked child pid.
+            // A NULL/empty path, or a
+            // file_actions/attr pointer
+            // naming no live object, is
+            // EINVAL first.
+            let path = read_cstr_lossy(core, x[1]);
+            let state = cell.borrow();
+            let actions_ok = x[2] == 0
+                || spawn_handle(core, x[2])
+                    .is_some_and(|h| state.libsys
+                        .spawn_file_actions.contains_key(&h));
+            let attr_ok = x[3] == 0
+                || spawn_handle(core, x[3])
+                    .is_some_and(|h| state.libsys
+                        .spawn_attrs.contains_key(&h));
+            if path.is_empty() || !actions_ok || !attr_ok {
+                ret_i64(gate, i64::from(EINVAL));
+            } else {
+                ret_i64(gate, i64::from(ENOSYS));
+            }
+        }
+        f::POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR_NP
+        | f::POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE
+        | f::POSIX_SPAWN_FILE_ACTIONS_ADDDUP2
+        | f::POSIX_SPAWN_FILE_ACTIONS_ADDFCHDIR_NP
+        | f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP => {
+            // The add* file actions:
+            // each records one action
+            // on the live list in add
+            // order and returns 0, or
+            // EINVAL for a pointer
+            // naming no live list, a
+            // negative fd, or (chdir) a
+            // NULL/empty path. Existence
+            // of the chdir path and the
+            // fds is not judged here:
+            // the real add calls only
+            // record, and the spawn
+            // that would judge them
+            // answers ENOSYS.
+            let path = read_cstr_lossy(core, x[1]);
+            let mut state = cell.borrow_mut();
+            let Some(handle) = spawn_handle(core, x[0])
+                .filter(|h| state.libsys
+                    .spawn_file_actions.contains_key(h))
+            else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            let action = match index {
+                f::POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR_NP => {
+                    if path.is_empty() {
+                        ret_i64(gate, i64::from(EINVAL));
+                        return Ok(());
+                    }
+                    SpawnFileAction::Chdir { path }
+                }
+                f::POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE => {
+                    if (x[1] as i32) < 0 {
+                        ret_i64(gate, i64::from(EINVAL));
+                        return Ok(());
+                    }
+                    SpawnFileAction::Close { fd: x[1] as i32 }
+                }
+                f::POSIX_SPAWN_FILE_ACTIONS_ADDDUP2 => {
+                    if (x[1] as i32) < 0 || (x[2] as i32) < 0 {
+                        ret_i64(gate, i64::from(EINVAL));
+                        return Ok(());
+                    }
+                    SpawnFileAction::Dup2 {
+                        from: x[1] as i32,
+                        to: x[2] as i32,
+                    }
+                }
+                f::POSIX_SPAWN_FILE_ACTIONS_ADDFCHDIR_NP => {
+                    if (x[1] as i32) < 0 {
+                        ret_i64(gate, i64::from(EINVAL));
+                        return Ok(());
+                    }
+                    SpawnFileAction::Fchdir { fd: x[1] as i32 }
+                }
+                _ => {
+                    if (x[1] as i32) < 0 {
+                        ret_i64(gate, i64::from(EINVAL));
+                        return Ok(());
+                    }
+                    SpawnFileAction::Inherit { fd: x[1] as i32 }
+                }
+            };
+            state.libsys.spawn_file_actions
+                .get_mut(&handle).unwrap().push(action);
+            ret(gate, 0);
         }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
@@ -68742,7 +68934,6 @@ mod tests {
         for symbol in [
             "_fork",
             "_vfork",
-            "_posix_spawn",
             "_system",
             "_waitid",
         ] {
@@ -84602,7 +84793,7 @@ mod tests {
         // The premise stays true: no child maker,
         // and closefrom is not a registry symbol.
         for symbol in ["_fork", "_vfork",
-                       "_posix_spawn", "_closefrom"] {
+                       "_closefrom"] {
             assert_eq!(libsys_fn_for_symbol(symbol),
                        None, "{symbol}");
         }
@@ -93166,7 +93357,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_OPENPT);
+                   f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -93464,7 +93655,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_OPENPT);
+                   f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -93876,7 +94067,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_OPENPT);
+                   f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -94413,7 +94604,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_OPENPT);
+                   f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94783,7 +94974,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_OPENPT);
+                   f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99254,7 +99445,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_OPENPT);
+                   f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -101097,7 +101288,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_OPENPT);
+                   f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -101457,7 +101648,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_OPENPT);
+                   f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101872,7 +102063,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_OPENPT);
+                   f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101993,7 +102184,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_OPENPT);
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102091,7 +102282,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_OPENPT);
+                   f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102276,7 +102467,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_OPENPT);
+                   f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102400,7 +102591,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_OPENPT);
+                   f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102522,7 +102713,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_OPENPT);
+                   f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102655,7 +102846,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::POSIX_OPENPT);
+                   f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103317,7 +103508,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_OPENPT);
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103875,7 +104066,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_OPENPT);
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103983,7 +104174,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_OPENPT);
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104079,7 +104270,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_OPENPT);
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104243,7 +104434,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_OPENPT);
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104552,7 +104743,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_OPENPT);
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -104731,7 +104922,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_OPENPT);
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -104891,7 +105082,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_OPENPT);
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -105019,7 +105210,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_OPENPT);
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -105130,7 +105321,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_OPENPT);
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -105287,7 +105478,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::POSIX_OPENPT);
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -105645,7 +105836,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::POSIX_OPENPT);
+        assert_eq!(f::LAST, f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -105761,7 +105952,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::POSIX_OPENPT);
+        assert_eq!(f::LAST, f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -105866,10 +106057,10 @@ mod tests {
             [addr, 32768, 5, 0, 0, 0, 0, 0, 0]),
             i64::from(EINVAL));
         assert_eq!(call(&mut core, f::POSIX_MADVISE,
-            [addr + 1, 4096, 0, 0, 0, 0, 0, 0]),
+            [addr + 1, 4096, 0, 0, 0, 0, 0, 0, 0]),
             i64::from(EINVAL));
         assert_eq!(call(&mut core, f::POSIX_MADVISE,
-            [0xdead_0000, 4096, 0, 0, 0, 0, 0, 0]),
+            [0xdead_0000, 4096, 0, 0, 0, 0, 0, 0, 0]),
             i64::from(ENOMEM));
         // posix_openpt: O_RDWR master
         // fd, writes queue, empty
@@ -105890,6 +106081,115 @@ mod tests {
                 [flags, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
             assert_eq!(errno(&mut core), EINVAL);
         }
+    }
+
+    #[test]
+    fn posix_spawn_file_actions_addchdir_addclose_adddup2_addfchdir_addinherit_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_posix_spawn", f::POSIX_SPAWN),
+            ("_posix_spawn_file_actions_addchdir_np",
+             f::POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR_NP),
+            ("_posix_spawn_file_actions_addclose",
+             f::POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE),
+            ("_posix_spawn_file_actions_adddup2",
+             f::POSIX_SPAWN_FILE_ACTIONS_ADDDUP2),
+            ("_posix_spawn_file_actions_addfchdir_np",
+             f::POSIX_SPAWN_FILE_ACTIONS_ADDFCHDIR_NP),
+            ("_posix_spawn_file_actions_addinherit_np",
+             f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        // Seed a live file-actions
+        // list exactly as init (next
+        // batch) leaves one.
+        let slot = core.data_alloc(8, 8);
+        let handle = core.data_alloc(64, 8);
+        core.write_u64(slot, handle);
+        cell.borrow_mut().libsys.spawn_file_actions
+            .insert(handle, Vec::new());
+        let dir = write_cstr(&mut core, "/tmp");
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR_NP,
+            [slot, dir, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE,
+            [slot, 7, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDDUP2,
+            [slot, 7, 1, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDFCHDIR_NP,
+            [slot, 9, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP,
+            [slot, 10, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(
+            cell.borrow().libsys.spawn_file_actions[&handle],
+            vec![
+                SpawnFileAction::Chdir { path: "/tmp".into() },
+                SpawnFileAction::Close { fd: 7 },
+                SpawnFileAction::Dup2 { from: 7, to: 1 },
+                SpawnFileAction::Fchdir { fd: 9 },
+                SpawnFileAction::Inherit { fd: 10 },
+            ]);
+        for (index, x) in [
+            (f::POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE,
+             [slot, u64::MAX, 0, 0, 0, 0, 0, 0, 0]),
+            (f::POSIX_SPAWN_FILE_ACTIONS_ADDDUP2,
+             [slot, 1, u64::MAX, 0, 0, 0, 0, 0, 0]),
+            (f::POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR_NP,
+             [slot, 0, 0, 0, 0, 0, 0, 0, 0]),
+            (f::POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE,
+             [0, 1, 0, 0, 0, 0, 0, 0, 0]),
+            (f::POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE,
+             [0xdead_0000, 1, 0, 0, 0, 0, 0, 0, 0]),
+        ] {
+            assert_eq!(call(&mut core, index, x),
+                       i64::from(EINVAL));
+        }
+        assert_eq!(cell.borrow().libsys
+            .spawn_file_actions[&handle].len(), 5);
+        // posix_spawn: well-formed is
+        // ENOSYS with *pid untouched,
+        // malformed is EINVAL.
+        let pidp = core.data_alloc(8, 8);
+        core.write_u64(pidp, 0x1234);
+        let path = write_cstr(&mut core, "/bin/echo");
+        assert_eq!(call(&mut core, f::POSIX_SPAWN,
+            [pidp, path, slot, 0, 0, 0, 0, 0, 0]),
+            i64::from(ENOSYS));
+        assert_eq!(call(&mut core, f::POSIX_SPAWN,
+            [pidp, path, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(ENOSYS));
+        assert_eq!(call(&mut core, f::POSIX_SPAWN,
+            [pidp, 0, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::POSIX_SPAWN,
+            [pidp, path, 0xdead_0000, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::POSIX_SPAWN,
+            [pidp, path, 0, 0xdead_0000, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(core.read_u64(pidp).unwrap(), 0x1234);
     }
 
 }
