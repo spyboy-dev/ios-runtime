@@ -547,6 +547,155 @@ impl UNNotificationResponse {
     }
 }
 
+
+/// A `UNNotificationServiceExtension`: the last request
+/// identifier it was handed and whether its time expired,
+/// held real. No extension process is launched and no
+/// notification is delivered or modified.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UNNotificationServiceExtension {
+    last_request_identifier: Option<String>,
+    time_expired: bool,
+}
+
+impl UNNotificationServiceExtension {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn did_receive_notification_request(
+        &mut self,
+        request_identifier: Option<&str>,
+    ) {
+        self.last_request_identifier =
+            request_identifier.map(str::to_string);
+    }
+
+    pub fn service_extension_time_will_expire(&mut self) {
+        self.time_expired = true;
+    }
+
+    pub fn last_request_identifier(&self) -> Option<&str> {
+        self.last_request_identifier.as_deref()
+    }
+    pub fn time_expired(&self) -> bool { self.time_expired }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNNotificationServiceExtension: last={:?} expired={}>",
+            self.last_request_identifier, self.time_expired
+        )
+    }
+}
+
+/// A `UNNotificationSettings`: authorization and per-feature
+/// setting enum values held real as supplied. Zero is
+/// notDetermined / notSupported / none. No system settings
+/// are read and no authorization is requested or faked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UNNotificationSettings {
+    authorization_status: i64,
+    alert_setting: i64,
+    alert_style: i64,
+    badge_setting: i64,
+    sound_setting: i64,
+    lock_screen_setting: i64,
+    notification_center_setting: i64,
+    car_play_setting: i64,
+    critical_alert_setting: i64,
+    announcement_setting: i64,
+    time_sensitive_setting: i64,
+    scheduled_delivery_setting: i64,
+    direct_messages_setting: i64,
+    show_previews_setting: i64,
+    provides_app_notification_settings: bool,
+}
+
+impl UNNotificationSettings {
+    pub fn new() -> Self { Self::default() }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_values(
+        authorization_status: i64,
+        alert_setting: i64,
+        alert_style: i64,
+        badge_setting: i64,
+        sound_setting: i64,
+        lock_screen_setting: i64,
+        notification_center_setting: i64,
+        car_play_setting: i64,
+        critical_alert_setting: i64,
+        announcement_setting: i64,
+        time_sensitive_setting: i64,
+        scheduled_delivery_setting: i64,
+        direct_messages_setting: i64,
+        show_previews_setting: i64,
+        provides_app_notification_settings: bool,
+    ) -> Self {
+        Self {
+            authorization_status,
+            alert_setting,
+            alert_style,
+            badge_setting,
+            sound_setting,
+            lock_screen_setting,
+            notification_center_setting,
+            car_play_setting,
+            critical_alert_setting,
+            announcement_setting,
+            time_sensitive_setting,
+            scheduled_delivery_setting,
+            direct_messages_setting,
+            show_previews_setting,
+            provides_app_notification_settings,
+        }
+    }
+
+    pub fn authorization_status(&self) -> i64 {
+        self.authorization_status
+    }
+    pub fn alert_setting(&self) -> i64 { self.alert_setting }
+    pub fn alert_style(&self) -> i64 { self.alert_style }
+    pub fn badge_setting(&self) -> i64 { self.badge_setting }
+    pub fn sound_setting(&self) -> i64 { self.sound_setting }
+    pub fn lock_screen_setting(&self) -> i64 {
+        self.lock_screen_setting
+    }
+    pub fn notification_center_setting(&self) -> i64 {
+        self.notification_center_setting
+    }
+    pub fn car_play_setting(&self) -> i64 {
+        self.car_play_setting
+    }
+    pub fn critical_alert_setting(&self) -> i64 {
+        self.critical_alert_setting
+    }
+    pub fn announcement_setting(&self) -> i64 {
+        self.announcement_setting
+    }
+    pub fn time_sensitive_setting(&self) -> i64 {
+        self.time_sensitive_setting
+    }
+    pub fn scheduled_delivery_setting(&self) -> i64 {
+        self.scheduled_delivery_setting
+    }
+    pub fn direct_messages_setting(&self) -> i64 {
+        self.direct_messages_setting
+    }
+    pub fn show_previews_setting(&self) -> i64 {
+        self.show_previews_setting
+    }
+    pub fn provides_app_notification_settings(&self) -> bool {
+        self.provides_app_notification_settings
+    }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNNotificationSettings: authorization={} alert={} style={}>",
+            self.authorization_status, self.alert_setting,
+            self.alert_style
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -726,5 +875,45 @@ mod tests {
         let fresh = UNNotificationResponse::new();
         assert_eq!(fresh.notification_request_identifier(), None);
         assert_eq!(fresh.action_identifier(), None);
+    }
+
+    #[test]
+    fn notification_service_extension_and_settings_hold_real_values() {
+        let mut ext = UNNotificationServiceExtension::new();
+        assert_eq!(ext.last_request_identifier(), None);
+        assert!(!ext.time_expired());
+        ext.did_receive_notification_request(Some("req-1"));
+        assert_eq!(ext.last_request_identifier(), Some("req-1"));
+        ext.service_extension_time_will_expire();
+        assert!(ext.time_expired());
+        assert!(ext
+            .description()
+            .contains("UNNotificationServiceExtension"));
+
+        let settings = UNNotificationSettings::with_values(
+            2, 2, 1, 2, 1, 2, 2, 0, 1, 0, 2, 1, 0, 1, true,
+        );
+        assert_eq!(settings.authorization_status(), 2);
+        assert_eq!(settings.alert_setting(), 2);
+        assert_eq!(settings.alert_style(), 1);
+        assert_eq!(settings.badge_setting(), 2);
+        assert_eq!(settings.sound_setting(), 1);
+        assert_eq!(settings.lock_screen_setting(), 2);
+        assert_eq!(settings.notification_center_setting(), 2);
+        assert_eq!(settings.car_play_setting(), 0);
+        assert_eq!(settings.critical_alert_setting(), 1);
+        assert_eq!(settings.announcement_setting(), 0);
+        assert_eq!(settings.time_sensitive_setting(), 2);
+        assert_eq!(settings.scheduled_delivery_setting(), 1);
+        assert_eq!(settings.direct_messages_setting(), 0);
+        assert_eq!(settings.show_previews_setting(), 1);
+        assert!(settings.provides_app_notification_settings());
+        assert!(settings
+            .description()
+            .contains("UNNotificationSettings"));
+        let fresh = UNNotificationSettings::new();
+        assert_eq!(fresh.authorization_status(), 0);
+        assert_eq!(fresh.alert_setting(), 0);
+        assert!(!fresh.provides_app_notification_settings());
     }
 }

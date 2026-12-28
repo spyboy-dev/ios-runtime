@@ -470,3 +470,111 @@ hiddenPreviewsBodyPlaceholder:(NSString *)placeholder
         _notification, _actionIdentifier];
 }
 @end
+
+
+@implementation UNNotificationServiceExtension
+// Last request and expiry held real; the supplied
+// content is handed to the handler unchanged. No
+// extension process runs, nothing is delivered.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _lastRequest = nil;
+        _timeExpired = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (void)didReceiveNotificationRequest:
+        (UNNotificationRequest *)request
+    withContentHandler:
+        (UNNotificationContentHandler)contentHandler {
+    _lastRequest = request;
+    if (contentHandler && request) {
+        contentHandler([request content]);
+    }
+}
+- (void)serviceExtensionTimeWillExpire {
+    _timeExpired = YES;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UNNotificationServiceExtension: last=%@ expired=%d>",
+        _lastRequest, (int)_timeExpired];
+}
+@end
+
+@implementation UNNotificationSettings
+// Fresh values are the zero enums (notDetermined /
+// notSupported / none); no system settings are read
+// and no authorization is requested or faked.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _authorizationStatus = 0;
+        _alertSetting = 0;
+        _alertStyle = 0;
+        _badgeSetting = 0;
+        _soundSetting = 0;
+        _lockScreenSetting = 0;
+        _notificationCenterSetting = 0;
+        _carPlaySetting = 0;
+        _criticalAlertSetting = 0;
+        _announcementSetting = 0;
+        _timeSensitiveSetting = 0;
+        _scheduledDeliverySetting = 0;
+        _directMessagesSetting = 0;
+        _showPreviewsSetting = 0;
+        _providesAppNotificationSettings = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)authorizationStatus {
+    return _authorizationStatus;
+}
+- (NSInteger)alertSetting { return _alertSetting; }
+- (NSInteger)alertStyle { return _alertStyle; }
+- (NSInteger)badgeSetting { return _badgeSetting; }
+- (NSInteger)soundSetting { return _soundSetting; }
+- (NSInteger)lockScreenSetting {
+    return _lockScreenSetting;
+}
+- (NSInteger)notificationCenterSetting {
+    return _notificationCenterSetting;
+}
+- (NSInteger)carPlaySetting { return _carPlaySetting; }
+- (NSInteger)criticalAlertSetting {
+    return _criticalAlertSetting;
+}
+- (NSInteger)announcementSetting {
+    return _announcementSetting;
+}
+- (NSInteger)timeSensitiveSetting {
+    return _timeSensitiveSetting;
+}
+- (NSInteger)scheduledDeliverySetting {
+    return _scheduledDeliverySetting;
+}
+- (NSInteger)directMessagesSetting {
+    return _directMessagesSetting;
+}
+- (NSInteger)showPreviewsSetting {
+    return _showPreviewsSetting;
+}
+- (BOOL)providesAppNotificationSettings {
+    return _providesAppNotificationSettings;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UNNotificationSettings: authorization=%ld alert=%ld style=%ld>",
+        (long)_authorizationStatus, (long)_alertSetting,
+        (long)_alertStyle];
+}
+@end

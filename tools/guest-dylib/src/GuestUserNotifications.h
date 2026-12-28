@@ -257,4 +257,61 @@ hiddenPreviewsBodyPlaceholder:(NSString *)placeholder
 - (NSString *)description;
 @end
 
+
+typedef void (^UNNotificationContentHandler)(
+    UNNotificationContent *content);
+
+@interface UNNotificationServiceExtension : NSObject {
+@public
+    UNNotificationRequest *_lastRequest;
+    BOOL _timeExpired;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (void)didReceiveNotificationRequest:
+        (UNNotificationRequest *)request
+    withContentHandler:
+        (UNNotificationContentHandler)contentHandler;
+- (void)serviceExtensionTimeWillExpire;
+- (NSString *)description;
+@end
+
+@interface UNNotificationSettings : NSObject {
+@public
+    NSInteger _authorizationStatus;
+    NSInteger _alertSetting;
+    NSInteger _alertStyle;
+    NSInteger _badgeSetting;
+    NSInteger _soundSetting;
+    NSInteger _lockScreenSetting;
+    NSInteger _notificationCenterSetting;
+    NSInteger _carPlaySetting;
+    NSInteger _criticalAlertSetting;
+    NSInteger _announcementSetting;
+    NSInteger _timeSensitiveSetting;
+    NSInteger _scheduledDeliverySetting;
+    NSInteger _directMessagesSetting;
+    NSInteger _showPreviewsSetting;
+    BOOL _providesAppNotificationSettings;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)authorizationStatus;
+- (NSInteger)alertSetting;
+- (NSInteger)alertStyle;
+- (NSInteger)badgeSetting;
+- (NSInteger)soundSetting;
+- (NSInteger)lockScreenSetting;
+- (NSInteger)notificationCenterSetting;
+- (NSInteger)carPlaySetting;
+- (NSInteger)criticalAlertSetting;
+- (NSInteger)announcementSetting;
+- (NSInteger)timeSensitiveSetting;
+- (NSInteger)scheduledDeliverySetting;
+- (NSInteger)directMessagesSetting;
+- (NSInteger)showPreviewsSetting;
+- (BOOL)providesAppNotificationSettings;
+- (NSString *)description;
+@end
+
 #endif

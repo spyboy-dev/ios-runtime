@@ -40,6 +40,7 @@ pub use user_notifications::{
     UNNotificationAttributedMessageContext, UNNotificationCategory,
     UNNotificationContent, UNNotificationRequest,
     UNNotificationResponse,
+    UNNotificationServiceExtension, UNNotificationSettings,
     UNNotificationTrigger,
 };
 pub use visits::{CLVisit, CLVisitMonitor};
