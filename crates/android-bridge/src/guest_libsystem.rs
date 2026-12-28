@@ -8764,10 +8764,12 @@ pub struct LibSysState {
     netdb_servent: u64,
     netdb_protoent: u64,
     netdb_netent: u64,
+    netdb_rpcent: u64,
     hostent_cursor: usize,
     servent_cursor: usize,
     protoent_cursor: usize,
     netent_cursor: usize,
+    rpcent_cursor: usize,
     /// getusershell iteration cursor into the
     /// modelled /etc/shells and its static
     /// result buffer, allocated once; 0 until
@@ -9300,10 +9302,12 @@ impl LibSysState {
             netdb_servent: 0,
             netdb_protoent: 0,
             netdb_netent: 0,
+            netdb_rpcent: 0,
             hostent_cursor: 0,
             servent_cursor: 0,
             protoent_cursor: 0,
             netent_cursor: 0,
+            rpcent_cursor: 0,
             usershell_cursor: 0,
             usershell_addr: 0,
             pwent_cursor: 0,
@@ -22749,6 +22753,23 @@ const NETDB_SERVICES: &[(&str, &[&str], u16, &str)] = &[
     ("mqtt", &[], 1883, "tcp"),
 ];
 
+/// The modelled /etc/rpc table: (name,
+/// aliases, program number). Numbers are the
+/// real ONC RPC assignments the Darwin file
+/// carries.
+const NETDB_RPC: &[(&str, &[&str], i32)] = &[
+    ("portmapper", &["sunrpc", "rpcbind"], 100000),
+    ("rstatd", &["rstat"], 100001),
+    ("rusersd", &["rusers"], 100002),
+    ("nfs", &[], 100003),
+    ("ypserv", &[], 100004),
+    ("mountd", &["mount"], 100005),
+    ("ypbind", &[], 100007),
+    ("walld", &["wall"], 100008),
+    ("yppasswdd", &[], 100009),
+    ("sprayd", &["spray"], 100012),
+];
+
 /// The modelled /etc/protocols table: (name,
 /// aliases, protocol number). Numbers are the
 /// real IANA assignments; the uppercase alias
@@ -23048,6 +23069,27 @@ fn netdb_fill_protoent(
         libsys.netdb_protoent = core.data_alloc(24, 8);
     }
     let buf = libsys.netdb_protoent;
+    let name_addr = netdb_cstr(core, libsys, entry.0);
+    let aliases_addr = netdb_strvec(core, libsys, entry.1);
+    core.write_u64(buf, name_addr);
+    core.write_u64(buf + 8, aliases_addr);
+    put_bytes(core, buf + 16, &entry.2.to_le_bytes());
+    put_bytes(core, buf + 20, &0i32.to_le_bytes());
+    buf
+}
+
+/// Fill the static rpcent buffer (Darwin
+/// layout: r_name 0, r_aliases 8, r_number 16,
+/// size 24) and return its address.
+fn netdb_fill_rpcent(
+    core: &mut BridgeCore,
+    libsys: &mut LibSysState,
+    entry: &(&str, &[&str], i32),
+) -> u64 {
+    if libsys.netdb_rpcent == 0 {
+        libsys.netdb_rpcent = core.data_alloc(24, 8);
+    }
+    let buf = libsys.netdb_rpcent;
     let name_addr = netdb_cstr(core, libsys, entry.0);
     let aliases_addr = netdb_strvec(core, libsys, entry.1);
     core.write_u64(buf, name_addr);
@@ -38947,19 +38989,22 @@ fn call_libsys_fn_rest(
             }
             ret(gate, 0);
         }
-        f::ENDRPCENT | f::ETAP_TRACE_THREAD => {
+        f::ENDRPCENT => {
             // endrpcent closes the rpc
-            // iteration and
+            // iteration; the next
+            // getrpcent reopens from the
+            // top, as libSystem does.
+            let mut state = cell.borrow_mut();
+            state.libsys.rpcent_cursor = 0;
+            ret(gate, 0);
+        }
+        f::ETAP_TRACE_THREAD => {
             // etap_trace_thread is a
-            // private trace hook. No rpc
-            // iteration was ever opened
-            // (getrpcent/setrpcent are
-            // unwired) and no tracing
-            // backend exists, so both are
-            // the disabled/no-open no-op:
+            // private trace hook and no
+            // tracing backend exists, so
+            // it is the disabled no-op:
             // return with errno untouched,
-            // nothing recorded or closed
-            // is faked.
+            // nothing recorded is faked.
             ret(gate, 0);
         }
         f::ERFCL | f::ERFL => {
@@ -41800,6 +41845,212 @@ fn call_libsys_fn_rest(
                 put_bytes(core, x[1], &501u32.to_le_bytes());
                 put_bytes(core, x[2], &20u32.to_le_bytes());
                 ret(gate, 0);
+            }
+        }
+        f::GETPWUUID | f::GETPWUUID_R => {
+            // getpwuuid(uuid, pwd, buffer,
+            // bufsize, result) and its _r
+            // spelling: the reentrant
+            // passwd lookup by UUID. The
+            // one modelled user is mobile
+            // (uid 501, gid 20, the mbr_*
+            // UUID ending 0x1f5), so that
+            // UUID packs the real entry
+            // getpwuid publishes into the
+            // caller's buffer (104 bytes
+            // of strings) with *result =
+            // pwd. Any other UUID is not
+            // found: return 0 with
+            // *result NULL, the _r
+            // contract. NULL/unmapped
+            // uuid, pwd, buffer or result
+            // answers EFAULT and a short
+            // buffer ERANGE, both as the
+            // return value with errno set
+            // and *result NULL when it is
+            // writable.
+            const USER_UUID: [u8; 16] = [
+                0xff, 0xff, 0xee, 0xee, 0xdd, 0xdd,
+                0xcc, 0xcc, 0xbb, 0xbb, 0xaa, 0xaa,
+                0x00, 0x00, 0x01, 0xf5,
+            ];
+            let mut state = cell.borrow_mut();
+            let result_ok = x[4] != 0
+                && core.read_bytes(x[4], 8).is_ok();
+            let fail_r = |state: &mut HleState,
+                          core: &mut BridgeCore,
+                          gate: &mut DirectGate,
+                          e: i32| {
+                if result_ok {
+                    core.write_u64(x[4], 0);
+                }
+                state.libsys.set_errno(core, e);
+                ret_i64(gate, i64::from(e));
+            };
+            let uuid: Option<[u8; 16]> = if x[0] == 0 {
+                None
+            } else {
+                guest_bytes(core, x[0], 16)
+                    .try_into()
+                    .ok()
+            };
+            if uuid.is_none()
+                || x[1] == 0
+                || core.read_bytes(x[1], 72).is_err()
+                || x[2] == 0
+                || core.read_bytes(x[2], 1).is_err()
+                || !result_ok
+            {
+                fail_r(&mut state, core, gate, EFAULT);
+                return Ok(());
+            }
+            if uuid.unwrap() != USER_UUID {
+                core.write_u64(x[4], 0);
+                ret_i64(gate, 0);
+                return Ok(());
+            }
+            if (x[3] as usize) < 104 {
+                fail_r(&mut state, core, gate, ERANGE);
+                return Ok(());
+            }
+            let buf = x[2];
+            let name = buf;
+            let passwd = buf + 8;
+            let class = buf + 16;
+            let gecos = buf + 24;
+            let dir = buf + 40;
+            let shell = buf + 96;
+            write_cstr(core, name, "mobile", 8);
+            write_cstr(core, passwd, "*", 8);
+            write_cstr(core, class, "", 8);
+            write_cstr(core, gecos, "Mobile User", 16);
+            write_cstr(
+                core,
+                dir,
+                "/var/mobile/Containers/Data/Application/GuestApp",
+                56,
+            );
+            write_cstr(core, shell, "/bin/sh", 8);
+            core.write_u64(x[1], name);
+            core.write_u64(x[1] + 8, passwd);
+            core.write_u64(
+                x[1] + 16,
+                501 | (20u64 << 32),
+            );
+            core.write_u64(x[1] + 24, 0);
+            core.write_u64(x[1] + 32, class);
+            core.write_u64(x[1] + 40, gecos);
+            core.write_u64(x[1] + 48, dir);
+            core.write_u64(x[1] + 56, shell);
+            core.write_u64(x[1] + 64, 0);
+            core.write_u64(x[4], x[1]);
+            ret_i64(gate, 0);
+        }
+        f::GETRPCBYNAME | f::GETRPCBYNUMBER => {
+            // getrpcbyname(name) matches
+            // the name or an alias;
+            // getrpcbynumber(number)
+            // matches the program number,
+            // over the modelled /etc/rpc
+            // table in the one static
+            // rpcent buffer. An unknown
+            // name/number answers NULL
+            // (h_errno is not set for
+            // rpc, the getprotobyname
+            // rule).
+            let found = if index == f::GETRPCBYNAME {
+                let name = if x[0] != 0 {
+                    read_cstr_lossy(core, x[0])
+                } else {
+                    String::new()
+                };
+                NETDB_RPC.iter().find(|entry| {
+                    entry.0.eq_ignore_ascii_case(&name)
+                        || entry
+                            .1
+                            .iter()
+                            .any(|a| a.eq_ignore_ascii_case(&name))
+                })
+            } else {
+                let number = x[0] as i32;
+                NETDB_RPC
+                    .iter()
+                    .find(|entry| entry.2 == number)
+            };
+            let mut state = cell.borrow_mut();
+            match found {
+                Some(entry) => {
+                    let buf = netdb_fill_rpcent(
+                        core,
+                        &mut state.libsys,
+                        entry,
+                    );
+                    ret(gate, buf);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::GETRPCENT => {
+            // getrpcent(): next modelled
+            // /etc/rpc entry in the static
+            // buffer, NULL at the end;
+            // endrpcent rewinds.
+            let mut state = cell.borrow_mut();
+            let cursor = state.libsys.rpcent_cursor;
+            match NETDB_RPC.get(cursor) {
+                Some(entry) => {
+                    state.libsys.rpcent_cursor = cursor + 1;
+                    let buf = netdb_fill_rpcent(
+                        core,
+                        &mut state.libsys,
+                        entry,
+                    );
+                    ret(gate, buf);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::GETSGROUPS_NP => {
+            // getsgroups_np(groups, max):
+            // the supplementary group set,
+            // guest_groups without the
+            // primary egid 20 (everyone
+            // 12, localaccounts 61), the
+            // same identity getgroups
+            // publishes. max 0 answers the
+            // count alone, a negative max
+            // or one too small is -1
+            // EINVAL and a NULL array
+            // with room claimed is -1
+            // EFAULT, the getgroups rule.
+            let mut state = cell.borrow_mut();
+            let groups: Vec<u32> = state
+                .libsys
+                .guest_groups
+                .iter()
+                .copied()
+                .filter(|gid| *gid != 20)
+                .collect();
+            let max = x[1] as i32;
+            let count = groups.len() as i32;
+            if max < 0 || (max > 0 && max < count) {
+                fail(core, &mut state, gate, EINVAL);
+            } else if max == 0 {
+                ret_i64(gate, i64::from(count));
+            } else if x[0] == 0
+                || core
+                    .read_bytes(x[0], groups.len() * 4)
+                    .is_err()
+            {
+                fail(core, &mut state, gate, EFAULT);
+            } else {
+                let mut bytes = Vec::new();
+                for gid in &groups {
+                    bytes
+                        .extend_from_slice(&gid.to_le_bytes());
+                }
+                put_bytes(core, x[0], &bytes);
+                ret_i64(gate, i64::from(count));
             }
         }
         // --- strings ---
@@ -83021,7 +83272,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETPEEREID);
+        assert_eq!(f::LAST, f::GETSGROUPS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -83383,7 +83634,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETPEEREID);
+        assert_eq!(f::LAST, f::GETSGROUPS_NP);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -83770,7 +84021,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETPEEREID);
+        assert_eq!(f::LAST, f::GETSGROUPS_NP);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -84127,7 +84378,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETPEEREID);
+        assert_eq!(f::LAST, f::GETSGROUPS_NP);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -84274,7 +84525,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETPEEREID);
+        assert_eq!(f::LAST, f::GETSGROUPS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -84482,7 +84733,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETPEEREID);
+                   f::GETSGROUPS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -84780,7 +85031,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETPEEREID);
+                   f::GETSGROUPS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -85192,7 +85443,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETPEEREID);
+                   f::GETSGROUPS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -85485,7 +85736,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETPEEREID);
+        assert_eq!(f::LAST, f::GETSGROUPS_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -85729,7 +85980,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETPEEREID);
+                   f::GETSGROUPS_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -85878,7 +86129,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETPEEREID);
+        assert_eq!(f::LAST, f::GETSGROUPS_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86099,7 +86350,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETPEEREID);
+                   f::GETSGROUPS_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86369,7 +86620,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETPEEREID);
+        assert_eq!(f::LAST, f::GETSGROUPS_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86642,7 +86893,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::GETPEEREID);
+        assert_eq!(f::LAST, f::GETSGROUPS_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86919,7 +87170,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::GETPEEREID);
+        assert_eq!(f::LAST, f::GETSGROUPS_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87207,7 +87458,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::GETPEEREID);
+        assert_eq!(f::LAST, f::GETSGROUPS_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87558,7 +87809,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::GETPEEREID);
+        assert_eq!(f::LAST, f::GETSGROUPS_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87996,7 +88247,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::GETPEEREID);
+        assert_eq!(f::LAST, f::GETSGROUPS_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88314,7 +88565,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::GETPEEREID);
+        assert_eq!(f::LAST, f::GETSGROUPS_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88588,7 +88839,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::GETPEEREID);
+        assert_eq!(f::LAST, f::GETSGROUPS_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88890,7 +89141,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETPEEREID);
+        assert_eq!(f::LAST, f::GETSGROUPS_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89254,7 +89505,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETPEEREID);
+        assert_eq!(f::LAST, f::GETSGROUPS_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89546,7 +89797,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETPEEREID);
+        assert_eq!(f::LAST, f::GETSGROUPS_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89801,5 +90052,227 @@ mod tests {
             &mut core, f::GETPASS,
             [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
         assert_eq!(errno(&mut core), ENOTTY);
+    }
+
+    #[test]
+    fn getpwuuid_getpwuuid_r_getrpcbyname_getrpcbynumber_getrpcent_getsgroups_np_guest_round_trip() {
+        // getpwuuid packs mobile for
+        // the mbr user UUID, the rpc
+        // trio reads the modelled
+        // /etc/rpc table, and
+        // getsgroups_np answers the
+        // supplementary set.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_getpwuuid", f::GETPWUUID),
+            ("_getpwuuid_r", f::GETPWUUID_R),
+            ("_getrpcbyname", f::GETRPCBYNAME),
+            ("_getrpcbynumber", f::GETRPCBYNUMBER),
+            ("_getrpcent", f::GETRPCENT),
+            ("_getsgroups_np", f::GETSGROUPS_NP),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let read_str = |core: &BridgeCore,
+                        at: u64|
+         -> String {
+            let bytes =
+                core.read_bytes(at, 64).unwrap();
+            let end = bytes
+                .iter()
+                .position(|b| *b == 0)
+                .unwrap();
+            String::from_utf8(
+                bytes[..end].to_vec(),
+            )
+            .unwrap()
+        };
+        let i32_at = |core: &BridgeCore, at: u64| -> i32 {
+            i32::from_le_bytes(
+                core.read_bytes(at, 4)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        // getpwuuid: mobile UUID packs
+        // the entry, *result = pwd.
+        let uuid_at = core.data_alloc(16, 8);
+        core.write_bytes(uuid_at, &[
+            0xff, 0xff, 0xee, 0xee, 0xdd, 0xdd,
+            0xcc, 0xcc, 0xbb, 0xbb, 0xaa, 0xaa,
+            0x00, 0x00, 0x01, 0xf5,
+        ]).unwrap();
+        let pwd = core.data_alloc(72, 8);
+        let buf = core.data_alloc(256, 8);
+        let result = core.data_alloc(8, 8);
+        assert_eq!(call(
+            &mut core, f::GETPWUUID,
+            [uuid_at, pwd, buf, 256, result,
+             0, 0, 0, 0]), 0);
+        assert_eq!(
+            core.read_u64(result).unwrap(), pwd);
+        assert_eq!(
+            read_str(
+                &core,
+                core.read_u64(pwd).unwrap()),
+            "mobile");
+        assert_eq!(i32_at(&core, pwd + 16), 501);
+        assert_eq!(i32_at(&core, pwd + 20), 20);
+        assert_eq!(
+            read_str(
+                &core,
+                core.read_u64(pwd + 56).unwrap()),
+            "/bin/sh");
+        // Unknown UUID: 0, *result NULL.
+        core.write_bytes(uuid_at, &[0u8; 16])
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::GETPWUUID_R,
+            [uuid_at, pwd, buf, 256, result,
+             0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(result).unwrap(), 0);
+        // Short buffer ERANGE, NULL
+        // uuid EFAULT, as return value.
+        core.write_bytes(uuid_at, &[
+            0xff, 0xff, 0xee, 0xee, 0xdd, 0xdd,
+            0xcc, 0xcc, 0xbb, 0xbb, 0xaa, 0xaa,
+            0x00, 0x00, 0x01, 0xf5,
+        ]).unwrap();
+        assert_eq!(call(
+            &mut core, f::GETPWUUID,
+            [uuid_at, pwd, buf, 16, result,
+             0, 0, 0, 0]), i64::from(ERANGE));
+        assert_eq!(errno(&mut core), ERANGE);
+        assert_eq!(core.read_u64(result).unwrap(), 0);
+        assert_eq!(call(
+            &mut core, f::GETPWUUID,
+            [0, pwd, buf, 256, result,
+             0, 0, 0, 0]), i64::from(EFAULT));
+        // getrpcbyname/number over the
+        // modelled table, alias hits.
+        let nfs = write_cstr(&mut core, "nfs");
+        let rpc = call(
+            &mut core, f::GETRPCBYNAME,
+            [nfs, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(rpc > 0, "{rpc}");
+        assert_eq!(
+            read_str(
+                &core,
+                core.read_u64(rpc as u64).unwrap()),
+            "nfs");
+        assert_eq!(
+            i32_at(&core, rpc as u64 + 16), 100003);
+        let alias = write_cstr(&mut core, "rpcbind");
+        let rpc2 = call(
+            &mut core, f::GETRPCBYNAME,
+            [alias, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            read_str(
+                &core,
+                core.read_u64(rpc2 as u64).unwrap()),
+            "portmapper");
+        assert_eq!(
+            i32_at(&core, rpc2 as u64 + 16), 100000);
+        let rpc3 = call(
+            &mut core, f::GETRPCBYNUMBER,
+            [100005, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            read_str(
+                &core,
+                core.read_u64(rpc3 as u64).unwrap()),
+            "mountd");
+        let nope = write_cstr(&mut core, "nope");
+        assert_eq!(call(
+            &mut core, f::GETRPCBYNAME,
+            [nope, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::GETRPCBYNUMBER,
+            [999999, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // getrpcent walks from the top,
+        // endrpcent rewinds.
+        let first = call(
+            &mut core, f::GETRPCENT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            read_str(
+                &core,
+                core.read_u64(first as u64).unwrap()),
+            "portmapper");
+        let second = call(
+            &mut core, f::GETRPCENT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            read_str(
+                &core,
+                core.read_u64(second as u64).unwrap()),
+            "rstatd");
+        call(&mut core, f::ENDRPCENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let again = call(
+            &mut core, f::GETRPCENT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            read_str(
+                &core,
+                core.read_u64(again as u64).unwrap()),
+            "portmapper");
+        // getsgroups_np: supplementary
+        // 12/61, count-only, judged.
+        let groups = core.data_alloc(64, 4);
+        assert_eq!(call(
+            &mut core, f::GETSGROUPS_NP,
+            [groups, 16, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(i32_at(&core, groups), 12);
+        assert_eq!(i32_at(&core, groups + 4), 61);
+        assert_eq!(call(
+            &mut core, f::GETSGROUPS_NP,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(
+            &mut core, f::GETSGROUPS_NP,
+            [groups, 1, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(
+            &mut core, f::GETSGROUPS_NP,
+            [0, 16, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call(
+            &mut core, f::GETSGROUPS_NP,
+            [groups, (-1i64) as u64,
+             0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
     }
 }
