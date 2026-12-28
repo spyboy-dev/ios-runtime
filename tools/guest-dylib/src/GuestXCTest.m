@@ -199,3 +199,53 @@
         @"<XCTMeasureOptions: iteration_count=%ld>", (long)_iterationCount];
 }
 @end
+
+@implementation XCTMemoryMetric
+// Sample count and peak bytes held real. No memory is sampled or measured.
+- (id)init {
+    self = [super init];
+    if (self) { _sampleCount = 0; _peakBytes = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)sampleCount { return _sampleCount; }
+- (void)setSampleCount:(NSUInteger)value {
+    _sampleCount = value;
+}
+- (NSInteger)peakBytes { return _peakBytes; }
+- (void)setPeakBytes:(NSInteger)value {
+    _peakBytes = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTMemoryMetric: sample_count=%lu>", (unsigned long)_sampleCount];
+}
+@end
+
+@implementation XCTOSSignpostMetric
+// Signpost count and subsystem count held real. No signpost is emitted or measured.
+- (id)init {
+    self = [super init];
+    if (self) { _signpostCount = 0; _subsystemCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)signpostCount { return _signpostCount; }
+- (void)setSignpostCount:(NSUInteger)value {
+    _signpostCount = value;
+}
+- (NSUInteger)subsystemCount { return _subsystemCount; }
+- (void)setSubsystemCount:(NSUInteger)value {
+    _subsystemCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTOSSignpostMetric: signpost_count=%lu>", (unsigned long)_signpostCount];
+}
+@end

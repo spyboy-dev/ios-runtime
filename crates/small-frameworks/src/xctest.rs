@@ -179,6 +179,50 @@ impl XCTMeasureOptions {
     }
 }
 
+/// A `XCTMemoryMetric`: sample count and peak bytes held real as set. No memory is sampled or measured.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct XCTMemoryMetric {
+    sample_count: usize,
+    peak_bytes: i64,
+}
+
+impl XCTMemoryMetric {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_sample_count(&mut self, value: usize) {
+        self.sample_count = value;
+    }
+    pub fn sample_count(&self) -> usize { self.sample_count }
+    pub fn set_peak_bytes(&mut self, value: i64) {
+        self.peak_bytes = value;
+    }
+    pub fn peak_bytes(&self) -> i64 { self.peak_bytes }
+    pub fn description(&self) -> String {
+        format!("<XCTMemoryMetric: sample_count={}>", self.sample_count)
+    }
+}
+
+/// A `XCTOSSignpostMetric`: signpost count and subsystem count held real as set. No signpost is emitted or measured.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct XCTOSSignpostMetric {
+    signpost_count: usize,
+    subsystem_count: usize,
+}
+
+impl XCTOSSignpostMetric {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_signpost_count(&mut self, value: usize) {
+        self.signpost_count = value;
+    }
+    pub fn signpost_count(&self) -> usize { self.signpost_count }
+    pub fn set_subsystem_count(&mut self, value: usize) {
+        self.subsystem_count = value;
+    }
+    pub fn subsystem_count(&self) -> usize { self.subsystem_count }
+    pub fn description(&self) -> String {
+        format!("<XCTOSSignpostMetric: signpost_count={}>", self.signpost_count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,5 +309,26 @@ mod tests {
         options.set_measure_count(3);
         assert_eq!(options.measure_count(), 3);
         assert!(options.description().contains("XCTMeasureOptions"));
+    }
+
+    #[test]
+    fn memory_metric_and_signpost_metric_hold_real_values() {
+        let mut metric = XCTMemoryMetric::new();
+        assert_eq!(metric.sample_count(), 0);
+        assert_eq!(metric.peak_bytes(), 0);
+        metric.set_sample_count(6);
+        assert_eq!(metric.sample_count(), 6);
+        metric.set_peak_bytes(1048576);
+        assert_eq!(metric.peak_bytes(), 1048576);
+        assert!(metric.description().contains("XCTMemoryMetric"));
+
+        let mut signpost = XCTOSSignpostMetric::new();
+        assert_eq!(signpost.signpost_count(), 0);
+        assert_eq!(signpost.subsystem_count(), 0);
+        signpost.set_signpost_count(7);
+        assert_eq!(signpost.signpost_count(), 7);
+        signpost.set_subsystem_count(2);
+        assert_eq!(signpost.subsystem_count(), 2);
+        assert!(signpost.description().contains("XCTOSSignpostMetric"));
     }
 }

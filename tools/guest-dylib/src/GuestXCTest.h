@@ -114,4 +114,32 @@
 - (NSString *)description;
 @end
 
+@interface XCTMemoryMetric : NSObject {
+@public
+    NSUInteger _sampleCount;
+    NSInteger _peakBytes;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)sampleCount;
+- (void)setSampleCount:(NSUInteger)value;
+- (NSInteger)peakBytes;
+- (void)setPeakBytes:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface XCTOSSignpostMetric : NSObject {
+@public
+    NSUInteger _signpostCount;
+    NSUInteger _subsystemCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)signpostCount;
+- (void)setSignpostCount:(NSUInteger)value;
+- (NSUInteger)subsystemCount;
+- (void)setSubsystemCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
 #endif

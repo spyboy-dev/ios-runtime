@@ -842,3 +842,5 @@ build_one xctexpectedfailure GateXCTExpectedFailureApp com.example.gate.xctexpec
 build_one xcthitchmetric GateXCTHitchMetricApp com.example.gate.xcthitchmetric arm64 "-framework XCTest"
 build_one xctissuereference GateXCTIssueReferenceApp com.example.gate.xctissuereference arm64 "-framework XCTest"
 build_one xctmeasureoptions GateXCTMeasureOptionsApp com.example.gate.xctmeasureoptions arm64 "-framework XCTest"
+build_one xctmemorymetric GateXCTMemoryMetricApp com.example.gate.xctmemorymetric arm64 "-framework XCTest"
+build_one xctossignpostmetric GateXCTOSSignpostMetricApp com.example.gate.xctossignpostmetric arm64 "-framework XCTest"
