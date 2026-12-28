@@ -314,4 +314,33 @@ typedef void (^UNNotificationContentHandler)(
 - (NSString *)description;
 @end
 
+
+@interface UNNotificationSound : NSObject {
+@public
+    NSString *_name;
+    BOOL _critical;
+    double _audioVolume;
+}
++ (UNNotificationSound *)defaultSound;
++ (UNNotificationSound *)soundNamed:(NSString *)name;
++ (UNNotificationSound *)criticalSoundNamed:(NSString *)name;
++ (UNNotificationSound *)criticalSoundNamed:(NSString *)name
+    withAudioVolume:(double)volume;
++ (UNNotificationSound *)defaultCriticalSound;
++ (UNNotificationSound *)
+    defaultCriticalSoundWithAudioVolume:(double)volume;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)name;
+- (BOOL)critical;
+- (double)audioVolume;
+- (NSString *)description;
+@end
+
+@interface UNPushNotificationTrigger : UNNotificationTrigger
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)description;
+@end
+
 #endif

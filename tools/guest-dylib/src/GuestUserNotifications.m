@@ -578,3 +578,82 @@ hiddenPreviewsBodyPlaceholder:(NSString *)placeholder
         (long)_alertStyle];
 }
 @end
+
+
+@implementation UNNotificationSound
+// Name, critical flag and volume held real as supplied,
+// volume clamped to 0..1; no sound is played.
++ (UNNotificationSound *)defaultSound {
+    return [[UNNotificationSound alloc] init];
+}
++ (UNNotificationSound *)soundNamed:(NSString *)name {
+    UNNotificationSound *sound =
+        [[UNNotificationSound alloc] init];
+    sound->_name = name;
+    return sound;
+}
++ (UNNotificationSound *)criticalSoundNamed:(NSString *)name {
+    return [UNNotificationSound criticalSoundNamed:name
+        withAudioVolume:1.0];
+}
++ (UNNotificationSound *)criticalSoundNamed:(NSString *)name
+    withAudioVolume:(double)volume {
+    UNNotificationSound *sound =
+        [UNNotificationSound soundNamed:name];
+    sound->_critical = YES;
+    if (volume < 0) volume = 0;
+    if (volume > 1) volume = 1;
+    sound->_audioVolume = volume;
+    return sound;
+}
++ (UNNotificationSound *)defaultCriticalSound {
+    return [UNNotificationSound criticalSoundNamed:nil];
+}
++ (UNNotificationSound *)
+    defaultCriticalSoundWithAudioVolume:(double)volume {
+    return [UNNotificationSound criticalSoundNamed:nil
+        withAudioVolume:volume];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _name = nil;
+        _critical = NO;
+        _audioVolume = 1.0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)name { return _name; }
+- (BOOL)critical { return _critical; }
+- (double)audioVolume { return _audioVolume; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UNNotificationSound: name=%@ critical=%d volume=%f>",
+        _name, (int)_critical, _audioVolume];
+}
+@end
+
+@implementation UNPushNotificationTrigger
+// A push trigger never repeats; no push is received
+// and no notification is scheduled.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _repeats = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UNPushNotificationTrigger: repeats=%d>",
+        (int)_repeats];
+}
+@end

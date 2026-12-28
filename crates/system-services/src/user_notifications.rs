@@ -696,6 +696,77 @@ impl UNNotificationSettings {
     }
 }
 
+
+/// A `UNNotificationSound`: name, critical flag and audio
+/// volume held real as supplied, volume clamped to
+/// 0.0..=1.0. No sound is played.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UNNotificationSound {
+    name: Option<String>,
+    critical: bool,
+    audio_volume: f32,
+}
+
+impl Default for UNNotificationSound {
+    fn default() -> Self {
+        Self { name: None, critical: false, audio_volume: 1.0 }
+    }
+}
+
+impl UNNotificationSound {
+    pub fn new() -> Self { Self::default() }
+    pub fn default_sound() -> Self { Self::default() }
+
+    pub fn with_name(name: Option<&str>) -> Self {
+        Self {
+            name: name.map(str::to_string),
+            ..Self::default()
+        }
+    }
+
+    pub fn critical_with_name_and_volume(
+        name: Option<&str>,
+        audio_volume: f32,
+    ) -> Self {
+        Self {
+            name: name.map(str::to_string),
+            critical: true,
+            audio_volume: audio_volume.clamp(0.0, 1.0),
+        }
+    }
+
+    pub fn name(&self) -> Option<&str> { self.name.as_deref() }
+    pub fn critical(&self) -> bool { self.critical }
+    pub fn audio_volume(&self) -> f32 { self.audio_volume }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNNotificationSound: name={:?} critical={} volume={}>",
+            self.name, self.critical, self.audio_volume
+        )
+    }
+}
+
+/// A `UNPushNotificationTrigger`: a trigger that never
+/// repeats, fired by a push the system delivers. No push
+/// is received and no notification is scheduled.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UNPushNotificationTrigger {
+    trigger: UNNotificationTrigger,
+}
+
+impl UNPushNotificationTrigger {
+    pub fn new() -> Self { Self::default() }
+    pub fn repeats(&self) -> bool { self.trigger.repeats() }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNPushNotificationTrigger: repeats={}>",
+            self.repeats()
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -915,5 +986,33 @@ mod tests {
         assert_eq!(fresh.authorization_status(), 0);
         assert_eq!(fresh.alert_setting(), 0);
         assert!(!fresh.provides_app_notification_settings());
+    }
+
+    #[test]
+    fn notification_sound_and_push_trigger_hold_real_values() {
+        let named = UNNotificationSound::with_name(Some("ding.aiff"));
+        assert_eq!(named.name(), Some("ding.aiff"));
+        assert!(!named.critical());
+        assert_eq!(named.audio_volume(), 1.0);
+        let critical = UNNotificationSound::critical_with_name_and_volume(
+            Some("alarm.aiff"), 0.5,
+        );
+        assert_eq!(critical.name(), Some("alarm.aiff"));
+        assert!(critical.critical());
+        assert_eq!(critical.audio_volume(), 0.5);
+        let clamped = UNNotificationSound::critical_with_name_and_volume(
+            None, 2.0,
+        );
+        assert_eq!(clamped.audio_volume(), 1.0);
+        let fresh = UNNotificationSound::default_sound();
+        assert_eq!(fresh.name(), None);
+        assert!(!fresh.critical());
+        assert!(fresh.description().contains("UNNotificationSound"));
+
+        let push = UNPushNotificationTrigger::new();
+        assert!(!push.repeats());
+        assert!(push
+            .description()
+            .contains("UNPushNotificationTrigger"));
     }
 }

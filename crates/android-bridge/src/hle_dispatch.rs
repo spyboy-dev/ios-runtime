@@ -1385,6 +1385,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "UNNotificationResponse" => "NSObject",
         "UNNotificationServiceExtension" => "NSObject",
         "UNNotificationSettings" => "NSObject",
+        "UNNotificationSound" => "NSObject",
+        "UNPushNotificationTrigger" => "UNNotificationTrigger",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",
