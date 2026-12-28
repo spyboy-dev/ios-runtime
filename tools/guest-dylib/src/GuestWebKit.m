@@ -1011,3 +1011,53 @@ static char gw_string_buffer[1024];
         @"<WKNavigationAction: navigation_type=%ld>", (long)_navigationType];
 }
 @end
+
+@implementation WKNavigationResponse
+// Main-frame and can-show-MIME flags held real. No response is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _isForMainFrame = NO; _canShowMimeType = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)isForMainFrame { return _isForMainFrame; }
+- (void)setIsForMainFrame:(BOOL)value {
+    _isForMainFrame = value;
+}
+- (BOOL)canShowMimeType { return _canShowMimeType; }
+- (void)setCanShowMimeType:(BOOL)value {
+    _canShowMimeType = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKNavigationResponse: is_for_main_frame=%d>", (int)_isForMainFrame];
+}
+@end
+
+@implementation WKOpenPanelParameters
+// Multiple-selection and directories flags held real. No panel is opened.
+- (id)init {
+    self = [super init];
+    if (self) { _allowsMultipleSelection = NO; _allowsDirectories = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)allowsMultipleSelection { return _allowsMultipleSelection; }
+- (void)setAllowsMultipleSelection:(BOOL)value {
+    _allowsMultipleSelection = value;
+}
+- (BOOL)allowsDirectories { return _allowsDirectories; }
+- (void)setAllowsDirectories:(BOOL)value {
+    _allowsDirectories = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKOpenPanelParameters: allows_multiple_selection=%d>", (int)_allowsMultipleSelection];
+}
+@end

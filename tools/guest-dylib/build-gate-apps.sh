@@ -810,3 +810,5 @@ build_one wkhttpcookiestore GateWKHTTPCookieStoreApp com.example.gate.wkhttpcook
 build_one wkimmersiveenvironment GateWKImmersiveEnvironmentApp com.example.gate.wkimmersiveenvironment arm64 "-framework WebKit"
 build_one wkjshandle GateWKJSHandleApp com.example.gate.wkjshandle arm64 "-framework WebKit"
 build_one wknavigationaction GateWKNavigationActionApp com.example.gate.wknavigationaction arm64 "-framework WebKit"
+build_one wknavigationresponse GateWKNavigationResponseApp com.example.gate.wknavigationresponse arm64 "-framework WebKit"
+build_one wkopenpanelparameters GateWKOpenPanelParametersApp com.example.gate.wkopenpanelparameters arm64 "-framework WebKit"

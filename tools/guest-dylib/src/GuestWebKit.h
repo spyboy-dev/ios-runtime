@@ -462,4 +462,32 @@ enum {
 - (NSString *)description;
 @end
 
+@interface WKNavigationResponse : NSObject {
+@public
+    BOOL _isForMainFrame;
+    BOOL _canShowMimeType;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isForMainFrame;
+- (void)setIsForMainFrame:(BOOL)value;
+- (BOOL)canShowMimeType;
+- (void)setCanShowMimeType:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WKOpenPanelParameters : NSObject {
+@public
+    BOOL _allowsMultipleSelection;
+    BOOL _allowsDirectories;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)allowsMultipleSelection;
+- (void)setAllowsMultipleSelection:(BOOL)value;
+- (BOOL)allowsDirectories;
+- (void)setAllowsDirectories:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif

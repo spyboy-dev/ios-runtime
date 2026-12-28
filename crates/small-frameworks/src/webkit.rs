@@ -323,6 +323,50 @@ impl WKNavigationAction {
     }
 }
 
+/// A `WKNavigationResponse`: main-frame and can-show-MIME flags held real as set. No response is loaded.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKNavigationResponse {
+    is_for_main_frame: bool,
+    can_show_mime_type: bool,
+}
+
+impl WKNavigationResponse {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_is_for_main_frame(&mut self, value: bool) {
+        self.is_for_main_frame = value;
+    }
+    pub fn is_for_main_frame(&self) -> bool { self.is_for_main_frame }
+    pub fn set_can_show_mime_type(&mut self, value: bool) {
+        self.can_show_mime_type = value;
+    }
+    pub fn can_show_mime_type(&self) -> bool { self.can_show_mime_type }
+    pub fn description(&self) -> String {
+        format!("<WKNavigationResponse: is_for_main_frame={}>", self.is_for_main_frame)
+    }
+}
+
+/// A `WKOpenPanelParameters`: multiple-selection and directories flags held real as set. No panel is opened.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKOpenPanelParameters {
+    allows_multiple_selection: bool,
+    allows_directories: bool,
+}
+
+impl WKOpenPanelParameters {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_allows_multiple_selection(&mut self, value: bool) {
+        self.allows_multiple_selection = value;
+    }
+    pub fn allows_multiple_selection(&self) -> bool { self.allows_multiple_selection }
+    pub fn set_allows_directories(&mut self, value: bool) {
+        self.allows_directories = value;
+    }
+    pub fn allows_directories(&self) -> bool { self.allows_directories }
+    pub fn description(&self) -> String {
+        format!("<WKOpenPanelParameters: allows_multiple_selection={}>", self.allows_multiple_selection)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -475,5 +519,26 @@ mod tests {
         action.set_should_perform_download(true);
         assert_eq!(action.should_perform_download(), true);
         assert!(action.description().contains("WKNavigationAction"));
+    }
+
+    #[test]
+    fn navigation_response_and_open_panel_parameters_hold_real_values() {
+        let mut response = WKNavigationResponse::new();
+        assert_eq!(response.is_for_main_frame(), false);
+        assert_eq!(response.can_show_mime_type(), false);
+        response.set_is_for_main_frame(true);
+        assert_eq!(response.is_for_main_frame(), true);
+        response.set_can_show_mime_type(true);
+        assert_eq!(response.can_show_mime_type(), true);
+        assert!(response.description().contains("WKNavigationResponse"));
+
+        let mut parameters = WKOpenPanelParameters::new();
+        assert_eq!(parameters.allows_multiple_selection(), false);
+        assert_eq!(parameters.allows_directories(), false);
+        parameters.set_allows_multiple_selection(true);
+        assert_eq!(parameters.allows_multiple_selection(), true);
+        parameters.set_allows_directories(true);
+        assert_eq!(parameters.allows_directories(), true);
+        assert!(parameters.description().contains("WKOpenPanelParameters"));
     }
 }

@@ -62,6 +62,7 @@ pub use webkit::{
     WKFormInfo, WKFrameInfo,
     WKHTTPCookieStore, WKImmersiveEnvironment,
     WKJSHandle, WKNavigationAction,
+    WKNavigationResponse, WKOpenPanelParameters,
 };
 pub use video_subscriber::{
     VSUserAccountManager,
