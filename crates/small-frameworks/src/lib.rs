@@ -16,6 +16,7 @@ pub mod safari;
 pub mod tracking;
 pub mod uniform_type;
 pub mod video_subscriber;
+pub mod vision;
 
 pub use adsupport::IdentifierManager;
 pub use localauth::{AuthContext, AuthPolicy};
@@ -39,7 +40,9 @@ pub use round4::{
 pub use safari::SafariViewController;
 pub use tracking::{TrackingManager, TrackingStatus};
 pub use uniform_type::UTType;
+pub use vision::VNCircle;
 pub use video_subscriber::{
+    VSUserAccountManager,
     VSSubscriptionRegistrationCenter, VSUserAccount,
     VSAppleSubscription, VSSubscription,
     VSAccountMetadataRequest, VSAccountProviderResponse,

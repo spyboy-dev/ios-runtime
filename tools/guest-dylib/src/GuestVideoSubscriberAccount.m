@@ -382,3 +382,48 @@
         _identifier, (long)_accountType];
 }
 @end
+
+@implementation VSUserAccountManager
+// Query and update counts held real. Queries answer
+// no accounts and updates change nothing: no account
+// service is contacted or faked.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _queryCount = 0;
+        _updateCount = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
++ (id)sharedUserAccountManager {
+    static VSUserAccountManager *manager = nil;
+    if (!manager) {
+        manager = [[VSUserAccountManager alloc] init];
+    }
+    return manager;
+}
+- (NSUInteger)queryCount { return _queryCount; }
+- (NSUInteger)updateCount { return _updateCount; }
+- (void)queryUserAccountsWithOptions:(id)options
+    completion:(void (^)(id accounts, id error))completion {
+    (void)options;
+    _queryCount++;
+    if (completion) completion(nil, nil);
+}
+- (void)updateUserAccount:(id)account
+    completion:(void (^)(id error))completion {
+    (void)account;
+    _updateCount++;
+    if (completion) completion(nil);
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VSUserAccountManager: queries=%lu updates=%lu>",
+        (unsigned long)_queryCount,
+        (unsigned long)_updateCount];
+}
+@end

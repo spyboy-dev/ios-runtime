@@ -20,6 +20,7 @@ mkdir -p "$WORK/stub-libs/GuestFoundation.framework" \
   "$WORK/stub-libs/UniformTypeIdentifiers.framework" \
   "$WORK/stub-libs/UserNotifications.framework" \
   "$WORK/stub-libs/VideoSubscriberAccount.framework" \
+  "$WORK/stub-libs/Vision.framework" \
   "$WORK/stub-libs/CoreFoundation.framework" \
   "$WORK/stub-libs/Foundation.framework"
 cp "$DIR/stub-libs/GuestFoundation.tbd" "$WORK/stub-libs/GuestFoundation.framework/GuestFoundation.tbd"
@@ -29,6 +30,7 @@ cp "$DIR/stub-libs/QuartzCore.tbd" "$WORK/stub-libs/QuartzCore.framework/QuartzC
 cp "$DIR/stub-libs/UniformTypeIdentifiers.tbd" "$WORK/stub-libs/UniformTypeIdentifiers.framework/UniformTypeIdentifiers.tbd"
 cp "$DIR/stub-libs/UserNotifications.tbd" "$WORK/stub-libs/UserNotifications.framework/UserNotifications.tbd"
 cp "$DIR/stub-libs/VideoSubscriberAccount.tbd" "$WORK/stub-libs/VideoSubscriberAccount.framework/VideoSubscriberAccount.tbd"
+cp "$DIR/stub-libs/Vision.tbd" "$WORK/stub-libs/Vision.framework/Vision.tbd"
 cp "$DIR/../build-calculator/stub-libs/CoreFoundation.tbd" "$WORK/stub-libs/CoreFoundation.framework/CoreFoundation.tbd"
 cp "$DIR/../build-calculator/stub-libs/Foundation.tbd" "$WORK/stub-libs/Foundation.framework/Foundation.tbd"
 if ! grep -q "OBJC_CLASS_\$_NSURLRequest," "$WORK/stub-libs/Foundation.framework/Foundation.tbd"; then
@@ -766,3 +768,5 @@ build_one applesubscription GateAppleSubscriptionApp com.example.gate.applesubsc
 build_one vssubscription GateVSSubscriptionApp com.example.gate.vssubscription arm64 "-framework VideoSubscriberAccount"
 build_one subscriptionregistrationcenter GateSubscriptionRegistrationCenterApp com.example.gate.subscriptionregistrationcenter arm64 "-framework VideoSubscriberAccount"
 build_one vsuseraccount GateVSUserAccountApp com.example.gate.vsuseraccount arm64 "-framework VideoSubscriberAccount"
+build_one vsuseraccountmanager GateVSUserAccountManagerApp com.example.gate.vsuseraccountmanager arm64 "-framework VideoSubscriberAccount"
+build_one vncircle GateVNCircleApp com.example.gate.vncircle arm64 "-framework Vision"

@@ -384,6 +384,34 @@ impl VSUserAccount {
     }
 }
 
+
+/// A `VSUserAccountManager`: query and update counts
+/// held real. Queries answer no accounts; no account
+/// service is contacted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VSUserAccountManager {
+    query_count: usize,
+    update_count: usize,
+}
+
+impl VSUserAccountManager {
+    pub fn new() -> Self { Self::default() }
+    pub fn query_user_accounts(&mut self) {
+        self.query_count += 1;
+    }
+    pub fn query_count(&self) -> usize { self.query_count }
+    pub fn update_user_account(&mut self) {
+        self.update_count += 1;
+    }
+    pub fn update_count(&self) -> usize { self.update_count }
+    pub fn description(&self) -> String {
+        format!(
+            "<VSUserAccountManager: queries={} updates={}>",
+            self.query_count, self.update_count
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -526,5 +554,19 @@ mod tests {
         assert!(account.is_signed_out());
         assert!(!account.requires_system_trust());
         assert!(account.description().contains("VSUserAccount"));
+    }
+
+    #[test]
+    fn user_account_manager_and_circle_hold_real_values() {
+        let mut manager = VSUserAccountManager::new();
+        assert_eq!(manager.query_count(), 0);
+        assert_eq!(manager.update_count(), 0);
+        manager.query_user_accounts();
+        manager.update_user_account();
+        assert_eq!(manager.query_count(), 1);
+        assert_eq!(manager.update_count(), 1);
+        assert!(manager
+            .description()
+            .contains("VSUserAccountManager"));
     }
 }

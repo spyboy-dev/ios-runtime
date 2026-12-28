@@ -1,0 +1,35 @@
+// GuestVision: the guest Vision dylib.
+// VNCircle implemented in guest code (GuestVision.m),
+// shipping as a real arm64 Mach-O dylib in the guest
+// system image at
+// /System/Library/Frameworks/Vision.framework, so
+// guest apps bind their imports into guest code under
+// its true framework origin, never UIKit.
+//
+// Center and diameter held real; point containment
+// answered from that geometry. No image analysis is
+// performed.
+#ifndef GUEST_VISION_H
+#define GUEST_VISION_H
+
+#import "GuestFoundation.h"
+
+@interface VNCircle : NSObject {
+@public
+    double _centerX;
+    double _centerY;
+    double _diameter;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithCenterX:(double)x
+              centerY:(double)y
+             diameter:(double)diameter;
+- (double)centerX;
+- (double)centerY;
+- (double)diameter;
+- (BOOL)containsPointX:(double)x y:(double)y;
+- (NSString *)description;
+@end
+
+#endif

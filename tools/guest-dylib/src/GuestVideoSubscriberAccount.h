@@ -184,4 +184,20 @@
 - (void)setRequiresSystemTrust:(BOOL)trust;
 - (NSString *)description;
 @end
+@interface VSUserAccountManager : NSObject {
+@public
+    NSUInteger _queryCount;
+    NSUInteger _updateCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
++ (id)sharedUserAccountManager;
+- (NSUInteger)queryCount;
+- (NSUInteger)updateCount;
+- (void)queryUserAccountsWithOptions:(id)options
+    completion:(void (^)(id accounts, id error))completion;
+- (void)updateUserAccount:(id)account
+    completion:(void (^)(id error))completion;
+- (NSString *)description;
+@end
 #endif
