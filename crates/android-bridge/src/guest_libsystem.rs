@@ -6358,7 +6358,27 @@ pub mod libsys_fn {
     pub const OBJC_REMOVE_ASSOCIATED_OBJECTS: u32 = 2406;
     pub const OBJC_REMOVE_EXCEPTION_HANDLER: u32 = 2407;
     pub const OBJC_RETAINED_OBJECT: u32 = 2408;
-    pub const LAST: u32 = 2408;
+        // Next named family in registry
+    // order past objc_retainedObject,
+    // re-verified registry-only and
+    // unwired: objc_setCollectionRatio,
+    // objc_setCollectionThreshold,
+    // objc_setEnumerationMutationHandler,
+    // objc_setExceptionMatcher,
+    // objc_setExceptionPreprocessor,
+    // objc_setForwardHandler
+    // (objc_setAssociatedObject between
+    // them is already wired in
+    // objc-runtime, skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJC_SET_COLLECTION_RATIO: u32 = 2409;
+    pub const OBJC_SET_COLLECTION_THRESHOLD: u32 = 2410;
+    pub const OBJC_SET_ENUMERATION_MUTATION_HANDLER: u32 = 2411;
+    pub const OBJC_SET_EXCEPTION_MATCHER: u32 = 2412;
+    pub const OBJC_SET_EXCEPTION_PREPROCESSOR: u32 = 2413;
+    pub const OBJC_SET_FORWARD_HANDLER: u32 = 2414;
+    pub const LAST: u32 = 2414;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8120,6 +8140,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_objc_removeAssociatedObjects" => f::OBJC_REMOVE_ASSOCIATED_OBJECTS,
         "_objc_removeExceptionHandler" => f::OBJC_REMOVE_EXCEPTION_HANDLER,
         "_objc_retainedObject" => f::OBJC_RETAINED_OBJECT,
+        "_objc_setCollectionRatio" => f::OBJC_SET_COLLECTION_RATIO,
+        "_objc_setCollectionThreshold" => f::OBJC_SET_COLLECTION_THRESHOLD,
+        "_objc_setEnumerationMutationHandler" => f::OBJC_SET_ENUMERATION_MUTATION_HANDLER,
+        "_objc_setExceptionMatcher" => f::OBJC_SET_EXCEPTION_MATCHER,
+        "_objc_setExceptionPreprocessor" => f::OBJC_SET_EXCEPTION_PREPROCESSOR,
+        "_objc_setForwardHandler" => f::OBJC_SET_FORWARD_HANDLER,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
