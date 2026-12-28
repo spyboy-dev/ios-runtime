@@ -5597,7 +5597,25 @@ pub mod libsys_fn {
     pub const GETWCHAR: u32 = 2160;
     pub const GETWGROUPS_NP: u32 = 2161;
     pub const GRANTPT: u32 = 2162;
-    pub const LAST: u32 = 2162;
+    // Next named family in registry
+    // order past grantpt, re-verified
+    // registry-only and unwired
+    // (group_from_gid/hcreate/
+    // hdestroy/heapsort/heapsort_b
+    // already wired): herror,
+    // host_check_multiuser_mode,
+    // host_create_mach_voucher,
+    // host_create_mach_voucher_trap,
+    // host_default_memory_manager,
+    // host_get_io_main. Handler
+    // follow next; nothing faked.
+    pub const HERROR: u32 = 2163;
+    pub const HOST_CHECK_MULTIUSER_MODE: u32 = 2164;
+    pub const HOST_CREATE_MACH_VOUCHER: u32 = 2165;
+    pub const HOST_CREATE_MACH_VOUCHER_TRAP: u32 = 2166;
+    pub const HOST_DEFAULT_MEMORY_MANAGER: u32 = 2167;
+    pub const HOST_GET_IO_MAIN: u32 = 2168;
+    pub const LAST: u32 = 2168;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7027,6 +7045,16 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_getwchar" => f::GETWCHAR,
         "_getwgroups_np" => f::GETWGROUPS_NP,
         "_grantpt" => f::GRANTPT,
+        "_herror" => f::HERROR,
+        "_host_check_multiuser_mode" =>
+            f::HOST_CHECK_MULTIUSER_MODE,
+        "_host_create_mach_voucher" =>
+            f::HOST_CREATE_MACH_VOUCHER,
+        "_host_create_mach_voucher_trap" =>
+            f::HOST_CREATE_MACH_VOUCHER_TRAP,
+        "_host_default_memory_manager" =>
+            f::HOST_DEFAULT_MEMORY_MANAGER,
+        "_host_get_io_main" => f::HOST_GET_IO_MAIN,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
