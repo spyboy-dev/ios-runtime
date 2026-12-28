@@ -20,6 +20,7 @@ pub mod vision;
 pub mod webkit;
 pub mod watch_connectivity;
 pub mod visionkit;
+pub mod xctest;
 
 pub use adsupport::IdentifierManager;
 pub use localauth::{AuthContext, AuthPolicy};
@@ -73,6 +74,9 @@ pub use webkit::{
     WebHistory, WebHistoryItem,
     WebPreferences, WebResource,
     WebScriptObject, WebUndefined,
+};
+pub use xctest::{
+    XCTApplicationLaunchMetric, XCTAttachment,
 };
 pub use video_subscriber::{
     VSUserAccountManager,

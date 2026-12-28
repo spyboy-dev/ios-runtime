@@ -23,6 +23,7 @@ mkdir -p "$WORK/stub-libs/GuestFoundation.framework" \
   "$WORK/stub-libs/Vision.framework" \
   "$WORK/stub-libs/WatchConnectivity.framework" \
   "$WORK/stub-libs/VisionKit.framework" \
+  "$WORK/stub-libs/XCTest.framework" \
   "$WORK/stub-libs/CoreFoundation.framework" \
   "$WORK/stub-libs/Foundation.framework"
 cp "$DIR/stub-libs/GuestFoundation.tbd" "$WORK/stub-libs/GuestFoundation.framework/GuestFoundation.tbd"
@@ -35,6 +36,7 @@ cp "$DIR/stub-libs/VideoSubscriberAccount.tbd" "$WORK/stub-libs/VideoSubscriberA
 cp "$DIR/stub-libs/Vision.tbd" "$WORK/stub-libs/Vision.framework/Vision.tbd"
 cp "$DIR/stub-libs/WatchConnectivity.tbd" "$WORK/stub-libs/WatchConnectivity.framework/WatchConnectivity.tbd"
 cp "$DIR/stub-libs/VisionKit.tbd" "$WORK/stub-libs/VisionKit.framework/VisionKit.tbd"
+cp "$DIR/stub-libs/XCTest.tbd" "$WORK/stub-libs/XCTest.framework/XCTest.tbd"
 cp "$DIR/../build-calculator/stub-libs/CoreFoundation.tbd" "$WORK/stub-libs/CoreFoundation.framework/CoreFoundation.tbd"
 cp "$DIR/../build-calculator/stub-libs/Foundation.tbd" "$WORK/stub-libs/Foundation.framework/Foundation.tbd"
 if ! grep -q "OBJC_CLASS_\$_NSURLRequest," "$WORK/stub-libs/Foundation.framework/Foundation.tbd"; then
@@ -832,3 +834,5 @@ build_one webpreferences GateWebPreferencesApp com.example.gate.webpreferences a
 build_one webresource GateWebResourceApp com.example.gate.webresource arm64 "-framework WebKit"
 build_one webscriptobject GateWebScriptObjectApp com.example.gate.webscriptobject arm64 "-framework WebKit"
 build_one webundefined GateWebUndefinedApp com.example.gate.webundefined arm64 "-framework WebKit"
+build_one xctapplicationlaunchmetric GateXCTApplicationLaunchMetricApp com.example.gate.xctapplicationlaunchmetric arm64 "-framework XCTest"
+build_one xctattachment GateXCTAttachmentApp com.example.gate.xctattachment arm64 "-framework XCTest"
