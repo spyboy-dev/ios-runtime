@@ -247,4 +247,36 @@
 - (NSString *)description;
 @end
 
+@interface VNPoint3D : NSObject {
+@public
+    double _x;
+    double _y;
+    double _z;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)x;
+- (void)setX:(double)value;
+- (double)y;
+- (void)setY:(double)value;
+- (double)z;
+- (void)setZ:(double)value;
+- (double)magnitudeSquared;
+- (NSString *)description;
+@end
+
+@interface VNRecognizedPoint3D : VNPoint3D {
+@public
+    double _confidence;
+    NSUInteger _identifierLength;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)confidence;
+- (void)setConfidence:(double)value;
+- (NSUInteger)identifierLength;
+- (void)setIdentifierLength:(NSUInteger)value;
+- (NSString *)description;
+@end
+
 #endif

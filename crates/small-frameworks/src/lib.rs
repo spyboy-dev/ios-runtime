@@ -47,6 +47,7 @@ pub use vision::{
     VNCircle, VNContour, VNCoreMLModel, VNFaceLandmarkRegion, VNFaceLandmarks,
     VNGeometryUtils, VNImageRequestHandler, VNObservation,
     VNPoint, VNRecognizedText, VNRequest, VNSequenceRequestHandler, VNVector, VNVideoProcessor, VNVideoProcessorCadence,
+    VNPoint3D, VNRecognizedPoint3D,
 };
 pub use visionkit::{VNDocumentCameraScan};
 pub use watch_connectivity::{

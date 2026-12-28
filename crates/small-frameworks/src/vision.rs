@@ -442,6 +442,58 @@ impl VNVideoProcessorRequestProcessingOptions {
     }
 }
 
+/// A `VNPoint3D`: x, y and z held real as set; squared magnitude computed from them. No point is detected.
+#[derive(Debug, Clone, Default, PartialEq, )]
+pub struct VNPoint3D {
+    x: f64,
+    y: f64,
+    z: f64,
+}
+
+impl VNPoint3D {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_x(&mut self, value: f64) {
+        self.x = value;
+    }
+    pub fn x(&self) -> f64 { self.x }
+    pub fn set_y(&mut self, value: f64) {
+        self.y = value;
+    }
+    pub fn y(&self) -> f64 { self.y }
+    pub fn set_z(&mut self, value: f64) {
+        self.z = value;
+    }
+    pub fn z(&self) -> f64 { self.z }
+    pub fn magnitude_squared(&self) -> f64 {
+        self.x * self.x + self.y * self.y + self.z * self.z
+    }
+    pub fn description(&self) -> String {
+        format!("<VNPoint3D: x={}>", self.x)
+    }
+}
+
+/// A `VNRecognizedPoint3D`: confidence and identifier length held real as set. No point is recognized.
+#[derive(Debug, Clone, Default, PartialEq, )]
+pub struct VNRecognizedPoint3D {
+    confidence: f64,
+    identifier_length: usize,
+}
+
+impl VNRecognizedPoint3D {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_confidence(&mut self, value: f64) {
+        self.confidence = value;
+    }
+    pub fn confidence(&self) -> f64 { self.confidence }
+    pub fn set_identifier_length(&mut self, value: usize) {
+        self.identifier_length = value;
+    }
+    pub fn identifier_length(&self) -> usize { self.identifier_length }
+    pub fn description(&self) -> String {
+        format!("<VNRecognizedPoint3D: confidence={}>", self.confidence)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -628,5 +680,30 @@ mod tests {
         options.set_request_limit(10);
         assert_eq!(options.request_limit(), 10);
         assert!(options.description().contains("VNVideoProcessorRequestProcessingOptions"));
+    }
+
+    #[test]
+    fn point3d_and_recognized_point3d_hold_real_values() {
+        let mut point = VNPoint3D::new();
+        assert_eq!(point.x(), 0.0);
+        assert_eq!(point.y(), 0.0);
+        assert_eq!(point.z(), 0.0);
+        point.set_x(1.0);
+        assert_eq!(point.x(), 1.0);
+        point.set_y(2.0);
+        assert_eq!(point.y(), 2.0);
+        point.set_z(2.0);
+        assert_eq!(point.z(), 2.0);
+        assert_eq!(point.magnitude_squared(), 9.0);
+        assert!(point.description().contains("VNPoint3D"));
+
+        let mut recognized = VNRecognizedPoint3D::new();
+        assert_eq!(recognized.confidence(), 0.0);
+        assert_eq!(recognized.identifier_length(), 0);
+        recognized.set_confidence(0.5);
+        assert_eq!(recognized.confidence(), 0.5);
+        recognized.set_identifier_length(8);
+        assert_eq!(recognized.identifier_length(), 8);
+        assert!(recognized.description().contains("VNRecognizedPoint3D"));
     }
 }

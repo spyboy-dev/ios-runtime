@@ -447,3 +447,58 @@
         @"<VNVideoProcessorRequestProcessingOptions: cadence_interval=%f>", _cadenceInterval];
 }
 @end
+
+@implementation VNPoint3D
+// X, y and z held real; squared magnitude computed. No point is detected.
+- (id)init {
+    self = [super init];
+    if (self) { _x = 0; _y = 0; _z = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)x { return _x; }
+- (void)setX:(double)value {
+    _x = value;
+}
+- (double)y { return _y; }
+- (void)setY:(double)value {
+    _y = value;
+}
+- (double)z { return _z; }
+- (void)setZ:(double)value {
+    _z = value;
+}
+- (double)magnitudeSquared { return _x * _x + _y * _y + _z * _z; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNPoint3D: x=%f>", _x];
+}
+@end
+
+@implementation VNRecognizedPoint3D
+// Confidence and identifier length held real. No point is recognized.
+- (id)init {
+    self = [super init];
+    if (self) { _confidence = 0; _identifierLength = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)confidence { return _confidence; }
+- (void)setConfidence:(double)value {
+    _confidence = value;
+}
+- (NSUInteger)identifierLength { return _identifierLength; }
+- (void)setIdentifierLength:(NSUInteger)value {
+    _identifierLength = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNRecognizedPoint3D: confidence=%f>", _confidence];
+}
+@end

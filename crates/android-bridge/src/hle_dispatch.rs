@@ -1411,6 +1411,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "VNImageRequestHandler" => "NSObject",
         "VNObservation" => "NSObject",
         "VNPoint" => "NSObject",
+        "VNPoint3D" => "NSObject",
+        "VNRecognizedPoint3D" => "VNPoint3D",
         "VNRecognizedText" => "NSObject",
         "VNRequest" => "NSObject",
         "VNSequenceRequestHandler" => "NSObject",

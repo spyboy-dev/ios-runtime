@@ -804,3 +804,5 @@ build_one wkfindconfiguration GateWKFindConfigurationApp com.example.gate.wkfind
 build_one wkfindresult GateWKFindResultApp com.example.gate.wkfindresult arm64 "-framework WebKit"
 build_one wkforminfo GateWKFormInfoApp com.example.gate.wkforminfo arm64 "-framework WebKit"
 build_one wkframeinfo GateWKFrameInfoApp com.example.gate.wkframeinfo arm64 "-framework WebKit"
+build_one vnpoint3d GateVNPoint3DApp com.example.gate.vnpoint3d arm64 "-framework Vision"
+build_one vnrecognizedpoint3d GateVNRecognizedPoint3DApp com.example.gate.vnrecognizedpoint3d arm64 "-framework Vision"
