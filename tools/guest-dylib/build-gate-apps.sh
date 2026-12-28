@@ -21,6 +21,7 @@ mkdir -p "$WORK/stub-libs/GuestFoundation.framework" \
   "$WORK/stub-libs/UserNotifications.framework" \
   "$WORK/stub-libs/VideoSubscriberAccount.framework" \
   "$WORK/stub-libs/Vision.framework" \
+  "$WORK/stub-libs/WatchConnectivity.framework" \
   "$WORK/stub-libs/VisionKit.framework" \
   "$WORK/stub-libs/CoreFoundation.framework" \
   "$WORK/stub-libs/Foundation.framework"
@@ -32,6 +33,7 @@ cp "$DIR/stub-libs/UniformTypeIdentifiers.tbd" "$WORK/stub-libs/UniformTypeIdent
 cp "$DIR/stub-libs/UserNotifications.tbd" "$WORK/stub-libs/UserNotifications.framework/UserNotifications.tbd"
 cp "$DIR/stub-libs/VideoSubscriberAccount.tbd" "$WORK/stub-libs/VideoSubscriberAccount.framework/VideoSubscriberAccount.tbd"
 cp "$DIR/stub-libs/Vision.tbd" "$WORK/stub-libs/Vision.framework/Vision.tbd"
+cp "$DIR/stub-libs/WatchConnectivity.tbd" "$WORK/stub-libs/WatchConnectivity.framework/WatchConnectivity.tbd"
 cp "$DIR/stub-libs/VisionKit.tbd" "$WORK/stub-libs/VisionKit.framework/VisionKit.tbd"
 cp "$DIR/../build-calculator/stub-libs/CoreFoundation.tbd" "$WORK/stub-libs/CoreFoundation.framework/CoreFoundation.tbd"
 cp "$DIR/../build-calculator/stub-libs/Foundation.tbd" "$WORK/stub-libs/Foundation.framework/Foundation.tbd"
@@ -788,3 +790,5 @@ build_one vnvideoprocessor GateVNVideoProcessorApp com.example.gate.vnvideoproce
 build_one vnvideoprocessorcadence GateVNVideoProcessorCadenceApp com.example.gate.vnvideoprocessorcadence arm64 "-framework Vision"
 build_one vnvideoprocessorrequestprocessingoptions GateVNVideoProcessorRequestProcessingOptionsApp com.example.gate.vnvideoprocessorrequestprocessingoptions arm64 "-framework Vision"
 build_one vndocumentcamerascan GateVNDocumentCameraScanApp com.example.gate.vndocumentcamerascan arm64 "-framework VisionKit"
+build_one wcsession GateWCSessionApp com.example.gate.wcsession arm64 "-framework WatchConnectivity"
+build_one wcsessionfile GateWCSessionFileApp com.example.gate.wcsessionfile arm64 "-framework WatchConnectivity"
