@@ -105,6 +105,49 @@ impl VNCoreMLModel {
     }
 }
 
+
+/// A `VNFaceLandmarkRegion`: point count held real as
+/// set; no face landmark is detected.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VNFaceLandmarkRegion {
+    point_count: usize,
+}
+
+impl VNFaceLandmarkRegion {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_point_count(&mut self, count: usize) {
+        self.point_count = count;
+    }
+    pub fn point_count(&self) -> usize { self.point_count }
+    pub fn description(&self) -> String {
+        format!(
+            "<VNFaceLandmarkRegion: points={}>",
+            self.point_count
+        )
+    }
+}
+
+/// A `VNFaceLandmarks`: confidence held real as set;
+/// no face is detected.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VNFaceLandmarks {
+    confidence: f64,
+}
+
+impl VNFaceLandmarks {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_confidence(&mut self, confidence: f64) {
+        self.confidence = confidence;
+    }
+    pub fn confidence(&self) -> f64 { self.confidence }
+    pub fn description(&self) -> String {
+        format!(
+            "<VNFaceLandmarks: confidence={}>",
+            self.confidence
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,5 +190,24 @@ mod tests {
         assert_eq!(model.input_image_feature_name(), "image");
         assert!(model.has_feature_provider());
         assert!(model.description().contains("VNCoreMLModel"));
+    }
+
+    #[test]
+    fn face_landmark_region_and_landmarks_hold_real_values() {
+        let mut region = VNFaceLandmarkRegion::new();
+        assert_eq!(region.point_count(), 0);
+        region.set_point_count(6);
+        assert_eq!(region.point_count(), 6);
+        assert!(region
+            .description()
+            .contains("VNFaceLandmarkRegion"));
+
+        let mut landmarks = VNFaceLandmarks::new();
+        assert_eq!(landmarks.confidence(), 0.0);
+        landmarks.set_confidence(0.75);
+        assert_eq!(landmarks.confidence(), 0.75);
+        assert!(landmarks
+            .description()
+            .contains("VNFaceLandmarks"));
     }
 }

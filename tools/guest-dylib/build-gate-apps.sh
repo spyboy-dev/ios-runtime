@@ -772,3 +772,5 @@ build_one vsuseraccountmanager GateVSUserAccountManagerApp com.example.gate.vsus
 build_one vncircle GateVNCircleApp com.example.gate.vncircle arm64 "-framework Vision"
 build_one vncontour GateVNContourApp com.example.gate.vncontour arm64 "-framework Vision"
 build_one vncoremlmodel GateVNCoreMLModelApp com.example.gate.vncoremlmodel arm64 "-framework Vision"
+build_one vnfacelandmarkregion GateVNFaceLandmarkRegionApp com.example.gate.vnfacelandmarkregion arm64 "-framework Vision"
+build_one vnfacelandmarks GateVNFaceLandmarksApp com.example.gate.vnfacelandmarks arm64 "-framework Vision"

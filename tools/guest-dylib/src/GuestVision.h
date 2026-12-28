@@ -65,4 +65,26 @@
 - (NSString *)description;
 @end
 
+@interface VNFaceLandmarkRegion : NSObject {
+@public
+    NSUInteger _pointCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)pointCount;
+- (void)setPointCount:(NSUInteger)count;
+- (NSString *)description;
+@end
+
+@interface VNFaceLandmarks : NSObject {
+@public
+    double _confidence;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)confidence;
+- (void)setConfidence:(double)confidence;
+- (NSString *)description;
+@end
+
 #endif

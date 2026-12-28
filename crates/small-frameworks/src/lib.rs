@@ -40,7 +40,7 @@ pub use round4::{
 pub use safari::SafariViewController;
 pub use tracking::{TrackingManager, TrackingStatus};
 pub use uniform_type::UTType;
-pub use vision::{VNCircle, VNContour, VNCoreMLModel};
+pub use vision::{VNCircle, VNContour, VNCoreMLModel, VNFaceLandmarkRegion, VNFaceLandmarks};
 pub use video_subscriber::{
     VSUserAccountManager,
     VSSubscriptionRegistrationCenter, VSUserAccount,

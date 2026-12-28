@@ -114,3 +114,48 @@
         _inputImageFeatureName];
 }
 @end
+
+@implementation VNFaceLandmarkRegion
+// Point count held real as set; no face landmark is
+// detected here.
+- (id)init {
+    self = [super init];
+    if (self) { _pointCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)pointCount { return _pointCount; }
+- (void)setPointCount:(NSUInteger)count {
+    _pointCount = count;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNFaceLandmarkRegion: points=%lu>",
+        (unsigned long)_pointCount];
+}
+@end
+
+@implementation VNFaceLandmarks
+// Confidence held real as set; no face is detected
+// and no landmark set is invented.
+- (id)init {
+    self = [super init];
+    if (self) { _confidence = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)confidence { return _confidence; }
+- (void)setConfidence:(double)confidence {
+    _confidence = confidence;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNFaceLandmarks: confidence=%f>", _confidence];
+}
+@end
