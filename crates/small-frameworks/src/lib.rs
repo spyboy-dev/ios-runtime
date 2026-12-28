@@ -21,6 +21,7 @@ pub mod webkit;
 pub mod watch_connectivity;
 pub mod visionkit;
 pub mod xctest;
+pub mod iad_os;
 
 pub use adsupport::IdentifierManager;
 pub use localauth::{AuthContext, AuthPolicy};
@@ -89,6 +90,7 @@ pub use xctest::{
     XCTestObserver, XCTestProbe,
     XCTStorageMetric, XCTestRun,
 };
+pub use iad_os::{ADClient, OSLog};
 pub use video_subscriber::{
     VSUserAccountManager,
     VSSubscriptionRegistrationCenter, VSUserAccount,
