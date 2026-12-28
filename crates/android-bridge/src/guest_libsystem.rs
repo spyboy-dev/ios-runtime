@@ -6578,7 +6578,25 @@ pub mod libsys_fn {
     pub const POSIX_SPAWNATTR_SETSCHEDPARAM: u32 = 2478;
     pub const POSIX_SPAWNATTR_SETSCHEDPOLICY: u32 = 2479;
     pub const POSIX_SPAWNATTR_SETSIGDEFAULT: u32 = 2480;
-    pub const LAST: u32 = 2480;
+    // Next named family in registry
+    // order past spawnattr
+    // setsigdefault, re-verified
+    // registry-only and unwired:
+    // setsigmask,
+    // setspecialport_np, spawnp,
+    // powl, processor_control,
+    // processor_exit (pow/powf/
+    // pread/preadv/printf/
+    // processor_assign already
+    // wired, skipped). Handlers
+    // follow next; nothing faked.
+    pub const POSIX_SPAWNATTR_SETSIGMASK: u32 = 2481;
+    pub const POSIX_SPAWNATTR_SETSPECIALPORT_NP: u32 = 2482;
+    pub const POSIX_SPAWNP: u32 = 2483;
+    pub const POWL: u32 = 2484;
+    pub const PROCESSOR_CONTROL: u32 = 2485;
+    pub const PROCESSOR_EXIT: u32 = 2486;
+    pub const LAST: u32 = 2486;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8412,6 +8430,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_posix_spawnattr_setschedparam" => f::POSIX_SPAWNATTR_SETSCHEDPARAM,
         "_posix_spawnattr_setschedpolicy" => f::POSIX_SPAWNATTR_SETSCHEDPOLICY,
         "_posix_spawnattr_setsigdefault" => f::POSIX_SPAWNATTR_SETSIGDEFAULT,
+        "_posix_spawnattr_setsigmask" => f::POSIX_SPAWNATTR_SETSIGMASK,
+        "_posix_spawnattr_setspecialport_np" => f::POSIX_SPAWNATTR_SETSPECIALPORT_NP,
+        "_posix_spawnp" => f::POSIX_SPAWNP,
+        "_powl" => f::POWL,
+        "_processor_control" => f::PROCESSOR_CONTROL,
+        "_processor_exit" => f::PROCESSOR_EXIT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
