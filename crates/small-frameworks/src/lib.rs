@@ -67,6 +67,7 @@ pub use webkit::{
     WKScriptMessage, WKSecurityOrigin,
     WKSnapshotConfiguration, WKWebExtension,
     WKWebExtensionContext, WKWebExtensionController,
+    WKWebsiteDataRecord, WKWindowFeatures,
 };
 pub use video_subscriber::{
     VSUserAccountManager,

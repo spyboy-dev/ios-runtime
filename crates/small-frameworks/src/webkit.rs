@@ -543,6 +543,50 @@ impl WKWebExtensionController {
     }
 }
 
+/// A `WKWebsiteDataRecord`: data-type count and display-name length held real as set. No data record is read.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKWebsiteDataRecord {
+    data_type_count: usize,
+    display_name_length: usize,
+}
+
+impl WKWebsiteDataRecord {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_data_type_count(&mut self, value: usize) {
+        self.data_type_count = value;
+    }
+    pub fn data_type_count(&self) -> usize { self.data_type_count }
+    pub fn set_display_name_length(&mut self, value: usize) {
+        self.display_name_length = value;
+    }
+    pub fn display_name_length(&self) -> usize { self.display_name_length }
+    pub fn description(&self) -> String {
+        format!("<WKWebsiteDataRecord: data_type_count={}>", self.data_type_count)
+    }
+}
+
+/// A `WKWindowFeatures`: allows-resizing and status-bar-visible flags held real as set. No window is opened.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKWindowFeatures {
+    allows_resizing: bool,
+    status_bar_visible: bool,
+}
+
+impl WKWindowFeatures {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_allows_resizing(&mut self, value: bool) {
+        self.allows_resizing = value;
+    }
+    pub fn allows_resizing(&self) -> bool { self.allows_resizing }
+    pub fn set_status_bar_visible(&mut self, value: bool) {
+        self.status_bar_visible = value;
+    }
+    pub fn status_bar_visible(&self) -> bool { self.status_bar_visible }
+    pub fn description(&self) -> String {
+        format!("<WKWindowFeatures: allows_resizing={}>", self.allows_resizing)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -800,5 +844,26 @@ mod tests {
         controller.set_loaded(true);
         assert_eq!(controller.loaded(), true);
         assert!(controller.description().contains("WKWebExtensionController"));
+    }
+
+    #[test]
+    fn website_data_record_and_window_features_hold_real_values() {
+        let mut record = WKWebsiteDataRecord::new();
+        assert_eq!(record.data_type_count(), 0);
+        assert_eq!(record.display_name_length(), 0);
+        record.set_data_type_count(4);
+        assert_eq!(record.data_type_count(), 4);
+        record.set_display_name_length(12);
+        assert_eq!(record.display_name_length(), 12);
+        assert!(record.description().contains("WKWebsiteDataRecord"));
+
+        let mut features = WKWindowFeatures::new();
+        assert_eq!(features.allows_resizing(), false);
+        assert_eq!(features.status_bar_visible(), false);
+        features.set_allows_resizing(true);
+        assert_eq!(features.allows_resizing(), true);
+        features.set_status_bar_visible(true);
+        assert_eq!(features.status_bar_visible(), true);
+        assert!(features.description().contains("WKWindowFeatures"));
     }
 }

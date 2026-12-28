@@ -820,3 +820,5 @@ build_one wksnapshotconfiguration GateWKSnapshotConfigurationApp com.example.gat
 build_one wkwebextension GateWKWebExtensionApp com.example.gate.wkwebextension arm64 "-framework WebKit"
 build_one wkwebextensioncontext GateWKWebExtensionContextApp com.example.gate.wkwebextensioncontext arm64 "-framework WebKit"
 build_one wkwebextensioncontroller GateWKWebExtensionControllerApp com.example.gate.wkwebextensioncontroller arm64 "-framework WebKit"
+build_one wkwebsitedatarecord GateWKWebsiteDataRecordApp com.example.gate.wkwebsitedatarecord arm64 "-framework WebKit"
+build_one wkwindowfeatures GateWKWindowFeaturesApp com.example.gate.wkwindowfeatures arm64 "-framework WebKit"

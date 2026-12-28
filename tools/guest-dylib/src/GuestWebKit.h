@@ -602,4 +602,32 @@ enum {
 - (NSString *)description;
 @end
 
+@interface WKWebsiteDataRecord : NSObject {
+@public
+    NSUInteger _dataTypeCount;
+    NSUInteger _displayNameLength;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)dataTypeCount;
+- (void)setDataTypeCount:(NSUInteger)value;
+- (NSUInteger)displayNameLength;
+- (void)setDisplayNameLength:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WKWindowFeatures : NSObject {
+@public
+    BOOL _allowsResizing;
+    BOOL _statusBarVisible;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)allowsResizing;
+- (void)setAllowsResizing:(BOOL)value;
+- (BOOL)statusBarVisible;
+- (void)setStatusBarVisible:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif

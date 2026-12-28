@@ -1261,3 +1261,53 @@ static char gw_string_buffer[1024];
         @"<WKWebExtensionController: context_count=%lu>", (unsigned long)_contextCount];
 }
 @end
+
+@implementation WKWebsiteDataRecord
+// Data-type count and display-name length held real. No data record is read.
+- (id)init {
+    self = [super init];
+    if (self) { _dataTypeCount = 0; _displayNameLength = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)dataTypeCount { return _dataTypeCount; }
+- (void)setDataTypeCount:(NSUInteger)value {
+    _dataTypeCount = value;
+}
+- (NSUInteger)displayNameLength { return _displayNameLength; }
+- (void)setDisplayNameLength:(NSUInteger)value {
+    _displayNameLength = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKWebsiteDataRecord: data_type_count=%lu>", (unsigned long)_dataTypeCount];
+}
+@end
+
+@implementation WKWindowFeatures
+// Allows-resizing and status-bar-visible flags held real. No window is opened.
+- (id)init {
+    self = [super init];
+    if (self) { _allowsResizing = NO; _statusBarVisible = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)allowsResizing { return _allowsResizing; }
+- (void)setAllowsResizing:(BOOL)value {
+    _allowsResizing = value;
+}
+- (BOOL)statusBarVisible { return _statusBarVisible; }
+- (void)setStatusBarVisible:(BOOL)value {
+    _statusBarVisible = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKWindowFeatures: allows_resizing=%d>", (int)_allowsResizing];
+}
+@end
