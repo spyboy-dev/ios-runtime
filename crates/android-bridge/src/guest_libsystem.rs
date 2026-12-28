@@ -6209,7 +6209,27 @@ pub mod libsys_fn {
     pub const NOTIFY_SET_STATE: u32 = 2364;
     pub const NOTIFY_SUSPEND: u32 = 2365;
     pub const NTP_ADJTIME: u32 = 2366;
-    pub const LAST: u32 = 2366;
+        // Next named family in registry
+    // order past ntp_adjtime,
+    // re-verified registry-only and
+    // unwired (objc_addLoadImageFunc,
+    // objc_allocateClassPair and
+    // objc_allocateProtocol already
+    // wired in objc-runtime direct,
+    // skipped): ntp_gettime, nvis,
+    // objc_addExceptionHandler,
+    // objc_allocate_object,
+    // objc_assertRegisteredThreadWithCollector,
+    // objc_assign_global.
+    // Handlers follow next; nothing
+    // faked.
+    pub const NTP_GETTIME: u32 = 2367;
+    pub const NVIS: u32 = 2368;
+    pub const OBJC_ADD_EXCEPTION_HANDLER: u32 = 2369;
+    pub const OBJC_ALLOCATE_OBJECT: u32 = 2370;
+    pub const OBJC_ASSERT_REGISTERED_THREAD_WITH_COLLECTOR: u32 = 2371;
+    pub const OBJC_ASSIGN_GLOBAL: u32 = 2372;
+    pub const LAST: u32 = 2372;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7929,6 +7949,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_notify_set_state" => f::NOTIFY_SET_STATE,
         "_notify_suspend" => f::NOTIFY_SUSPEND,
         "_ntp_adjtime" => f::NTP_ADJTIME,
+        "_ntp_gettime" => f::NTP_GETTIME,
+        "_nvis" => f::NVIS,
+        "_objc_addExceptionHandler" => f::OBJC_ADD_EXCEPTION_HANDLER,
+        "_objc_allocate_object" => f::OBJC_ALLOCATE_OBJECT,
+        "_objc_assertRegisteredThreadWithCollector" => f::OBJC_ASSERT_REGISTERED_THREAD_WITH_COLLECTOR,
+        "_objc_assign_global" => f::OBJC_ASSIGN_GLOBAL,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
