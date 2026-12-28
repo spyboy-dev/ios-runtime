@@ -9799,6 +9799,7 @@ pub struct LibSysState {
     msg_queues: HashMap<i32, Vec<(i64, Vec<u8>)>>,
     msg_keys: HashMap<i32, i32>,
     next_msg_id: i32,
+    printf_domains: HashMap<u64, HashMap<i32, u64>>,
     /// regcomp(3) compiled patterns by guest
     /// regex_t address; regfree drops the entry.
     regex_compiled: HashMap<u64, CompiledRegex>,
@@ -10293,6 +10294,7 @@ impl LibSysState {
             msg_queues: HashMap::new(),
             msg_keys: HashMap::new(),
             next_msg_id: 1,
+            printf_domains: HashMap::new(),
             regex_compiled: HashMap::new(),
             sched_policy: 1,
             sched_priority: 31,
@@ -52014,6 +52016,82 @@ fn call_libsys_fn_tail(
             }
             ret(gate, 0);
         }
+
+        f::NANL => {
+            // nanl(tagp): quiet NaN, tag
+            // ignored (the nan model);
+            // long double is double here.
+            ret_f64(gate, f64::NAN);
+        }
+        f::NEARBYINTL => {
+            // nearbyintl(x): round to
+            // nearest, ties to even, the
+            // nearbyint model.
+            ret_f64(gate,
+                arg_f64(gate, 0).round_ties_even());
+        }
+        f::NEW_PRINTF_DOMAIN => {
+            // new_printf_domain(): a fresh
+            // printf extension domain
+            // handle. Components register
+            // on it through new_printf_comp;
+            // printf itself does not run
+            // guest component handlers in
+            // this runtime, stated plainly.
+            let mut state = cell.borrow_mut();
+            let handle = core.data_alloc(32, 8);
+            state.libsys.printf_domains
+                .insert(handle, HashMap::new());
+            ret(gate, handle);
+        }
+        f::NEW_PRINTF_COMP => {
+            // new_printf_comp(domain, type,
+            // handler, ...): record the
+            // component handler for the
+            // type character on the domain.
+            // Unknown domain or null
+            // handler is EINVAL.
+            let mut state = cell.borrow_mut();
+            match state.libsys.printf_domains
+                .get_mut(&x[0])
+            {
+                Some(comps) if x[2] != 0 => {
+                    comps.insert(x[1] as i32, x[2]);
+                    ret(gate, 0);
+                }
+                _ => {
+                    state.libsys
+                        .set_errno(core, EINVAL);
+                    ret_i64(gate, -1);
+                }
+            }
+        }
+        f::NEXTAFTERL | f::NEXTTOWARD => {
+            // nextafterl(x, y) and
+            // nexttoward(x, y): long double
+            // is double on arm64 Darwin, so
+            // both step one ULP from x
+            // toward y (the nextafter
+            // model): equal returns y, NaN
+            // propagates, zero steps to the
+            // smallest subnormal with y's
+            // sign.
+            let a = arg_f64(gate, 0);
+            let b = arg_f64(gate, 1);
+            let value = if a.is_nan() || b.is_nan() {
+                f64::NAN
+            } else if a == b {
+                b
+            } else if a == 0.0 {
+                f64::from_bits(
+                    (b.to_bits() & (1 << 63)) | 1)
+            } else if (b > a) == (a > 0.0) {
+                f64::from_bits(a.to_bits() + 1)
+            } else {
+                f64::from_bits(a.to_bits() - 1)
+            };
+            ret_f64(gate, value);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -89950,7 +90028,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MSTATS);
+                   f::NEXTTOWARD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90248,7 +90326,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MSTATS);
+                   f::NEXTTOWARD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90660,7 +90738,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MSTATS);
+                   f::NEXTTOWARD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -91197,7 +91275,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MSTATS);
+                   f::NEXTTOWARD);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91567,7 +91645,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MSTATS);
+                   f::NEXTTOWARD);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96038,7 +96116,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MSTATS);
+                   f::NEXTTOWARD);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97881,7 +97959,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MSTATS);
+                   f::NEXTTOWARD);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -98241,7 +98319,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MSTATS);
+                   f::NEXTTOWARD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98656,7 +98734,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MSTATS);
+                   f::NEXTTOWARD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98777,7 +98855,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::MSTATS);
+            f::NEXTTOWARD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98875,7 +98953,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MSTATS);
+                   f::NEXTTOWARD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99060,7 +99138,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MSTATS);
+                   f::NEXTTOWARD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99184,7 +99262,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MSTATS);
+                   f::NEXTTOWARD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99306,7 +99384,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MSTATS);
+                   f::NEXTTOWARD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99439,7 +99517,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MSTATS);
+                   f::NEXTTOWARD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99840,6 +99918,113 @@ mod tests {
                 "{text}");
         call(&mut core, f::MSTATS,
             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
+
+    #[test]
+    fn nanl_nearbyintl_new_printf_comp_new_printf_domain_nextafterl_nexttoward_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_nanl", f::NANL),
+            ("_nearbyintl", f::NEARBYINTL),
+            ("_new_printf_comp",
+             f::NEW_PRINTF_COMP),
+            ("_new_printf_domain",
+             f::NEW_PRINTF_DOMAIN),
+            ("_nextafterl", f::NEXTAFTERL),
+            ("_nexttoward", f::NEXTTOWARD),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::NEXTTOWARD);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call_f = |core: &mut BridgeCore,
+                      index: u32,
+                      a: f64, b: f64| -> f64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x: [0; 9],
+                _pad: 0,
+                v: [a.to_bits() as u128,
+                    b.to_bits() as u128,
+                    0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            f64::from_bits(gate.v[0] as u64)
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            let addr = call(core, f::ERROR_FN,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+            i32::from_le_bytes(core
+                .read_bytes(addr, 4).unwrap()
+                .try_into().unwrap())
+        };
+        assert!(call_f(&mut core, f::NANL,
+            0.0, 0.0).is_nan());
+        // Ties to even both ways.
+        assert_eq!(call_f(&mut core, f::NEARBYINTL,
+            2.5, 0.0), 2.0);
+        assert_eq!(call_f(&mut core, f::NEARBYINTL,
+            3.5, 0.0), 4.0);
+        assert_eq!(call_f(&mut core, f::NEARBYINTL,
+            -2.5, 0.0), -2.0);
+        // One ULP toward, equal, zero and
+        // NaN cases, both spellings.
+        for index in [f::NEXTAFTERL, f::NEXTTOWARD] {
+            let up = call_f(&mut core, index,
+                1.0, 2.0);
+            assert_eq!(up.to_bits(),
+                       1.0f64.to_bits() + 1);
+            let down = call_f(&mut core, index,
+                1.0, 0.0);
+            assert_eq!(down.to_bits(),
+                       1.0f64.to_bits() - 1);
+            assert_eq!(call_f(&mut core, index,
+                1.5, 1.5), 1.5);
+            assert_eq!(call_f(&mut core, index,
+                0.0, -1.0).to_bits(),
+                (1u64 << 63) | 1);
+            assert!(call_f(&mut core, index,
+                f64::NAN, 1.0).is_nan());
+        }
+        // Printf domain: mint, register a
+        // component, unknown domain and
+        // null handler judge EINVAL.
+        let domain = call(&mut core,
+            f::NEW_PRINTF_DOMAIN,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(domain != 0);
+        assert_eq!(call(&mut core, f::NEW_PRINTF_COMP,
+            [domain, 'Q' as u64, 0x1234,
+             0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NEW_PRINTF_COMP,
+            [0x9999, 'Q' as u64, 0x1234,
+             0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::NEW_PRINTF_COMP,
+            [domain, 'Q' as u64, 0,
+             0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
     }
 
 }
