@@ -202,6 +202,45 @@ impl AVAudioFormat {
     }
 }
 
+/// An `AVAudioMixingDestination`: connection-point handle held real as set. No mixing destination is connected.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioMixingDestination {
+    connection_point: u64,
+}
+
+impl AVAudioMixingDestination {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_connection_point(&mut self, value: u64) { self.connection_point = value; }
+    pub fn connection_point(&self) -> u64 { self.connection_point }
+    pub fn description(&self) -> String {
+        format!("<AVAudioMixingDestination: connection_point={}>", self.connection_point)
+    }
+}
+
+/// An `AVAudioNode`: engine handle, input/output counts and latency held real as set. No node is rendered.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioNode {
+    engine: u64,
+    number_of_inputs: i64,
+    number_of_outputs: i64,
+    latency: f64,
+}
+
+impl AVAudioNode {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_engine(&mut self, value: u64) { self.engine = value; }
+    pub fn engine(&self) -> u64 { self.engine }
+    pub fn set_number_of_inputs(&mut self, value: i64) { self.number_of_inputs = value; }
+    pub fn number_of_inputs(&self) -> i64 { self.number_of_inputs }
+    pub fn set_number_of_outputs(&mut self, value: i64) { self.number_of_outputs = value; }
+    pub fn number_of_outputs(&self) -> i64 { self.number_of_outputs }
+    pub fn set_latency(&mut self, value: f64) { self.latency = value; }
+    pub fn latency(&self) -> f64 { self.latency }
+    pub fn description(&self) -> String {
+        format!("<AVAudioNode: number_of_inputs={}>", self.number_of_inputs)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,6 +388,30 @@ mod tests {
         other.set_interleaved(true);
         assert_eq!(other.interleaved(), true);
         assert!(other.description().contains("AVAudioFormat"));
+    }
+
+    #[test]
+    fn audio_mixing_destination_and_audio_node_hold_real_values() {
+        let mut subject = AVAudioMixingDestination::new();
+        assert_eq!(subject.connection_point(), 0);
+        subject.set_connection_point(11);
+        assert_eq!(subject.connection_point(), 11);
+        assert!(subject.description().contains("AVAudioMixingDestination"));
+
+        let mut other = AVAudioNode::new();
+        assert_eq!(other.engine(), 0);
+        assert_eq!(other.number_of_inputs(), 0);
+        assert_eq!(other.number_of_outputs(), 0);
+        assert_eq!(other.latency(), 0.0);
+        other.set_engine(21);
+        assert_eq!(other.engine(), 21);
+        other.set_number_of_inputs(7);
+        assert_eq!(other.number_of_inputs(), 7);
+        other.set_number_of_outputs(7);
+        assert_eq!(other.number_of_outputs(), 7);
+        other.set_latency(0.5);
+        assert_eq!(other.latency(), 0.5);
+        assert!(other.description().contains("AVAudioNode"));
     }
 
 }

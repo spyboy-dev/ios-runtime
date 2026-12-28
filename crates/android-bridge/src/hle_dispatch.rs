@@ -1526,6 +1526,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVAudioEnvironmentReverbParameters" => "NSObject",
         "AVAudioFile" => "NSObject",
         "AVAudioFormat" => "NSObject",
+        "AVAudioMixingDestination" => "NSObject",
+        "AVAudioNode" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

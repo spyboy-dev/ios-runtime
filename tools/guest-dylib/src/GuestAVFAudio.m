@@ -251,3 +251,54 @@
         @"<AVAudioFormat: commonFormat=%ld>", _commonFormat];
 }
 @end
+
+@implementation AVAudioMixingDestination
+// Values held real as set.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _connectionPoint = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)connectionPoint { return _connectionPoint; }
+- (void)setConnectionPoint:(id)value { _connectionPoint = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<AVAudioMixingDestination: connectionPoint=%@>", _connectionPoint];
+}
+@end
+
+@implementation AVAudioNode
+// Values held real as set.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _engine = nil;
+        _numberOfInputs = 0;
+        _numberOfOutputs = 0;
+        _latency = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)engine { return _engine; }
+- (void)setEngine:(id)value { _engine = value; }
+- (long)numberOfInputs { return _numberOfInputs; }
+- (void)setNumberOfInputs:(long)value { _numberOfInputs = value; }
+- (long)numberOfOutputs { return _numberOfOutputs; }
+- (void)setNumberOfOutputs:(long)value { _numberOfOutputs = value; }
+- (double)latency { return _latency; }
+- (void)setLatency:(double)value { _latency = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<AVAudioNode: numberOfInputs=%ld>", _numberOfInputs];
+}
+@end

@@ -162,4 +162,35 @@
 - (NSString *)description;
 @end
 
+@interface AVAudioMixingDestination : NSObject {
+@public
+    id _connectionPoint;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)connectionPoint;
+- (void)setConnectionPoint:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAudioNode : NSObject {
+@public
+    id _engine;
+    long _numberOfInputs;
+    long _numberOfOutputs;
+    double _latency;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)engine;
+- (void)setEngine:(id)value;
+- (long)numberOfInputs;
+- (void)setNumberOfInputs:(long)value;
+- (long)numberOfOutputs;
+- (void)setNumberOfOutputs:(long)value;
+- (double)latency;
+- (void)setLatency:(double)value;
+- (NSString *)description;
+@end
+
 #endif
