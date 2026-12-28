@@ -798,3 +798,5 @@ build_one wkcontentrulelist GateWKContentRuleListApp com.example.gate.wkcontentr
 build_one wkcontentruleliststore GateWKContentRuleListStoreApp com.example.gate.wkcontentruleliststore arm64 "-framework WebKit"
 build_one wkcontentworld GateWKContentWorldApp com.example.gate.wkcontentworld arm64 "-framework WebKit"
 build_one wkcontextmenuelementinfo GateWKContextMenuElementInfoApp com.example.gate.wkcontextmenuelementinfo arm64 "-framework WebKit"
+build_one wkdomnodesnapshot GateWKDOMNodeSnapshotApp com.example.gate.wkdomnodesnapshot arm64 "-framework WebKit"
+build_one wkdownload GateWKDownloadApp com.example.gate.wkdownload arm64 "-framework WebKit"

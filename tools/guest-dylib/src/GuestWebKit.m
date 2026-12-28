@@ -754,3 +754,56 @@ static char gw_string_buffer[1024];
         @"<WKContextMenuElementInfo: link_length=%lu>", (unsigned long)_linkLength];
 }
 @end
+
+@implementation WKDOMNodeSnapshot
+// Node count and text length held real. No DOM is snapshotted.
+- (id)init {
+    self = [super init];
+    if (self) { _nodeCount = 0; _textLength = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)nodeCount { return _nodeCount; }
+- (void)setNodeCount:(NSUInteger)value {
+    _nodeCount = value;
+}
+- (NSUInteger)textLength { return _textLength; }
+- (void)setTextLength:(NSUInteger)value {
+    _textLength = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKDOMNodeSnapshot: node_count=%lu>", (unsigned long)_nodeCount];
+}
+@end
+
+@implementation WKDownload
+// Progress and cancel count held real. No download runs.
+- (id)init {
+    self = [super init];
+    if (self) { _progress = 0; _cancelCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)progress { return _progress; }
+- (void)setProgress:(double)value {
+    _progress = value;
+}
+- (NSUInteger)cancelCount { return _cancelCount; }
+- (void)setCancelCount:(NSUInteger)value {
+    _cancelCount = value;
+}
+- (void)cancel {
+    _cancelCount++;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKDownload: progress=%f>", _progress];
+}
+@end

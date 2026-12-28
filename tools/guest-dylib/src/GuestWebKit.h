@@ -318,4 +318,33 @@ enum {
 - (NSString *)description;
 @end
 
+@interface WKDOMNodeSnapshot : NSObject {
+@public
+    NSUInteger _nodeCount;
+    NSUInteger _textLength;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)nodeCount;
+- (void)setNodeCount:(NSUInteger)value;
+- (NSUInteger)textLength;
+- (void)setTextLength:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WKDownload : NSObject {
+@public
+    double _progress;
+    NSUInteger _cancelCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)progress;
+- (void)setProgress:(double)value;
+- (NSUInteger)cancelCount;
+- (void)setCancelCount:(NSUInteger)value;
+- (void)cancel;
+- (NSString *)description;
+@end
+
 #endif

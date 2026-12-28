@@ -95,6 +95,53 @@ impl WKContextMenuElementInfo {
     }
 }
 
+/// A `WKDOMNodeSnapshot`: node count and text length held real as set. No DOM is snapshotted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKDOMNodeSnapshot {
+    node_count: usize,
+    text_length: usize,
+}
+
+impl WKDOMNodeSnapshot {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_node_count(&mut self, value: usize) {
+        self.node_count = value;
+    }
+    pub fn node_count(&self) -> usize { self.node_count }
+    pub fn set_text_length(&mut self, value: usize) {
+        self.text_length = value;
+    }
+    pub fn text_length(&self) -> usize { self.text_length }
+    pub fn description(&self) -> String {
+        format!("<WKDOMNodeSnapshot: node_count={}>", self.node_count)
+    }
+}
+
+/// A `WKDownload`: progress fraction and cancel count held real as set/called. No download runs.
+#[derive(Debug, Clone, Default, PartialEq, )]
+pub struct WKDownload {
+    progress: f64,
+    cancel_count: usize,
+}
+
+impl WKDownload {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_progress(&mut self, value: f64) {
+        self.progress = value;
+    }
+    pub fn progress(&self) -> f64 { self.progress }
+    pub fn set_cancel_count(&mut self, value: usize) {
+        self.cancel_count = value;
+    }
+    pub fn cancel_count(&self) -> usize { self.cancel_count }
+    pub fn cancel(&mut self) {
+        self.cancel_count += 1;
+    }
+    pub fn description(&self) -> String {
+        format!("<WKDownload: progress={}>", self.progress)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,5 +186,26 @@ mod tests {
         info.set_has_image(true);
         assert_eq!(info.has_image(), true);
         assert!(info.description().contains("WKContextMenuElementInfo"));
+    }
+
+    #[test]
+    fn dom_snapshot_and_download_hold_real_values() {
+        let mut snapshot = WKDOMNodeSnapshot::new();
+        assert_eq!(snapshot.node_count(), 0);
+        assert_eq!(snapshot.text_length(), 0);
+        snapshot.set_node_count(42);
+        assert_eq!(snapshot.node_count(), 42);
+        snapshot.set_text_length(128);
+        assert_eq!(snapshot.text_length(), 128);
+        assert!(snapshot.description().contains("WKDOMNodeSnapshot"));
+
+        let mut download = WKDownload::new();
+        assert_eq!(download.progress(), 0.0);
+        assert_eq!(download.cancel_count(), 0);
+        download.set_progress(0.75);
+        assert_eq!(download.progress(), 0.75);
+        download.cancel();
+        assert_eq!(download.cancel_count(), 1);
+        assert!(download.description().contains("WKDownload"));
     }
 }

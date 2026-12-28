@@ -56,6 +56,7 @@ pub use watch_connectivity::{
 pub use webkit::{
     WKContentRuleList, WKContentRuleListStore, WKContentWorld,
     WKContextMenuElementInfo,
+    WKDOMNodeSnapshot, WKDownload,
 };
 pub use video_subscriber::{
     VSUserAccountManager,
