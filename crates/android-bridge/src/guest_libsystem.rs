@@ -8549,6 +8549,9 @@ pub struct LibSysState {
     /// getaddrinfo results: list head -> every heap block
     /// the list owns, freed together by freeaddrinfo.
     addrinfo_allocs: HashMap<u64, Vec<u64>>,
+    /// getifaddrs results: list head -> every heap
+    /// block the list owns, freed by freeifaddrs.
+    ifaddrs_allocs: HashMap<u64, Vec<u64>>,
     /// SCNetworkReachability objects by guest handle.
     reachability: HashMap<u64, ReachState>,
     pipes: HashMap<u64, PipeBuf>,
@@ -9149,6 +9152,7 @@ impl LibSysState {
             closed_fds: HashSet::new(),
             next_fd: 3,
             addrinfo_allocs: HashMap::new(),
+            ifaddrs_allocs: HashMap::new(),
             reachability: HashMap::new(),
             pipes: HashMap::new(),
             next_pipe: 1,
@@ -39751,31 +39755,60 @@ fn call_libsys_fn_rest(
             }
             ret(gate, 0);
         }
-        f::FREEHOSTENT | f::FREEIFADDRS
-        | f::FREEIFMADDRS => {
+        f::FREEHOSTENT | f::FREEIFMADDRS => {
             // freehostent(hostent) /
-            // freeifaddrs(ifa) /
             // freeifmaddrs(ifma): void.
             // NULL is a no-op, as
             // free(NULL) is, and errno is
             // left alone. No heap object
-            // of any of these kinds can
-            // exist yet: gethostbyname
-            // and friends return the one
+            // of either kind can exist
+            // yet: gethostbyname and
+            // friends return the one
             // static hostent buffer (not
             // a heap allocation, so it
             // must not be freed), and
-            // getifaddrs/getifmaddrs are
-            // unwired, so no interface
-            // list was ever minted. A
-            // non-NULL pointer therefore
-            // names nothing this bridge
-            // allocated: EINVAL in errno,
-            // nothing freed, no success
-            // faked.
+            // getifmaddrs is ENOTSUP, so
+            // no multicast list was ever
+            // minted. A non-NULL pointer
+            // therefore names nothing
+            // this bridge allocated:
+            // EINVAL in errno, nothing
+            // freed, no success faked.
             if x[0] != 0 {
                 let mut state = cell.borrow_mut();
                 state.libsys.set_errno(core, EINVAL);
+            }
+            ret(gate, 0);
+        }
+        f::FREEIFADDRS => {
+            // freeifaddrs(ifa): void.
+            // NULL is a no-op; a head
+            // getifaddrs minted frees
+            // every heap block its list
+            // owns; anything else names
+            // nothing this bridge
+            // allocated: EINVAL in errno,
+            // nothing freed.
+            let mut state = cell.borrow_mut();
+            if x[0] != 0 {
+                match state
+                    .libsys
+                    .ifaddrs_allocs
+                    .remove(&x[0])
+                {
+                    Some(allocs) => {
+                        for addr in allocs {
+                            state
+                                .libsys
+                                .heap_free_block(addr);
+                        }
+                    }
+                    None => {
+                        state
+                            .libsys
+                            .set_errno(core, EINVAL);
+                    }
+                }
             }
             ret(gate, 0);
         }
@@ -40721,6 +40754,456 @@ fn call_libsys_fn_rest(
                     ret_i64(gate, 0);
                 }
                 Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::GETFH => {
+            // getfh(path, fhp): mint an
+            // NFS file handle for path.
+            // The guest sandbox is not
+            // NFS-exported and this
+            // bridge mints no file
+            // handles, so a real path is
+            // ENOTSUP with fhp untouched;
+            // a missing path answers its
+            // lookup errno (ENOENT and
+            // friends), NULL/unmapped
+            // path or fhp is EFAULT.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0
+                || core.read_bytes(x[0], 1).is_err()
+                || x[1] == 0
+                || core.read_bytes(x[1], 8).is_err()
+            {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            let path = read_cstr_lossy(core, x[0]);
+            match state
+                .libsys
+                .resolve_path_checked(&path, true)
+            {
+                Ok((host, _)) if host.exists() => {
+                    fail(core, &mut state, gate, ENOTSUP)
+                }
+                Ok(_) => {
+                    fail(core, &mut state, gate, ENOENT)
+                }
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::GETGRUUID | f::GETGRUUID_R => {
+            // getgruuid(uuid, grp, buffer,
+            // bufsize, result) and its _r
+            // spelling: the reentrant
+            // group lookup by UUID. The
+            // one modelled group is staff
+            // (gid 20, member mobile, the
+            // mbr_* UUID ending 0x14), so
+            // that UUID packs the real
+            // entry into the caller's
+            // buffer (name/passwd/member
+            // strings plus the member
+            // vector; 40 bytes) with
+            // *result = grp. Any other
+            // UUID is not found: return 0
+            // with *result NULL, the _r
+            // contract. NULL/unmapped
+            // uuid, grp, buffer or result
+            // answers EFAULT and a short
+            // buffer ERANGE, both as the
+            // return value with errno set
+            // and *result NULL when it is
+            // writable.
+            const GROUP_UUID: [u8; 16] = [
+                0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef,
+                0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef,
+                0x00, 0x00, 0x00, 0x14,
+            ];
+            let mut state = cell.borrow_mut();
+            let result_ok = x[4] != 0
+                && core.read_bytes(x[4], 8).is_ok();
+            let fail_r = |state: &mut HleState,
+                          core: &mut BridgeCore,
+                          gate: &mut DirectGate,
+                          e: i32| {
+                if result_ok {
+                    core.write_u64(x[4], 0);
+                }
+                state.libsys.set_errno(core, e);
+                ret_i64(gate, i64::from(e));
+            };
+            let uuid: Option<[u8; 16]> = if x[0] == 0 {
+                None
+            } else {
+                guest_bytes(core, x[0], 16)
+                    .try_into()
+                    .ok()
+            };
+            if uuid.is_none()
+                || x[1] == 0
+                || core.read_bytes(x[1], 32).is_err()
+                || x[2] == 0
+                || core.read_bytes(x[2], 1).is_err()
+                || !result_ok
+            {
+                fail_r(&mut state, core, gate, EFAULT);
+                return Ok(());
+            }
+            if uuid.unwrap() != GROUP_UUID {
+                core.write_u64(x[4], 0);
+                ret_i64(gate, 0);
+                return Ok(());
+            }
+            // "staff\0" + "*\0" +
+            // "mobile\0" = 15 bytes,
+            // padded to 8, then the
+            // two-pointer member vector.
+            if (x[3] as usize) < 40 {
+                fail_r(&mut state, core, gate, ERANGE);
+                return Ok(());
+            }
+            let buf = x[2];
+            let name = buf;
+            let passwd = buf + 6;
+            let member = buf + 8;
+            let mem = buf + 16;
+            write_cstr(core, name, "staff", 6);
+            write_cstr(core, passwd, "*", 2);
+            write_cstr(core, member, "mobile", 7);
+            core.write_u64(mem, member);
+            core.write_u64(mem + 8, 0);
+            core.write_u64(x[1], name);
+            core.write_u64(x[1] + 8, passwd);
+            put_bytes(
+                core,
+                x[1] + 16,
+                &20u32.to_le_bytes(),
+            );
+            put_bytes(core, x[1] + 20, &[0; 4]);
+            core.write_u64(x[1] + 24, mem);
+            core.write_u64(x[4], x[1]);
+            ret_i64(gate, 0);
+        }
+        f::GETIFADDRS => {
+            // getifaddrs(ifap): the host
+            // interface list, translated
+            // to Darwin form. Each host
+            // entry becomes one guest
+            // ifaddrs node (next, name,
+            // flags, addr, netmask,
+            // dstaddr, data) on the guest
+            // heap; freeifaddrs frees the
+            // whole list by its head.
+            // Sockaddrs are rebuilt in
+            // Darwin layout: AF_INET and
+            // AF_INET6 (family 30) carry
+            // the real address/port, the
+            // host AF_PACKET link entry
+            // becomes AF_LINK (18)
+            // sockaddr_dl with the real
+            // index, type, name and MAC.
+            // A host family with no
+            // Darwin sockaddr form keeps
+            // its entry with a NULL addr,
+            // and ifa_data is
+            // NULL (no if_data is minted
+            // rather than a faked one).
+            // NULL/unmapped ifap is
+            // EFAULT; a host failure is
+            // -1 with the host errno.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0
+                || core.read_bytes(x[0], 8).is_err()
+            {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            // (name, darwin flags, addr,
+            // netmask, dstaddr) per entry.
+            type IfEntry = (
+                String,
+                u32,
+                Option<Vec<u8>>,
+                Option<Vec<u8>>,
+                Option<Vec<u8>>,
+            );
+            let translate = |sa: *const libc::sockaddr,
+                             name: &str|
+             -> Option<Vec<u8>> {
+                if sa.is_null() {
+                    return None;
+                }
+                // SAFETY: sa points into the
+                // host getifaddrs list, live
+                // until freeifaddrs below;
+                // each cast reads only the
+                // fields its family defines.
+                unsafe {
+                    match i32::from((*sa).sa_family) {
+                        libc::AF_INET => {
+                            let sin = &*(sa
+                                as *const libc::sockaddr_in);
+                            let mut b = vec![0u8; 16];
+                            b[0] = 16;
+                            b[1] = 2;
+                            b[2..4].copy_from_slice(
+                                &sin.sin_port.to_be_bytes(),
+                            );
+                            b[4..8].copy_from_slice(
+                                &sin.sin_addr
+                                    .s_addr
+                                    .to_ne_bytes(),
+                            );
+                            Some(b)
+                        }
+                        libc::AF_INET6 => {
+                            let sin6 = &*(sa
+                                as *const libc::sockaddr_in6);
+                            let mut b = vec![0u8; 28];
+                            b[0] = 28;
+                            b[1] = 30;
+                            b[2..4].copy_from_slice(
+                                &sin6
+                                    .sin6_port
+                                    .to_be_bytes(),
+                            );
+                            b[4..8].copy_from_slice(
+                                &sin6
+                                    .sin6_flowinfo
+                                    .to_be_bytes(),
+                            );
+                            b[8..24].copy_from_slice(
+                                &sin6.sin6_addr.s6_addr,
+                            );
+                            b[24..28].copy_from_slice(
+                                &sin6
+                                    .sin6_scope_id
+                                    .to_le_bytes(),
+                            );
+                            Some(b)
+                        }
+                        libc::AF_PACKET => {
+                            let sll = &*(sa
+                                as *const libc::sockaddr_ll);
+                            let alen =
+                                sll.sll_halen as usize;
+                            let nlen = name.len();
+                            let len =
+                                (8 + nlen + alen).max(20);
+                            let mut b = vec![0u8; len];
+                            b[0] = len as u8;
+                            b[1] = 18;
+                            b[2..4].copy_from_slice(
+                                &(sll.sll_ifindex as u16)
+                                    .to_le_bytes(),
+                            );
+                            b[4] = match sll.sll_hatype {
+                                1 => 6,
+                                772 => 24,
+                                _ => 0,
+                            };
+                            b[5] = nlen as u8;
+                            b[6] = alen as u8;
+                            b[8..8 + nlen].copy_from_slice(
+                                name.as_bytes(),
+                            );
+                            b[8 + nlen..8 + nlen + alen]
+                                .copy_from_slice(
+                                    &sll.sll_addr[..alen],
+                                );
+                            Some(b)
+                        }
+                        _ => None,
+                    }
+                }
+            };
+            let mut head: *mut libc::ifaddrs =
+                std::ptr::null_mut();
+            // SAFETY: head is a valid out
+            // pointer; on success the list
+            // is walked and freed below.
+            let rc = unsafe {
+                libc::getifaddrs(&mut head)
+            };
+            if rc != 0 {
+                let e = std::io::Error::last_os_error()
+                    .raw_os_error()
+                    .unwrap_or(EIO);
+                fail(core, &mut state, gate, e);
+                return Ok(());
+            }
+            let mut entries: Vec<IfEntry> = Vec::new();
+            let mut cur = head;
+            while !cur.is_null() {
+                // SAFETY: cur walks the live
+                // host list from getifaddrs.
+                let (name, flags, addr, netmask, dst) =
+                    unsafe {
+                        let ifa = &*cur;
+                        let name = std::ffi::CStr::from_ptr(
+                            ifa.ifa_name,
+                        )
+                        .to_string_lossy()
+                        .into_owned();
+                        let host_flags = ifa.ifa_flags;
+                        // Same-valued bits pass
+                        // through; IFF_MULTICAST
+                        // moves 0x1000 -> 0x8000.
+                        let mut flags = host_flags
+                            & (0x1 | 0x2 | 0x4 | 0x8
+                                | 0x10 | 0x20 | 0x40
+                                | 0x80 | 0x100 | 0x200
+                                | 0x400 | 0x800);
+                        if host_flags & 0x1000 != 0 {
+                            flags |= 0x8000;
+                        }
+                        let addr =
+                            translate(ifa.ifa_addr, &name);
+                        let netmask = translate(
+                            ifa.ifa_netmask,
+                            &name,
+                        );
+                        let dst = if host_flags
+                            & (0x2 | 0x10)
+                            != 0
+                        {
+                            translate(ifa.ifa_ifu, &name)
+                        } else {
+                            None
+                        };
+                        cur = ifa.ifa_next;
+                        (name, flags, addr, netmask, dst)
+                    };
+                entries.push((
+                    name, flags, addr, netmask, dst,
+                ));
+            }
+            // SAFETY: head came from the
+            // successful getifaddrs above
+            // and is freed exactly once.
+            unsafe { libc::freeifaddrs(head) };
+            let mut allocs: Vec<u64> = Vec::new();
+            let mut guest_head = 0u64;
+            let mut prev = 0u64;
+            for (name, flags, addr, netmask, dst) in
+                &entries
+            {
+                let node =
+                    state.libsys.heap_alloc(core, 56, 8);
+                allocs.push(node);
+                let mut put_sa = |state: &mut HleState,
+                                  core: &mut BridgeCore,
+                                  allocs: &mut Vec<u64>,
+                                  sa: &Option<Vec<u8>>|
+                 -> u64 {
+                    match sa {
+                        None => 0,
+                        Some(bytes) => {
+                            let at = state
+                                .libsys
+                                .heap_alloc(
+                                    core,
+                                    bytes.len() as u64,
+                                    8,
+                                );
+                            put_bytes(core, at, bytes);
+                            allocs.push(at);
+                            at
+                        }
+                    }
+                };
+                let name_at = state.libsys.heap_alloc(
+                    core,
+                    name.len() as u64 + 1,
+                    8,
+                );
+                let mut name_bytes =
+                    name.clone().into_bytes();
+                name_bytes.push(0);
+                put_bytes(core, name_at, &name_bytes);
+                allocs.push(name_at);
+                let addr_at = put_sa(
+                    &mut state, core, &mut allocs, addr,
+                );
+                let netmask_at = put_sa(
+                    &mut state,
+                    core,
+                    &mut allocs,
+                    netmask,
+                );
+                let dst_at = put_sa(
+                    &mut state, core, &mut allocs, dst,
+                );
+                let mut b = [0u8; 56];
+                b[8..16]
+                    .copy_from_slice(&name_at.to_le_bytes());
+                b[16..20]
+                    .copy_from_slice(&flags.to_le_bytes());
+                b[24..32]
+                    .copy_from_slice(&addr_at.to_le_bytes());
+                b[32..40].copy_from_slice(
+                    &netmask_at.to_le_bytes(),
+                );
+                b[40..48]
+                    .copy_from_slice(&dst_at.to_le_bytes());
+                put_bytes(core, node, &b);
+                if guest_head == 0 {
+                    guest_head = node;
+                } else {
+                    core.write_u64(prev, node);
+                }
+                prev = node;
+            }
+            if guest_head != 0 {
+                state
+                    .libsys
+                    .ifaddrs_allocs
+                    .insert(guest_head, allocs);
+            }
+            core.write_u64(x[0], guest_head);
+            ret_i64(gate, 0);
+        }
+        f::GETIFMADDRS => {
+            // getifmaddrs(ifmap): the
+            // multicast group list. The
+            // host exposes no
+            // getifmaddrs to translate
+            // and this bridge tracks no
+            // multicast memberships, so
+            // a valid call is ENOTSUP
+            // with *ifmap untouched;
+            // NULL/unmapped ifmap is
+            // EFAULT. Nothing is faked
+            // as an empty list.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0
+                || core.read_bytes(x[0], 8).is_err()
+            {
+                fail(core, &mut state, gate, EFAULT);
+            } else {
+                fail(core, &mut state, gate, ENOTSUP);
+            }
+        }
+        f::GETIOPOLICY_NP => {
+            // getiopolicy_np(iotype,
+            // scope): the IO policy in
+            // effect. No setiopolicy_np
+            // is wired and the bridge
+            // applies no IO throttling,
+            // so the policy really is
+            // IOPOL_DEFAULT (0) for the
+            // one type (IOPOL_TYPE_DISK
+            // = 1) at process (0), thread
+            // (1) and Darwin-background
+            // (2) scope. Any other type
+            // or scope is -1 EINVAL.
+            let mut state = cell.borrow_mut();
+            if x[0] as i32 == 1
+                && matches!(x[1] as i32, 0 | 1 | 2)
+            {
+                ret_i64(gate, 0);
+            } else {
+                fail(core, &mut state, gate, EINVAL);
             }
         }
         // --- strings ---
@@ -81942,7 +82425,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
+        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -82304,7 +82787,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
+        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -82691,7 +83174,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
+        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -83048,7 +83531,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
+        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -83195,7 +83678,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
+        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -83403,7 +83886,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETDIRENTRIESATTR);
+                   f::GETIOPOLICY_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -83701,7 +84184,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETDIRENTRIESATTR);
+                   f::GETIOPOLICY_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -84113,7 +84596,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETDIRENTRIESATTR);
+                   f::GETIOPOLICY_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -84406,7 +84889,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
+        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -84650,7 +85133,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETDIRENTRIESATTR);
+                   f::GETIOPOLICY_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -84799,7 +85282,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
+        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -85020,7 +85503,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETDIRENTRIESATTR);
+                   f::GETIOPOLICY_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -85290,7 +85773,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
+        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -85563,7 +86046,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
+        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -85840,7 +86323,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
+        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86128,7 +86611,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
+        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86479,7 +86962,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
+        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86917,7 +87400,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
+        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87235,7 +87718,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
+        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87509,7 +87992,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
+        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87811,7 +88294,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETDIRENTRIESATTR);
+        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88148,6 +88631,298 @@ mod tests {
         call(&mut core, f::CLOSE,
              [filefd as u64, 0, 0, 0, 0, 0, 0,
               0, 0]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn getfh_getgruuid_getgruuid_r_getifaddrs_getifmaddrs_getiopolicy_np_guest_round_trip() {
+        // getfh refuses to mint an NFS
+        // handle, getgruuid resolves
+        // the modelled staff UUID,
+        // getifaddrs translates the
+        // real host list, getifmaddrs
+        // is honestly ENOTSUP, and
+        // getiopolicy_np reports the
+        // default policy.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_getfh", f::GETFH),
+            ("_getgruuid", f::GETGRUUID),
+            ("_getgruuid_r", f::GETGRUUID_R),
+            ("_getifaddrs", f::GETIFADDRS),
+            ("_getifmaddrs", f::GETIFMADDRS),
+            ("_getiopolicy_np", f::GETIOPOLICY_NP),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::GETIOPOLICY_NP);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let read_str = |core: &BridgeCore,
+                        at: u64|
+         -> String {
+            let bytes =
+                core.read_bytes(at, 64).unwrap();
+            let end = bytes
+                .iter()
+                .position(|b| *b == 0)
+                .unwrap();
+            String::from_utf8(
+                bytes[..end].to_vec(),
+            )
+            .unwrap()
+        };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-getfh-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.txt"), b"a")
+            .unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        // getfh: real path ENOTSUP with
+        // fhp untouched, missing path
+        // ENOENT, NULLs EFAULT.
+        let fhp = core.data_alloc(64, 8);
+        core.write_bytes(fhp, &[0xa5; 64])
+            .unwrap();
+        let real = write_cstr(&mut core, "/a.txt");
+        assert_eq!(call(
+            &mut core, f::GETFH,
+            [real, fhp, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert_eq!(
+            &core.read_bytes(fhp, 64).unwrap(),
+            &[0xa5; 64]);
+        let missing =
+            write_cstr(&mut core, "/nope.txt");
+        assert_eq!(call(
+            &mut core, f::GETFH,
+            [missing, fhp, 0, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), ENOENT);
+        for x in [
+            [0, fhp, 0, 0, 0, 0, 0, 0, 0],
+            [real, 0, 0, 0, 0, 0, 0, 0, 0],
+        ] {
+            assert_eq!(call(
+                &mut core, f::GETFH, x), -1);
+            assert_eq!(errno(&mut core), EFAULT);
+        }
+        // getgruuid/_r: staff UUID packs
+        // the real entry, unknown UUID
+        // is 0 with *result NULL, a
+        // short buffer ERANGE, NULL
+        // uuid EFAULT as the return.
+        const GROUP_UUID: [u8; 16] = [
+            0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef,
+            0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef,
+            0x00, 0x00, 0x00, 0x14,
+        ];
+        let uuid_at = core.data_alloc(16, 8);
+        core.write_bytes(uuid_at, &GROUP_UUID)
+            .unwrap();
+        let grp = core.data_alloc(32, 8);
+        let buf = core.data_alloc(256, 8);
+        let result = core.data_alloc(8, 8);
+        for index in [f::GETGRUUID, f::GETGRUUID_R] {
+            core.write_u64(result, 0xdead);
+            assert_eq!(call(
+                &mut core, index,
+                [uuid_at, grp, buf, 256, result,
+                 0, 0, 0, 0]), 0);
+            assert_eq!(
+                core.read_u64(result).unwrap(), grp);
+            assert_eq!(
+                read_str(
+                    &core,
+                    core.read_u64(grp).unwrap()),
+                "staff");
+            assert_eq!(
+                read_str(
+                    &core,
+                    core.read_u64(grp + 8).unwrap()),
+                "*");
+            assert_eq!(
+                u32::from_le_bytes(
+                    core.read_bytes(grp + 16, 4)
+                        .unwrap()
+                        .try_into()
+                        .unwrap()),
+                20);
+            let mem =
+                core.read_u64(grp + 24).unwrap();
+            assert_eq!(
+                read_str(
+                    &core,
+                    core.read_u64(mem).unwrap()),
+                "mobile");
+            assert_eq!(
+                core.read_u64(mem + 8).unwrap(), 0);
+        }
+        let unknown = core.data_alloc(16, 8);
+        core.write_bytes(unknown, &[7; 16])
+            .unwrap();
+        core.write_u64(result, 0xdead);
+        assert_eq!(call(
+            &mut core, f::GETGRUUID,
+            [unknown, grp, buf, 256, result,
+             0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(result).unwrap(), 0);
+        core.write_u64(result, 0xdead);
+        assert_eq!(call(
+            &mut core, f::GETGRUUID,
+            [uuid_at, grp, buf, 8, result,
+             0, 0, 0, 0]),
+            i64::from(ERANGE));
+        assert_eq!(errno(&mut core), ERANGE);
+        assert_eq!(core.read_u64(result).unwrap(), 0);
+        assert_eq!(call(
+            &mut core, f::GETGRUUID,
+            [0, grp, buf, 256, result,
+             0, 0, 0, 0]),
+            i64::from(EFAULT));
+        assert_eq!(errno(&mut core), EFAULT);
+        // getifaddrs: the real host
+        // list in Darwin layout, freed
+        // by freeifaddrs exactly once.
+        let ifap = core.data_alloc(8, 8);
+        core.write_u64(ifap, 0xdead);
+        assert_eq!(call(
+            &mut core, f::GETIFADDRS,
+            [ifap, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let head = core.read_u64(ifap).unwrap();
+        assert_ne!(head, 0);
+        let mut node = head;
+        let mut names: Vec<String> = Vec::new();
+        let mut saw_loopback = false;
+        let mut saw_addr = false;
+        for _ in 0..256 {
+            if node == 0 {
+                break;
+            }
+            let name_at =
+                core.read_u64(node + 8).unwrap();
+            let name = read_str(&core, name_at);
+            assert!(!name.is_empty());
+            let flags = u32::from_le_bytes(
+                core.read_bytes(node + 16, 4)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            );
+            if name == "lo" {
+                saw_loopback = flags & 0x8 != 0;
+            }
+            let addr =
+                core.read_u64(node + 24).unwrap();
+            if addr != 0 {
+                let sa =
+                    core.read_bytes(addr, 2).unwrap();
+                assert!(matches!(sa[1], 2 | 18 | 30),
+                        "family {}", sa[1]);
+                assert!(sa[0] >= 16);
+                saw_addr = true;
+                if sa[1] == 2 {
+                    // sin_addr is a real
+                    // host address, never
+                    // the unspecified one
+                    // for a listed entry
+                    // unless the host says
+                    // so; just bounds-check.
+                    let _ = core
+                        .read_bytes(addr, 16)
+                        .unwrap();
+                }
+            }
+            assert_eq!(
+                core.read_u64(node + 48).unwrap(),
+                0);
+            names.push(name);
+            node = core.read_u64(node).unwrap();
+        }
+        assert_eq!(node, 0);
+        assert!(!names.is_empty());
+        assert!(saw_addr);
+        assert!(saw_loopback,
+                "lo with IFF_LOOPBACK: {names:?}");
+        call(&mut core, f::FREEIFADDRS,
+             [head, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // Double free names nothing the
+        // bridge still owns: EINVAL.
+        call(&mut core, f::FREEIFADDRS,
+             [head, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(errno(&mut core), EINVAL);
+        call(&mut core, f::FREEIFADDRS,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(
+            &mut core, f::GETIFADDRS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // getifmaddrs: ENOTSUP, *ifmap
+        // untouched; NULL EFAULT.
+        core.write_u64(ifap, 0xbeef);
+        assert_eq!(call(
+            &mut core, f::GETIFMADDRS,
+            [ifap, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert_eq!(
+            core.read_u64(ifap).unwrap(), 0xbeef);
+        assert_eq!(call(
+            &mut core, f::GETIFMADDRS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // getiopolicy_np: default (0)
+        // for disk at every scope,
+        // EINVAL otherwise.
+        for scope in [0u64, 1, 2] {
+            assert_eq!(call(
+                &mut core, f::GETIOPOLICY_NP,
+                [1, scope, 0, 0, 0, 0, 0, 0, 0]),
+                0);
+        }
+        for x in [
+            [0, 0, 0, 0, 0, 0, 0, 0, 0],
+            [2, 0, 0, 0, 0, 0, 0, 0, 0],
+            [1, 3, 0, 0, 0, 0, 0, 0, 0],
+            [1, u64::MAX, 0, 0, 0, 0, 0, 0, 0],
+        ] {
+            assert_eq!(call(
+                &mut core, f::GETIOPOLICY_NP, x),
+                -1);
+            assert_eq!(errno(&mut core), EINVAL);
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 }
