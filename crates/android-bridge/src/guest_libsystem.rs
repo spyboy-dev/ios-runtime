@@ -6446,7 +6446,27 @@ pub mod libsys_fn {
     pub const OBJECT_SET_INSTANCE_VARIABLE_WITH_STRONG_DEFAULT: u32 = 2430;
     pub const OBJECT_SET_IVAR: u32 = 2431;
     pub const OBJECT_SET_IVAR_WITH_STRONG_DEFAULT: u32 = 2432;
-    pub const LAST: u32 = 2432;
+    // Next named family in registry
+    // order past
+    // object_setIvarWithStrongDefault,
+    // re-verified registry-only and
+    // unwired: open_memstream,
+    // open_wmemstream,
+    // openat_authenticated_np,
+    // opendev, openpty, openx_np
+    // (open, open_dprotected_np,
+    // openat, openat_dprotected_np,
+    // opendir and openlog between
+    // them are already wired,
+    // skipped). Handlers follow
+    // next; nothing faked.
+    pub const OPEN_MEMSTREAM: u32 = 2433;
+    pub const OPEN_WMEMSTREAM: u32 = 2434;
+    pub const OPENAT_AUTHENTICATED_NP: u32 = 2435;
+    pub const OPENDEV: u32 = 2436;
+    pub const OPENPTY: u32 = 2437;
+    pub const OPENX_NP: u32 = 2438;
+    pub const LAST: u32 = 2438;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8232,6 +8252,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_object_setInstanceVariableWithStrongDefault" => f::OBJECT_SET_INSTANCE_VARIABLE_WITH_STRONG_DEFAULT,
         "_object_setIvar" => f::OBJECT_SET_IVAR,
         "_object_setIvarWithStrongDefault" => f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT,
+        "_open_memstream" => f::OPEN_MEMSTREAM,
+        "_open_wmemstream" => f::OPEN_WMEMSTREAM,
+        "_openat_authenticated_np" => f::OPENAT_AUTHENTICATED_NP,
+        "_opendev" => f::OPENDEV,
+        "_openpty" => f::OPENPTY,
+        "_openx_np" => f::OPENX_NP,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
