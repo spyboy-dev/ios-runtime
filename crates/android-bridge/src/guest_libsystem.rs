@@ -50295,6 +50295,105 @@ fn call_libsys_fn_tail(
             // included.
             ret(gate, 0);
         }
+        f::MALLOC_MAKE_PURGEABLE => {
+            // malloc_make_purgeable(ptr):
+            // void. Guest heap memory is
+            // never purged here, so a block
+            // cannot become purgeable;
+            // nothing changes and errno
+            // says ENOTSUP (EINVAL null).
+            let errno = if x[0] == 0 {
+                EINVAL
+            } else {
+                ENOTSUP
+            };
+            let mut state = cell.borrow_mut();
+            state.libsys.set_errno(core, errno);
+            ret(gate, 0);
+        }
+        f::MALLOC_PRINTF => {
+            // malloc_printf(fmt, ...): void,
+            // printf to stderr through the
+            // same formatter and fd path
+            // printf uses; a null format
+            // prints nothing.
+            if x[0] != 0 {
+                let text = format_c(core, x[0], gate.sp);
+                let mut state = cell.borrow_mut();
+                let HleState { libsys, log_lines, .. } =
+                    &mut *state;
+                libsys.ensure_files(core);
+                libsys.fd_write(log_lines, 2,
+                    text.as_bytes());
+            }
+            ret(gate, 0);
+        }
+        f::MALLOC_ZONE_BATCH_FREE => {
+            // malloc_zone_batch_free(zone,
+            // ptrs, count): void, frees
+            // every non-null pointer in the
+            // array through the same heap
+            // free zone_free uses.
+            let count = (x[2] as usize).min(4096);
+            let mut ptrs = Vec::new();
+            for i in 0..count {
+                if let Ok(b) = core.read_bytes(
+                    x[1] + (i as u64) * 8, 8) {
+                    ptrs.push(u64::from_le_bytes(
+                        b.try_into().unwrap()));
+                }
+            }
+            let mut state = cell.borrow_mut();
+            for ptr in ptrs {
+                if ptr != 0 {
+                    state.libsys.heap_free_block(ptr);
+                }
+            }
+            ret(gate, 0);
+        }
+        f::MALLOC_ZONE_BATCH_MALLOC => {
+            // malloc_zone_batch_malloc(zone,
+            // size, ptrs, count): fills
+            // ptrs with count real heap
+            // blocks of size and returns
+            // how many were allocated; a
+            // failed slot and the rest are
+            // zeroed, never faked.
+            let count = (x[3] as usize).min(4096);
+            let mut done = 0usize;
+            {
+                let mut state = cell.borrow_mut();
+                for i in 0..count {
+                    let addr = state.libsys.heap_alloc(
+                        core, x[1], 16);
+                    let _ = core.write_bytes(
+                        x[2] + (i as u64) * 8,
+                        &addr.to_le_bytes());
+                    if addr == 0 {
+                        break;
+                    }
+                    done += 1;
+                }
+            }
+            ret(gate, done as u64);
+        }
+        f::MALLOC_ZONE_CHECK => {
+            // malloc_zone_check(zone):
+            // boolean heap-integrity check.
+            // The one managed heap has no
+            // guest-visible corruption
+            // state, so a real zone checks
+            // out; a null zone does not.
+            ret(gate, u64::from(x[0] != 0));
+        }
+        f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING => {
+            // Discharge checking is a debug
+            // mode this runtime never
+            // enables, so disabling it is
+            // already the true state; the
+            // no-op changes nothing.
+            ret(gate, 0);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -86770,7 +86869,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87132,7 +87231,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -87519,7 +87618,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -87876,7 +87975,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -88023,7 +88122,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88231,7 +88330,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MALLOC_MAKE_NONPURGEABLE);
+                   f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88529,7 +88628,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MALLOC_MAKE_NONPURGEABLE);
+                   f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88941,7 +89040,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MALLOC_MAKE_NONPURGEABLE);
+                   f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89234,7 +89333,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89478,7 +89577,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MALLOC_MAKE_NONPURGEABLE);
+                   f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89627,7 +89726,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89848,7 +89947,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MALLOC_MAKE_NONPURGEABLE);
+                   f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90118,7 +90217,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90391,7 +90490,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90668,7 +90767,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90956,7 +91055,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91307,7 +91406,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91745,7 +91844,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92063,7 +92162,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92337,7 +92436,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92639,7 +92738,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93003,7 +93102,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93295,7 +93394,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93575,7 +93674,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93815,7 +93914,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -94097,7 +94196,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94319,7 +94418,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MALLOC_MAKE_NONPURGEABLE);
+                   f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94548,7 +94647,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94758,7 +94857,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94991,7 +95090,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95190,7 +95289,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95296,7 +95395,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95376,7 +95475,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95474,7 +95573,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95616,7 +95715,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95795,7 +95894,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95900,7 +95999,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96003,7 +96102,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96162,7 +96261,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MALLOC_MAKE_NONPURGEABLE);
+                   f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96362,7 +96461,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96522,7 +96621,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MALLOC_MAKE_NONPURGEABLE);
+                   f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96638,7 +96737,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96766,7 +96865,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96854,7 +96953,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MALLOC_MAKE_NONPURGEABLE);
+        assert_eq!(f::LAST, f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96937,7 +97036,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MALLOC_MAKE_NONPURGEABLE);
+                   f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97034,5 +97133,103 @@ mod tests {
             [0; 9]);
         assert!(call(&mut core, f::MALLOC_SIZE,
             [block, 0, 0, 0, 0, 0, 0, 0, 0]) >= 48);
+    }
+    #[test]
+    fn malloc_make_purgeable_malloc_printf_malloc_zone_batch_free_malloc_zone_batch_malloc_malloc_zone_check_malloc_zone_disable_discharge_checking_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_malloc_make_purgeable",
+             f::MALLOC_MAKE_PURGEABLE),
+            ("_malloc_printf", f::MALLOC_PRINTF),
+            ("_malloc_zone_batch_free",
+             f::MALLOC_ZONE_BATCH_FREE),
+            ("_malloc_zone_batch_malloc",
+             f::MALLOC_ZONE_BATCH_MALLOC),
+            ("_malloc_zone_check",
+             f::MALLOC_ZONE_CHECK),
+            ("_malloc_zone_disable_discharge_checking",
+             f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let zone = call(&mut core,
+            f::MALLOC_DEFAULT_ZONE, [0; 9]) as u64;
+        assert_ne!(zone, 0);
+        // Batch malloc: three real blocks.
+        let ptrs = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core,
+            f::MALLOC_ZONE_BATCH_MALLOC,
+            [zone, 32, ptrs, 3, 0, 0, 0, 0, 0]), 3);
+        let mut blocks = Vec::new();
+        for i in 0..3u64 {
+            let b = u64::from_le_bytes(
+                core.read_bytes(ptrs + i * 8, 8)
+                    .unwrap().try_into().unwrap());
+            assert_ne!(b, 0);
+            assert!(call(&mut core, f::MALLOC_SIZE,
+                [b, 0, 0, 0, 0, 0, 0, 0, 0]) >= 32);
+            blocks.push(b);
+        }
+        assert_ne!(blocks[0], blocks[1]);
+        // Make purgeable: honest ENOTSUP,
+        // block stays live; null EINVAL.
+        call(&mut core, f::MALLOC_MAKE_PURGEABLE,
+            [blocks[0], 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert!(call(&mut core, f::MALLOC_SIZE,
+            [blocks[0], 0, 0, 0, 0, 0, 0, 0, 0]) >= 32);
+        call(&mut core, f::MALLOC_MAKE_PURGEABLE,
+            [0; 9]);
+        assert_eq!(errno(&mut core), EINVAL);
+        // malloc_printf lands in the log.
+        let fmt = core.data_alloc(64, 8);
+        core.write_bytes(fmt,
+            b"zone-batch-marker\n\0").unwrap();
+        call(&mut core, f::MALLOC_PRINTF,
+            [fmt, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(cell.borrow().log_lines.iter()
+            .any(|l| l.contains("zone-batch-marker")));
+        call(&mut core, f::MALLOC_PRINTF, [0; 9]);
+        // Zone check and discharge toggle.
+        assert_eq!(call(&mut core,
+            f::MALLOC_ZONE_CHECK,
+            [zone, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core,
+            f::MALLOC_ZONE_CHECK, [0; 9]), 0);
+        call(&mut core,
+            f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING,
+            [zone, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // Batch free releases all three;
+        // sizes read back zero.
+        call(&mut core, f::MALLOC_ZONE_BATCH_FREE,
+            [zone, ptrs, 3, 0, 0, 0, 0, 0, 0]);
+        for b in blocks {
+            assert_eq!(call(&mut core, f::MALLOC_SIZE,
+                [b, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
     }
 }
