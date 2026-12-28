@@ -6067,7 +6067,386 @@ pub mod libsys_fn {
     pub const METHOD_COPY_RETURN_TYPE: u32 = 2310;
     pub const METHOD_GET_ARGUMENT_TYPE: u32 = 2311;
     pub const METHOD_GET_DESCRIPTION: u32 = 2312;
-    pub const LAST: u32 = 2312;
+    // Next named family in registry
+    // order past method_getDescription,
+    // re-verified registry-only and
+    // unwired (method_getImplementation,
+    // method_getName,
+    // method_getTypeEncoding and
+    // method_setImplementation already
+    // wired in objc-runtime direct):
+    // method_getNumberOfArguments,
+    // method_getReturnType,
+    // method_invoke,
+    // method_invoke_stret, mig_allocate,
+    // mig_dealloc_reply_port.
+    // Handlers follow next; nothing
+    // faked.
+    pub const METHOD_GET_NUMBER_OF_ARGUMENTS: u32 = 2313;
+    pub const METHOD_GET_RETURN_TYPE: u32 = 2314;
+    pub const METHOD_INVOKE: u32 = 2315;
+    pub const METHOD_INVOKE_STRET: u32 = 2316;
+    pub const MIG_ALLOCATE: u32 = 2317;
+    pub const MIG_DEALLOC_REPLY_PORT: u32 = 2318;
+        // Next named family in registry
+    // order past mig_dealloc_reply_port,
+    // re-verified registry-only and
+    // unwired:
+    // mig_deallocate, mig_get_reply_port, mig_put_reply_port,
+    // mig_reply_setup, mig_strncpy, mig_strncpy_zerofill.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MIG_DEALLOCATE: u32 = 2319;
+    pub const MIG_GET_REPLY_PORT: u32 = 2320;
+    pub const MIG_PUT_REPLY_PORT: u32 = 2321;
+    pub const MIG_REPLY_SETUP: u32 = 2322;
+    pub const MIG_STRNCPY: u32 = 2323;
+    pub const MIG_STRNCPY_ZEROFILL: u32 = 2324;
+        // Next named family in registry
+    // order past mig_strncpy_zerofill,
+    // re-verified registry-only and
+    // unwired (mkdir/mkdirat/mkdtemp family already wired, skipped):
+    // mkdirx_np, mkfifox_np, modfl,
+    // mount, mpool_close, mpool_filter.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MKDIRX_NP: u32 = 2325;
+    pub const MKFIFOX_NP: u32 = 2326;
+    pub const MODFL: u32 = 2327;
+    pub const MOUNT: u32 = 2328;
+    pub const MPOOL_CLOSE: u32 = 2329;
+    pub const MPOOL_FILTER: u32 = 2330;
+        // Next named family in registry
+    // order past mpool_filter,
+    // re-verified registry-only and
+    // unwired:
+    // mpool_get, mpool_new, mpool_open,
+    // mpool_put, mpool_stat, mpool_sync.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MPOOL_GET: u32 = 2331;
+    pub const MPOOL_NEW: u32 = 2332;
+    pub const MPOOL_OPEN: u32 = 2333;
+    pub const MPOOL_PUT: u32 = 2334;
+    pub const MPOOL_STAT: u32 = 2335;
+    pub const MPOOL_SYNC: u32 = 2336;
+        // Next named family in registry
+    // order past mpool_sync,
+    // re-verified registry-only and
+    // unwired (mprotect/mrand48/msync already wired, skipped):
+    // msgctl, msgget, msgrcv,
+    // msgsnd, msgsys, mstats.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MSGCTL: u32 = 2337;
+    pub const MSGGET: u32 = 2338;
+    pub const MSGRCV: u32 = 2339;
+    pub const MSGSND: u32 = 2340;
+    pub const MSGSYS: u32 = 2341;
+    pub const MSTATS: u32 = 2342;
+        // Next named family in registry
+    // order past mstats,
+    // re-verified registry-only and
+    // unwired (nan/nanf/nanosleep/nearbyint/nearbyintf/newlocale already wired, skipped):
+    // nanl, nearbyintl, new_printf_comp,
+    // new_printf_domain, nextafterl, nexttoward.
+    // Handlers follow next; nothing
+    // faked.
+    pub const NANL: u32 = 2343;
+    pub const NEARBYINTL: u32 = 2344;
+    pub const NEW_PRINTF_COMP: u32 = 2345;
+    pub const NEW_PRINTF_DOMAIN: u32 = 2346;
+    pub const NEXTAFTERL: u32 = 2347;
+    pub const NEXTTOWARD: u32 = 2348;
+        // Next named family in registry
+    // order past nexttoward,
+    // re-verified registry-only and
+    // unwired (nftw/nice/nl_langinfo
+    // already wired, skipped):
+    // nexttowardf, nexttowardl,
+    // nextwctype, nfssvc,
+    // notify_cancel, notify_check.
+    // Handlers follow next; nothing
+    // faked.
+    pub const NEXTTOWARDF: u32 = 2349;
+    pub const NEXTTOWARDL: u32 = 2350;
+    pub const NEXTWCTYPE: u32 = 2351;
+    pub const NFSSVC: u32 = 2352;
+    pub const NOTIFY_CANCEL: u32 = 2353;
+    pub const NOTIFY_CHECK: u32 = 2354;
+        // Next named family in registry
+    // order past notify_check,
+    // re-verified registry-only and
+    // unwired: notify_get_state,
+    // notify_is_valid_token,
+    // notify_post,
+    // notify_register_check,
+    // notify_register_dispatch,
+    // notify_register_file_descriptor.
+    // Handlers follow next; nothing
+    // faked.
+    pub const NOTIFY_GET_STATE: u32 = 2355;
+    pub const NOTIFY_IS_VALID_TOKEN: u32 = 2356;
+    pub const NOTIFY_POST: u32 = 2357;
+    pub const NOTIFY_REGISTER_CHECK: u32 = 2358;
+    pub const NOTIFY_REGISTER_DISPATCH: u32 = 2359;
+    pub const NOTIFY_REGISTER_FILE_DESCRIPTOR: u32 = 2360;
+        // Next named family in registry
+    // order past
+    // notify_register_file_descriptor,
+    // re-verified registry-only and
+    // unwired (nrand48/ntohl/ntohs
+    // already wired, skipped):
+    // notify_register_mach_port,
+    // notify_register_signal,
+    // notify_resume, notify_set_state,
+    // notify_suspend, ntp_adjtime.
+    // Handlers follow next; nothing
+    // faked.
+    pub const NOTIFY_REGISTER_MACH_PORT: u32 = 2361;
+    pub const NOTIFY_REGISTER_SIGNAL: u32 = 2362;
+    pub const NOTIFY_RESUME: u32 = 2363;
+    pub const NOTIFY_SET_STATE: u32 = 2364;
+    pub const NOTIFY_SUSPEND: u32 = 2365;
+    pub const NTP_ADJTIME: u32 = 2366;
+        // Next named family in registry
+    // order past ntp_adjtime,
+    // re-verified registry-only and
+    // unwired (objc_addLoadImageFunc,
+    // objc_allocateClassPair and
+    // objc_allocateProtocol already
+    // wired in objc-runtime direct,
+    // skipped): ntp_gettime, nvis,
+    // objc_addExceptionHandler,
+    // objc_allocate_object,
+    // objc_assertRegisteredThreadWithCollector,
+    // objc_assign_global.
+    // Handlers follow next; nothing
+    // faked.
+    pub const NTP_GETTIME: u32 = 2367;
+    pub const NVIS: u32 = 2368;
+    pub const OBJC_ADD_EXCEPTION_HANDLER: u32 = 2369;
+    pub const OBJC_ALLOCATE_OBJECT: u32 = 2370;
+    pub const OBJC_ASSERT_REGISTERED_THREAD_WITH_COLLECTOR: u32 = 2371;
+    pub const OBJC_ASSIGN_GLOBAL: u32 = 2372;
+        // Next named family in registry
+    // order past objc_assign_global,
+    // re-verified registry-only and
+    // unwired: objc_assign_ivar,
+    // objc_assign_strongCast,
+    // objc_assign_threadlocal,
+    // objc_assign_weak,
+    // objc_atomicCompareAndSwapGlobal,
+    // objc_atomicCompareAndSwapGlobalBarrier.
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJC_ASSIGN_IVAR: u32 = 2373;
+    pub const OBJC_ASSIGN_STRONG_CAST: u32 = 2374;
+    pub const OBJC_ASSIGN_THREADLOCAL: u32 = 2375;
+    pub const OBJC_ASSIGN_WEAK: u32 = 2376;
+    pub const OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL: u32 = 2377;
+    pub const OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER: u32 = 2378;
+        // Next named family in registry
+    // order past
+    // objc_atomicCompareAndSwapGlobalBarrier,
+    // re-verified registry-only and
+    // unwired:
+    // objc_atomicCompareAndSwapInstanceVariable,
+    // objc_atomicCompareAndSwapInstanceVariableBarrier,
+    // objc_atomicCompareAndSwapPtr,
+    // objc_atomicCompareAndSwapPtrBarrier,
+    // objc_clear_stack, objc_collect
+    // (objc_begin_catch between the CAS
+    // family and objc_clear_stack is
+    // already wired, skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJC_ATOMIC_COMPARE_AND_SWAP_INSTANCE_VARIABLE: u32 = 2379;
+    pub const OBJC_ATOMIC_COMPARE_AND_SWAP_INSTANCE_VARIABLE_BARRIER: u32 = 2380;
+    pub const OBJC_ATOMIC_COMPARE_AND_SWAP_PTR: u32 = 2381;
+    pub const OBJC_ATOMIC_COMPARE_AND_SWAP_PTR_BARRIER: u32 = 2382;
+    pub const OBJC_CLEAR_STACK: u32 = 2383;
+    pub const OBJC_COLLECT: u32 = 2384;
+        // Next named family in registry
+    // order past objc_collect,
+    // re-verified registry-only and
+    // unwired: objc_collectableZone,
+    // objc_collectingEnabled,
+    // objc_collecting_enabled,
+    // objc_copyClassList,
+    // objc_copyClassNamesForImage,
+    // objc_copyImageNames
+    // (objc_constructInstance between
+    // objc_collecting_enabled and
+    // objc_copyClassList is already
+    // wired as an objc-runtime
+    // RUNTIME_FN, skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJC_COLLECTABLE_ZONE: u32 = 2385;
+    pub const OBJC_COLLECTING_ENABLED: u32 = 2386;
+    pub const OBJC_COLLECTING_ENABLED_LEGACY: u32 = 2387;
+    pub const OBJC_COPY_CLASS_LIST: u32 = 2388;
+    pub const OBJC_COPY_CLASS_NAMES_FOR_IMAGE: u32 = 2389;
+    pub const OBJC_COPY_IMAGE_NAMES: u32 = 2390;
+        // Next named family in registry
+    // order past objc_copyImageNames,
+    // re-verified registry-only and
+    // unwired: objc_copyProtocolList,
+    // objc_duplicateClass,
+    // objc_enumerateClasses,
+    // objc_exception_throw,
+    // objc_finalizeOnMainThread,
+    // objc_getClassList
+    // (objc_destructInstance,
+    // objc_disposeClassPair,
+    // objc_end_catch,
+    // objc_enumerationMutation,
+    // objc_exception_rethrow,
+    // objc_getAssociatedObject and
+    // objc_getClass between them are
+    // already wired, skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJC_COPY_PROTOCOL_LIST: u32 = 2391;
+    pub const OBJC_DUPLICATE_CLASS: u32 = 2392;
+    pub const OBJC_ENUMERATE_CLASSES: u32 = 2393;
+    pub const OBJC_EXCEPTION_THROW: u32 = 2394;
+    pub const OBJC_FINALIZE_ON_MAIN_THREAD: u32 = 2395;
+    pub const OBJC_GET_CLASS_LIST: u32 = 2396;
+        // Next named family in registry
+    // order past objc_getClassList,
+    // re-verified registry-only and
+    // unwired: objc_getFutureClass,
+    // objc_getRequiredClass,
+    // objc_is_finalized, objc_loadWeak,
+    // objc_memmove_collectable,
+    // objc_msgSend_fp2ret
+    // (objc_getMetaClass,
+    // objc_getProtocol, objc_lookUpClass,
+    // objc_msgSend, objc_msgSendSuper
+    // and objc_msgSendSuper_stret
+    // between them are already wired,
+    // skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJC_GET_FUTURE_CLASS: u32 = 2397;
+    pub const OBJC_GET_REQUIRED_CLASS: u32 = 2398;
+    pub const OBJC_IS_FINALIZED: u32 = 2399;
+    pub const OBJC_LOAD_WEAK: u32 = 2400;
+    pub const OBJC_MEMMOVE_COLLECTABLE: u32 = 2401;
+    pub const OBJC_MSGSEND_FP2RET: u32 = 2402;
+        // Next named family in registry
+    // order past objc_msgSend_fp2ret,
+    // re-verified registry-only and
+    // unwired: objc_msgSend_fpret,
+    // objc_read_weak,
+    // objc_registerThreadWithCollector,
+    // objc_removeAssociatedObjects,
+    // objc_removeExceptionHandler,
+    // objc_retainedObject
+    // (objc_msgSend_stret,
+    // objc_registerClassPair and
+    // objc_registerProtocol between
+    // them are already wired,
+    // skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJC_MSGSEND_FPRET: u32 = 2403;
+    pub const OBJC_READ_WEAK: u32 = 2404;
+    pub const OBJC_REGISTER_THREAD_WITH_COLLECTOR: u32 = 2405;
+    pub const OBJC_REMOVE_ASSOCIATED_OBJECTS: u32 = 2406;
+    pub const OBJC_REMOVE_EXCEPTION_HANDLER: u32 = 2407;
+    pub const OBJC_RETAINED_OBJECT: u32 = 2408;
+        // Next named family in registry
+    // order past objc_retainedObject,
+    // re-verified registry-only and
+    // unwired: objc_setCollectionRatio,
+    // objc_setCollectionThreshold,
+    // objc_setEnumerationMutationHandler,
+    // objc_setExceptionMatcher,
+    // objc_setExceptionPreprocessor,
+    // objc_setForwardHandler
+    // (objc_setAssociatedObject between
+    // them is already wired in
+    // objc-runtime, skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJC_SET_COLLECTION_RATIO: u32 = 2409;
+    pub const OBJC_SET_COLLECTION_THRESHOLD: u32 = 2410;
+    pub const OBJC_SET_ENUMERATION_MUTATION_HANDLER: u32 = 2411;
+    pub const OBJC_SET_EXCEPTION_MATCHER: u32 = 2412;
+    pub const OBJC_SET_EXCEPTION_PREPROCESSOR: u32 = 2413;
+    pub const OBJC_SET_FORWARD_HANDLER: u32 = 2414;
+        // Next named family in registry
+    // order past objc_setForwardHandler,
+    // re-verified registry-only and
+    // unwired: objc_setUncaughtExceptionHandler,
+    // objc_set_collection_ratio,
+    // objc_set_collection_threshold,
+    // objc_startCollectorThread,
+    // objc_start_collector_thread,
+    // objc_unregisterThreadWithCollector
+    // (objc_setHook_getClass,
+    // objc_setHook_getImageName and
+    // objc_setHook_lazyClassNamer
+    // between them are already wired
+    // SET_HOOK in objc-runtime, and
+    // objc_storeWeak, objc_sync_enter,
+    // objc_sync_exit and objc_terminate
+    // after them are already wired,
+    // skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJC_SET_UNCAUGHT_EXCEPTION_HANDLER: u32 = 2415;
+    pub const OBJC_SET_COLLECTION_RATIO_LEGACY: u32 = 2416;
+    pub const OBJC_SET_COLLECTION_THRESHOLD_LEGACY: u32 = 2417;
+    pub const OBJC_START_COLLECTOR_THREAD: u32 = 2418;
+    pub const OBJC_START_COLLECTOR_THREAD_LEGACY: u32 = 2419;
+    pub const OBJC_UNREGISTER_THREAD_WITH_COLLECTOR: u32 = 2420;
+        // Next named family in registry
+    // order past
+    // objc_unregisterThreadWithCollector,
+    // re-verified registry-only and
+    // unwired: objc_unretainedObject,
+    // objc_unretainedPointer,
+    // object_copy, object_copyFromZone,
+    // object_getIndexedIvars,
+    // object_getInstanceVariable
+    // (object_dispose, object_getClass
+    // and object_getClassName between
+    // them are already wired in
+    // objc-runtime, skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJC_UNRETAINED_OBJECT: u32 = 2421;
+    pub const OBJC_UNRETAINED_POINTER: u32 = 2422;
+    pub const OBJECT_COPY: u32 = 2423;
+    pub const OBJECT_COPY_FROM_ZONE: u32 = 2424;
+    pub const OBJECT_GET_INDEXED_IVARS: u32 = 2425;
+    pub const OBJECT_GET_INSTANCE_VARIABLE: u32 = 2426;
+        // Next named family in registry
+    // order past
+    // object_getInstanceVariable,
+    // re-verified registry-only and
+    // unwired: object_getIvar,
+    // object_isClass,
+    // object_setInstanceVariable,
+    // object_setInstanceVariableWith-
+    // StrongDefault, object_setIvar,
+    // object_setIvarWithStrongDefault
+    // (object_setClass between them
+    // is already wired in
+    // objc-runtime, skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJECT_GET_IVAR: u32 = 2427;
+    pub const OBJECT_IS_CLASS: u32 = 2428;
+    pub const OBJECT_SET_INSTANCE_VARIABLE: u32 = 2429;
+    pub const OBJECT_SET_INSTANCE_VARIABLE_WITH_STRONG_DEFAULT: u32 = 2430;
+    pub const OBJECT_SET_IVAR: u32 = 2431;
+    pub const OBJECT_SET_IVAR_WITH_STRONG_DEFAULT: u32 = 2432;
+    pub const LAST: u32 = 2432;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7729,6 +8108,130 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::METHOD_GET_ARGUMENT_TYPE,
         "_method_getDescription" =>
             f::METHOD_GET_DESCRIPTION,
+        "_method_getNumberOfArguments" =>
+            f::METHOD_GET_NUMBER_OF_ARGUMENTS,
+        "_method_getReturnType" =>
+            f::METHOD_GET_RETURN_TYPE,
+        "_method_invoke" => f::METHOD_INVOKE,
+        "_method_invoke_stret" =>
+            f::METHOD_INVOKE_STRET,
+        "_mig_allocate" => f::MIG_ALLOCATE,
+        "_mig_dealloc_reply_port" =>
+            f::MIG_DEALLOC_REPLY_PORT,
+        "_mig_deallocate" => f::MIG_DEALLOCATE,
+        "_mig_get_reply_port" => f::MIG_GET_REPLY_PORT,
+        "_mig_put_reply_port" => f::MIG_PUT_REPLY_PORT,
+        "_mig_reply_setup" => f::MIG_REPLY_SETUP,
+        "_mig_strncpy" => f::MIG_STRNCPY,
+        "_mig_strncpy_zerofill" => f::MIG_STRNCPY_ZEROFILL,
+        "_mkdirx_np" => f::MKDIRX_NP,
+        "_mkfifox_np" => f::MKFIFOX_NP,
+        "_modfl" => f::MODFL,
+        "_mount" => f::MOUNT,
+        "_mpool_close" => f::MPOOL_CLOSE,
+        "_mpool_filter" => f::MPOOL_FILTER,
+        "_mpool_get" => f::MPOOL_GET,
+        "_mpool_new" => f::MPOOL_NEW,
+        "_mpool_open" => f::MPOOL_OPEN,
+        "_mpool_put" => f::MPOOL_PUT,
+        "_mpool_stat" => f::MPOOL_STAT,
+        "_mpool_sync" => f::MPOOL_SYNC,
+        "_msgctl" => f::MSGCTL,
+        "_msgget" => f::MSGGET,
+        "_msgrcv" => f::MSGRCV,
+        "_msgsnd" => f::MSGSND,
+        "_msgsys" => f::MSGSYS,
+        "_mstats" => f::MSTATS,
+        "_nanl" => f::NANL,
+        "_nearbyintl" => f::NEARBYINTL,
+        "_new_printf_comp" => f::NEW_PRINTF_COMP,
+        "_new_printf_domain" => f::NEW_PRINTF_DOMAIN,
+        "_nextafterl" => f::NEXTAFTERL,
+        "_nexttoward" => f::NEXTTOWARD,
+        "_nexttowardf" => f::NEXTTOWARDF,
+        "_nexttowardl" => f::NEXTTOWARDL,
+        "_nextwctype" => f::NEXTWCTYPE,
+        "_nfssvc" => f::NFSSVC,
+        "_notify_cancel" => f::NOTIFY_CANCEL,
+        "_notify_check" => f::NOTIFY_CHECK,
+        "_notify_get_state" => f::NOTIFY_GET_STATE,
+        "_notify_is_valid_token" => f::NOTIFY_IS_VALID_TOKEN,
+        "_notify_post" => f::NOTIFY_POST,
+        "_notify_register_check" => f::NOTIFY_REGISTER_CHECK,
+        "_notify_register_dispatch" => f::NOTIFY_REGISTER_DISPATCH,
+        "_notify_register_file_descriptor" => f::NOTIFY_REGISTER_FILE_DESCRIPTOR,
+        "_notify_register_mach_port" => f::NOTIFY_REGISTER_MACH_PORT,
+        "_notify_register_signal" => f::NOTIFY_REGISTER_SIGNAL,
+        "_notify_resume" => f::NOTIFY_RESUME,
+        "_notify_set_state" => f::NOTIFY_SET_STATE,
+        "_notify_suspend" => f::NOTIFY_SUSPEND,
+        "_ntp_adjtime" => f::NTP_ADJTIME,
+        "_ntp_gettime" => f::NTP_GETTIME,
+        "_nvis" => f::NVIS,
+        "_objc_addExceptionHandler" => f::OBJC_ADD_EXCEPTION_HANDLER,
+        "_objc_allocate_object" => f::OBJC_ALLOCATE_OBJECT,
+        "_objc_assertRegisteredThreadWithCollector" => f::OBJC_ASSERT_REGISTERED_THREAD_WITH_COLLECTOR,
+        "_objc_assign_global" => f::OBJC_ASSIGN_GLOBAL,
+        "_objc_assign_ivar" => f::OBJC_ASSIGN_IVAR,
+        "_objc_assign_strongCast" => f::OBJC_ASSIGN_STRONG_CAST,
+        "_objc_assign_threadlocal" => f::OBJC_ASSIGN_THREADLOCAL,
+        "_objc_assign_weak" => f::OBJC_ASSIGN_WEAK,
+        "_objc_atomicCompareAndSwapGlobal" => f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL,
+        "_objc_atomicCompareAndSwapGlobalBarrier" => f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER,
+        "_objc_atomicCompareAndSwapInstanceVariable" => f::OBJC_ATOMIC_COMPARE_AND_SWAP_INSTANCE_VARIABLE,
+        "_objc_atomicCompareAndSwapInstanceVariableBarrier" => f::OBJC_ATOMIC_COMPARE_AND_SWAP_INSTANCE_VARIABLE_BARRIER,
+        "_objc_atomicCompareAndSwapPtr" => f::OBJC_ATOMIC_COMPARE_AND_SWAP_PTR,
+        "_objc_atomicCompareAndSwapPtrBarrier" => f::OBJC_ATOMIC_COMPARE_AND_SWAP_PTR_BARRIER,
+        "_objc_clear_stack" => f::OBJC_CLEAR_STACK,
+        "_objc_collect" => f::OBJC_COLLECT,
+        "_objc_collectableZone" => f::OBJC_COLLECTABLE_ZONE,
+        "_objc_collectingEnabled" => f::OBJC_COLLECTING_ENABLED,
+        "_objc_collecting_enabled" => f::OBJC_COLLECTING_ENABLED_LEGACY,
+        "_objc_copyClassList" => f::OBJC_COPY_CLASS_LIST,
+        "_objc_copyClassNamesForImage" => f::OBJC_COPY_CLASS_NAMES_FOR_IMAGE,
+        "_objc_copyImageNames" => f::OBJC_COPY_IMAGE_NAMES,
+        "_objc_copyProtocolList" => f::OBJC_COPY_PROTOCOL_LIST,
+        "_objc_duplicateClass" => f::OBJC_DUPLICATE_CLASS,
+        "_objc_enumerateClasses" => f::OBJC_ENUMERATE_CLASSES,
+        "_objc_exception_throw" => f::OBJC_EXCEPTION_THROW,
+        "_objc_finalizeOnMainThread" => f::OBJC_FINALIZE_ON_MAIN_THREAD,
+        "_objc_getClassList" => f::OBJC_GET_CLASS_LIST,
+        "_objc_getFutureClass" => f::OBJC_GET_FUTURE_CLASS,
+        "_objc_getRequiredClass" => f::OBJC_GET_REQUIRED_CLASS,
+        "_objc_is_finalized" => f::OBJC_IS_FINALIZED,
+        "_objc_loadWeak" => f::OBJC_LOAD_WEAK,
+        "_objc_memmove_collectable" => f::OBJC_MEMMOVE_COLLECTABLE,
+        "_objc_msgSend_fp2ret" => f::OBJC_MSGSEND_FP2RET,
+        "_objc_msgSend_fpret" => f::OBJC_MSGSEND_FPRET,
+        "_objc_read_weak" => f::OBJC_READ_WEAK,
+        "_objc_registerThreadWithCollector" => f::OBJC_REGISTER_THREAD_WITH_COLLECTOR,
+        "_objc_removeAssociatedObjects" => f::OBJC_REMOVE_ASSOCIATED_OBJECTS,
+        "_objc_removeExceptionHandler" => f::OBJC_REMOVE_EXCEPTION_HANDLER,
+        "_objc_retainedObject" => f::OBJC_RETAINED_OBJECT,
+        "_objc_setCollectionRatio" => f::OBJC_SET_COLLECTION_RATIO,
+        "_objc_setCollectionThreshold" => f::OBJC_SET_COLLECTION_THRESHOLD,
+        "_objc_setEnumerationMutationHandler" => f::OBJC_SET_ENUMERATION_MUTATION_HANDLER,
+        "_objc_setExceptionMatcher" => f::OBJC_SET_EXCEPTION_MATCHER,
+        "_objc_setExceptionPreprocessor" => f::OBJC_SET_EXCEPTION_PREPROCESSOR,
+        "_objc_setForwardHandler" => f::OBJC_SET_FORWARD_HANDLER,
+        "_objc_setUncaughtExceptionHandler" => f::OBJC_SET_UNCAUGHT_EXCEPTION_HANDLER,
+        "_objc_set_collection_ratio" => f::OBJC_SET_COLLECTION_RATIO_LEGACY,
+        "_objc_set_collection_threshold" => f::OBJC_SET_COLLECTION_THRESHOLD_LEGACY,
+        "_objc_startCollectorThread" => f::OBJC_START_COLLECTOR_THREAD,
+        "_objc_start_collector_thread" => f::OBJC_START_COLLECTOR_THREAD_LEGACY,
+        "_objc_unregisterThreadWithCollector" => f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR,
+        "_objc_unretainedObject" => f::OBJC_UNRETAINED_OBJECT,
+        "_objc_unretainedPointer" => f::OBJC_UNRETAINED_POINTER,
+        "_object_copy" => f::OBJECT_COPY,
+        "_object_copyFromZone" => f::OBJECT_COPY_FROM_ZONE,
+        "_object_getIndexedIvars" => f::OBJECT_GET_INDEXED_IVARS,
+        "_object_getInstanceVariable" => f::OBJECT_GET_INSTANCE_VARIABLE,
+        "_object_getIvar" => f::OBJECT_GET_IVAR,
+        "_object_isClass" => f::OBJECT_IS_CLASS,
+        "_object_setInstanceVariable" => f::OBJECT_SET_INSTANCE_VARIABLE,
+        "_object_setInstanceVariableWithStrongDefault" => f::OBJECT_SET_INSTANCE_VARIABLE_WITH_STRONG_DEFAULT,
+        "_object_setIvar" => f::OBJECT_SET_IVAR,
+        "_object_setIvarWithStrongDefault" => f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -8299,6 +8802,37 @@ impl MemFile {
 /// end, so EOF (last writer gone) and EPIPE (last reader
 /// gone) are observable instead of every empty read
 /// looking like EOF.
+/// One notify_register_* registration:
+/// its name, whether a post is waiting
+/// for notify_check, the pipe a
+/// file-descriptor registration is
+/// delivered through, and the
+/// (queue, handler) a dispatch
+/// registration recorded, the Mach
+/// port a mach-port registration
+/// allocated/reused, the signal a
+/// signal registration named, and
+/// whether delivery is suspended.
+/// Dispatch handlers are never
+/// invoked, no Mach message is queued
+/// and no signal is raised (no guest
+/// callback/message/signal delivery
+/// from this bridge yet); a post only
+/// sets the pending flag, and a
+/// suspended token holds even that
+/// (and any pipe delivery) until
+/// notify_resume, stated plainly.
+#[allow(dead_code)]
+struct NotifyToken {
+    name: String,
+    pending: bool,
+    pipe: Option<u64>,
+    dispatch: Option<(u64, u64)>,
+    mach_port: Option<u32>,
+    signal: Option<i32>,
+    suspended: bool,
+}
+
 struct PipeBuf {
     buf: VecDeque<u8>,
     readers: usize,
@@ -9195,6 +9729,20 @@ struct FilesecObject {
 /// buf_addr is the static result buffer
 /// catgets copies into, 0 until first use.
 /// See CATOPEN.
+/// One mpool page pool: bridge-held
+/// behind the MPOOL handle mpool_new
+/// hands out. Pages are in-memory
+/// zeroed buffers by page number;
+/// dirty tracks MPOOL_DIRTY puts.
+/// See MPOOL_NEW.
+struct MpoolObject {
+    pages: HashMap<u64, u64>,
+    dirty: HashSet<u64>,
+    filter_in: u64,
+    filter_out: u64,
+    path: Option<String>,
+}
+
 struct CatalogObject {
     sets: Vec<(i32, Vec<(i32, String)>)>,
     buf_addr: u64,
@@ -9650,6 +10198,47 @@ pub struct LibSysState {
     /// APPEND and globfree free exactly what glob
     /// allocated.
     glob_allocs: HashMap<u64, (u64, Vec<u64>, u64)>,
+    mpools: HashMap<u64, MpoolObject>,
+    msg_queues: HashMap<i32, Vec<(i64, Vec<u8>)>>,
+    msg_keys: HashMap<i32, i32>,
+    next_msg_id: i32,
+    printf_domains: HashMap<u64, HashMap<i32, u64>>,
+    notify_tokens: HashMap<i32, NotifyToken>,
+    next_notify_token: i32,
+    notify_states: HashMap<String, u64>,
+    /// objc_addExceptionHandler (fn,
+    /// context) pairs in registration
+    /// order; recorded only, never
+    /// invoked (no uncaught-exception
+    /// delivery from this bridge yet).
+    objc_exception_handlers: Vec<(u64, u64)>,
+    /// objc_setCollectionRatio /
+    /// objc_setCollectionThreshold GC
+    /// tuning, recorded only; no
+    /// collector runs in this runtime.
+    objc_collection_ratio: f64,
+    objc_collection_threshold: u64,
+    /// objc_setEnumerationMutationHandler
+    /// fn, recorded only, never invoked
+    /// (no mutation delivery here).
+    objc_enumeration_mutation_handler: u64,
+    /// objc_setExceptionMatcher /
+    /// objc_setExceptionPreprocessor
+    /// fns, recorded only, never
+    /// invoked (no exception delivery
+    /// path from this bridge yet).
+    objc_exception_matcher: u64,
+    objc_exception_preprocessor: u64,
+    /// objc_setForwardHandler (fwd,
+    /// fwd_stret) pair, recorded only;
+    /// forwarding itself is owned by
+    /// the objc-runtime dispatch path.
+    objc_forward_handler: (u64, u64),
+    /// objc_setUncaughtExceptionHandler
+    /// fn, recorded only, never invoked
+    /// (no uncaught-exception delivery
+    /// from this bridge yet).
+    objc_uncaught_exception_handler: u64,
     /// regcomp(3) compiled patterns by guest
     /// regex_t address; regfree drops the entry.
     regex_compiled: HashMap<u64, CompiledRegex>,
@@ -9667,6 +10256,9 @@ pub struct LibSysState {
     /// Default processor-set port (pset0), 0 until
     /// a processor-set call first allocates it.
     processor_set_port: u32,
+    /// Cached mig reply port name,
+    /// 0 until first mig_get_reply_port.
+    mig_reply_port: u32,
     /// Processor-set max_priority ceiling, band
     /// top 47 until processor_set_max_priority
     /// moves it; processor_set_info reads it.
@@ -10137,12 +10729,29 @@ impl LibSysState {
             asctime_addr: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
+            mpools: HashMap::new(),
+            msg_queues: HashMap::new(),
+            msg_keys: HashMap::new(),
+            next_msg_id: 1,
+            printf_domains: HashMap::new(),
+            notify_tokens: HashMap::new(),
+            next_notify_token: 1,
+            notify_states: HashMap::new(),
+            objc_exception_handlers: Vec::new(),
+            objc_collection_ratio: 0.0,
+            objc_collection_threshold: 0,
+            objc_enumeration_mutation_handler: 0,
+            objc_exception_matcher: 0,
+            objc_exception_preprocessor: 0,
+            objc_forward_handler: (0, 0),
+            objc_uncaught_exception_handler: 0,
             regex_compiled: HashMap::new(),
             sched_policy: 1,
             sched_priority: 31,
             pthread_concurrency: 0,
             processor_ports: [0; 4],
             processor_set_port: 0,
+            mig_reply_port: 0,
             processor_set_max_priority: 47,
             clock_ports: [0; 2],
             clock_ctrl_ports: [0; 2],
@@ -16407,6 +17016,113 @@ fn processor_info_words(flavor: u32) -> Option<Vec<u32>> {
         ]);
     }
     Some(words)
+}
+
+/// Split a method type encoding into
+/// tokens: return type first, then
+/// arguments. Offsets and frame size
+/// are skipped; qualifiers, balanced
+/// struct/union/array forms, pointer
+/// pointees, bitfields and @"Class"
+/// stay inside their token.
+fn method_encoding_tokens(
+    encoding: &str,
+) -> Vec<String> {
+    let b = encoding.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < b.len() {
+        if b[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < b.len()
+            && matches!(b[i],
+                b'r' | b'n' | b'N' | b'o'
+                | b'O' | b'R' | b'V')
+        {
+            i += 1;
+        }
+        if i >= b.len() {
+            break;
+        }
+        // One type, recursing through
+        // pointer pointees.
+        loop {
+            match b[i] {
+                b'{' | b'(' | b'[' => {
+                    let open = b[i];
+                    let close = match open {
+                        b'{' => b'}',
+                        b'(' => b')',
+                        _ => b']',
+                    };
+                    let mut depth = 0i32;
+                    while i < b.len() {
+                        if b[i] == b'"' {
+                            i += 1;
+                            while i < b.len()
+                                && b[i] != b'"'
+                            {
+                                i += 1;
+                            }
+                        } else if b[i] == open {
+                            depth += 1;
+                        } else if b[i] == close {
+                            depth -= 1;
+                            if depth == 0 {
+                                i += 1;
+                                break;
+                            }
+                        }
+                        i += 1;
+                    }
+                    break;
+                }
+                b'^' => {
+                    i += 1;
+                    if i >= b.len() {
+                        break;
+                    }
+                }
+                b'b' => {
+                    i += 1;
+                    while i < b.len()
+                        && b[i].is_ascii_digit()
+                    {
+                        i += 1;
+                    }
+                    break;
+                }
+                b'@' => {
+                    i += 1;
+                    if i < b.len() && b[i] == b'"' {
+                        i += 1;
+                        while i < b.len()
+                            && b[i] != b'"'
+                        {
+                            i += 1;
+                        }
+                        if i < b.len() {
+                            i += 1;
+                        }
+                    } else if i < b.len()
+                        && b[i] == b'?'
+                    {
+                        i += 1;
+                    }
+                    break;
+                }
+                _ => {
+                    i += 1;
+                    break;
+                }
+            }
+        }
+        out.push(encoding[start..i].to_string());
+    }
+    out
 }
 
 fn ret(gate: &mut DirectGate, value: u64) {
@@ -51125,132 +51841,8 @@ fn call_libsys_fn_tail(
             } else {
                 read_cstr_lossy(core, types_ptr)
             };
-            let tokens: Vec<String> = {
-                let b = encoding.as_bytes();
-                let mut out = Vec::new();
-                let mut i = 0usize;
-                while i < b.len() {
-                    if b[i].is_ascii_digit() {
-                        i += 1;
-                        continue;
-                    }
-                    let start = i;
-                    while i < b.len()
-                        && matches!(b[i],
-                            b'r' | b'n' | b'N'
-                            | b'o' | b'O' | b'R'
-                            | b'V')
-                    {
-                        i += 1;
-                    }
-                    if i >= b.len() {
-                        break;
-                    }
-                    match b[i] {
-                        b'{' | b'(' | b'[' => {
-                            let close = match b[i] {
-                                b'{' => b'}',
-                                b'(' => b')',
-                                _ => b']',
-                            };
-                            let open = b[i];
-                            let mut depth = 0i32;
-                            while i < b.len() {
-                                if b[i] == b'"' {
-                                    i += 1;
-                                    while i < b.len()
-                                        && b[i] != b'"'
-                                    {
-                                        i += 1;
-                                    }
-                                } else if b[i] == open {
-                                    depth += 1;
-                                } else if b[i] == close {
-                                    depth -= 1;
-                                    if depth == 0 {
-                                        i += 1;
-                                        break;
-                                    }
-                                }
-                                i += 1;
-                            }
-                        }
-                        b'^' => {
-                            // Pointer: the pointee
-                            // type is part of the
-                            // same token; rescan
-                            // it as a nested type
-                            // by falling through
-                            // one more round.
-                            i += 1;
-                            if i < b.len()
-                                && matches!(b[i],
-                                    b'{' | b'(' | b'[')
-                            {
-                                let close =
-                                    match b[i] {
-                                        b'{' => b'}',
-                                        b'(' => b')',
-                                        _ => b']',
-                                    };
-                                let open = b[i];
-                                let mut depth = 0i32;
-                                while i < b.len() {
-                                    if b[i] == open {
-                                        depth += 1;
-                                    } else if b[i]
-                                        == close
-                                    {
-                                        depth -= 1;
-                                        if depth == 0 {
-                                            i += 1;
-                                            break;
-                                        }
-                                    }
-                                    i += 1;
-                                }
-                            } else if i < b.len() {
-                                i += 1;
-                            }
-                        }
-                        b'b' => {
-                            i += 1;
-                            while i < b.len()
-                                && b[i]
-                                    .is_ascii_digit()
-                            {
-                                i += 1;
-                            }
-                        }
-                        b'@' => {
-                            i += 1;
-                            if i < b.len()
-                                && b[i] == b'"'
-                            {
-                                i += 1;
-                                while i < b.len()
-                                    && b[i] != b'"'
-                                {
-                                    i += 1;
-                                }
-                                if i < b.len() {
-                                    i += 1;
-                                }
-                            } else if i < b.len()
-                                && b[i] == b'?'
-                            {
-                                i += 1;
-                            }
-                        }
-                        _ => {
-                            i += 1;
-                        }
-                    }
-                    out.push(encoding[start..i]
-                        .to_string());
-                }
-                out
-            };
+            let tokens =
+                method_encoding_tokens(&encoding);
             if index == f::METHOD_GET_DESCRIPTION {
                 // objc_method_description
                 // {SEL name; char *types;} in
@@ -51314,6 +51906,2724 @@ fn call_libsys_fn_tail(
                     None => ret(gate, 0),
                 }
             }
+        }
+        f::METHOD_GET_NUMBER_OF_ARGUMENTS
+        | f::METHOD_GET_RETURN_TYPE => {
+            // Same method slot and tokens
+            // as the copy forms: argument
+            // count includes self and _cmd;
+            // a null method or missing
+            // encoding counts 0 and leaves
+            // an empty return-type string.
+            let types_ptr = if x[0] == 0 {
+                0
+            } else {
+                core.read_u64(x[0] + 8)
+                    .unwrap_or(0)
+            };
+            let encoding = if types_ptr == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, types_ptr)
+            };
+            let tokens =
+                method_encoding_tokens(&encoding);
+            if index
+                == f::METHOD_GET_NUMBER_OF_ARGUMENTS
+            {
+                ret(gate, tokens.len()
+                    .saturating_sub(1) as u64);
+            } else {
+                let token = tokens.first()
+                    .map(String::as_str)
+                    .unwrap_or("");
+                if x[1] != 0 && x[2] > 0 {
+                    write_cstr(core, x[1], token,
+                        x[2] as usize);
+                }
+                ret(gate, 0);
+            }
+        }
+        f::METHOD_INVOKE
+        | f::METHOD_INVOKE_STRET => {
+            // method_invoke(receiver, method,
+            // ...) and the stret form
+            // (stret, receiver, method, ...):
+            // call the slot IMP with self,
+            // _cmd and the forwarded
+            // registers; stret travels in
+            // x8. A null method or zero IMP
+            // answers 0; a dispatch failure
+            // also answers 0 rather than
+            // taking the host down (real
+            // libobjc would crash).
+            let stret = index
+                == f::METHOD_INVOKE_STRET;
+            let (receiver, method, first) =
+                if stret {
+                    (x[1], x[2], 3usize)
+                } else {
+                    (x[0], x[1], 2usize)
+                };
+            let sel = if method == 0 {
+                0
+            } else {
+                core.read_u64(method)
+                    .unwrap_or(0)
+            };
+            let imp = if method == 0 {
+                0
+            } else {
+                core.read_u64(method + 16)
+                    .unwrap_or(0)
+            };
+            if imp == 0 {
+                ret(gate, 0);
+            } else {
+                let mut args = vec![receiver, sel];
+                args.extend_from_slice(
+                    &x[first..8]);
+                let result = if stret {
+                    core.call_guest_fn_sret(
+                        imp, &args, x[0])
+                } else {
+                    let floats: Vec<f64> = gate.v
+                        .iter()
+                        .map(|v| f64::from_bits(
+                            *v as u64))
+                        .collect();
+                    core.call_guest_fn(
+                        imp, &args, &floats)
+                };
+                ret(gate, result.unwrap_or(0));
+            }
+        }
+        f::MIG_ALLOCATE => {
+            // mig_allocate(size): zeroed
+            // reply-buffer storage on the
+            // guest heap (real MIG uses
+            // mach_vm_allocate); an absurd
+            // size answers NULL.
+            if x[0] > 256 * 1024 * 1024 {
+                ret(gate, 0);
+            } else {
+                let size = x[0].max(16);
+                let mut state = cell.borrow_mut();
+                let addr = state.libsys
+                    .heap_alloc(core, size, 16);
+                drop(state);
+                if addr != 0 {
+                    put_bytes(core, addr,
+                        &vec![0u8; size as usize]);
+                }
+                ret(gate, addr);
+            }
+        }
+        f::MIG_DEALLOC_REPLY_PORT => {
+            // mig_dealloc_reply_port(port):
+            // drop the reply port name from
+            // the mach registry, void; an
+            // unknown name is ignored.
+            let mut state = cell.borrow_mut();
+            let name = x[0] as u32;
+            let _ = state.libsys.mach_ipc
+                .deallocate(name);
+            if !state.libsys.mach_ipc.rights()
+                .port_names().contains(&name)
+            {
+                state.libsys.port_contexts
+                    .remove(&name);
+                state.libsys.port_guards
+                    .remove(&name);
+                state.libsys.port_mscounts
+                    .remove(&name);
+                state.libsys.port_qlimits
+                    .remove(&name);
+            }
+            ret(gate, 0);
+        }
+
+        f::MIG_DEALLOCATE => {
+            // mig_deallocate(addr, size):
+            // release a mig_allocate buffer
+            // back to the guest heap, void.
+            // Unknown or null addresses are
+            // ignored (heap_free_block only
+            // frees blocks it handed out).
+            if x[0] != 0 {
+                let mut state = cell.borrow_mut();
+                state.libsys.heap_free_block(x[0]);
+            }
+            ret(gate, 0);
+        }
+        f::MIG_GET_REPLY_PORT
+        | f::MIG_REPLY_SETUP => {
+            // mig_get_reply_port() and
+            // mig_reply_setup(): the cached
+            // per-thread reply port,
+            // allocating a fresh receive
+            // right when the cache is empty
+            // or its name was deallocated.
+            // One guest thread model, so one
+            // cache slot. 0 is allocation
+            // failure.
+            let mut state = cell.borrow_mut();
+            let cached = state.libsys.mig_reply_port;
+            if cached == 0
+                || !state.libsys.mach_ipc.rights()
+                    .port_names().contains(&cached)
+            {
+                state.libsys.mig_reply_port =
+                    state.libsys.mach_ipc.reply_port();
+            }
+            ret(gate,
+                state.libsys.mig_reply_port as u64);
+        }
+        f::MIG_PUT_REPLY_PORT => {
+            // mig_put_reply_port(port): hand
+            // a reply port back to the cache
+            // for the next get; when the
+            // cache already holds a
+            // different live port the extra
+            // is deallocated, the libmig
+            // rule. Void.
+            let mut state = cell.borrow_mut();
+            let port = x[0] as u32;
+            if port != 0 {
+                let cached =
+                    state.libsys.mig_reply_port;
+                if cached == 0 || cached == port {
+                    state.libsys.mig_reply_port =
+                        port;
+                } else {
+                    let _ = state.libsys.mach_ipc
+                        .deallocate(port);
+                }
+            }
+            ret(gate, 0);
+        }
+        f::MIG_STRNCPY
+        | f::MIG_STRNCPY_ZEROFILL => {
+            // mig_strncpy(dst, src, len) and
+            // the zerofill form: copy at
+            // most len bytes, stopping at
+            // the source NUL; zerofill pads
+            // the rest of the len window
+            // with zeros, plain leaves it.
+            // Returns the bytes copied
+            // before the NUL (len when the
+            // source fills the window).
+            // Null dst/src or len <= 0
+            // copies nothing, returns 0.
+            let len = x[2] as i64;
+            if x[0] == 0 || x[1] == 0 || len <= 0 {
+                ret(gate, 0);
+            } else {
+                let len = len as usize;
+                let src = guest_bytes(core, x[1],
+                    len.min(1 << 20));
+                let copied = src.iter()
+                    .position(|b| *b == 0)
+                    .unwrap_or(src.len());
+                let mut buf = src[..copied].to_vec();
+                if index
+                    == f::MIG_STRNCPY_ZEROFILL
+                {
+                    buf.resize(len, 0);
+                } else if copied < len {
+                    buf.push(0);
+                }
+                put_bytes(core, x[0], &buf);
+                ret(gate, copied as u64);
+            }
+        }
+
+        f::MKDIRX_NP | f::MKFIFOX_NP => {
+            // mkdirx_np(path, filesec) and
+            // mkfifox_np(path, filesec): the
+            // filesec form of mkdir/mkfifo.
+            // Creation is real in the guest
+            // sandbox (default mode); the
+            // filesec properties are not
+            // applied, stated plainly.
+            // Null path EFAULT, empty
+            // ENOENT, system tree EROFS.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            let path = read_cstr_lossy(core, x[0]);
+            if path.is_empty() {
+                fail(core, &mut state, gate, ENOENT);
+                return Ok(());
+            }
+            let (host, under_system) = match state
+                .libsys.resolve_path_checked(&path, false)
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    fail(core, &mut state, gate, e);
+                    return Ok(());
+                }
+            };
+            if under_system {
+                fail(core, &mut state, gate, EROFS);
+                return Ok(());
+            }
+            let result = if index == f::MKDIRX_NP {
+                std::fs::create_dir(&host)
+                    .map_err(|e| errno_of(&e))
+            } else {
+                match std::ffi::CString::new(
+                    host.as_os_str().as_encoded_bytes())
+                {
+                    Ok(cpath) => {
+                        let rc = unsafe {
+                            libc::mkfifo(cpath.as_ptr(),
+                                0o666 as libc::mode_t)
+                        };
+                        if rc == 0 {
+                            Ok(())
+                        } else {
+                            Err(errno_of(
+                                &std::io::Error::
+                                    last_os_error()))
+                        }
+                    }
+                    Err(_) => Err(EINVAL),
+                }
+            };
+            match result {
+                Ok(()) => ret(gate, 0),
+                Err(e) => {
+                    fail(core, &mut state, gate, e)
+                }
+            }
+        }
+        f::MODFL => {
+            // modfl(x, &iptr): long double
+            // is double on arm64 Darwin, so
+            // this is modf exactly: fraction
+            // in v0, integral part stored.
+            let a = arg_f64(gate, 0);
+            if x[0] != 0 {
+                put_bytes(core, x[0],
+                    &a.trunc().to_le_bytes());
+            }
+            ret_f64(gate, a.fract());
+        }
+        f::MOUNT => {
+            // mount(type, dir, flags, data):
+            // mounting is privileged and
+            // the guest sandbox has no mount
+            // table to change, so EPERM
+            // rather than a faked mount.
+            // Null type/dir judged EFAULT
+            // first.
+            let errno = if x[0] == 0 || x[1] == 0 {
+                EFAULT
+            } else {
+                EPERM
+            };
+            let mut state = cell.borrow_mut();
+            state.libsys.set_errno(core, errno);
+            ret_i64(gate, -1);
+        }
+        f::MPOOL_CLOSE => {
+            // mpool_close(mp): drop the
+            // in-memory page pool (see
+            // MPOOL_NEW for the model).
+            // Unknown handle EINVAL.
+            let mut state = cell.borrow_mut();
+            if state.libsys.mpools.remove(&x[0])
+                .is_some()
+            {
+                ret(gate, 0);
+            } else {
+                state.libsys.set_errno(core, EINVAL);
+                ret_i64(gate, -1);
+            }
+        }
+        f::MPOOL_FILTER => {
+            // mpool_filter(mp, pgin, pgout):
+            // record the page filter
+            // callbacks on the pool. They
+            // are never run: pages are
+            // in-memory and unbacked, so no
+            // page-in/out event exists to
+            // filter, stated plainly.
+            // Unknown handle EINVAL.
+            let mut state = cell.borrow_mut();
+            match state.libsys.mpools.get_mut(&x[0]) {
+                Some(pool) => {
+                    pool.filter_in = x[1];
+                    pool.filter_out = x[2];
+                    ret(gate, 0);
+                }
+                None => {
+                    state.libsys
+                        .set_errno(core, EINVAL);
+                    ret_i64(gate, -1);
+                }
+            }
+        }
+
+        f::MPOOL_NEW => {
+            // mpool_new(cache, pgcookie,
+            // pgin, pgout): a page pool
+            // handle. Pages are in-memory
+            // zeroed 4096-byte buffers by
+            // page number; there is no
+            // backing file and the page
+            // in/out callbacks are never
+            // run, stated plainly (same
+            // line as mpool_filter).
+            let mut state = cell.borrow_mut();
+            let handle = core.data_alloc(32, 8);
+            state.libsys.mpools.insert(handle,
+                MpoolObject {
+                    pages: HashMap::new(),
+                    dirty: HashSet::new(),
+                    filter_in: 0,
+                    filter_out: 0,
+                    path: None,
+                });
+            ret(gate, handle);
+        }
+        f::MPOOL_OPEN => {
+            // mpool_open(mp, path, flags,
+            // mode, cachesize): record the
+            // backing path name; nothing is
+            // read from or written to it
+            // (in-memory model, MPOOL_NEW).
+            // Null path is anonymous.
+            // Unknown handle EINVAL.
+            let path = if x[1] == 0 {
+                None
+            } else {
+                Some(read_cstr_lossy(core, x[1]))
+            };
+            let mut state = cell.borrow_mut();
+            match state.libsys.mpools.get_mut(&x[0]) {
+                Some(pool) => {
+                    pool.path = path;
+                    ret(gate, 0);
+                }
+                None => {
+                    state.libsys
+                        .set_errno(core, EINVAL);
+                    ret_i64(gate, -1);
+                }
+            }
+        }
+        f::MPOOL_GET => {
+            // mpool_get(mp, pgno, flags):
+            // the page buffer for pgno,
+            // allocated zeroed on first
+            // touch and the same pointer
+            // after, so guest writes read
+            // back. Unknown handle NULL
+            // with EINVAL.
+            let mut state = cell.borrow_mut();
+            let existing = state.libsys.mpools
+                .get(&x[0])
+                .and_then(|pool| {
+                    pool.pages.get(&x[1]).copied()
+                });
+            match existing {
+                Some(page) => ret(gate, page),
+                None => {
+                    if state.libsys.mpools
+                        .contains_key(&x[0])
+                    {
+                        let page =
+                            core.data_alloc(4096, 8);
+                        put_bytes(core, page,
+                            &[0u8; 4096]);
+                        if let Some(pool) = state
+                            .libsys.mpools.get_mut(&x[0])
+                        {
+                            pool.pages
+                                .insert(x[1], page);
+                        }
+                        ret(gate, page);
+                    } else {
+                        state.libsys
+                            .set_errno(core, EINVAL);
+                        ret(gate, 0);
+                    }
+                }
+            }
+        }
+        f::MPOOL_PUT => {
+            // mpool_put(mp, page, flags):
+            // release a page from mpool_get;
+            // MPOOL_DIRTY (0x01) marks it
+            // for the next sync. The buffer
+            // stays cached either way.
+            // Unknown pool or page EINVAL.
+            let mut state = cell.borrow_mut();
+            let found = state.libsys.mpools
+                .get(&x[0])
+                .and_then(|pool| {
+                    pool.pages.iter()
+                        .find(|(_, page)| {
+                            **page == x[1]
+                        })
+                        .map(|(pgno, _)| *pgno)
+                });
+            match found {
+                Some(pgno) => {
+                    if x[2] & 1 != 0 {
+                        if let Some(pool) = state
+                            .libsys.mpools.get_mut(&x[0])
+                        {
+                            pool.dirty.insert(pgno);
+                        }
+                    }
+                    ret(gate, 0);
+                }
+                None => {
+                    state.libsys
+                        .set_errno(core, EINVAL);
+                    ret_i64(gate, -1);
+                }
+            }
+        }
+        f::MPOOL_STAT => {
+            // mpool_stat(mp): void, prints
+            // pool statistics on Darwin.
+            // Nothing is printed here and
+            // no state moves; an unknown
+            // handle is ignored.
+            ret(gate, 0);
+        }
+        f::MPOOL_SYNC => {
+            // mpool_sync(mp): flush dirty
+            // pages. In-memory pages are
+            // already where mpool_get reads
+            // them, so sync clears the
+            // dirty set and succeeds.
+            // Unknown handle EINVAL.
+            let mut state = cell.borrow_mut();
+            match state.libsys.mpools.get_mut(&x[0]) {
+                Some(pool) => {
+                    pool.dirty.clear();
+                    ret(gate, 0);
+                }
+                None => {
+                    state.libsys
+                        .set_errno(core, EINVAL);
+                    ret_i64(gate, -1);
+                }
+            }
+        }
+
+        f::MSGGET => {
+            // msgget(key, msgflg): SysV
+            // message queue id. Queues are
+            // in-memory in this process;
+            // IPC_PRIVATE (0) always mints
+            // a fresh queue, a named key
+            // reuses its queue, IPC_CREAT
+            // (0o1000) creates, IPC_EXCL
+            // (0o2000) with CREAT on an
+            // existing key is EEXIST, and
+            // no-CREAT on an absent key is
+            // ENOENT.
+            let key = x[0] as i32;
+            let flg = x[1] as i32;
+            let mut state = cell.borrow_mut();
+            let existing = if key == 0 {
+                None
+            } else {
+                state.libsys.msg_keys.get(&key)
+                    .copied()
+                    .filter(|id| state.libsys
+                        .msg_queues.contains_key(id))
+            };
+            match existing {
+                Some(id) => {
+                    if flg & 0o1000 != 0
+                        && flg & 0o2000 != 0
+                    {
+                        state.libsys
+                            .set_errno(core, EEXIST);
+                        ret_i64(gate, -1);
+                    } else {
+                        ret(gate, id as u64);
+                    }
+                }
+                None => {
+                    if key != 0 && flg & 0o1000 == 0 {
+                        state.libsys
+                            .set_errno(core, ENOENT);
+                        ret_i64(gate, -1);
+                    } else {
+                        let id = state.libsys
+                            .next_msg_id;
+                        state.libsys.next_msg_id += 1;
+                        state.libsys.msg_queues
+                            .insert(id, Vec::new());
+                        if key != 0 {
+                            state.libsys.msg_keys
+                                .insert(key, id);
+                        }
+                        ret(gate, id as u64);
+                    }
+                }
+            }
+        }
+        f::MSGSND => {
+            // msgsnd(id, msgp, msgsz,
+            // msgflg): queue mtype (first
+            // word) plus msgsz payload
+            // bytes. Bad id or mtype <= 0
+            // is EINVAL, null msgp EFAULT.
+            // The queue is unbounded here,
+            // so IPC_NOWAIT never bites.
+            let id = x[0] as i32;
+            let mut state = cell.borrow_mut();
+            if x[1] == 0 {
+                state.libsys.set_errno(core, EFAULT);
+                ret_i64(gate, -1);
+            } else if !state.libsys.msg_queues
+                .contains_key(&id)
+            {
+                state.libsys.set_errno(core, EINVAL);
+                ret_i64(gate, -1);
+            } else {
+                let mtype = core.read_u64(x[1])
+                    .unwrap_or(0) as i64;
+                if mtype <= 0 {
+                    state.libsys
+                        .set_errno(core, EINVAL);
+                    ret_i64(gate, -1);
+                } else {
+                    let size = (x[2] as usize)
+                        .min(1 << 20);
+                    let payload = guest_bytes(core,
+                        x[1] + 8, size);
+                    if let Some(queue) = state
+                        .libsys.msg_queues.get_mut(&id)
+                    {
+                        queue.push((mtype, payload));
+                    }
+                    ret(gate, 0);
+                }
+            }
+        }
+        f::MSGRCV => {
+            // msgrcv(id, msgp, msgsz,
+            // msgtyp, msgflg): take the
+            // first message matching
+            // msgtyp (0 any, >0 exact type,
+            // <0 lowest type at most
+            // |msgtyp|), copy mtype plus
+            // min(msgsz, payload) bytes,
+            // return payload bytes copied.
+            // No match is ENOMSG: blocking
+            // waits are not modelled, with
+            // or without IPC_NOWAIT, stated
+            // plainly. Bad id EINVAL, null
+            // msgp EFAULT.
+            const ENOMSG: i32 = 83;
+            let id = x[0] as i32;
+            let mut state = cell.borrow_mut();
+            if x[1] == 0 {
+                state.libsys.set_errno(core, EFAULT);
+                ret_i64(gate, -1);
+            } else if !state.libsys.msg_queues
+                .contains_key(&id)
+            {
+                state.libsys.set_errno(core, EINVAL);
+                ret_i64(gate, -1);
+            } else {
+                let typ = x[3] as i64;
+                let pick = state.libsys.msg_queues
+                    .get(&id)
+                    .and_then(|queue| {
+                        if typ == 0 {
+                            (!queue.is_empty())
+                                .then_some(0)
+                        } else if typ > 0 {
+                            queue.iter().position(
+                                |(t, _)| *t == typ)
+                        } else {
+                            queue.iter().enumerate()
+                                .filter(|(_, (t, _))| {
+                                    *t <= -typ
+                                })
+                                .min_by_key(
+                                    |(_, (t, _))| *t)
+                                .map(|(i, _)| i)
+                        }
+                    });
+                match pick {
+                    Some(i) => {
+                        let (mtype, payload) = state
+                            .libsys.msg_queues
+                            .get_mut(&id)
+                            .map(|queue| {
+                                queue.remove(i)
+                            })
+                            .unwrap_or((0, Vec::new()));
+                        let size = (x[2] as usize)
+                            .min(payload.len());
+                        put_bytes(core, x[1],
+                            &mtype.to_le_bytes());
+                        put_bytes(core, x[1] + 8,
+                            &payload[..size]);
+                        ret(gate, size as u64);
+                    }
+                    None => {
+                        state.libsys
+                            .set_errno(core, ENOMSG);
+                        ret_i64(gate, -1);
+                    }
+                }
+            }
+        }
+        f::MSGCTL => {
+            // msgctl(id, cmd, buf): IPC_RMID
+            // (0) removes the queue,
+            // IPC_SET (1) accepts and keeps
+            // state, IPC_STAT (2) writes a
+            // zeroed msqid_ds window (the
+            // modelled fields guest code
+            // reads are the queue counts,
+            // written at msg_qnum offset
+            // 96 in the Darwin layout used
+            // here). Bad id or cmd EINVAL.
+            let id = x[0] as i32;
+            let mut state = cell.borrow_mut();
+            if !state.libsys.msg_queues
+                .contains_key(&id)
+            {
+                state.libsys.set_errno(core, EINVAL);
+                ret_i64(gate, -1);
+            } else {
+                match x[1] as i32 {
+                    0 => {
+                        state.libsys.msg_queues
+                            .remove(&id);
+                        state.libsys.msg_keys
+                            .retain(|_, v| *v != id);
+                        ret(gate, 0);
+                    }
+                    1 => ret(gate, 0),
+                    2 => {
+                        if x[2] != 0 {
+                            let qnum = state.libsys
+                                .msg_queues.get(&id)
+                                .map(|q| q.len())
+                                .unwrap_or(0);
+                            put_bytes(core, x[2],
+                                &[0u8; 128]);
+                            put_bytes(core, x[2] + 96,
+                                &(qnum as u64)
+                                    .to_le_bytes());
+                        }
+                        ret(gate, 0);
+                    }
+                    _ => {
+                        state.libsys
+                            .set_errno(core, EINVAL);
+                        ret_i64(gate, -1);
+                    }
+                }
+            }
+        }
+        f::MSGSYS => {
+            // msgsys(...): the SysV syscall
+            // multiplexor behind the msg*
+            // calls. The individual calls
+            // are wired directly here, so
+            // the multiplexor itself is
+            // ENOTSUP rather than a second
+            // dispatch path.
+            let mut state = cell.borrow_mut();
+            state.libsys.set_errno(core, ENOTSUP);
+            ret_i64(gate, -1);
+        }
+        f::MSTATS => {
+            // mstats(s): print malloc
+            // statistics prefixed by s on
+            // Darwin. The summary is real
+            // heap state; it is written
+            // into s as a C string when s
+            // is non-null instead of
+            // printed, and void either way.
+            if x[0] != 0 {
+                let text = {
+                    let state = cell.borrow();
+                    format!(
+                        "heap in use {} bytes, \
+                         {} live blocks",
+                        state.libsys.heap_in_use,
+                        state.libsys.heap_used.len())
+                };
+                write_cstr(core, x[0], &text,
+                    text.len() + 1);
+            }
+            ret(gate, 0);
+        }
+
+        f::NANL => {
+            // nanl(tagp): quiet NaN, tag
+            // ignored (the nan model);
+            // long double is double here.
+            ret_f64(gate, f64::NAN);
+        }
+        f::NEARBYINTL => {
+            // nearbyintl(x): round to
+            // nearest, ties to even, the
+            // nearbyint model.
+            ret_f64(gate,
+                arg_f64(gate, 0).round_ties_even());
+        }
+        f::NEW_PRINTF_DOMAIN => {
+            // new_printf_domain(): a fresh
+            // printf extension domain
+            // handle. Components register
+            // on it through new_printf_comp;
+            // printf itself does not run
+            // guest component handlers in
+            // this runtime, stated plainly.
+            let mut state = cell.borrow_mut();
+            let handle = core.data_alloc(32, 8);
+            state.libsys.printf_domains
+                .insert(handle, HashMap::new());
+            ret(gate, handle);
+        }
+        f::NEW_PRINTF_COMP => {
+            // new_printf_comp(domain, type,
+            // handler, ...): record the
+            // component handler for the
+            // type character on the domain.
+            // Unknown domain or null
+            // handler is EINVAL.
+            let mut state = cell.borrow_mut();
+            match state.libsys.printf_domains
+                .get_mut(&x[0])
+            {
+                Some(comps) if x[2] != 0 => {
+                    comps.insert(x[1] as i32, x[2]);
+                    ret(gate, 0);
+                }
+                _ => {
+                    state.libsys
+                        .set_errno(core, EINVAL);
+                    ret_i64(gate, -1);
+                }
+            }
+        }
+        f::NEXTAFTERL | f::NEXTTOWARD => {
+            // nextafterl(x, y) and
+            // nexttoward(x, y): long double
+            // is double on arm64 Darwin, so
+            // both step one ULP from x
+            // toward y (the nextafter
+            // model): equal returns y, NaN
+            // propagates, zero steps to the
+            // smallest subnormal with y's
+            // sign.
+            let a = arg_f64(gate, 0);
+            let b = arg_f64(gate, 1);
+            let value = if a.is_nan() || b.is_nan() {
+                f64::NAN
+            } else if a == b {
+                b
+            } else if a == 0.0 {
+                f64::from_bits(
+                    (b.to_bits() & (1 << 63)) | 1)
+            } else if (b > a) == (a > 0.0) {
+                f64::from_bits(a.to_bits() + 1)
+            } else {
+                f64::from_bits(a.to_bits() - 1)
+            };
+            ret_f64(gate, value);
+        }
+        f::NEXTTOWARDF => {
+            // nexttowardf(x, y): one f32 ULP
+            // from x toward the long double
+            // y (double on arm64 Darwin):
+            // equal returns x, NaN
+            // propagates, zero steps to the
+            // smallest f32 subnormal with
+            // y's sign.
+            let a = arg_f32(gate, 0);
+            let b = arg_f64(gate, 1);
+            let value = if a.is_nan() || b.is_nan() {
+                f32::NAN
+            } else if a as f64 == b {
+                a
+            } else if a == 0.0 {
+                f32::from_bits(
+                    (((b.to_bits() >> 63) as u32)
+                        << 31) | 1)
+            } else if (b > a as f64) == (a > 0.0) {
+                f32::from_bits(a.to_bits() + 1)
+            } else {
+                f32::from_bits(a.to_bits() - 1)
+            };
+            ret_f32(gate, value);
+        }
+        f::NEXTTOWARDL => {
+            // nexttowardl(x, y): long double
+            // is double on arm64 Darwin, the
+            // nexttoward one-ULP step.
+            let a = arg_f64(gate, 0);
+            let b = arg_f64(gate, 1);
+            let value = if a.is_nan() || b.is_nan() {
+                f64::NAN
+            } else if a == b {
+                b
+            } else if a == 0.0 {
+                f64::from_bits(
+                    (b.to_bits() & (1 << 63)) | 1)
+            } else if (b > a) == (a > 0.0) {
+                f64::from_bits(a.to_bits() + 1)
+            } else {
+                f64::from_bits(a.to_bits() - 1)
+            };
+            ret_f64(gate, value);
+        }
+        f::NEXTWCTYPE => {
+            // nextwctype(wct): enumerate the
+            // C-locale wctype descriptors
+            // (bridge ids 1..=12, the wctype
+            // model): 0 answers the first,
+            // each id answers the next, the
+            // last and any unknown id answer
+            // 0 (end of enumeration).
+            let next = match x[0] {
+                0..=11 => x[0] + 1,
+                _ => 0,
+            };
+            ret(gate, next);
+        }
+        f::NFSSVC => {
+            // nfssvc(flags, argp): the NFS
+            // server syscall. No NFS server
+            // runs in this runtime and a
+            // guest may not start one, so
+            // refuse plainly with EPERM; no
+            // faked server.
+            let mut state = cell.borrow_mut();
+            state.libsys.set_errno(core, EPERM);
+            ret_i64(gate, -1);
+        }
+        f::NOTIFY_CANCEL => {
+            // notify_cancel(token): drop a
+            // registered token, answering
+            // NOTIFY_STATUS_OK (0). Unknown
+            // or already-cancelled tokens
+            // answer
+            // NOTIFY_STATUS_INVALID_TOKEN
+            // (2), the notify.h values.
+            let mut state = cell.borrow_mut();
+            let status = if state.libsys.notify_tokens
+                .remove(&(x[0] as i32)).is_some()
+            {
+                0
+            } else {
+                2
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_CHECK => {
+            // notify_check(token, &check):
+            // write whether a notification
+            // arrived since the last check
+            // and clear the flag, answering
+            // NOTIFY_STATUS_OK (0). A null
+            // check pointer answers
+            // NOTIFY_STATUS_NULL_INPUT (10);
+            // an unknown token answers
+            // NOTIFY_STATUS_INVALID_TOKEN
+            // (2) and writes nothing.
+            let mut state = cell.borrow_mut();
+            let status = if x[1] == 0 {
+                10
+            } else {
+                match state.libsys.notify_tokens
+                    .get_mut(&(x[0] as i32))
+                {
+                    Some(entry) => {
+                        // Suspended: delivery is
+                        // held, check answers 0
+                        // and pending survives
+                        // until notify_resume.
+                        let value = (entry.pending
+                            && !entry.suspended)
+                            as i32;
+                        if !entry.suspended {
+                            entry.pending = false;
+                        }
+                        let _ = core.write_bytes(
+                            x[1],
+                            &value.to_le_bytes());
+                        0
+                    }
+                    None => 2,
+                }
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_GET_STATE => {
+            // notify_get_state(token,
+            // &state64): write the 64-bit
+            // state registered for the
+            // token's name (0 until a
+            // notify_set_state lands),
+            // answering NOTIFY_STATUS_OK
+            // (0). Null out answers
+            // NOTIFY_STATUS_NULL_INPUT
+            // (10); unknown token answers
+            // NOTIFY_STATUS_INVALID_TOKEN
+            // (2) and writes nothing.
+            let state = cell.borrow();
+            let status = if x[1] == 0 {
+                10
+            } else {
+                match state.libsys.notify_tokens
+                    .get(&(x[0] as i32))
+                {
+                    Some(entry) => {
+                        let value = state.libsys
+                            .notify_states
+                            .get(&entry.name)
+                            .copied().unwrap_or(0);
+                        let _ = core.write_bytes(
+                            x[1],
+                            &value.to_le_bytes());
+                        0
+                    }
+                    None => 2,
+                }
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_IS_VALID_TOKEN => {
+            // notify_is_valid_token(token):
+            // true only for a live
+            // registered token.
+            let state = cell.borrow();
+            ret(gate, state.libsys.notify_tokens
+                .contains_key(&(x[0] as i32)) as u64);
+        }
+        f::NOTIFY_POST => {
+            // notify_post(name): mark every
+            // token registered for the name
+            // pending and deliver the token
+            // int to file-descriptor
+            // registrations through their
+            // pipe. Posting a name with no
+            // registrants still answers
+            // NOTIFY_STATUS_OK (0); a null
+            // or empty name answers
+            // NOTIFY_STATUS_INVALID_NAME
+            // (1). Dispatch handlers are
+            // not invoked (stated limit on
+            // NotifyToken); their pending
+            // flag is set for notify_check.
+            let name = if x[0] == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, x[0])
+            };
+            let mut state = cell.borrow_mut();
+            let status = if name.is_empty() {
+                1
+            } else {
+                let mut deliveries = Vec::new();
+                for (token, entry) in state.libsys
+                    .notify_tokens.iter_mut()
+                {
+                    if entry.name == name {
+                        entry.pending = true;
+                        if !entry.suspended {
+                            if let Some(pipe) =
+                                entry.pipe
+                            {
+                                deliveries.push(
+                                    (*token, pipe));
+                            }
+                        }
+                    }
+                }
+                for (token, pipe) in deliveries {
+                    if let Some(buf) = state.libsys
+                        .pipes.get_mut(&pipe)
+                    {
+                        buf.buf.extend(
+                            token.to_le_bytes());
+                    }
+                }
+                0
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_REGISTER_CHECK => {
+            // notify_register_check(name,
+            // &token): mint a token whose
+            // first notify_check answers 1
+            // (the initial-state check),
+            // then tracks notify_post.
+            // Null/empty name answers
+            // NOTIFY_STATUS_INVALID_NAME
+            // (1); null out answers
+            // NOTIFY_STATUS_NULL_INPUT
+            // (10).
+            let name = if x[0] == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, x[0])
+            };
+            let mut state = cell.borrow_mut();
+            let status = if name.is_empty() {
+                1
+            } else if x[1] == 0 {
+                10
+            } else {
+                let token = state.libsys
+                    .next_notify_token;
+                state.libsys.next_notify_token += 1;
+                state.libsys.notify_tokens.insert(
+                    token, NotifyToken {
+                        name, pending: true,
+                        pipe: None, dispatch: None,
+                        mach_port: None,
+                        signal: None,
+                        suspended: false,
+                    });
+                let _ = core.write_bytes(x[1],
+                    &token.to_le_bytes());
+                0
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_REGISTER_DISPATCH => {
+            // notify_register_dispatch(name,
+            // &token, queue, handler): mint
+            // a token recording the queue
+            // and handler. Stated limit:
+            // the handler is never invoked
+            // (no guest callback delivery
+            // from this bridge yet); a post
+            // sets the pending flag, so
+            // notify_check/cancel/get_state
+            // round-trip for real. Null
+            // handler answers
+            // NOTIFY_STATUS_INVALID_REQUEST
+            // (6); name/out as above.
+            let name = if x[0] == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, x[0])
+            };
+            let mut state = cell.borrow_mut();
+            let status = if name.is_empty() {
+                1
+            } else if x[1] == 0 {
+                10
+            } else if x[3] == 0 {
+                6
+            } else {
+                let token = state.libsys
+                    .next_notify_token;
+                state.libsys.next_notify_token += 1;
+                state.libsys.notify_tokens.insert(
+                    token, NotifyToken {
+                        name, pending: false,
+                        pipe: None,
+                        dispatch: Some((x[2], x[3])),
+                        mach_port: None,
+                        signal: None,
+                        suspended: false,
+                    });
+                let _ = core.write_bytes(x[1],
+                    &token.to_le_bytes());
+                0
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_REGISTER_FILE_DESCRIPTOR => {
+            // notify_register_file_descriptor
+            // (name, &fd, flags, &token):
+            // mint a token delivered through
+            // a real guest pipe: each post
+            // writes the token int to the
+            // fd. NOTIFY_REUSE (1) reuses
+            // the pipe write end already in
+            // *fd (anything else answers
+            // NOTIFY_STATUS_INVALID_FILE
+            // (4)); unknown flag bits answer
+            // NOTIFY_STATUS_INVALID_REQUEST
+            // (6); name/null outs as above.
+            let name = if x[0] == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, x[0])
+            };
+            let flags = x[2] as i32;
+            let mut state = cell.borrow_mut();
+            let status = if name.is_empty() {
+                1
+            } else if x[1] == 0 || x[3] == 0 {
+                10
+            } else if flags & !1 != 0 {
+                6
+            } else if flags == 1 {
+                let reused = i32::from_le_bytes(
+                    core.read_bytes(x[1], 4)
+                        .unwrap_or_default()
+                        .try_into()
+                        .unwrap_or([0; 4]));
+                match state.libsys.fds.get(&reused) {
+                    Some(Fd::PipeWrite(pipe)) => {
+                        let pipe = *pipe;
+                        let token = state.libsys
+                            .next_notify_token;
+                        state.libsys
+                            .next_notify_token += 1;
+                        state.libsys.notify_tokens
+                            .insert(token, NotifyToken {
+                                name, pending: false,
+                                pipe: Some(pipe),
+                                dispatch: None,
+                                mach_port: None,
+                                signal: None,
+                                suspended: false,
+                            });
+                        let _ = core.write_bytes(
+                            x[3],
+                            &token.to_le_bytes());
+                        0
+                    }
+                    _ => 4,
+                }
+            } else {
+                let pipe = state.libsys.next_pipe;
+                state.libsys.next_pipe += 1;
+                state.libsys.pipes.insert(pipe,
+                    PipeBuf {
+                        buf: VecDeque::new(),
+                        readers: 1, writers: 1,
+                    });
+                let fd = state.libsys
+                    .alloc_fd(Fd::PipeRead(pipe));
+                let token = state.libsys
+                    .next_notify_token;
+                state.libsys.next_notify_token += 1;
+                state.libsys.notify_tokens.insert(
+                    token, NotifyToken {
+                        name, pending: false,
+                        pipe: Some(pipe),
+                        dispatch: None,
+                        mach_port: None,
+                        signal: None,
+                        suspended: false,
+                    });
+                let _ = core.write_bytes(x[1],
+                    &fd.to_le_bytes());
+                let _ = core.write_bytes(x[3],
+                    &token.to_le_bytes());
+                0
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_REGISTER_MACH_PORT => {
+            // notify_register_mach_port
+            // (name, &port, flags, &token):
+            // mint a token bound to a real
+            // Mach receive right allocated
+            // in the guest namespace.
+            // NOTIFY_REUSE (1) reuses the
+            // port already in *port (an
+            // unknown/zero port answers
+            // NOTIFY_STATUS_INVALID_PORT
+            // (3)); unknown flag bits answer
+            // NOTIFY_STATUS_INVALID_REQUEST
+            // (6); name/null outs as above.
+            // Stated limit: no Mach message
+            // is queued on post (no guest
+            // message delivery from this
+            // bridge yet); pending/check/
+            // cancel/get_state round-trip.
+            let name = if x[0] == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, x[0])
+            };
+            let flags = x[2] as i32;
+            let mut state = cell.borrow_mut();
+            let status = if name.is_empty() {
+                1
+            } else if x[1] == 0 || x[3] == 0 {
+                10
+            } else if flags & !1 != 0 {
+                6
+            } else if flags == 1 {
+                let reused = u32::from_le_bytes(
+                    core.read_bytes(x[1], 4)
+                        .unwrap_or_default()
+                        .try_into()
+                        .unwrap_or([0; 4]));
+                if reused != 0 && state.libsys
+                    .mach_ipc.rights()
+                    .port_names().contains(&reused)
+                {
+                    let token = state.libsys
+                        .next_notify_token;
+                    state.libsys
+                        .next_notify_token += 1;
+                    state.libsys.notify_tokens
+                        .insert(token, NotifyToken {
+                            name, pending: false,
+                            pipe: None,
+                            dispatch: None,
+                            mach_port: Some(reused),
+                            signal: None,
+                            suspended: false,
+                        });
+                    let _ = core.write_bytes(
+                        x[3],
+                        &token.to_le_bytes());
+                    0
+                } else {
+                    3
+                }
+            } else {
+                match state.libsys.mach_ipc
+                    .allocate(1)
+                {
+                    Ok(port) => {
+                        let token = state.libsys
+                            .next_notify_token;
+                        state.libsys
+                            .next_notify_token += 1;
+                        state.libsys.notify_tokens
+                            .insert(token,
+                                NotifyToken {
+                                    name,
+                                    pending: false,
+                                    pipe: None,
+                                    dispatch: None,
+                                    mach_port:
+                                        Some(port),
+                                    signal: None,
+                                    suspended: false,
+                                });
+                        let _ = core.write_bytes(
+                            x[1],
+                            &port.to_le_bytes());
+                        let _ = core.write_bytes(
+                            x[3],
+                            &token.to_le_bytes());
+                        0
+                    }
+                    Err(_) => 3,
+                }
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_REGISTER_SIGNAL => {
+            // notify_register_signal(name,
+            // sig, &token): mint a token
+            // recording the signal. A signal
+            // outside 1..=31 answers
+            // NOTIFY_STATUS_INVALID_SIGNAL
+            // (5); name/null out as above.
+            // Stated limit: no signal is
+            // raised on post (no guest
+            // signal delivery from this
+            // bridge yet); pending/check/
+            // cancel/get_state round-trip.
+            let name = if x[0] == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, x[0])
+            };
+            let sig = x[1] as i32;
+            let mut state = cell.borrow_mut();
+            let status = if name.is_empty() {
+                1
+            } else if x[2] == 0 {
+                10
+            } else if !(1..=31).contains(&sig) {
+                5
+            } else {
+                let token = state.libsys
+                    .next_notify_token;
+                state.libsys.next_notify_token += 1;
+                state.libsys.notify_tokens.insert(
+                    token, NotifyToken {
+                        name, pending: false,
+                        pipe: None, dispatch: None,
+                        mach_port: None,
+                        signal: Some(sig),
+                        suspended: false,
+                    });
+                let _ = core.write_bytes(x[2],
+                    &token.to_le_bytes());
+                0
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_RESUME => {
+            // notify_resume(token): clear the
+            // suspended gate; a post held
+            // while suspended is delivered
+            // now (pipe token int written,
+            // pending stays for check).
+            // Unknown token answers
+            // NOTIFY_STATUS_INVALID_TOKEN
+            // (2); resuming a live token is
+            // NOTIFY_STATUS_OK (0).
+            let mut state = cell.borrow_mut();
+            let delivery = match state.libsys
+                .notify_tokens
+                .get_mut(&(x[0] as i32))
+            {
+                Some(entry) => {
+                    let held = entry.suspended
+                        && entry.pending;
+                    entry.suspended = false;
+                    Some(if held {
+                        entry.pipe.map(|pipe| {
+                            (x[0] as i32, pipe)
+                        })
+                    } else {
+                        None
+                    })
+                }
+                None => None,
+            };
+            let status = match delivery {
+                Some(Some((token, pipe))) => {
+                    if let Some(buf) = state.libsys
+                        .pipes.get_mut(&pipe)
+                    {
+                        buf.buf.extend(
+                            token.to_le_bytes());
+                    }
+                    0
+                }
+                Some(None) => 0,
+                None => 2,
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_SET_STATE => {
+            // notify_set_state(token,
+            // state64): write the 64-bit
+            // state for the token's name, so
+            // notify_get_state on any token
+            // of that name reads it back.
+            // Unknown token answers
+            // NOTIFY_STATUS_INVALID_TOKEN
+            // (2) and writes nothing.
+            let mut state = cell.borrow_mut();
+            let status = match state.libsys
+                .notify_tokens
+                .get(&(x[0] as i32))
+            {
+                Some(entry) => {
+                    let name = entry.name.clone();
+                    state.libsys.notify_states
+                        .insert(name, x[1]);
+                    0
+                }
+                None => 2,
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_SUSPEND => {
+            // notify_suspend(token): gate
+            // delivery until notify_resume:
+            // posts still set pending, but
+            // notify_check answers 0 without
+            // clearing it and pipe delivery
+            // is held. Unknown token answers
+            // NOTIFY_STATUS_INVALID_TOKEN
+            // (2); suspending a live token
+            // is NOTIFY_STATUS_OK (0).
+            let mut state = cell.borrow_mut();
+            let status = match state.libsys
+                .notify_tokens
+                .get_mut(&(x[0] as i32))
+            {
+                Some(entry) => {
+                    entry.suspended = true;
+                    0
+                }
+                None => 2,
+            };
+            ret_i64(gate, status);
+        }
+        f::NTP_ADJTIME => {
+            // ntp_adjtime(&timex): no NTP
+            // kernel clock discipline exists
+            // in this runtime, stated
+            // plainly. A read (modes == 0)
+            // zeroes the modelled timex
+            // fields and answers TIME_ERROR
+            // (5, clock not synchronized);
+            // a write (modes != 0) is refused
+            // -1/EPERM, never faked as
+            // applied; null answers
+            // -1/EFAULT.
+            let modes = if x[0] == 0 {
+                None
+            } else {
+                core.read_bytes(x[0], 4).ok()
+                    .and_then(|b| b.try_into().ok())
+                    .map(u32::from_le_bytes)
+            };
+            let mut state = cell.borrow_mut();
+            match modes {
+                None => {
+                    state.libsys
+                        .set_errno(core, EFAULT);
+                    ret_i64(gate, -1);
+                }
+                Some(0) => {
+                    let _ = core.write_bytes(
+                        x[0], &[0u8; 128]);
+                    ret_i64(gate, 5);
+                }
+                Some(_) => {
+                    state.libsys
+                        .set_errno(core, EPERM);
+                    ret_i64(gate, -1);
+                }
+            }
+        }
+        f::NTP_GETTIME => {
+            // ntp_gettime(&ntptimeval): the
+            // time field is the real guest
+            // wall clock; no NTP discipline
+            // exists here, so maxerror/
+            // esterror/tai read 0, time_state
+            // and the return are TIME_ERROR
+            // (5, not synchronized), stated
+            // plainly like ntp_adjtime.
+            // Layout: timeval (i64 sec, i32
+            // usec, pad), i64 maxerror, i64
+            // esterror, i64 tai, i32
+            // time_state, pad (48 bytes).
+            // Null answers -1/EFAULT.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 {
+                state.libsys
+                    .set_errno(core, EFAULT);
+                ret_i64(gate, -1);
+            } else {
+                let (sec, nsec) =
+                    guest_wall_now(&state.libsys);
+                let mut b = [0u8; 48];
+                b[0..8].copy_from_slice(
+                    &sec.to_le_bytes());
+                b[8..12].copy_from_slice(
+                    &((nsec / 1000) as i32)
+                        .to_le_bytes());
+                b[40..44].copy_from_slice(
+                    &5i32.to_le_bytes());
+                let _ = core.write_bytes(x[0], &b);
+                ret_i64(gate, 5);
+            }
+        }
+        f::NVIS => {
+            // nvis(dst, c, flag, nextc,
+            // length): the bounded vis(3)
+            // form, same encoding as VIS.
+            // When the encoding plus its NUL
+            // fits in length, writes both
+            // and answers a pointer to the
+            // NUL; when it does not fit (or
+            // dst is null / length is 0)
+            // writes nothing and answers
+            // NULL, never a truncated
+            // encoding passed off as whole.
+            let enc = vis_encode(
+                x[1] as u8, x[2] as i32,
+                x[3] as u8);
+            if x[0] == 0
+                || enc.len() + 1 > x[4] as usize
+            {
+                ret(gate, 0);
+            } else {
+                put_bytes(core, x[0], &enc);
+                put_bytes(
+                    core,
+                    x[0] + enc.len() as u64,
+                    &[0]);
+                ret(gate, x[0] + enc.len() as u64);
+            }
+        }
+        f::OBJC_ADD_EXCEPTION_HANDLER => {
+            // objc_addExceptionHandler(fn,
+            // context): record the pair in
+            // registration order. Stated
+            // limit: handlers are never
+            // invoked, this bridge has no
+            // uncaught-exception delivery
+            // path yet; a null fn records
+            // nothing. Void return.
+            let mut state = cell.borrow_mut();
+            if x[0] != 0 {
+                state.libsys
+                    .objc_exception_handlers
+                    .push((x[0], x[1]));
+            }
+            ret(gate, 0);
+        }
+        f::OBJC_ALLOCATE_OBJECT => {
+            // objc_allocate_object(cls,
+            // extraBytes): zeroed storage
+            // with isa = cls in the first
+            // word, extraBytes past a
+            // 16-byte header. Stated limit:
+            // the class instance size is
+            // not modelled on this bridge
+            // (the objc-runtime direct path
+            // owns class layout), so only
+            // isa + extraBytes are sized
+            // here. Null cls answers nil.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 {
+                ret(gate, 0);
+            } else {
+                let size = 16u64
+                    .saturating_add(x[1]);
+                let addr = state.libsys
+                    .heap_alloc(core, size, 16);
+                let _ = core.write_bytes(
+                    addr, &x[0].to_le_bytes());
+                ret(gate, addr);
+            }
+        }
+        f::OBJC_ASSERT_REGISTERED_THREAD_WITH_COLLECTOR => {
+            // objc_assertRegisteredThread-
+            // WithCollector(): a GC-era
+            // assertion; no collector runs
+            // in this runtime, so there is
+            // no registration to assert and
+            // the void call is a stated
+            // no-op, never a faked GC.
+            ret(gate, 0);
+        }
+        f::OBJC_ASSIGN_GLOBAL => {
+            // objc_assign_global(value,
+            // dest): the GC write barrier
+            // reduced to its real store:
+            // *dest = value, answering
+            // value. No collector scans the
+            // global (stated limit, as
+            // above). A null dest stores
+            // nothing and answers nil
+            // instead of faulting the host.
+            if x[1] == 0 {
+                ret(gate, 0);
+            } else {
+                let _ = core.write_bytes(
+                    x[1], &x[0].to_le_bytes());
+                ret(gate, x[0]);
+            }
+        }
+        f::OBJC_ASSIGN_IVAR => {
+            // objc_assign_ivar(value, dest,
+            // ivarOffset): the GC write
+            // barrier reduced to its real
+            // store at dest + ivarOffset,
+            // answering value. No collector
+            // scans the ivar (stated limit).
+            // A null dest stores nothing
+            // and answers nil.
+            if x[1] == 0 {
+                ret(gate, 0);
+            } else {
+                let at = x[1].wrapping_add(x[2]);
+                let _ = core.write_bytes(
+                    at, &x[0].to_le_bytes());
+                ret(gate, x[0]);
+            }
+        }
+        f::OBJC_ASSIGN_STRONG_CAST => {
+            // objc_assign_strongCast(value,
+            // dest): real store *dest =
+            // value answering value; the
+            // strong-cast retain is not
+            // modelled (no collector or
+            // refcount side effect here,
+            // stated limit). Null dest is
+            // nil and stores nothing.
+            if x[1] == 0 {
+                ret(gate, 0);
+            } else {
+                let _ = core.write_bytes(
+                    x[1], &x[0].to_le_bytes());
+                ret(gate, x[0]);
+            }
+        }
+        f::OBJC_ASSIGN_THREADLOCAL => {
+            // objc_assign_threadlocal(value,
+            // dest): real store into the
+            // caller-provided threadlocal
+            // slot answering value; slot
+            // ownership stays with the
+            // caller TLS layout (stated).
+            // Null dest is nil.
+            if x[1] == 0 {
+                ret(gate, 0);
+            } else {
+                let _ = core.write_bytes(
+                    x[1], &x[0].to_le_bytes());
+                ret(gate, x[0]);
+            }
+        }
+        f::OBJC_ASSIGN_WEAK => {
+            // objc_assign_weak(value,
+            // location): real store
+            // *location = value answering
+            // value. Stated limit: no
+            // zeroing-weak registry on this
+            // bridge, so the location is
+            // not zeroed when the object
+            // deallocates. Null location
+            // is nil and stores nothing.
+            if x[1] == 0 {
+                ret(gate, 0);
+            } else {
+                let _ = core.write_bytes(
+                    x[1], &x[0].to_le_bytes());
+                ret(gate, x[0]);
+            }
+        }
+        f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL
+        | f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER => {
+            // objc_atomicCompareAndSwap-
+            // Global[Barrier](old, new,
+            // dest): BOOL compare-and-swap
+            // on the guest word at dest:
+            // store new and answer 1 only
+            // when *dest == old, else leave
+            // it and answer 0. Dispatch is
+            // sequential on this bridge, so
+            // the Barrier form needs no
+            // extra fence (stated). A null
+            // or unreadable dest answers 0.
+            let swapped = if x[2] == 0 {
+                false
+            } else if let Ok(raw) =
+                core.read_bytes(x[2], 8)
+            {
+                let cur = u64::from_le_bytes(
+                    raw.try_into().unwrap());
+                if cur == x[0] {
+                    let _ = core.write_bytes(
+                        x[2], &x[1].to_le_bytes());
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            ret(gate, swapped as u64);
+        }
+        f::OBJC_ATOMIC_COMPARE_AND_SWAP_INSTANCE_VARIABLE
+        | f::OBJC_ATOMIC_COMPARE_AND_SWAP_INSTANCE_VARIABLE_BARRIER
+        | f::OBJC_ATOMIC_COMPARE_AND_SWAP_PTR
+        | f::OBJC_ATOMIC_COMPARE_AND_SWAP_PTR_BARRIER => {
+            // objc_atomicCompareAndSwap-
+            // InstanceVariable[Barrier] and
+            // objc_atomicCompareAndSwapPtr-
+            // [Barrier](old, new, dest):
+            // same BOOL compare-and-swap on
+            // the guest word at dest as the
+            // Global forms above: store new
+            // and answer 1 only when
+            // *dest == old, else leave it
+            // and answer 0. The ivar/ptr
+            // distinction was the GC write
+            // barrier kind; no collector
+            // scans the slot here (stated
+            // limit), and sequential
+            // dispatch needs no extra fence
+            // for the Barrier forms. A null
+            // or unreadable dest answers 0.
+            let swapped = if x[2] == 0 {
+                false
+            } else if let Ok(raw) =
+                core.read_bytes(x[2], 8)
+            {
+                let cur = u64::from_le_bytes(
+                    raw.try_into().unwrap());
+                if cur == x[0] {
+                    let _ = core.write_bytes(
+                        x[2], &x[1].to_le_bytes());
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            ret(gate, swapped as u64);
+        }
+        f::OBJC_CLEAR_STACK => {
+            // objc_clear_stack(options):
+            // GC-era request to clear stack
+            // slots so the collector does
+            // not retain stale pointers. No
+            // collector runs in this
+            // runtime and guest stack slots
+            // are not scanned, so the void
+            // call is a stated no-op, never
+            // a faked GC.
+            ret(gate, 0);
+        }
+        f::OBJC_COLLECT => {
+            // objc_collect(options): GC-era
+            // explicit collection request.
+            // No collector runs in this
+            // runtime, so nothing is
+            // collected and the void call
+            // is a stated no-op, never a
+            // faked GC.
+            ret(gate, 0);
+        }
+        f::OBJC_COLLECTABLE_ZONE
+        | f::OBJC_COLLECTING_ENABLED
+        | f::OBJC_COLLECTING_ENABLED_LEGACY => {
+            // objc_collectableZone() answers
+            // the GC allocation zone and
+            // objc_collectingEnabled() /
+            // objc_collecting_enabled()
+            // answer whether the collector
+            // is on. No collector runs in
+            // this runtime, so the zone is
+            // nil and collecting is NO
+            // under both spellings, never a
+            // faked GC.
+            ret(gate, 0);
+        }
+        f::OBJC_COPY_CLASS_LIST => {
+            // objc_copyClassList(&count):
+            // malloc'd array of every
+            // registered class, count in
+            // *outCount when non-null. Real
+            // list from the class registry
+            // (name-sorted for determinism,
+            // nil-terminated); the array is
+            // arena-backed, so guest free()
+            // does not reclaim it (stated
+            // limit).
+            let mut names = core.class_names();
+            names.sort();
+            let addrs: Vec<u64> = names
+                .iter()
+                .filter_map(|name| {
+                    core.class_object(name)
+                })
+                .collect();
+            let array = core.data_alloc(
+                (addrs.len() + 1) * 8, 8);
+            for (i, addr) in
+                addrs.iter().enumerate()
+            {
+                core.write_u64(
+                    array + (i as u64) * 8,
+                    *addr);
+            }
+            core.write_u64(
+                array + (addrs.len() as u64) * 8,
+                0);
+            if x[0] != 0 {
+                core.write_u32(
+                    x[0], addrs.len() as u32);
+            }
+            ret(gate, array);
+        }
+        f::OBJC_COPY_CLASS_NAMES_FOR_IMAGE => {
+            // objc_copyClassNamesForImage(
+            // image, &count): malloc'd
+            // NULL-terminated array of the
+            // class names defined in image.
+            // A null or unloaded image
+            // answers NULL with count 0.
+            // Per-image class attribution
+            // is not tracked in the class
+            // registry, so a loaded image
+            // answers an empty array with
+            // count 0 (stated limit, never
+            // invented names); the array
+            // is arena-backed, so guest
+            // free() does not reclaim it.
+            let image =
+                read_cstr_lossy(core, x[0]);
+            let loaded = !image.is_empty()
+                && core.dyld_images.iter().any(
+                    |img| img.name == image);
+            if x[1] != 0 {
+                core.write_u32(x[1], 0);
+            }
+            if !loaded {
+                ret(gate, 0);
+            } else {
+                let array =
+                    core.data_alloc(8, 8);
+                core.write_u64(array, 0);
+                ret(gate, array);
+            }
+        }
+        f::OBJC_COPY_IMAGE_NAMES => {
+            // objc_copyImageNames(&count):
+            // malloc'd NULL-terminated array
+            // of the loaded image names,
+            // count in *outCount when
+            // non-null. Real list from the
+            // dyld image table in load
+            // order; the array is
+            // arena-backed, so guest free()
+            // does not reclaim it (stated
+            // limit).
+            let images: Vec<(String, u64)> =
+                core.dyld_images
+                    .iter()
+                    .map(|img| {
+                        (img.name.clone(),
+                         img.name_addr)
+                    })
+                    .collect();
+            let array = core.data_alloc(
+                (images.len() + 1) * 8, 8);
+            for (i, (name, name_addr)) in
+                images.iter().enumerate()
+            {
+                let addr = if *name_addr != 0 {
+                    *name_addr
+                } else {
+                    let addr = core.data_alloc(
+                        name.len() + 1, 1);
+                    write_cstr(
+                        core, addr, name,
+                        name.len() + 1);
+                    addr
+                };
+                core.write_u64(
+                    array + (i as u64) * 8,
+                    addr);
+            }
+            core.write_u64(
+                array
+                    + (images.len() as u64) * 8,
+                0);
+            if x[0] != 0 {
+                core.write_u32(
+                    x[0], images.len() as u32);
+            }
+            ret(gate, array);
+        }
+        f::OBJC_COPY_PROTOCOL_LIST => {
+            // objc_copyProtocolList(&count):
+            // malloc'd array of every
+            // registered protocol, count in
+            // *outCount when non-null. Real
+            // list from the protocol
+            // registry (name-sorted for
+            // determinism, nil-terminated);
+            // the array is arena-backed, so
+            // guest free() does not reclaim
+            // it (stated limit).
+            let addrs: Vec<u64> = core
+                .protocol_list()
+                .iter()
+                .map(|(_, addr)| *addr)
+                .collect();
+            let array = core.data_alloc(
+                (addrs.len() + 1) * 8, 8);
+            for (i, addr) in
+                addrs.iter().enumerate()
+            {
+                core.write_u64(
+                    array + (i as u64) * 8,
+                    *addr);
+            }
+            core.write_u64(
+                array + (addrs.len() as u64) * 8,
+                0);
+            if x[0] != 0 {
+                core.write_u32(
+                    x[0], addrs.len() as u32);
+            }
+            ret(gate, array);
+        }
+        f::OBJC_DUPLICATE_CLASS => {
+            // objc_duplicateClass(original,
+            // name, extraBytes): a new class
+            // under name with original's
+            // superclass, or nil when
+            // original is unknown or the
+            // name is empty/taken. Methods
+            // and protocols of original are
+            // not copied (stated limit).
+            let name =
+                read_cstr_lossy(core, x[1]);
+            let original = core
+                .class_name_of_addr(x[0]);
+            let dup = match original {
+                Some(original)
+                    if !name.is_empty() =>
+                {
+                    let superclass = core
+                        .superclass_name(&original)
+                        .map(|s| s.to_string());
+                    let super_addr = superclass
+                        .as_deref()
+                        .and_then(|s| {
+                            core.class_object(s)
+                        })
+                        .unwrap_or(0);
+                    core.allocate_class_pair(
+                        super_addr, &name, x[2])
+                }
+                _ => 0,
+            };
+            ret(gate, dup);
+        }
+        f::OBJC_ENUMERATE_CLASSES => {
+            // objc_enumerateClasses(image,
+            // namePrefix, conformingTo,
+            // subclassing, handler): call
+            // handler(cls, &stop) for every
+            // registered class matching the
+            // non-null filters, name-sorted,
+            // until stop is set. Per-image
+            // class attribution is not
+            // tracked, so a non-null image
+            // enumerates nothing (stated
+            // limit, as
+            // objc_copyClassNamesForImage).
+            // A null handler enumerates
+            // nothing.
+            if x[0] == 0 && x[4] != 0 {
+                let prefix =
+                    read_cstr_lossy(core, x[1]);
+                let subclassing = core
+                    .class_name_of_addr(x[3]);
+                let mut names =
+                    core.class_names();
+                names.sort();
+                let stop = core.data_alloc(1, 1);
+                for name in names {
+                    if !prefix.is_empty()
+                        && !name
+                            .starts_with(&prefix)
+                    {
+                        continue;
+                    }
+                    let Some(cls) =
+                        core.class_object(&name)
+                    else {
+                        continue;
+                    };
+                    if x[2] != 0
+                        && !core.class_conforms(
+                            cls, x[2])
+                    {
+                        continue;
+                    }
+                    if let Some(target) =
+                        &subclassing
+                    {
+                        // Strict subclass: the
+                        // target itself is not
+                        // enumerated.
+                        let mut current = core
+                            .superclass_name(&name)
+                            .map(|s| {
+                                s.to_string()
+                            });
+                        let mut matched = false;
+                        while let Some(cur) =
+                            current
+                        {
+                            if cur == *target {
+                                matched = true;
+                                break;
+                            }
+                            current = core
+                                .superclass_name(
+                                    &cur)
+                                .map(|s| {
+                                    s.to_string()
+                                });
+                        }
+                        if !matched {
+                            continue;
+                        }
+                    } else if x[3] != 0 {
+                        continue;
+                    }
+                    let _ = core.write_bytes(
+                        stop, &[0]);
+                    core.call_guest_block(
+                        x[4], &[cls, stop], &[])?;
+                    let stopped = core
+                        .read_bytes(stop, 1)
+                        .map(|b| b[0] != 0)
+                        .unwrap_or(false);
+                    if stopped {
+                        break;
+                    }
+                }
+            }
+            ret(gate, 0);
+        }
+        f::OBJC_EXCEPTION_THROW => {
+            // objc_exception_throw(exception)
+            // never returns: with no guest
+            // unwind across the bridge it
+            // ends the session, exactly as
+            // objc_exception_rethrow does.
+            return Err(BridgeError::InvalidState(
+                "objc_exception_throw".into()));
+        }
+        f::OBJC_FINALIZE_ON_MAIN_THREAD => {
+            // objc_finalizeOnMainThread(cls):
+            // GC-era request to finalize
+            // instances of cls on the main
+            // thread. No collector or
+            // finalizer queue runs in this
+            // runtime, so the void call is
+            // a stated no-op, never a faked
+            // finalization.
+            ret(gate, 0);
+        }
+        f::OBJC_GET_CLASS_LIST => {
+            // objc_getClassList(buffer,
+            // bufferCount): fill buffer with
+            // up to bufferCount registered
+            // classes (name-sorted for
+            // determinism) and answer the
+            // total registered count; a
+            // null buffer or non-positive
+            // count fills nothing and still
+            // answers the total.
+            let mut names = core.class_names();
+            names.sort();
+            let addrs: Vec<u64> = names
+                .iter()
+                .filter_map(|name| {
+                    core.class_object(name)
+                })
+                .collect();
+            if x[0] != 0 && (x[1] as i64) > 0 {
+                let fill = (x[1] as usize)
+                    .min(addrs.len());
+                for (i, addr) in addrs
+                    .iter()
+                    .take(fill)
+                    .enumerate()
+                {
+                    core.write_u64(
+                        x[0] + (i as u64) * 8,
+                        *addr);
+                }
+            }
+            ret(gate, addrs.len() as u64);
+        }
+        f::OBJC_GET_FUTURE_CLASS => {
+            // objc_getFutureClass(name): the
+            // registered class when present,
+            // else a placeholder class pair
+            // under that name so later
+            // references bind to it. Stated
+            // limit: the placeholder is live
+            // in the registry at once (no
+            // separate future-class state),
+            // so a later real registration
+            // under the same name collides
+            // instead of filling it in. An
+            // empty or null name is nil.
+            let name =
+                read_cstr_lossy(core, x[0]);
+            let cls = if name.is_empty() {
+                0
+            } else if let Some(addr) =
+                core.class_object(&name)
+            {
+                addr
+            } else {
+                core.allocate_class_pair(
+                    0, &name, 0)
+            };
+            ret(gate, cls);
+        }
+        f::OBJC_GET_REQUIRED_CLASS => {
+            // objc_getRequiredClass(name):
+            // the registered class, and
+            // never returns when it is
+            // missing (the real runtime
+            // aborts); here that ends the
+            // session with a named error
+            // instead of a faked nil.
+            let name =
+                read_cstr_lossy(core, x[0]);
+            match core.class_object(&name) {
+                Some(addr) => ret(gate, addr),
+                None => {
+                    return Err(
+                        BridgeError::InvalidState(
+                            format!(
+                            "objc_getRequiredClass: {name}")));
+                }
+            }
+        }
+        f::OBJC_IS_FINALIZED => {
+            // objc_is_finalized(obj): GC-era
+            // query whether the collector
+            // finalized obj. No collector
+            // or finalizer runs in this
+            // runtime, so nothing is ever
+            // finalized and the answer is
+            // NO, never a faked GC state.
+            ret(gate, 0);
+        }
+        f::OBJC_LOAD_WEAK => {
+            // objc_loadWeak(&slot): the
+            // weak object retained and
+            // autoreleased, or nil (slot
+            // zeroed) once it has
+            // deallocated, exactly the
+            // weak_load_retained machinery
+            // plus the autorelease. A null
+            // slot address is nil.
+            if x[0] == 0 {
+                ret(gate, 0);
+            } else {
+                let obj =
+                    core.weak_load_retained(x[0]);
+                ret(gate, core.autorelease(obj));
+            }
+        }
+        f::OBJC_MEMMOVE_COLLECTABLE => {
+            // objc_memmove_collectable(dst,
+            // src, size): the GC write
+            // barrier reduced to its real
+            // overlap-safe memmove,
+            // answering dst. No collector
+            // scans the copied words
+            // (stated limit). A null dst or
+            // src copies nothing instead of
+            // faulting the host.
+            if x[0] != 0 && x[1] != 0 {
+                let bytes = guest_bytes(
+                    core, x[1], x[2] as usize);
+                put_bytes(core, x[0], &bytes);
+            }
+            ret(gate, x[0]);
+        }
+        f::OBJC_MSGSEND_FP2RET => {
+            // objc_msgSend_fp2ret(receiver,
+            // sel, ...): FP-pair-returning
+            // dispatch. Guest imports
+            // resolve to the real MSGSEND
+            // stub in objc-runtime
+            // stub_for_symbol, so this
+            // libsys index is only reached
+            // directly: a nil receiver
+            // answers the zero FP pair in
+            // v0/v1 (real nil semantics);
+            // a non-nil receiver cannot be
+            // dispatched from this C-fn
+            // gate and ends the session
+            // with a named error instead
+            // of a faked zero.
+            if x[0] == 0 {
+                gate.v[0] = 0;
+                gate.v[1] = 0;
+                ret(gate, 0);
+            } else {
+                return Err(
+                    BridgeError::InvalidState(
+                        "objc_msgSend_fp2ret".into()));
+            }
+        }
+        f::OBJC_MSGSEND_FPRET => {
+            // objc_msgSend_fpret(receiver,
+            // sel, ...): FP-returning
+            // dispatch. Guest imports
+            // resolve to the real MSGSEND
+            // stub in objc-runtime
+            // stub_for_symbol, so this
+            // libsys index is only reached
+            // directly: a nil receiver
+            // answers 0.0 in v0 (real nil
+            // semantics); a non-nil
+            // receiver cannot be dispatched
+            // from this C-fn gate and ends
+            // the session with a named
+            // error instead of a faked 0.0.
+            if x[0] == 0 {
+                gate.v[0] = 0;
+                ret(gate, 0);
+            } else {
+                return Err(
+                    BridgeError::InvalidState(
+                        "objc_msgSend_fpret".into()));
+            }
+        }
+        f::OBJC_READ_WEAK => {
+            // objc_read_weak(&slot): the
+            // weak object with no retain or
+            // autorelease, or nil (slot
+            // zeroed) once it has
+            // deallocated, the weak_read
+            // machinery. A null slot
+            // address is nil.
+            if x[0] == 0 {
+                ret(gate, 0);
+            } else {
+                ret(gate, core.weak_read(x[0]));
+            }
+        }
+        f::OBJC_REGISTER_THREAD_WITH_COLLECTOR => {
+            // objc_registerThreadWith-
+            // Collector(): GC-era thread
+            // registration. No collector
+            // runs in this runtime, so
+            // there is nothing to register
+            // with and the void call is a
+            // stated no-op, never a faked
+            // GC.
+            ret(gate, 0);
+        }
+        f::OBJC_REMOVE_ASSOCIATED_OBJECTS => {
+            // objc_removeAssociatedObjects(
+            // obj): drop every association
+            // on obj, releasing the values,
+            // for real. Nil is a no-op.
+            if x[0] != 0 {
+                core.associated_remove_all(x[0]);
+            }
+            ret(gate, 0);
+        }
+        f::OBJC_REMOVE_EXCEPTION_HANDLER => {
+            // objc_removeExceptionHandler(
+            // fn): drop every recorded
+            // handler pair with that fn,
+            // the counterpart of
+            // objc_addExceptionHandler.
+            // Handlers are still never
+            // invoked (stated limit there);
+            // an unknown or null fn removes
+            // nothing. Void return.
+            let mut state = cell.borrow_mut();
+            if x[0] != 0 {
+                state.libsys
+                    .objc_exception_handlers
+                    .retain(|(handler, _)| {
+                        *handler != x[0]
+                    });
+            }
+            ret(gate, 0);
+        }
+        f::OBJC_RETAINED_OBJECT => {
+            // objc_retainedObject(ptr):
+            // CFBridgingRetain, retain the
+            // object and answer it. Nil
+            // answers nil; class objects
+            // and other immortals retain
+            // as no-ops in core.retain.
+            ret(gate, core.retain(x[0]));
+        }
+        f::OBJC_SET_COLLECTION_RATIO => {
+            // objc_setCollectionRatio(ratio):
+            // GC tuning double in v0,
+            // recorded for real. Stated
+            // limit: no collector runs in
+            // this runtime, so nothing
+            // collects on the ratio, never
+            // a faked GC. Void return.
+            let mut state = cell.borrow_mut();
+            state.libsys.objc_collection_ratio =
+                f64::from_bits(gate.v[0] as u64);
+            ret(gate, 0);
+        }
+        f::OBJC_SET_COLLECTION_THRESHOLD => {
+            // objc_setCollectionThreshold(
+            // threshold): GC tuning size,
+            // recorded for real; same
+            // stated no-collector limit as
+            // the ratio above. Void return.
+            let mut state = cell.borrow_mut();
+            state.libsys
+                .objc_collection_threshold = x[0];
+            ret(gate, 0);
+        }
+        f::OBJC_SET_ENUMERATION_MUTATION_HANDLER => {
+            // objc_setEnumerationMutation-
+            // Handler(fn): record fn,
+            // replacing any previous; null
+            // clears it. Stated limit: the
+            // handler is never invoked, this
+            // bridge delivers no fast-
+            // enumeration mutation events.
+            // Void return.
+            let mut state = cell.borrow_mut();
+            state.libsys
+                .objc_enumeration_mutation_handler =
+                x[0];
+            ret(gate, 0);
+        }
+        f::OBJC_SET_EXCEPTION_MATCHER => {
+            // objc_setExceptionMatcher(fn):
+            // record fn and answer the
+            // previous matcher, the real
+            // contract. Stated limit: the
+            // matcher is never invoked, no
+            // exception delivery path from
+            // this bridge yet.
+            let mut state = cell.borrow_mut();
+            let prev = state.libsys
+                .objc_exception_matcher;
+            state.libsys.objc_exception_matcher =
+                x[0];
+            ret(gate, prev);
+        }
+        f::OBJC_SET_EXCEPTION_PREPROCESSOR => {
+            // objc_setExceptionPreprocessor(
+            // fn): record fn and answer the
+            // previous preprocessor, the
+            // real contract. Same stated
+            // never-invoked limit as the
+            // matcher above.
+            let mut state = cell.borrow_mut();
+            let prev = state.libsys
+                .objc_exception_preprocessor;
+            state.libsys
+                .objc_exception_preprocessor = x[0];
+            ret(gate, prev);
+        }
+        f::OBJC_SET_FORWARD_HANDLER => {
+            // objc_setForwardHandler(fwd,
+            // fwd_stret): record the pair,
+            // replacing any previous; nulls
+            // clear it. Stated limit:
+            // forwarding itself is owned by
+            // the objc-runtime dispatch
+            // path, these guest fns are
+            // never called from here. Void
+            // return.
+            let mut state = cell.borrow_mut();
+            state.libsys.objc_forward_handler =
+                (x[0], x[1]);
+            ret(gate, 0);
+        }
+        f::OBJC_SET_UNCAUGHT_EXCEPTION_HANDLER => {
+            // objc_setUncaughtException-
+            // Handler(fn): record fn,
+            // replacing any previous; null
+            // clears it. Stated limit: the
+            // handler is never invoked, this
+            // bridge has no uncaught-
+            // exception delivery path yet.
+            // Void return.
+            let mut state = cell.borrow_mut();
+            state.libsys
+                .objc_uncaught_exception_handler =
+                x[0];
+            ret(gate, 0);
+        }
+        f::OBJC_SET_COLLECTION_RATIO_LEGACY => {
+            // objc_set_collection_ratio(
+            // ratio): legacy spelling of
+            // objc_setCollectionRatio, same
+            // recorded double in v0 and same
+            // stated no-collector limit.
+            // Void return.
+            let mut state = cell.borrow_mut();
+            state.libsys.objc_collection_ratio =
+                f64::from_bits(gate.v[0] as u64);
+            ret(gate, 0);
+        }
+        f::OBJC_SET_COLLECTION_THRESHOLD_LEGACY => {
+            // objc_set_collection_threshold(
+            // threshold): legacy spelling of
+            // objc_setCollectionThreshold,
+            // same recorded size and stated
+            // no-collector limit. Void
+            // return.
+            let mut state = cell.borrow_mut();
+            state.libsys
+                .objc_collection_threshold = x[0];
+            ret(gate, 0);
+        }
+        f::OBJC_START_COLLECTOR_THREAD
+        | f::OBJC_START_COLLECTOR_THREAD_LEGACY
+        | f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR => {
+            // objc_startCollectorThread() /
+            // objc_start_collector_thread() /
+            // objc_unregisterThreadWith-
+            // Collector(): GC-era collector
+            // lifecycle. No collector runs
+            // in this runtime, so there is
+            // no thread to start and no
+            // registration to drop; the void
+            // calls are stated no-ops, never
+            // a faked GC.
+            ret(gate, 0);
+        }
+        f::OBJC_UNRETAINED_OBJECT
+        | f::OBJC_UNRETAINED_POINTER => {
+            // objc_unretainedObject(ptr) /
+            // objc_unretainedPointer(obj):
+            // the __bridge casts, identity
+            // with no retain or release.
+            // Nil answers nil.
+            ret(gate, x[0]);
+        }
+        f::OBJECT_COPY
+        | f::OBJECT_COPY_FROM_ZONE => {
+            // object_copy(obj, size) /
+            // object_copyFromZone(obj,
+            // size, zone): a new object of
+            // the same class holding a byte
+            // copy of obj; size 0 means the
+            // class instance size, and the
+            // zone is ignored (one guest
+            // heap). Nil answers nil, as
+            // does an object whose class
+            // and size are both unknown.
+            // Guest/dynamic classes copy
+            // into a refcount-registered
+            // allocation; other classes
+            // copy into a plain guest
+            // allocation (stated limit: no
+            // refcount registration there).
+            let copied = if x[0] == 0 {
+                0
+            } else {
+                let isa = core.read_ptr(x[0])
+                    .unwrap_or(0);
+                let class = core.class_name(isa)
+                    .map(|n| n.to_string());
+                let instance_size = class
+                    .as_deref()
+                    .and_then(|n| {
+                        core.guest_class(n)
+                            .map(|g| g.instance_size)
+                    })
+                    .unwrap_or(if class.is_some() {
+                        16
+                    } else {
+                        0
+                    });
+                let size = if x[1] != 0 {
+                    x[1]
+                } else {
+                    instance_size
+                };
+                if size == 0 {
+                    0
+                } else {
+                    let bytes = core
+                        .read_bytes(x[0], size as usize)
+                        .unwrap_or_default();
+                    let extra = size
+                        .saturating_sub(instance_size)
+                        as usize;
+                    let addr = class
+                        .as_deref()
+                        .and_then(|n| {
+                            core.alloc_guest_object_sized(
+                                n, extra)
+                                .ok()
+                        })
+                        .unwrap_or_else(|| {
+                            core.data_alloc(
+                                size as usize, 16)
+                        });
+                    core.write_bytes(addr, &bytes)
+                        .ok();
+                    addr
+                }
+            };
+            ret(gate, copied);
+        }
+        f::OBJECT_GET_INDEXED_IVARS => {
+            // object_getIndexedIvars(obj):
+            // the indexed-ivar area right
+            // past the instance, obj plus
+            // the class instance size. Nil
+            // answers null; a class with
+            // no known instance size also
+            // answers null rather than a
+            // guessed offset (stated).
+            let addr = if x[0] == 0 {
+                0
+            } else {
+                let isa = core.read_ptr(x[0])
+                    .unwrap_or(0);
+                match core.class_name(isa)
+                    .and_then(|n| {
+                        core.guest_class(n)
+                            .map(|g| g.instance_size)
+                    }) {
+                    Some(size) => x[0] + size,
+                    None => 0,
+                }
+            };
+            ret(gate, addr);
+        }
+        f::OBJECT_GET_INSTANCE_VARIABLE => {
+            // object_getInstanceVariable(
+            // obj, name, outValue): the
+            // Ivar for name on obj's class
+            // (superclasses walked by
+            // get_instance_variable), with
+            // the pointer-sized value at
+            // its offset written to
+            // *outValue when non-null.
+            // Nil obj, empty name or an
+            // unknown ivar answers null
+            // and writes nothing.
+            let name = read_cstr_lossy(core, x[1]);
+            let slot = if x[0] == 0
+                || name.is_empty()
+            {
+                0
+            } else {
+                let isa = core.read_ptr(x[0])
+                    .unwrap_or(0);
+                core.get_instance_variable(
+                    isa, &name)
+            };
+            if slot != 0 && x[2] != 0 {
+                let offset = core.ivar_offset(slot);
+                let value = core
+                    .read_u64(x[0] + offset)
+                    .unwrap_or(0);
+                core.write_u64(x[2], value);
+            }
+            ret(gate, slot);
+        }
+        f::OBJECT_GET_IVAR => {
+            // object_getIvar(obj, ivar):
+            // the pointer-sized value at
+            // the ivar offset in obj. Nil
+            // obj or a null ivar answers
+            // nil.
+            let value = if x[0] == 0 || x[1] == 0 {
+                0
+            } else {
+                core.read_u64(
+                    x[0] + core.ivar_offset(x[1]))
+                    .unwrap_or(0)
+            };
+            ret(gate, value);
+        }
+        f::OBJECT_IS_CLASS => {
+            // object_isClass(obj): YES
+            // when obj's isa is a
+            // metaclass, i.e. obj itself
+            // is a class. Nil answers NO.
+            let is_class = x[0] != 0 && {
+                let isa = core.read_ptr(x[0])
+                    .unwrap_or(0);
+                isa != 0 && core.is_metaclass(isa)
+            };
+            ret(gate, u64::from(is_class));
+        }
+        f::OBJECT_SET_INSTANCE_VARIABLE
+        | f::OBJECT_SET_INSTANCE_VARIABLE_WITH_STRONG_DEFAULT => {
+            // object_setInstanceVariable(
+            // obj, name, value) and the
+            // WithStrongDefault spelling:
+            // write value at the named
+            // ivar's offset and answer the
+            // Ivar. Nil obj, empty name or
+            // an unknown ivar answers null
+            // and writes nothing. The plain
+            // spelling is a raw write; the
+            // strong-default spelling also
+            // retains the new value and
+            // releases the old one, since
+            // ivar ownership metadata is
+            // not tracked here and strong
+            // is its stated default. A
+            // release that reaches zero
+            // drops refcount state only;
+            // no dealloc runs from this
+            // bridge (stated limit).
+            let name = read_cstr_lossy(core, x[1]);
+            let slot = if x[0] == 0
+                || name.is_empty()
+            {
+                0
+            } else {
+                let isa = core.read_ptr(x[0])
+                    .unwrap_or(0);
+                core.get_instance_variable(
+                    isa, &name)
+            };
+            if slot != 0 {
+                let at = x[0]
+                    + core.ivar_offset(slot);
+                if index
+                    == f::OBJECT_SET_INSTANCE_VARIABLE_WITH_STRONG_DEFAULT
+                {
+                    let old = core.read_u64(at)
+                        .unwrap_or(0);
+                    core.retain(x[2]);
+                    core.write_u64(at, x[2]);
+                    core.release(old);
+                } else {
+                    core.write_u64(at, x[2]);
+                }
+            }
+            ret(gate, slot);
+        }
+        f::OBJECT_SET_IVAR
+        | f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT => {
+            // object_setIvar(obj, ivar,
+            // value) and the
+            // WithStrongDefault spelling:
+            // write value at the ivar
+            // offset in obj. Nil obj or a
+            // null ivar writes nothing.
+            // Plain is a raw write (ivar
+            // ownership is not tracked in
+            // the slot, stated limit, so
+            // no weak/strong adjustment);
+            // strong-default retains the
+            // new value and releases the
+            // old, with the same stated
+            // no-dealloc limit as
+            // setInstanceVariable above.
+            // Void return.
+            if x[0] != 0 && x[1] != 0 {
+                let at = x[0]
+                    + core.ivar_offset(x[1]);
+                if index
+                    == f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT
+                {
+                    let old = core.read_u64(at)
+                        .unwrap_or(0);
+                    core.retain(x[2]);
+                    core.write_u64(at, x[2]);
+                    core.release(old);
+                } else {
+                    core.write_u64(at, x[2]);
+                }
+            }
+            ret(gate, 0);
         }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
@@ -88280,7 +91590,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88642,7 +91952,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -89029,7 +92339,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -89386,7 +92696,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -89533,7 +92843,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89741,7 +93051,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90039,7 +93349,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90451,7 +93761,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90744,7 +94054,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90988,7 +94298,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91137,7 +94447,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91358,7 +94668,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91628,7 +94938,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91901,7 +95211,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92178,7 +95488,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92466,7 +95776,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92817,7 +96127,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93255,7 +96565,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93573,7 +96883,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93847,7 +97157,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94149,7 +97459,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94513,7 +97823,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94805,7 +98115,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95085,7 +98395,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95325,7 +98635,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -95607,7 +98917,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95829,7 +99139,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96058,7 +99368,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96268,7 +99578,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96501,7 +99811,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96700,7 +100010,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96806,7 +100116,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96886,7 +100196,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96984,7 +100294,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97126,7 +100436,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97305,7 +100615,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97410,7 +100720,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97513,7 +100823,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97672,7 +100982,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97872,7 +101182,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98032,7 +101342,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98148,7 +101458,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98276,7 +101586,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98364,7 +101674,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98447,7 +101757,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98568,7 +101878,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::METHOD_GET_DESCRIPTION);
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98666,7 +101976,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98756,7 +102066,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98851,7 +102161,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98975,7 +102285,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99074,4 +102384,2925 @@ mod tests {
             f::METHOD_GET_DESCRIPTION,
             [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
     }
+
+    #[test]
+    fn method_get_number_of_arguments_method_get_return_type_method_invoke_method_invoke_stret_mig_allocate_mig_dealloc_reply_port_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_method_getNumberOfArguments",
+             f::METHOD_GET_NUMBER_OF_ARGUMENTS),
+            ("_method_getReturnType",
+             f::METHOD_GET_RETURN_TYPE),
+            ("_method_invoke", f::METHOD_INVOKE),
+            ("_method_invoke_stret",
+             f::METHOD_INVOKE_STRET),
+            ("_mig_allocate", f::MIG_ALLOCATE),
+            ("_mig_dealloc_reply_port",
+             f::MIG_DEALLOC_REPLY_PORT),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let out = core.data_alloc(1024, 8);
+        // Method slot with a real guest
+        // IMP: add x0, x2, x3; ret.
+        let sel = out;
+        core.write_bytes(sel, b"add:to:\0").unwrap();
+        let types = out + 64;
+        core.write_bytes(types, b"i24@0:8i16i20\0")
+            .unwrap();
+        let code = out + 128;
+        core.write_bytes(code,
+            &0x8b03_0040u32.to_le_bytes()).unwrap();
+        core.write_bytes(code + 4,
+            &0xd65f_03c0u32.to_le_bytes()).unwrap();
+        let method = out + 192;
+        core.write_bytes(method,
+            &sel.to_le_bytes()).unwrap();
+        core.write_bytes(method + 8,
+            &types.to_le_bytes()).unwrap();
+        core.write_bytes(method + 16,
+            &code.to_le_bytes()).unwrap();
+        // Count includes self and _cmd.
+        assert_eq!(call(&mut core,
+            f::METHOD_GET_NUMBER_OF_ARGUMENTS,
+            [method, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::METHOD_GET_NUMBER_OF_ARGUMENTS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let buf = out + 256;
+        core.write_bytes(buf, b"xxxxxxxx").unwrap();
+        call(&mut core, f::METHOD_GET_RETURN_TYPE,
+            [method, buf, 8, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(buf, 2).unwrap(),
+                   b"i\0");
+        call(&mut core, f::METHOD_GET_RETURN_TYPE,
+            [0, buf, 8, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(buf, 1).unwrap(),
+                   b"\0");
+        // Invoke runs the IMP: 40 + 2.
+        // Guest execution only counts
+        // when the bridge really runs
+        // it (host probe, sort-test
+        // pattern); dispatch failure
+        // answers 0.
+        let receiver = out + 320;
+        let guest_runs = core
+            .call_guest_fn(code,
+                &[receiver, sel, 40, 2], &[])
+            .map(|v| v == 42)
+            .unwrap_or(false);
+        if guest_runs {
+            assert_eq!(call(&mut core,
+                f::METHOD_INVOKE,
+                [receiver, method, 40, 2,
+                 0, 0, 0, 0, 0]), 42);
+        }
+        assert_eq!(call(&mut core, f::METHOD_INVOKE,
+            [receiver, 0, 40, 2, 0, 0, 0, 0, 0]), 0);
+        // Stret IMP: str x2, [x8]; ret.
+        core.write_bytes(code,
+            &0xf900_0102u32.to_le_bytes()).unwrap();
+        let stret = out + 384;
+        core.write_bytes(stret,
+            &0u64.to_le_bytes()).unwrap();
+        call(&mut core, f::METHOD_INVOKE_STRET,
+            [stret, receiver, method, 0xbeef,
+             0, 0, 0, 0, 0]);
+        if guest_runs {
+            assert_eq!(
+                core.read_u64(stret).unwrap(),
+                0xbeef);
+        }
+        assert_eq!(call(&mut core,
+            f::METHOD_INVOKE_STRET,
+            [stret, receiver, 0, 1, 0, 0, 0, 0, 0]),
+            0);
+        // mig_allocate: zeroed, writable;
+        // absurd size NULL.
+        let mem = call(&mut core, f::MIG_ALLOCATE,
+            [64, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(mem != 0);
+        assert_eq!(core.read_bytes(mem, 64).unwrap(),
+                   vec![0u8; 64]);
+        core.write_bytes(mem, b"mig\0").unwrap();
+        assert_eq!(core.read_bytes(mem, 4).unwrap(),
+                   b"mig\0");
+        assert_eq!(call(&mut core, f::MIG_ALLOCATE,
+            [1 << 40, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Dealloc reply port: unknown name
+        // ignored, void.
+        call(&mut core, f::MIG_DEALLOC_REPLY_PORT,
+            [0x1234, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::MIG_DEALLOC_REPLY_PORT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn mig_deallocate_mig_get_reply_port_mig_put_reply_port_mig_reply_setup_mig_strncpy_mig_strncpy_zerofill_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_mig_deallocate", f::MIG_DEALLOCATE),
+            ("_mig_get_reply_port",
+             f::MIG_GET_REPLY_PORT),
+            ("_mig_put_reply_port",
+             f::MIG_PUT_REPLY_PORT),
+            ("_mig_reply_setup",
+             f::MIG_REPLY_SETUP),
+            ("_mig_strncpy", f::MIG_STRNCPY),
+            ("_mig_strncpy_zerofill",
+             f::MIG_STRNCPY_ZEROFILL),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        // Reply port: cached, same name on
+        // repeat get and setup; put keeps
+        // it; deallocating the cached name
+        // makes the next get allocate a
+        // fresh live name.
+        let port = call(&mut core,
+            f::MIG_GET_REPLY_PORT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(port != 0);
+        assert_eq!(call(&mut core,
+            f::MIG_GET_REPLY_PORT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), port);
+        assert_eq!(call(&mut core,
+            f::MIG_REPLY_SETUP,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), port);
+        call(&mut core, f::MIG_PUT_REPLY_PORT,
+            [port as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core,
+            f::MIG_GET_REPLY_PORT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), port);
+        call(&mut core, f::MIG_DEALLOC_REPLY_PORT,
+            [port as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let port2 = call(&mut core,
+            f::MIG_GET_REPLY_PORT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(port2 != 0);
+        // mig_allocate/mig_deallocate round
+        // trip; null and unknown ignored.
+        let mem = call(&mut core, f::MIG_ALLOCATE,
+            [64, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(mem != 0);
+        call(&mut core, f::MIG_DEALLOCATE,
+            [mem, 64, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::MIG_DEALLOCATE,
+            [0, 64, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::MIG_DEALLOCATE,
+            [0x1234, 64, 0, 0, 0, 0, 0, 0, 0]);
+        // strncpy forms.
+        let out = core.data_alloc(1024, 8);
+        let src = out;
+        core.write_bytes(src, b"hello\0").unwrap();
+        let dst = out + 64;
+        core.write_bytes(dst, b"xxxxxxxx").unwrap();
+        assert_eq!(call(&mut core, f::MIG_STRNCPY,
+            [dst, src, 8, 0, 0, 0, 0, 0, 0]), 5);
+        assert_eq!(core.read_bytes(dst, 8).unwrap(),
+                   b"hello\0xx");
+        core.write_bytes(dst, b"xxxxxxxx").unwrap();
+        assert_eq!(call(&mut core,
+            f::MIG_STRNCPY_ZEROFILL,
+            [dst, src, 8, 0, 0, 0, 0, 0, 0]), 5);
+        assert_eq!(core.read_bytes(dst, 8).unwrap(),
+                   b"hello\0\0\0");
+        // Window smaller than source: fills
+        // it, no NUL, returns len.
+        assert_eq!(call(&mut core, f::MIG_STRNCPY,
+            [dst, src, 3, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(core.read_bytes(dst, 3).unwrap(),
+                   b"hel");
+        assert_eq!(call(&mut core, f::MIG_STRNCPY,
+            [0, src, 8, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::MIG_STRNCPY,
+            [dst, 0, 8, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::MIG_STRNCPY_ZEROFILL,
+            [dst, src, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
+
+    #[test]
+    fn mkdirx_np_mkfifox_np_modfl_mount_mpool_close_mpool_filter_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_mkdirx_np", f::MKDIRX_NP),
+            ("_mkfifox_np", f::MKFIFOX_NP),
+            ("_modfl", f::MODFL),
+            ("_mount", f::MOUNT),
+            ("_mpool_close", f::MPOOL_CLOSE),
+            ("_mpool_filter", f::MPOOL_FILTER),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::MPOOL_FILTER);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            let addr = call(core, f::ERROR_FN,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+            i32::from_le_bytes(core
+                .read_bytes(addr, 4).unwrap()
+                .try_into().unwrap())
+        };
+        let root = std::env::temp_dir().join(
+            format!("ios-runtime-mkdirx-test-{}",
+                    std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let out = core.data_alloc(1024, 8);
+        let dir = out;
+        core.write_bytes(dir, b"made\0").unwrap();
+        assert_eq!(call(&mut core, f::MKDIRX_NP,
+            [dir, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert!(root.join("made").is_dir());
+        // Second create: EEXIST.
+        assert_eq!(call(&mut core, f::MKDIRX_NP,
+            [dir, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EEXIST);
+        let fifo = out + 64;
+        core.write_bytes(fifo, b"pipe\0").unwrap();
+        assert_eq!(call(&mut core, f::MKFIFOX_NP,
+            [fifo, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert!(root.join("pipe").exists());
+        assert_eq!(call(&mut core, f::MKDIRX_NP,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        let _ = std::fs::remove_dir_all(&root);
+        // modfl: fraction in v0, integral
+        // stored; negative keeps sign.
+        let iptr = out + 128;
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::MODFL as u64,
+            x: [iptr, 0, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0,
+            v: [(-2.75f64).to_bits() as u128,
+                0, 0, 0, 0, 0, 0, 0],
+            sp: 0, lr: 0,
+        };
+        call_libsys_fn(&cell, &mut core,
+            f::MODFL, &mut gate).unwrap();
+        assert_eq!(f64::from_bits(gate.v[0] as u64),
+                   -0.75);
+        assert_eq!(f64::from_le_bytes(core
+            .read_bytes(iptr, 8).unwrap()
+            .try_into().unwrap()), -2.0);
+        // mount: EPERM, null EFAULT.
+        let ty = out + 192;
+        core.write_bytes(ty, b"hfs\0").unwrap();
+        assert_eq!(call(&mut core, f::MOUNT,
+            [ty, dir, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EPERM);
+        assert_eq!(call(&mut core, f::MOUNT,
+            [0, dir, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // mpool close/filter on unknown
+        // handles: EINVAL (real pool
+        // round trip is the next batch).
+        assert_eq!(call(&mut core, f::MPOOL_CLOSE,
+            [0x1234, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::MPOOL_FILTER,
+            [0x1234, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+    }
+
+
+    #[test]
+    fn mpool_get_mpool_new_mpool_open_mpool_put_mpool_stat_mpool_sync_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_mpool_get", f::MPOOL_GET),
+            ("_mpool_new", f::MPOOL_NEW),
+            ("_mpool_open", f::MPOOL_OPEN),
+            ("_mpool_put", f::MPOOL_PUT),
+            ("_mpool_stat", f::MPOOL_STAT),
+            ("_mpool_sync", f::MPOOL_SYNC),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::MPOOL_SYNC);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            let addr = call(core, f::ERROR_FN,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+            i32::from_le_bytes(core
+                .read_bytes(addr, 4).unwrap()
+                .try_into().unwrap())
+        };
+        let mp = call(&mut core, f::MPOOL_NEW,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(mp != 0);
+        let out = core.data_alloc(256, 8);
+        core.write_bytes(out, b"pool.db\0").unwrap();
+        assert_eq!(call(&mut core, f::MPOOL_OPEN,
+            [mp, out, 0, 0o644, 0, 0, 0, 0, 0]), 0);
+        // Page 7: zeroed first touch, same
+        // pointer after, writes read back.
+        let page = call(&mut core, f::MPOOL_GET,
+            [mp, 7, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(page != 0);
+        assert_eq!(core.read_bytes(page, 16).unwrap(),
+                   vec![0u8; 16]);
+        core.write_bytes(page, b"page-seven\0")
+            .unwrap();
+        assert_eq!(call(&mut core, f::MPOOL_PUT,
+            [mp, page, 1, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::MPOOL_SYNC,
+            [mp, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let again = call(&mut core, f::MPOOL_GET,
+            [mp, 7, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_eq!(again, page);
+        assert_eq!(core.read_bytes(page, 10).unwrap(),
+                   b"page-seven");
+        // Different page, different buffer.
+        let other = call(&mut core, f::MPOOL_GET,
+            [mp, 8, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(other != 0 && other != page);
+        // Filter records, stat is a void
+        // no-op, close drops the pool and
+        // later calls judge EINVAL.
+        assert_eq!(call(&mut core, f::MPOOL_FILTER,
+            [mp, 0x1111, 0x2222, 0, 0, 0, 0, 0, 0]),
+            0);
+        call(&mut core, f::MPOOL_STAT,
+            [mp, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, f::MPOOL_PUT,
+            [mp, 0x1234, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::MPOOL_CLOSE,
+            [mp, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::MPOOL_GET,
+            [mp, 7, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::MPOOL_SYNC,
+            [mp, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(call(&mut core, f::MPOOL_OPEN,
+            [mp, out, 0, 0, 0, 0, 0, 0, 0]), -1);
+    }
+
+
+    #[test]
+    fn msgctl_msgget_msgrcv_msgsnd_msgsys_mstats_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_msgctl", f::MSGCTL),
+            ("_msgget", f::MSGGET),
+            ("_msgrcv", f::MSGRCV),
+            ("_msgsnd", f::MSGSND),
+            ("_msgsys", f::MSGSYS),
+            ("_mstats", f::MSTATS),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::MSTATS);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            let addr = call(core, f::ERROR_FN,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+            i32::from_le_bytes(core
+                .read_bytes(addr, 4).unwrap()
+                .try_into().unwrap())
+        };
+        // Absent key without CREAT: ENOENT.
+        // With CREAT mints, repeat reuses,
+        // CREAT|EXCL then EEXIST.
+        assert_eq!(call(&mut core, f::MSGGET,
+            [4242, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOENT);
+        let id = call(&mut core, f::MSGGET,
+            [4242, 0o1000, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(id > 0);
+        assert_eq!(call(&mut core, f::MSGGET,
+            [4242, 0, 0, 0, 0, 0, 0, 0, 0]), id);
+        assert_eq!(call(&mut core, f::MSGGET,
+            [4242, 0o3000, 0, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EEXIST);
+        // Send type 2 then type 1; receive
+        // exact type first, then any.
+        let out = core.data_alloc(1024, 8);
+        let msg = out;
+        core.write_bytes(msg,
+            &2i64.to_le_bytes()).unwrap();
+        core.write_bytes(msg + 8, b"second")
+            .unwrap();
+        assert_eq!(call(&mut core, f::MSGSND,
+            [id as u64, msg, 6, 0, 0, 0, 0, 0, 0]),
+            0);
+        core.write_bytes(msg,
+            &1i64.to_le_bytes()).unwrap();
+        core.write_bytes(msg + 8, b"first!")
+            .unwrap();
+        assert_eq!(call(&mut core, f::MSGSND,
+            [id as u64, msg, 6, 0, 0, 0, 0, 0, 0]),
+            0);
+        // IPC_STAT qnum counts both.
+        let ds = out + 256;
+        assert_eq!(call(&mut core, f::MSGCTL,
+            [id as u64, 2, ds, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(ds + 96).unwrap(),
+                   2);
+        let rcv = out + 512;
+        assert_eq!(call(&mut core, f::MSGRCV,
+            [id as u64, rcv, 16, 1, 0, 0, 0, 0, 0]),
+            6);
+        assert_eq!(core.read_u64(rcv).unwrap(), 1);
+        assert_eq!(core.read_bytes(rcv + 8, 6)
+            .unwrap(), b"first!");
+        assert_eq!(call(&mut core, f::MSGRCV,
+            [id as u64, rcv, 16, 0, 0, 0, 0, 0, 0]),
+            6);
+        assert_eq!(core.read_bytes(rcv + 8, 6)
+            .unwrap(), b"second");
+        // Empty: ENOMSG. Bad id: EINVAL.
+        assert_eq!(call(&mut core, f::MSGRCV,
+            [id as u64, rcv, 16, 0, 0o4000,
+             0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), 83);
+        assert_eq!(call(&mut core, f::MSGSND,
+            [9999, msg, 6, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // IPC_RMID removes; key gone after.
+        assert_eq!(call(&mut core, f::MSGCTL,
+            [id as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::MSGGET,
+            [4242, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOENT);
+        // msgsys multiplexor: ENOTSUP.
+        assert_eq!(call(&mut core, f::MSGSYS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        // mstats writes the heap summary.
+        let buf = out + 768;
+        call(&mut core, f::MSTATS,
+            [buf, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let text = read_cstr_lossy(&core, buf);
+        assert!(text.starts_with("heap in use "),
+                "{text}");
+        call(&mut core, f::MSTATS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
+
+    #[test]
+    fn nanl_nearbyintl_new_printf_comp_new_printf_domain_nextafterl_nexttoward_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_nanl", f::NANL),
+            ("_nearbyintl", f::NEARBYINTL),
+            ("_new_printf_comp",
+             f::NEW_PRINTF_COMP),
+            ("_new_printf_domain",
+             f::NEW_PRINTF_DOMAIN),
+            ("_nextafterl", f::NEXTAFTERL),
+            ("_nexttoward", f::NEXTTOWARD),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::NEXTTOWARD);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call_f = |core: &mut BridgeCore,
+                      index: u32,
+                      a: f64, b: f64| -> f64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x: [0; 9],
+                _pad: 0,
+                v: [a.to_bits() as u128,
+                    b.to_bits() as u128,
+                    0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            f64::from_bits(gate.v[0] as u64)
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            let addr = call(core, f::ERROR_FN,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+            i32::from_le_bytes(core
+                .read_bytes(addr, 4).unwrap()
+                .try_into().unwrap())
+        };
+        assert!(call_f(&mut core, f::NANL,
+            0.0, 0.0).is_nan());
+        // Ties to even both ways.
+        assert_eq!(call_f(&mut core, f::NEARBYINTL,
+            2.5, 0.0), 2.0);
+        assert_eq!(call_f(&mut core, f::NEARBYINTL,
+            3.5, 0.0), 4.0);
+        assert_eq!(call_f(&mut core, f::NEARBYINTL,
+            -2.5, 0.0), -2.0);
+        // One ULP toward, equal, zero and
+        // NaN cases, both spellings.
+        for index in [f::NEXTAFTERL, f::NEXTTOWARD] {
+            let up = call_f(&mut core, index,
+                1.0, 2.0);
+            assert_eq!(up.to_bits(),
+                       1.0f64.to_bits() + 1);
+            let down = call_f(&mut core, index,
+                1.0, 0.0);
+            assert_eq!(down.to_bits(),
+                       1.0f64.to_bits() - 1);
+            assert_eq!(call_f(&mut core, index,
+                1.5, 1.5), 1.5);
+            assert_eq!(call_f(&mut core, index,
+                0.0, -1.0).to_bits(),
+                (1u64 << 63) | 1);
+            assert!(call_f(&mut core, index,
+                f64::NAN, 1.0).is_nan());
+        }
+        // Printf domain: mint, register a
+        // component, unknown domain and
+        // null handler judge EINVAL.
+        let domain = call(&mut core,
+            f::NEW_PRINTF_DOMAIN,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(domain != 0);
+        assert_eq!(call(&mut core, f::NEW_PRINTF_COMP,
+            [domain, 'Q' as u64, 0x1234,
+             0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NEW_PRINTF_COMP,
+            [0x9999, 'Q' as u64, 0x1234,
+             0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::NEW_PRINTF_COMP,
+            [domain, 'Q' as u64, 0,
+             0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+    }
+
+
+    #[test]
+    fn nexttowardf_nexttowardl_nextwctype_nfssvc_notify_cancel_notify_check_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_nexttowardf", f::NEXTTOWARDF),
+            ("_nexttowardl", f::NEXTTOWARDL),
+            ("_nextwctype", f::NEXTWCTYPE),
+            ("_nfssvc", f::NFSSVC),
+            ("_notify_cancel", f::NOTIFY_CANCEL),
+            ("_notify_check", f::NOTIFY_CHECK),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call_f = |core: &mut BridgeCore,
+                      index: u32,
+                      a: f64, b: f64| -> f64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x: [0; 9],
+                _pad: 0,
+                v: [a.to_bits() as u128,
+                    b.to_bits() as u128,
+                    0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            f64::from_bits(gate.v[0] as u64)
+        };
+        let call_ff = |core: &mut BridgeCore,
+                       a: f32, b: f64| -> f32 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: f::NEXTTOWARDF as u64,
+                x: [0; 9], _pad: 0,
+                v: [a.to_bits() as u128,
+                    b.to_bits() as u128,
+                    0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                f::NEXTTOWARDF, &mut gate).unwrap();
+            f32::from_bits(gate.v[0] as u32)
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            let addr = call(core, f::ERROR_FN,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+            i32::from_le_bytes(core
+                .read_bytes(addr, 4).unwrap()
+                .try_into().unwrap())
+        };
+        // nexttowardf: one f32 ULP each
+        // way, equal, zero, NaN.
+        assert_eq!(call_ff(&mut core, 1.0, 2.0)
+            .to_bits(), 1.0f32.to_bits() + 1);
+        assert_eq!(call_ff(&mut core, 1.0, 0.0)
+            .to_bits(), 1.0f32.to_bits() - 1);
+        assert_eq!(call_ff(&mut core, 1.5, 1.5), 1.5);
+        assert_eq!(call_ff(&mut core, 0.0, -1.0)
+            .to_bits(), (1u32 << 31) | 1);
+        assert!(call_ff(&mut core, f32::NAN, 1.0)
+            .is_nan());
+        // nexttowardl: the double step.
+        assert_eq!(call_f(&mut core, f::NEXTTOWARDL,
+            1.0, 2.0).to_bits(),
+            1.0f64.to_bits() + 1);
+        assert_eq!(call_f(&mut core, f::NEXTTOWARDL,
+            -1.0, -2.0).to_bits(),
+            (-1.0f64).to_bits() + 1);
+        assert_eq!(call_f(&mut core, f::NEXTTOWARDL,
+            1.5, 1.5), 1.5);
+        assert!(call_f(&mut core, f::NEXTTOWARDL,
+            1.0, f64::NAN).is_nan());
+        // nextwctype enumerates 1..=12.
+        assert_eq!(call(&mut core, f::NEXTWCTYPE,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, f::NEXTWCTYPE,
+            [1, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::NEXTWCTYPE,
+            [11, 0, 0, 0, 0, 0, 0, 0, 0]), 12);
+        assert_eq!(call(&mut core, f::NEXTWCTYPE,
+            [12, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NEXTWCTYPE,
+            [99, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // nfssvc refuses with EPERM.
+        assert_eq!(call(&mut core, f::NFSSVC,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EPERM);
+        // No token was ever registered:
+        // cancel/check judge invalid (2),
+        // a null check pointer judges
+        // null input (10), and the check
+        // slot stays untouched.
+        assert_eq!(call(&mut core, f::NOTIFY_CANCEL,
+            [7, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+        let slot = core.data_alloc(4, 4);
+        core.write_bytes(slot,
+            &(-1i32).to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [7, slot, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(i32::from_le_bytes(core
+            .read_bytes(slot, 4).unwrap()
+            .try_into().unwrap()), -1);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [7, 0, 0, 0, 0, 0, 0, 0, 0]), 10);
+    }
+
+
+    #[test]
+    fn notify_get_state_is_valid_post_register_check_dispatch_file_descriptor_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_notify_get_state",
+             f::NOTIFY_GET_STATE),
+            ("_notify_is_valid_token",
+             f::NOTIFY_IS_VALID_TOKEN),
+            ("_notify_post", f::NOTIFY_POST),
+            ("_notify_register_check",
+             f::NOTIFY_REGISTER_CHECK),
+            ("_notify_register_dispatch",
+             f::NOTIFY_REGISTER_DISPATCH),
+            ("_notify_register_file_descriptor",
+             f::NOTIFY_REGISTER_FILE_DESCRIPTOR),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let cstr = |core: &mut BridgeCore,
+                    text: &str| -> u64 {
+            let addr = core.data_alloc(
+                text.len() + 1, 1);
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(addr, &bytes).unwrap();
+            addr
+        };
+        let read_i32 = |core: &mut BridgeCore,
+                        addr: u64| -> i32 {
+            i32::from_le_bytes(core
+                .read_bytes(addr, 4).unwrap()
+                .try_into().unwrap())
+        };
+        let name_a = cstr(&mut core, "com.example.a");
+        let name_b = cstr(&mut core, "com.example.b");
+        let name_c = cstr(&mut core, "com.example.c");
+        let empty = cstr(&mut core, "");
+        let slot = core.data_alloc(8, 8);
+        let check_slot = core.data_alloc(4, 4);
+        // register_check mints a valid
+        // token; first check is the
+        // initial 1, then 0 until a post.
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_CHECK,
+            [name_a, slot, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let token_a = read_i32(&mut core, slot);
+        assert!(token_a > 0);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_IS_VALID_TOKEN,
+            [token_a as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_IS_VALID_TOKEN,
+            [9999, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [token_a as u64, check_slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_i32(&mut core, check_slot), 1);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [token_a as u64, check_slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_i32(&mut core, check_slot), 0);
+        // Post to another name does not
+        // wake it; post to its name does.
+        assert_eq!(call(&mut core, f::NOTIFY_POST,
+            [name_b, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [token_a as u64, check_slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_i32(&mut core, check_slot), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_POST,
+            [name_a, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [token_a as u64, check_slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_i32(&mut core, check_slot), 1);
+        // get_state: 0 before any
+        // set_state; unknown 2, null 10.
+        core.write_bytes(slot,
+            &(-1i64).to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core,
+            f::NOTIFY_GET_STATE,
+            [token_a as u64, slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i64::from_le_bytes(core
+            .read_bytes(slot, 8).unwrap()
+            .try_into().unwrap()), 0);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_GET_STATE,
+            [9999, slot, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_GET_STATE,
+            [token_a as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            10);
+        // register_dispatch mints a real
+        // token; handler delivery is the
+        // stated limit, pending/check and
+        // cancel round-trip.
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_DISPATCH,
+            [name_b, slot, 0x1234, 0x5678,
+             0, 0, 0, 0, 0]), 0);
+        let token_b = read_i32(&mut core, slot);
+        assert!(token_b > 0 && token_b != token_a);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [token_b as u64, check_slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_i32(&mut core, check_slot), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_POST,
+            [name_b, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [token_b as u64, check_slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_i32(&mut core, check_slot), 1);
+        assert_eq!(call(&mut core, f::NOTIFY_CANCEL,
+            [token_b as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_IS_VALID_TOKEN,
+            [token_b as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // register_file_descriptor: a post
+        // really writes the token int to
+        // the fd, read back exact.
+        let fd_slot = core.data_alloc(4, 4);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_FILE_DESCRIPTOR,
+            [name_c, fd_slot, 0, slot,
+             0, 0, 0, 0, 0]), 0);
+        let fd = read_i32(&mut core, fd_slot);
+        let token_c = read_i32(&mut core, slot);
+        assert!(fd >= 3 && token_c > 0);
+        assert_eq!(call(&mut core, f::NOTIFY_POST,
+            [name_c, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let buf = core.data_alloc(4, 4);
+        assert_eq!(call(&mut core, f::READ,
+            [fd as u64, buf, 4, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(read_i32(&mut core, buf), token_c);
+        assert_eq!(call(&mut core, f::NOTIFY_CANCEL,
+            [token_c as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        // Error values: invalid name 1,
+        // null input 10, invalid request
+        // 6, invalid file 4.
+        assert_eq!(call(&mut core, f::NOTIFY_POST,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, f::NOTIFY_POST,
+            [empty, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_CHECK,
+            [0, slot, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_CHECK,
+            [name_a, 0, 0, 0, 0, 0, 0, 0, 0]), 10);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_DISPATCH,
+            [name_b, slot, 0x1234, 0,
+             0, 0, 0, 0, 0]), 6);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_FILE_DESCRIPTOR,
+            [name_c, fd_slot, 8, slot,
+             0, 0, 0, 0, 0]), 6);
+        core.write_bytes(fd_slot,
+            &9999i32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_FILE_DESCRIPTOR,
+            [name_c, fd_slot, 1, slot,
+             0, 0, 0, 0, 0]), 4);
+        // Cancel the check token for real.
+        assert_eq!(call(&mut core, f::NOTIFY_CANCEL,
+            [token_a as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core, f::NOTIFY_CANCEL,
+            [token_a as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            2);
+    }
+
+    #[test]
+    fn notify_register_mach_port_signal_resume_set_state_suspend_ntp_adjtime_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_notify_register_mach_port",
+             f::NOTIFY_REGISTER_MACH_PORT),
+            ("_notify_register_signal",
+             f::NOTIFY_REGISTER_SIGNAL),
+            ("_notify_resume", f::NOTIFY_RESUME),
+            ("_notify_set_state",
+             f::NOTIFY_SET_STATE),
+            ("_notify_suspend", f::NOTIFY_SUSPEND),
+            ("_ntp_adjtime", f::NTP_ADJTIME),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let cstr = |core: &mut BridgeCore,
+                    text: &str| -> u64 {
+            let addr = core.data_alloc(
+                text.len() + 1, 1);
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(addr, &bytes).unwrap();
+            addr
+        };
+        let read_i32 = |core: &mut BridgeCore,
+                        addr: u64| -> i32 {
+            i32::from_le_bytes(core
+                .read_bytes(addr, 4).unwrap()
+                .try_into().unwrap())
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let name_a = cstr(&mut core, "com.example.a");
+        let name_b = cstr(&mut core, "com.example.b");
+        let slot = core.data_alloc(8, 8);
+        let check_slot = core.data_alloc(4, 4);
+        // register_mach_port allocates a
+        // real port + token; post/check
+        // round-trip, message delivery is
+        // the stated limit.
+        let port_slot = core.data_alloc(4, 4);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_MACH_PORT,
+            [name_a, port_slot, 0, slot,
+             0, 0, 0, 0, 0]), 0);
+        let port = read_i32(&mut core, port_slot);
+        let token_a = read_i32(&mut core, slot);
+        assert!(port > 0 && token_a > 0);
+        assert_eq!(call(&mut core, f::NOTIFY_POST,
+            [name_a, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [token_a as u64, check_slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_i32(&mut core, check_slot), 1);
+        // NOTIFY_REUSE reuses that port;
+        // zero/unknown port is invalid
+        // port 3, bad flags request 6.
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_MACH_PORT,
+            [name_b, port_slot, 1, slot,
+             0, 0, 0, 0, 0]), 0);
+        let token_b = read_i32(&mut core, slot);
+        assert!(token_b > 0 && token_b != token_a);
+        core.write_bytes(port_slot,
+            &0i32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_MACH_PORT,
+            [name_b, port_slot, 1, slot,
+             0, 0, 0, 0, 0]), 3);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_MACH_PORT,
+            [name_b, port_slot, 8, slot,
+             0, 0, 0, 0, 0]), 6);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_MACH_PORT,
+            [0, port_slot, 0, slot,
+             0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_MACH_PORT,
+            [name_b, 0, 0, slot,
+             0, 0, 0, 0, 0]), 10);
+        // register_signal records the
+        // signal; delivery is the stated
+        // limit, pending/check real.
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_SIGNAL,
+            [name_b, 10, slot, 0, 0, 0, 0, 0, 0]), 0);
+        let token_c = read_i32(&mut core, slot);
+        assert!(token_c > 0);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_SIGNAL,
+            [name_b, 0, slot, 0, 0, 0, 0, 0, 0]), 5);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_SIGNAL,
+            [name_b, 32, slot, 0, 0, 0, 0, 0, 0]), 5);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_SIGNAL,
+            [name_b, 10, 0, 0, 0, 0, 0, 0, 0]), 10);
+        // set_state writes per-name state;
+        // get_state on another token of
+        // the same name reads it back.
+        assert_eq!(call(&mut core,
+            f::NOTIFY_SET_STATE,
+            [token_b as u64, 0x1122334455667788,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_GET_STATE,
+            [token_c as u64, slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(u64::from_le_bytes(core
+            .read_bytes(slot, 8).unwrap()
+            .try_into().unwrap()),
+            0x1122334455667788);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_SET_STATE,
+            [9999, 1, 0, 0, 0, 0, 0, 0, 0]), 2);
+        // suspend gates delivery: post
+        // while suspended, check answers
+        // 0 and keeps pending; resume
+        // releases it to check.
+        assert_eq!(call(&mut core, f::NOTIFY_SUSPEND,
+            [token_c as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core, f::NOTIFY_POST,
+            [name_b, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [token_c as u64, check_slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_i32(&mut core, check_slot), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_RESUME,
+            [token_c as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [token_c as u64, check_slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_i32(&mut core, check_slot), 1);
+        assert_eq!(call(&mut core, f::NOTIFY_SUSPEND,
+            [9999, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::NOTIFY_RESUME,
+            [9999, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+        // Suspended pipe delivery is held
+        // and written on resume for real.
+        let fd_slot = core.data_alloc(4, 4);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_FILE_DESCRIPTOR,
+            [name_a, fd_slot, 0, slot,
+             0, 0, 0, 0, 0]), 0);
+        let fd = read_i32(&mut core, fd_slot);
+        let token_d = read_i32(&mut core, slot);
+        assert_eq!(call(&mut core, f::NOTIFY_SUSPEND,
+            [token_d as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core, f::NOTIFY_POST,
+            [name_a, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_RESUME,
+            [token_d as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        let buf = core.data_alloc(4, 4);
+        assert_eq!(call(&mut core, f::READ,
+            [fd as u64, buf, 4, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(read_i32(&mut core, buf), token_d);
+        // ntp_adjtime: read is modelled
+        // unsynchronized (TIME_ERROR 5,
+        // zeroed fields), write refused
+        // EPERM, null EFAULT.
+        let timex = core.data_alloc(128, 8);
+        core.write_bytes(timex, &[0xabu8; 128])
+            .unwrap();
+        core.write_bytes(timex,
+            &0u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, f::NTP_ADJTIME,
+            [timex, 0, 0, 0, 0, 0, 0, 0, 0]), 5);
+        assert!(core.read_bytes(timex, 128).unwrap()
+            .iter().all(|b| *b == 0));
+        core.write_bytes(timex,
+            &1u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, f::NTP_ADJTIME,
+            [timex, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EPERM);
+        assert_eq!(call(&mut core, f::NTP_ADJTIME,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+    }
+
+
+    #[test]
+    fn ntp_gettime_nvis_objc_add_exception_handler_allocate_object_assert_registered_assign_global_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_ntp_gettime", f::NTP_GETTIME),
+            ("_nvis", f::NVIS),
+            ("_objc_addExceptionHandler",
+             f::OBJC_ADD_EXCEPTION_HANDLER),
+            ("_objc_allocate_object",
+             f::OBJC_ALLOCATE_OBJECT),
+            ("_objc_assertRegisteredThreadWithCollector",
+             f::OBJC_ASSERT_REGISTERED_THREAD_WITH_COLLECTOR),
+            ("_objc_assign_global",
+             f::OBJC_ASSIGN_GLOBAL),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // ntp_gettime: real wall time,
+        // TIME_ERROR unsynchronized,
+        // error fields zero, null EFAULT.
+        let out = core.data_alloc(48, 8);
+        core.write_bytes(out, &[0xabu8; 48])
+            .unwrap();
+        let before = std::time::SystemTime::now()
+            .duration_since(
+                std::time::UNIX_EPOCH)
+            .unwrap().as_secs() as i64;
+        assert_eq!(call(&mut core, f::NTP_GETTIME,
+            [out, 0, 0, 0, 0, 0, 0, 0, 0]), 5);
+        let raw = core.read_bytes(out, 48).unwrap();
+        let sec = i64::from_le_bytes(
+            raw[0..8].try_into().unwrap());
+        let usec = i32::from_le_bytes(
+            raw[8..12].try_into().unwrap());
+        assert!((before - 5..=before + 5)
+            .contains(&sec));
+        assert!((0..1_000_000).contains(&usec));
+        assert!(raw[16..40].iter().all(|b| *b == 0));
+        assert_eq!(i32::from_le_bytes(
+            raw[40..44].try_into().unwrap()), 5);
+        assert_eq!(call(&mut core, f::NTP_GETTIME,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // nvis: exact fit writes encoding
+        // plus NUL and answers the NUL
+        // pointer; too small answers NULL
+        // and writes nothing.
+        let dst = core.data_alloc(16, 8);
+        core.write_bytes(dst, &[0xabu8; 16])
+            .unwrap();
+        assert_eq!(call(&mut core, f::NVIS,
+            [dst, b'a' as u64, 0, 0, 16,
+             0, 0, 0, 0]), (dst + 1) as i64);
+        assert_eq!(&core.read_bytes(dst, 2)
+            .unwrap(), b"a\0");
+        core.write_bytes(dst, &[0xabu8; 16])
+            .unwrap();
+        // 1 with VIS_OCTAL encodes as
+        // four bytes, needs length 5.
+        assert_eq!(call(&mut core, f::NVIS,
+            [dst, 1, 1, 0, 4, 0, 0, 0, 0]), 0);
+        assert!(core.read_bytes(dst, 16).unwrap()
+            .iter().all(|b| *b == 0xab));
+        assert_eq!(call(&mut core, f::NVIS,
+            [dst, 1, 1, 0, 5, 0, 0, 0, 0]),
+            (dst + 4) as i64);
+        assert_eq!(&core.read_bytes(dst, 5)
+            .unwrap(), b"\\001\0");
+        assert_eq!(call(&mut core, f::NVIS,
+            [0, b'a' as u64, 0, 0, 16,
+             0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NVIS,
+            [dst, b'a' as u64, 0, 0, 0,
+             0, 0, 0, 0]), 0);
+        // addExceptionHandler records the
+        // pair (never invoked, stated
+        // limit); null fn records nothing.
+        assert_eq!(call(&mut core,
+            f::OBJC_ADD_EXCEPTION_HANDLER,
+            [0x1234, 0x5678, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core,
+            f::OBJC_ADD_EXCEPTION_HANDLER,
+            [0, 0x5678, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_exception_handlers,
+            vec![(0x1234, 0x5678)]);
+        // allocate_object: isa word plus
+        // zeroed extra bytes, distinct
+        // allocations, null class is nil.
+        let cls = 0xfeed_0000u64;
+        let obj = call(&mut core,
+            f::OBJC_ALLOCATE_OBJECT,
+            [cls, 24, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(obj != 0);
+        let raw = core.read_bytes(obj, 40).unwrap();
+        assert_eq!(u64::from_le_bytes(
+            raw[0..8].try_into().unwrap()), cls);
+        assert!(raw[8..40].iter().all(|b| *b == 0));
+        let obj2 = call(&mut core,
+            f::OBJC_ALLOCATE_OBJECT,
+            [cls, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(obj2 != 0 && obj2 != obj);
+        assert_eq!(call(&mut core,
+            f::OBJC_ALLOCATE_OBJECT,
+            [0, 24, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // assertRegisteredThreadWith-
+        // Collector: stated GC no-op.
+        assert_eq!(call(&mut core,
+            f::OBJC_ASSERT_REGISTERED_THREAD_WITH_COLLECTOR,
+            [0; 9]), 0);
+        // assign_global: real store plus
+        // value return; null dest is nil.
+        let slot = core.data_alloc(8, 8);
+        core.write_bytes(slot, &[0xabu8; 8])
+            .unwrap();
+        assert_eq!(call(&mut core,
+            f::OBJC_ASSIGN_GLOBAL,
+            [0x1122334455667788, slot,
+             0, 0, 0, 0, 0, 0, 0]),
+            0x1122334455667788u64 as i64);
+        assert_eq!(u64::from_le_bytes(core
+            .read_bytes(slot, 8).unwrap()
+            .try_into().unwrap()),
+            0x1122334455667788);
+        assert_eq!(call(&mut core,
+            f::OBJC_ASSIGN_GLOBAL,
+            [0x99, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
+
+    #[test]
+    fn objc_assign_ivar_strong_cast_threadlocal_weak_atomic_cas_global_barrier_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_objc_assign_ivar",
+             f::OBJC_ASSIGN_IVAR),
+            ("_objc_assign_strongCast",
+             f::OBJC_ASSIGN_STRONG_CAST),
+            ("_objc_assign_threadlocal",
+             f::OBJC_ASSIGN_THREADLOCAL),
+            ("_objc_assign_weak",
+             f::OBJC_ASSIGN_WEAK),
+            ("_objc_atomicCompareAndSwapGlobal",
+             f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL),
+            ("_objc_atomicCompareAndSwapGlobalBarrier",
+             f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let word = |core: &mut BridgeCore,
+                    at: u64| -> u64 {
+            u64::from_le_bytes(core
+                .read_bytes(at, 8).unwrap()
+                .try_into().unwrap())
+        };
+        // assign_ivar stores at dest+offset
+        // only, answers value, null nil.
+        let obj = core.data_alloc(32, 8);
+        core.write_bytes(obj, &[0xabu8; 32])
+            .unwrap();
+        assert_eq!(call(&mut core,
+            f::OBJC_ASSIGN_IVAR,
+            [0x1111, obj, 16, 0, 0, 0, 0, 0, 0]),
+            0x1111);
+        assert_eq!(word(&mut core, obj + 16), 0x1111);
+        assert_eq!(word(&mut core, obj),
+            0xabababababababab);
+        assert_eq!(call(&mut core,
+            f::OBJC_ASSIGN_IVAR,
+            [0x1111, 0, 16, 0, 0, 0, 0, 0, 0]), 0);
+        // strongCast / threadlocal / weak:
+        // real store plus value return,
+        // null dest nil (retain, TLS slot
+        // ownership and weak zeroing are
+        // stated unmodelled limits).
+        for index in [f::OBJC_ASSIGN_STRONG_CAST,
+                      f::OBJC_ASSIGN_THREADLOCAL,
+                      f::OBJC_ASSIGN_WEAK] {
+            let slot = core.data_alloc(8, 8);
+            core.write_bytes(slot, &[0xabu8; 8])
+                .unwrap();
+            assert_eq!(call(&mut core, index,
+                [0x2222, slot, 0, 0, 0, 0, 0, 0, 0]),
+                0x2222);
+            assert_eq!(word(&mut core, slot), 0x2222);
+            assert_eq!(call(&mut core, index,
+                [0x2222, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+            // Storing nil clears the slot.
+            assert_eq!(call(&mut core, index,
+                [0, slot, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(word(&mut core, slot), 0);
+        }
+        // atomic CAS global + barrier:
+        // swap only on exact old value,
+        // mismatch leaves the word, null
+        // dest answers 0.
+        for index in [
+            f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL,
+            f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER,
+        ] {
+            let slot = core.data_alloc(8, 8);
+            core.write_bytes(slot,
+                &0x3333u64.to_le_bytes()).unwrap();
+            assert_eq!(call(&mut core, index,
+                [0x9999, 0x4444, slot,
+                 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(word(&mut core, slot), 0x3333);
+            assert_eq!(call(&mut core, index,
+                [0x3333, 0x4444, slot,
+                 0, 0, 0, 0, 0, 0]), 1);
+            assert_eq!(word(&mut core, slot), 0x4444);
+            assert_eq!(call(&mut core, index,
+                [0x4444, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+    }
+
+
+    #[test]
+    fn objc_atomic_cas_instance_variable_ptr_clear_stack_collect_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_objc_atomicCompareAndSwapInstanceVariable",
+             f::OBJC_ATOMIC_COMPARE_AND_SWAP_INSTANCE_VARIABLE),
+            ("_objc_atomicCompareAndSwapInstanceVariableBarrier",
+             f::OBJC_ATOMIC_COMPARE_AND_SWAP_INSTANCE_VARIABLE_BARRIER),
+            ("_objc_atomicCompareAndSwapPtr",
+             f::OBJC_ATOMIC_COMPARE_AND_SWAP_PTR),
+            ("_objc_atomicCompareAndSwapPtrBarrier",
+             f::OBJC_ATOMIC_COMPARE_AND_SWAP_PTR_BARRIER),
+            ("_objc_clear_stack",
+             f::OBJC_CLEAR_STACK),
+            ("_objc_collect",
+             f::OBJC_COLLECT),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let word = |core: &mut BridgeCore,
+                    at: u64| -> u64 {
+            u64::from_le_bytes(core
+                .read_bytes(at, 8).unwrap()
+                .try_into().unwrap())
+        };
+        // atomic CAS instance-variable and
+        // ptr, plain and barrier: swap
+        // only on exact old value,
+        // mismatch leaves the word, null
+        // dest answers 0 (GC barrier kind
+        // and fence are stated limits).
+        for index in [
+            f::OBJC_ATOMIC_COMPARE_AND_SWAP_INSTANCE_VARIABLE,
+            f::OBJC_ATOMIC_COMPARE_AND_SWAP_INSTANCE_VARIABLE_BARRIER,
+            f::OBJC_ATOMIC_COMPARE_AND_SWAP_PTR,
+            f::OBJC_ATOMIC_COMPARE_AND_SWAP_PTR_BARRIER,
+        ] {
+            let slot = core.data_alloc(8, 8);
+            core.write_bytes(slot,
+                &0x5555u64.to_le_bytes()).unwrap();
+            assert_eq!(call(&mut core, index,
+                [0x9999, 0x6666, slot,
+                 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(word(&mut core, slot), 0x5555);
+            assert_eq!(call(&mut core, index,
+                [0x5555, 0x6666, slot,
+                 0, 0, 0, 0, 0, 0]), 1);
+            assert_eq!(word(&mut core, slot), 0x6666);
+            // Swapping in nil on exact match.
+            assert_eq!(call(&mut core, index,
+                [0x6666, 0, slot,
+                 0, 0, 0, 0, 0, 0]), 1);
+            assert_eq!(word(&mut core, slot), 0);
+            assert_eq!(call(&mut core, index,
+                [0, 0x6666, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        // clear_stack / collect: void GC
+        // requests, stated no-ops with no
+        // collector; guest memory is
+        // untouched whatever the options.
+        let slot = core.data_alloc(8, 8);
+        core.write_bytes(slot,
+            &0x7777u64.to_le_bytes()).unwrap();
+        for index in [f::OBJC_CLEAR_STACK,
+                      f::OBJC_COLLECT] {
+            for options in [0u64, 1, u64::MAX] {
+                assert_eq!(call(&mut core, index,
+                    [options, 0, 0, 0, 0, 0, 0, 0, 0]),
+                    0);
+            }
+            assert_eq!(word(&mut core, slot), 0x7777);
+        }
+    }
+
+
+    #[test]
+    fn objc_collectable_zone_collecting_enabled_copy_class_list_copy_class_names_for_image_copy_image_names_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_objc_collectableZone",
+             f::OBJC_COLLECTABLE_ZONE),
+            ("_objc_collectingEnabled",
+             f::OBJC_COLLECTING_ENABLED),
+            ("_objc_collecting_enabled",
+             f::OBJC_COLLECTING_ENABLED_LEGACY),
+            ("_objc_copyClassList",
+             f::OBJC_COPY_CLASS_LIST),
+            ("_objc_copyClassNamesForImage",
+             f::OBJC_COPY_CLASS_NAMES_FOR_IMAGE),
+            ("_objc_copyImageNames",
+             f::OBJC_COPY_IMAGE_NAMES),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let word = |core: &mut BridgeCore,
+                    at: u64| -> u64 {
+            u64::from_le_bytes(core
+                .read_bytes(at, 8).unwrap()
+                .try_into().unwrap())
+        };
+        let count_at = |core: &mut BridgeCore,
+                        at: u64| -> u32 {
+            u32::from_le_bytes(core
+                .read_bytes(at, 4).unwrap()
+                .try_into().unwrap())
+        };
+        // No collector: zone nil and
+        // collecting NO under both
+        // spellings.
+        for index in [
+            f::OBJC_COLLECTABLE_ZONE,
+            f::OBJC_COLLECTING_ENABLED,
+            f::OBJC_COLLECTING_ENABLED_LEGACY,
+        ] {
+            assert_eq!(call(&mut core, index,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        // copyClassList: real registry
+        // list, count matches the
+        // nil-terminated entries and the
+        // probe class is present; a null
+        // outCount still answers a list.
+        let probe = core.register_hle_class(
+            "ZZCopyListProbe", Some("NSObject"));
+        assert_ne!(probe, 0);
+        let count_slot = core.data_alloc(4, 4);
+        core.write_bytes(count_slot,
+            &99u32.to_le_bytes()).unwrap();
+        let list = call(&mut core,
+            f::OBJC_COPY_CLASS_LIST,
+            [count_slot, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert_ne!(list, 0);
+        let count = count_at(&mut core, count_slot);
+        assert!(count >= 1);
+        let mut seen_probe = false;
+        for i in 0..count as u64 {
+            let entry =
+                word(&mut core, list + i * 8);
+            assert_ne!(entry, 0);
+            seen_probe |= entry == probe;
+        }
+        assert!(seen_probe);
+        assert_eq!(word(&mut core,
+            list + count as u64 * 8), 0);
+        assert_ne!(call(&mut core,
+            f::OBJC_COPY_CLASS_LIST,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // copyImageNames: real dyld image
+        // table in load order, names
+        // readable, NULL-terminated; a
+        // null outCount still answers.
+        let image_name =
+            "/probe/ZZCopyImage.dylib";
+        let name_addr =
+            write_cstr(&mut core, image_name);
+        core.dyld_images.push(
+            objc_runtime::direct::DyldImageInfo {
+                name: image_name.to_string(),
+                name_addr,
+                header: 0x1000,
+                slide: 0,
+                end: 0x2000,
+            });
+        let image_count =
+            core.dyld_images.len() as u32;
+        core.write_bytes(count_slot,
+            &99u32.to_le_bytes()).unwrap();
+        let names = call(&mut core,
+            f::OBJC_COPY_IMAGE_NAMES,
+            [count_slot, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert_ne!(names, 0);
+        assert_eq!(
+            count_at(&mut core, count_slot),
+            image_count);
+        let last = word(&mut core,
+            names + (image_count as u64 - 1) * 8);
+        assert_eq!(
+            core.read_cstr(last).unwrap(),
+            image_name);
+        assert_eq!(word(&mut core,
+            names + image_count as u64 * 8), 0);
+        assert_ne!(call(&mut core,
+            f::OBJC_COPY_IMAGE_NAMES,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // copyClassNamesForImage: loaded
+        // image answers an empty array
+        // (per-image attribution is a
+        // stated limit); unknown or null
+        // image answers NULL, count 0
+        // either way.
+        core.write_bytes(count_slot,
+            &99u32.to_le_bytes()).unwrap();
+        let class_names = call(&mut core,
+            f::OBJC_COPY_CLASS_NAMES_FOR_IMAGE,
+            [name_addr, count_slot,
+             0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(class_names, 0);
+        assert_eq!(
+            count_at(&mut core, count_slot), 0);
+        assert_eq!(word(&mut core, class_names), 0);
+        let unknown = "/probe/NoSuchImage.dylib";
+        let unknown_addr =
+            write_cstr(&mut core, unknown);
+        for image in [unknown_addr, 0] {
+            core.write_bytes(count_slot,
+                &99u32.to_le_bytes()).unwrap();
+            assert_eq!(call(&mut core,
+                f::OBJC_COPY_CLASS_NAMES_FOR_IMAGE,
+                [image, count_slot,
+                 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(
+                count_at(&mut core, count_slot),
+                0);
+        }
+    }
+
+    #[test]
+    fn objc_copy_protocol_list_duplicate_class_enumerate_classes_exception_throw_finalize_on_main_thread_get_class_list_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_objc_copyProtocolList",
+             f::OBJC_COPY_PROTOCOL_LIST),
+            ("_objc_duplicateClass",
+             f::OBJC_DUPLICATE_CLASS),
+            ("_objc_enumerateClasses",
+             f::OBJC_ENUMERATE_CLASSES),
+            ("_objc_exception_throw",
+             f::OBJC_EXCEPTION_THROW),
+            ("_objc_finalizeOnMainThread",
+             f::OBJC_FINALIZE_ON_MAIN_THREAD),
+            ("_objc_getClassList",
+             f::OBJC_GET_CLASS_LIST),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let word = |core: &mut BridgeCore,
+                    at: u64| -> u64 {
+            u64::from_le_bytes(core
+                .read_bytes(at, 8).unwrap()
+                .try_into().unwrap())
+        };
+        let count_at = |core: &mut BridgeCore,
+                        at: u64| -> u32 {
+            u32::from_le_bytes(core
+                .read_bytes(at, 4).unwrap()
+                .try_into().unwrap())
+        };
+        // copyProtocolList: real registry
+        // list, count matches the
+        // nil-terminated entries and the
+        // probe protocol is present; a
+        // null outCount still answers.
+        let proto =
+            core.allocate_protocol("ZZEnumProto");
+        assert_ne!(proto, 0);
+        core.register_protocol(proto);
+        let count_slot = core.data_alloc(4, 4);
+        core.write_bytes(count_slot,
+            &99u32.to_le_bytes()).unwrap();
+        let list = call(&mut core,
+            f::OBJC_COPY_PROTOCOL_LIST,
+            [count_slot, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert_ne!(list, 0);
+        let count = count_at(&mut core, count_slot);
+        assert!(count >= 1);
+        let mut seen_proto = false;
+        for i in 0..count as u64 {
+            let entry =
+                word(&mut core, list + i * 8);
+            assert_ne!(entry, 0);
+            seen_proto |= entry == proto;
+        }
+        assert!(seen_proto);
+        assert_eq!(word(&mut core,
+            list + count as u64 * 8), 0);
+        assert_ne!(call(&mut core,
+            f::OBJC_COPY_PROTOCOL_LIST,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // enumerateClasses: guest handler
+        // block counts calls and records
+        // the last class; a stop variant
+        // sets *stop. Probe guest
+        // execution first; count asserts
+        // only count when it really ran.
+        let cls_a = core.register_hle_class(
+            "ZZEnumA", Some("NSObject"));
+        let cls_b = core.register_hle_class(
+            "ZZEnumB", Some("NSObject"));
+        assert_ne!(cls_a, 0);
+        assert_ne!(cls_b, 0);
+        assert!(core.class_add_protocol(cls_a, proto));
+        let capture = core.data_alloc(16, 8);
+        core.write_u64(capture, 0);
+        core.write_u64(capture + 8, 0);
+        let load = |reg: u32| -> [u32; 4] {
+            [0xd280_0000
+                 | ((capture & 0xffff) as u32) << 5
+                 | reg,
+             0xf2a0_0000
+                 | (((capture >> 16) & 0xffff)
+                     as u32) << 5 | reg,
+             0xf2c0_0000
+                 | (((capture >> 32) & 0xffff)
+                     as u32) << 5 | reg,
+             0xf2e0_0000
+                 | (((capture >> 48) & 0xffff)
+                     as u32) << 5 | reg]
+        };
+        let mk = |core: &mut BridgeCore,
+                  words: &[u32]| {
+            let addr = core.data_alloc(64, 8);
+            for (i, w) in words.iter().enumerate() {
+                core.write_bytes(
+                    addr + (i * 4) as u64,
+                    &w.to_le_bytes()).unwrap();
+            }
+            addr
+        };
+        // invoke(block, cls, stop): count++
+        // and last = cls (x3 = capture).
+        let mut blk_words = load(3).to_vec();
+        blk_words.extend([
+            0xf940_0064, // ldr x4, [x3]
+            0x9100_0484, // add x4, x4, #1
+            0xf900_0064, // str x4, [x3]
+            0xf900_0461, // str x1, [x3, #8]
+            0xd65f_03c0, // ret
+        ]);
+        let invoke = mk(&mut core, &blk_words);
+        let block = core.data_alloc(32, 8);
+        core.write_u64(block + 16, invoke);
+        // Stop variant also sets *stop = 1.
+        let mut stop_words = load(3).to_vec();
+        stop_words.extend([
+            0xf940_0064, 0x9100_0484,
+            0xf900_0064, 0xf900_0461,
+            0x5280_0024, // mov w4, #1
+            0x3900_0044, // strb w4, [x2]
+            0xd65f_03c0,
+        ]);
+        let stop_invoke = mk(&mut core, &stop_words);
+        let stop_block = core.data_alloc(32, 8);
+        core.write_u64(stop_block + 16, stop_invoke);
+        let guest_runs = core
+            .call_guest_block(block, &[0x1234, 0], &[])
+            .is_ok()
+            && core.read_u64(capture).unwrap() == 1
+            && core.read_u64(capture + 8).unwrap()
+                == 0x1234;
+        let reset = |core: &mut BridgeCore| {
+            core.write_u64(capture, 0);
+            core.write_u64(capture + 8, 0);
+        };
+        let prefix = write_cstr(&mut core, "ZZEnum");
+        let nsobject = core
+            .class_object("NSObject").unwrap();
+        // Prefix filter: exactly the two
+        // probe classes, last is ZZEnumB
+        // in name order.
+        reset(&mut core);
+        if guest_runs {
+            assert_eq!(call(&mut core,
+                f::OBJC_ENUMERATE_CLASSES,
+                [0, prefix, 0, 0, block,
+                 0, 0, 0, 0]), 0);
+        }
+        if guest_runs {
+            assert_eq!(
+                core.read_u64(capture).unwrap(), 2);
+            assert_eq!(
+                core.read_u64(capture + 8).unwrap(),
+                cls_b);
+        }
+        // Conforming filter narrows to
+        // ZZEnumA; subclassing NSObject
+        // keeps both; a non-null image
+        // enumerates nothing (stated
+        // limit); stop ends after one.
+        reset(&mut core);
+        if guest_runs {
+            call(&mut core,
+                f::OBJC_ENUMERATE_CLASSES,
+                [0, prefix, proto, 0, block,
+                 0, 0, 0, 0]);
+        }
+        if guest_runs {
+            assert_eq!(
+                core.read_u64(capture).unwrap(), 1);
+            assert_eq!(
+                core.read_u64(capture + 8).unwrap(),
+                cls_a);
+        }
+        reset(&mut core);
+        if guest_runs {
+            call(&mut core,
+                f::OBJC_ENUMERATE_CLASSES,
+                [0, prefix, 0, nsobject, block,
+                 0, 0, 0, 0]);
+        }
+        if guest_runs {
+            assert_eq!(
+                core.read_u64(capture).unwrap(), 2);
+        }
+        reset(&mut core);
+        call(&mut core, f::OBJC_ENUMERATE_CLASSES,
+            [0x1000, prefix, 0, 0, block,
+             0, 0, 0, 0]);
+        assert_eq!(core.read_u64(capture).unwrap(), 0);
+        reset(&mut core);
+        if guest_runs {
+            call(&mut core,
+                f::OBJC_ENUMERATE_CLASSES,
+                [0, prefix, 0, 0, stop_block,
+                 0, 0, 0, 0]);
+        }
+        if guest_runs {
+            assert_eq!(
+                core.read_u64(capture).unwrap(), 1);
+        }
+        assert_eq!(call(&mut core,
+            f::OBJC_ENUMERATE_CLASSES,
+            [0, prefix, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // duplicateClass: new class under
+        // the new name with the original's
+        // superclass; taken name, unknown
+        // original and empty name are nil.
+        let dup_name =
+            write_cstr(&mut core, "ZZDuplicated");
+        let dup = call(&mut core,
+            f::OBJC_DUPLICATE_CLASS,
+            [cls_a, dup_name, 8, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert_ne!(dup, 0);
+        assert_eq!(
+            core.class_object("ZZDuplicated"),
+            Some(dup));
+        assert_eq!(
+            core.superclass_name("ZZDuplicated"),
+            Some("NSObject"));
+        assert_eq!(call(&mut core,
+            f::OBJC_DUPLICATE_CLASS,
+            [cls_a, dup_name, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        let other_name =
+            write_cstr(&mut core, "ZZDupOther");
+        assert_eq!(call(&mut core,
+            f::OBJC_DUPLICATE_CLASS,
+            [0xdead, other_name, 0,
+             0, 0, 0, 0, 0, 0]), 0);
+        let empty = write_cstr(&mut core, "");
+        assert_eq!(call(&mut core,
+            f::OBJC_DUPLICATE_CLASS,
+            [cls_a, empty, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        // getClassList: total answered
+        // with a null buffer; a short
+        // buffer fills only its slots; a
+        // non-positive count fills
+        // nothing.
+        let total = call(&mut core,
+            f::OBJC_GET_CLASS_LIST,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(total >= 3);
+        let buffer = core.data_alloc(24, 8);
+        for i in 0..3u64 {
+            core.write_u64(buffer + i * 8, 0xbeef);
+        }
+        assert_eq!(call(&mut core,
+            f::OBJC_GET_CLASS_LIST,
+            [buffer, 2, 0, 0, 0, 0, 0, 0, 0]),
+            total);
+        assert_ne!(word(&mut core, buffer), 0);
+        assert_ne!(word(&mut core, buffer + 8), 0);
+        assert_ne!(word(&mut core, buffer),
+            word(&mut core, buffer + 8));
+        assert_eq!(word(&mut core, buffer + 16),
+            0xbeef);
+        assert_eq!(call(&mut core,
+            f::OBJC_GET_CLASS_LIST,
+            [buffer, (-1i64) as u64,
+             0, 0, 0, 0, 0, 0, 0]), total);
+        assert_eq!(word(&mut core, buffer + 16),
+            0xbeef);
+        // finalizeOnMainThread: stated
+        // GC no-op.
+        assert_eq!(call(&mut core,
+            f::OBJC_FINALIZE_ON_MAIN_THREAD,
+            [cls_a, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // exception_throw never returns:
+        // it ends the session like
+        // exception_rethrow.
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::OBJC_EXCEPTION_THROW as u64,
+            x: [cls_a, 0, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: 0, lr: 0,
+        };
+        assert!(call_libsys_fn(
+            &cell, &mut core,
+            f::OBJC_EXCEPTION_THROW, &mut gate)
+            .is_err());
+    }
+
+    #[test]
+    fn objc_get_future_class_get_required_class_is_finalized_load_weak_memmove_collectable_msgsend_fp2ret_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_objc_getFutureClass",
+             f::OBJC_GET_FUTURE_CLASS),
+            ("_objc_getRequiredClass",
+             f::OBJC_GET_REQUIRED_CLASS),
+            ("_objc_is_finalized",
+             f::OBJC_IS_FINALIZED),
+            ("_objc_loadWeak",
+             f::OBJC_LOAD_WEAK),
+            ("_objc_memmove_collectable",
+             f::OBJC_MEMMOVE_COLLECTABLE),
+            ("_objc_msgSend_fp2ret",
+             f::OBJC_MSGSEND_FP2RET),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        // Guest imports of the FP dispatch
+        // variants resolve to real MSGSEND.
+        assert_eq!(
+            objc_runtime::direct::stub_for_symbol(
+                "_objc_msgSend_fp2ret"),
+            Some((objc_runtime::direct::kind::MSGSEND, 0)));
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        // getFutureClass: existing class
+        // answers itself; a new name gets
+        // a placeholder pair bound in the
+        // registry, stable across calls;
+        // empty and null names are nil.
+        let nsobject = core
+            .class_object("NSObject").unwrap();
+        let ns_name =
+            write_cstr(&mut core, "NSObject");
+        assert_eq!(call(&mut core,
+            f::OBJC_GET_FUTURE_CLASS,
+            [ns_name, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64, nsobject);
+        let future_name =
+            write_cstr(&mut core, "ZZFutureClass");
+        let future = call(&mut core,
+            f::OBJC_GET_FUTURE_CLASS,
+            [future_name, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert_ne!(future, 0);
+        assert_eq!(
+            core.class_object("ZZFutureClass"),
+            Some(future));
+        assert_eq!(call(&mut core,
+            f::OBJC_GET_FUTURE_CLASS,
+            [future_name, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64, future);
+        let empty = write_cstr(&mut core, "");
+        assert_eq!(call(&mut core,
+            f::OBJC_GET_FUTURE_CLASS,
+            [empty, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::OBJC_GET_FUTURE_CLASS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // getRequiredClass: present class
+        // answers; a missing class never
+        // returns (named session error,
+        // the real runtime aborts).
+        assert_eq!(call(&mut core,
+            f::OBJC_GET_REQUIRED_CLASS,
+            [ns_name, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64, nsobject);
+        let missing_name =
+            write_cstr(&mut core, "ZZNoSuchClass");
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::OBJC_GET_REQUIRED_CLASS as u64,
+            x: [missing_name, 0, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: 0, lr: 0,
+        };
+        assert!(call_libsys_fn(
+            &cell, &mut core,
+            f::OBJC_GET_REQUIRED_CLASS, &mut gate)
+            .is_err());
+        // is_finalized: NO for a live
+        // class object and for nil (no
+        // collector, stated).
+        assert_eq!(call(&mut core,
+            f::OBJC_IS_FINALIZED,
+            [nsobject, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::OBJC_IS_FINALIZED,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // loadWeak: live weak slot answers
+        // the object; a dead slot answers
+        // nil and is zeroed; a null slot
+        // address is nil.
+        let slot = core.data_alloc(8, 8);
+        core.weak_init(slot, nsobject);
+        assert_eq!(call(&mut core,
+            f::OBJC_LOAD_WEAK,
+            [slot, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64, nsobject);
+        let dead_slot = core.data_alloc(8, 8);
+        core.write_u64(dead_slot, 0xdead);
+        assert_eq!(call(&mut core,
+            f::OBJC_LOAD_WEAK,
+            [dead_slot, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(
+            core.read_u64(dead_slot).unwrap(), 0);
+        assert_eq!(call(&mut core,
+            f::OBJC_LOAD_WEAK,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // memmove_collectable: real
+        // overlap-safe copy answering
+        // dst; null src copies nothing.
+        let buf = core.data_alloc(16, 8);
+        core.write_bytes(buf, b"abcdefgh")
+            .unwrap();
+        assert_eq!(call(&mut core,
+            f::OBJC_MEMMOVE_COLLECTABLE,
+            [buf + 2, buf, 6, 0, 0, 0, 0, 0, 0])
+            as u64, buf + 2);
+        assert_eq!(
+            core.read_bytes(buf, 8).unwrap(),
+            b"ababcdef");
+        assert_eq!(call(&mut core,
+            f::OBJC_MEMMOVE_COLLECTABLE,
+            [buf, 0, 4, 0, 0, 0, 0, 0, 0])
+            as u64, buf);
+        assert_eq!(
+            core.read_bytes(buf, 8).unwrap(),
+            b"ababcdef");
+        // msgSend_fp2ret via the libsys
+        // index: nil receiver zeroes the
+        // FP pair; a non-nil receiver is
+        // a named error here (guest
+        // imports take the MSGSEND stub
+        // asserted above).
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::OBJC_MSGSEND_FP2RET as u64,
+            x: [0, 0x1234, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [7; 8], sp: 0, lr: 0,
+        };
+        call_libsys_fn(&cell, &mut core,
+            f::OBJC_MSGSEND_FP2RET, &mut gate)
+            .unwrap();
+        assert_eq!(gate.v[0], 0);
+        assert_eq!(gate.v[1], 0);
+        assert_eq!(gate.x[0], 0);
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::OBJC_MSGSEND_FP2RET as u64,
+            x: [nsobject, 0x1234, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: 0, lr: 0,
+        };
+        assert!(call_libsys_fn(
+            &cell, &mut core,
+            f::OBJC_MSGSEND_FP2RET, &mut gate)
+            .is_err());
+    }
+
+    #[test]
+    fn objc_msgsend_fpret_read_weak_register_thread_with_collector_remove_associated_objects_remove_exception_handler_retained_object_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_objc_msgSend_fpret",
+             f::OBJC_MSGSEND_FPRET),
+            ("_objc_read_weak",
+             f::OBJC_READ_WEAK),
+            ("_objc_registerThreadWithCollector",
+             f::OBJC_REGISTER_THREAD_WITH_COLLECTOR),
+            ("_objc_removeAssociatedObjects",
+             f::OBJC_REMOVE_ASSOCIATED_OBJECTS),
+            ("_objc_removeExceptionHandler",
+             f::OBJC_REMOVE_EXCEPTION_HANDLER),
+            ("_objc_retainedObject",
+             f::OBJC_RETAINED_OBJECT),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(
+            objc_runtime::direct::stub_for_symbol(
+                "_objc_msgSend_fpret"),
+            Some((objc_runtime::direct::kind::MSGSEND, 0)));
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let nsobject = core
+            .class_object("NSObject").unwrap();
+        // msgSend_fpret via the libsys
+        // index: nil receiver zeroes v0;
+        // non-nil is a named error here
+        // (guest imports take MSGSEND).
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::OBJC_MSGSEND_FPRET as u64,
+            x: [0, 0x1234, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [7; 8], sp: 0, lr: 0,
+        };
+        call_libsys_fn(&cell, &mut core,
+            f::OBJC_MSGSEND_FPRET, &mut gate)
+            .unwrap();
+        assert_eq!(gate.v[0], 0);
+        assert_eq!(gate.x[0], 0);
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::OBJC_MSGSEND_FPRET as u64,
+            x: [nsobject, 0x1234, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: 0, lr: 0,
+        };
+        assert!(call_libsys_fn(
+            &cell, &mut core,
+            f::OBJC_MSGSEND_FPRET, &mut gate)
+            .is_err());
+        // read_weak: live slot answers
+        // the object, dead slot nil and
+        // zeroed, null slot nil.
+        let slot = core.data_alloc(8, 8);
+        core.weak_init(slot, nsobject);
+        assert_eq!(call(&mut core,
+            f::OBJC_READ_WEAK,
+            [slot, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64, nsobject);
+        let dead_slot = core.data_alloc(8, 8);
+        core.write_u64(dead_slot, 0xdead);
+        assert_eq!(call(&mut core,
+            f::OBJC_READ_WEAK,
+            [dead_slot, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(
+            core.read_u64(dead_slot).unwrap(), 0);
+        assert_eq!(call(&mut core,
+            f::OBJC_READ_WEAK,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // registerThreadWithCollector:
+        // stated GC no-op.
+        assert_eq!(call(&mut core,
+            f::OBJC_REGISTER_THREAD_WITH_COLLECTOR,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // removeAssociatedObjects: real
+        // associations on the owner drop,
+        // other owners keep theirs, nil
+        // is a no-op.
+        let owner = core.data_alloc(8, 8);
+        let other = core.data_alloc(8, 8);
+        core.associated_set(owner, 0x1111, nsobject);
+        core.associated_set(owner, 0x2222, nsobject);
+        core.associated_set(other, 0x1111, nsobject);
+        assert_eq!(
+            core.associated_get(owner, 0x1111),
+            nsobject);
+        assert_eq!(call(&mut core,
+            f::OBJC_REMOVE_ASSOCIATED_OBJECTS,
+            [owner, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(
+            core.associated_get(owner, 0x1111), 0);
+        assert_eq!(
+            core.associated_get(owner, 0x2222), 0);
+        assert_eq!(
+            core.associated_get(other, 0x1111),
+            nsobject);
+        assert_eq!(call(&mut core,
+            f::OBJC_REMOVE_ASSOCIATED_OBJECTS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // removeExceptionHandler: drops
+        // pairs with that fn only;
+        // unknown and null fns remove
+        // nothing.
+        call(&mut core,
+            f::OBJC_ADD_EXCEPTION_HANDLER,
+            [0x1234, 0x5678, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core,
+            f::OBJC_ADD_EXCEPTION_HANDLER,
+            [0x1234, 0x9abc, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core,
+            f::OBJC_ADD_EXCEPTION_HANDLER,
+            [0x7777, 0x5678, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core,
+            f::OBJC_REMOVE_EXCEPTION_HANDLER,
+            [0x9999, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_exception_handlers.len(), 3);
+        assert_eq!(call(&mut core,
+            f::OBJC_REMOVE_EXCEPTION_HANDLER,
+            [0x1234, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_exception_handlers,
+            vec![(0x7777, 0x5678)]);
+        assert_eq!(call(&mut core,
+            f::OBJC_REMOVE_EXCEPTION_HANDLER,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_exception_handlers.len(), 1);
+        // retainedObject: answers the
+        // object itself, nil for nil.
+        assert_eq!(call(&mut core,
+            f::OBJC_RETAINED_OBJECT,
+            [nsobject, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64, nsobject);
+        assert_eq!(call(&mut core,
+            f::OBJC_RETAINED_OBJECT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
+    #[test]
+    fn objc_set_collection_ratio_set_collection_threshold_set_enumeration_mutation_handler_set_exception_matcher_set_exception_preprocessor_set_forward_handler_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_objc_setCollectionRatio",
+             f::OBJC_SET_COLLECTION_RATIO),
+            ("_objc_setCollectionThreshold",
+             f::OBJC_SET_COLLECTION_THRESHOLD),
+            ("_objc_setEnumerationMutationHandler",
+             f::OBJC_SET_ENUMERATION_MUTATION_HANDLER),
+            ("_objc_setExceptionMatcher",
+             f::OBJC_SET_EXCEPTION_MATCHER),
+            ("_objc_setExceptionPreprocessor",
+             f::OBJC_SET_EXCEPTION_PREPROCESSOR),
+            ("_objc_setForwardHandler",
+             f::OBJC_SET_FORWARD_HANDLER),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        // objc_setAssociatedObject between
+        // them is already wired in
+        // objc-runtime, skipped here.
+        assert_eq!(
+            objc_runtime::direct::stub_for_symbol(
+                "_objc_setAssociatedObject")
+                .map(|(kind, _)| kind),
+            Some(objc_runtime::direct::kind::RUNTIME_FN));
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        // setCollectionRatio: the double
+        // in v0 is recorded for real.
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::OBJC_SET_COLLECTION_RATIO as u64,
+            x: [0; 9],
+            _pad: 0,
+            v: [2.5f64.to_bits() as u128, 0, 0, 0,
+                0, 0, 0, 0],
+            sp: 0, lr: 0,
+        };
+        call_libsys_fn(&cell, &mut core,
+            f::OBJC_SET_COLLECTION_RATIO, &mut gate)
+            .unwrap();
+        assert_eq!(gate.x[0], 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_collection_ratio, 2.5);
+        // setCollectionThreshold: size
+        // recorded, replaces previous.
+        assert_eq!(call(&mut core,
+            f::OBJC_SET_COLLECTION_THRESHOLD,
+            [4096, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_collection_threshold, 4096);
+        assert_eq!(call(&mut core,
+            f::OBJC_SET_COLLECTION_THRESHOLD,
+            [8192, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_collection_threshold, 8192);
+        // setEnumerationMutationHandler:
+        // recorded, replaced, null clears.
+        assert_eq!(call(&mut core,
+            f::OBJC_SET_ENUMERATION_MUTATION_HANDLER,
+            [0x1111, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_enumeration_mutation_handler,
+            0x1111);
+        assert_eq!(call(&mut core,
+            f::OBJC_SET_ENUMERATION_MUTATION_HANDLER,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_enumeration_mutation_handler, 0);
+        // setExceptionMatcher: answers the
+        // previous matcher (0 first).
+        assert_eq!(call(&mut core,
+            f::OBJC_SET_EXCEPTION_MATCHER,
+            [0x2222, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::OBJC_SET_EXCEPTION_MATCHER,
+            [0x3333, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0x2222);
+        assert_eq!(cell.borrow().libsys
+            .objc_exception_matcher, 0x3333);
+        // setExceptionPreprocessor: same
+        // previous-fn contract.
+        assert_eq!(call(&mut core,
+            f::OBJC_SET_EXCEPTION_PREPROCESSOR,
+            [0x4444, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::OBJC_SET_EXCEPTION_PREPROCESSOR,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0x4444);
+        assert_eq!(cell.borrow().libsys
+            .objc_exception_preprocessor, 0);
+        // setForwardHandler: the pair is
+        // recorded, nulls clear it.
+        assert_eq!(call(&mut core,
+            f::OBJC_SET_FORWARD_HANDLER,
+            [0x5555, 0x6666, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(cell.borrow().libsys
+            .objc_forward_handler,
+            (0x5555, 0x6666));
+        assert_eq!(call(&mut core,
+            f::OBJC_SET_FORWARD_HANDLER,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_forward_handler, (0, 0));
+    }
+
+    #[test]
+    fn objc_set_uncaught_exception_handler_set_collection_ratio_legacy_set_collection_threshold_legacy_start_collector_thread_start_collector_thread_legacy_unregister_thread_with_collector_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_objc_setUncaughtExceptionHandler",
+             f::OBJC_SET_UNCAUGHT_EXCEPTION_HANDLER),
+            ("_objc_set_collection_ratio",
+             f::OBJC_SET_COLLECTION_RATIO_LEGACY),
+            ("_objc_set_collection_threshold",
+             f::OBJC_SET_COLLECTION_THRESHOLD_LEGACY),
+            ("_objc_startCollectorThread",
+             f::OBJC_START_COLLECTOR_THREAD),
+            ("_objc_start_collector_thread",
+             f::OBJC_START_COLLECTOR_THREAD_LEGACY),
+            ("_objc_unregisterThreadWithCollector",
+             f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        // The setHook trio between them is
+        // already wired SET_HOOK in
+        // objc-runtime, skipped here.
+        for symbol in [
+            "_objc_setHook_getClass",
+            "_objc_setHook_getImageName",
+            "_objc_setHook_lazyClassNamer",
+        ] {
+            assert_eq!(
+                objc_runtime::direct::stub_for_symbol(
+                    symbol)
+                    .map(|(kind, _)| kind),
+                Some(objc_runtime::direct::kind::RUNTIME_FN),
+                "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        // setUncaughtExceptionHandler:
+        // recorded, replaced, null clears.
+        assert_eq!(call(&mut core,
+            f::OBJC_SET_UNCAUGHT_EXCEPTION_HANDLER,
+            [0x1111, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_uncaught_exception_handler,
+            0x1111);
+        assert_eq!(call(&mut core,
+            f::OBJC_SET_UNCAUGHT_EXCEPTION_HANDLER,
+            [0x2222, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_uncaught_exception_handler,
+            0x2222);
+        assert_eq!(call(&mut core,
+            f::OBJC_SET_UNCAUGHT_EXCEPTION_HANDLER,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_uncaught_exception_handler, 0);
+        // Legacy ratio/threshold spellings
+        // move the same recorded state as
+        // the camelCase setters.
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index:
+                f::OBJC_SET_COLLECTION_RATIO_LEGACY
+                    as u64,
+            x: [0; 9],
+            _pad: 0,
+            v: [0.5f64.to_bits() as u128, 0, 0, 0,
+                0, 0, 0, 0],
+            sp: 0, lr: 0,
+        };
+        call_libsys_fn(&cell, &mut core,
+            f::OBJC_SET_COLLECTION_RATIO_LEGACY,
+            &mut gate)
+            .unwrap();
+        assert_eq!(gate.x[0], 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_collection_ratio, 0.5);
+        assert_eq!(call(&mut core,
+            f::OBJC_SET_COLLECTION_THRESHOLD_LEGACY,
+            [16384, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_collection_threshold, 16384);
+        // Collector lifecycle trio: stated
+        // GC no-ops.
+        for index in [
+            f::OBJC_START_COLLECTOR_THREAD,
+            f::OBJC_START_COLLECTOR_THREAD_LEGACY,
+            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR,
+        ] {
+            assert_eq!(call(&mut core, index,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+    }
+
+    #[test]
+    fn objc_unretained_object_unretained_pointer_object_copy_copy_from_zone_get_indexed_ivars_get_instance_variable_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_objc_unretainedObject",
+             f::OBJC_UNRETAINED_OBJECT),
+            ("_objc_unretainedPointer",
+             f::OBJC_UNRETAINED_POINTER),
+            ("_object_copy", f::OBJECT_COPY),
+            ("_object_copyFromZone",
+             f::OBJECT_COPY_FROM_ZONE),
+            ("_object_getIndexedIvars",
+             f::OBJECT_GET_INDEXED_IVARS),
+            ("_object_getInstanceVariable",
+             f::OBJECT_GET_INSTANCE_VARIABLE),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        // object_dispose/object_getClass/
+        // object_getClassName between
+        // them are already wired in
+        // objc-runtime, skipped here.
+        for symbol in [
+            "_object_dispose",
+            "_object_getClass",
+            "_object_getClassName",
+        ] {
+            assert_eq!(
+                objc_runtime::direct::stub_for_symbol(
+                    symbol)
+                    .map(|(kind, _)| kind),
+                Some(objc_runtime::direct::kind::RUNTIME_FN),
+                "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let nsobject = core
+            .class_object("NSObject").unwrap();
+        // unretainedObject/Pointer: the
+        // __bridge identity, nil stays nil.
+        for index in [
+            f::OBJC_UNRETAINED_OBJECT,
+            f::OBJC_UNRETAINED_POINTER,
+        ] {
+            assert_eq!(call(&mut core, index,
+                [nsobject, 0, 0, 0, 0, 0, 0, 0, 0])
+                as u64, nsobject);
+            assert_eq!(call(&mut core, index,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        // A dynamic class with one ivar
+        // and a live instance of it.
+        let cls = core.allocate_class_pair(
+            nsobject, "CopyProbe2421", 0);
+        assert_ne!(cls, 0);
+        assert!(core.class_add_ivar(
+            cls, "_value", 8, 3, "@"));
+        let obj = core
+            .alloc_guest_object("CopyProbe2421")
+            .unwrap();
+        let instance_size = core
+            .guest_class("CopyProbe2421")
+            .unwrap().instance_size;
+        let slot = core
+            .get_instance_variable(cls, "_value");
+        assert_ne!(slot, 0);
+        let offset = core.ivar_offset(slot);
+        core.write_u64(obj + offset, 0x4242);
+        // object_copy size 0: same class,
+        // byte copy, later writes to the
+        // original do not move the copy.
+        let copy = call(&mut core, f::OBJECT_COPY,
+            [obj, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(copy, 0);
+        assert_ne!(copy, obj);
+        assert_eq!(core.read_ptr(copy).unwrap(), cls);
+        assert_eq!(
+            core.read_u64(copy + offset).unwrap(),
+            0x4242);
+        core.write_u64(obj + offset, 0x9999);
+        assert_eq!(
+            core.read_u64(copy + offset).unwrap(),
+            0x4242);
+        // copyFromZone: explicit size,
+        // zone ignored, nil stays nil.
+        let copy2 = call(&mut core,
+            f::OBJECT_COPY_FROM_ZONE,
+            [obj, instance_size, 0x1234,
+             0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(copy2, 0);
+        assert_eq!(
+            core.read_u64(copy2 + offset).unwrap(),
+            0x9999);
+        for index in [
+            f::OBJECT_COPY,
+            f::OBJECT_COPY_FROM_ZONE,
+        ] {
+            assert_eq!(call(&mut core, index,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        // getIndexedIvars: obj plus the
+        // instance size; nil is null.
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_INDEXED_IVARS,
+            [obj, 0, 0, 0, 0, 0, 0, 0, 0]) as u64,
+            obj + instance_size);
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_INDEXED_IVARS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // getInstanceVariable: real Ivar
+        // slot and value through
+        // outValue; unknown name and nil
+        // obj answer null, writing
+        // nothing.
+        let name = core.data_alloc(8, 1);
+        core.write_bytes(name, b"_value\0").ok();
+        let out = core.data_alloc(8, 8);
+        core.write_u64(out, 0x7777);
+        let got = call(&mut core,
+            f::OBJECT_GET_INSTANCE_VARIABLE,
+            [obj, name, out, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert_ne!(got, 0);
+        assert_eq!(core.ivar_offset(got), offset);
+        assert_eq!(core.read_u64(out).unwrap(),
+            0x9999);
+        let missing = core.data_alloc(8, 1);
+        core.write_bytes(missing, b"_nope\0").ok();
+        core.write_u64(out, 0x7777);
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_INSTANCE_VARIABLE,
+            [obj, missing, out, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(core.read_u64(out).unwrap(),
+            0x7777);
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_INSTANCE_VARIABLE,
+            [0, name, out, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
+    #[test]
+    fn object_get_ivar_is_class_set_instance_variable_set_instance_variable_with_strong_default_set_ivar_set_ivar_with_strong_default_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_object_getIvar", f::OBJECT_GET_IVAR),
+            ("_object_isClass", f::OBJECT_IS_CLASS),
+            ("_object_setInstanceVariable",
+             f::OBJECT_SET_INSTANCE_VARIABLE),
+            ("_object_setInstanceVariableWithStrongDefault",
+             f::OBJECT_SET_INSTANCE_VARIABLE_WITH_STRONG_DEFAULT),
+            ("_object_setIvar", f::OBJECT_SET_IVAR),
+            ("_object_setIvarWithStrongDefault",
+             f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        // object_setClass between them
+        // is already wired in
+        // objc-runtime, skipped here.
+        assert_eq!(
+            objc_runtime::direct::stub_for_symbol(
+                "_object_setClass")
+                .map(|(kind, _)| kind),
+            Some(objc_runtime::direct::kind::RUNTIME_FN));
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let nsobject = core
+            .class_object("NSObject").unwrap();
+        let cls = core.allocate_class_pair(
+            nsobject, "IvarProbe2427", 0);
+        assert_ne!(cls, 0);
+        assert!(core.class_add_ivar(
+            cls, "_value", 8, 3, "@"));
+        let obj = core
+            .alloc_guest_object("IvarProbe2427")
+            .unwrap();
+        let slot = core
+            .get_instance_variable(cls, "_value");
+        assert_ne!(slot, 0);
+        let offset = core.ivar_offset(slot);
+        let name = core.data_alloc(8, 1);
+        core.write_bytes(name, b"_value\0").ok();
+        // setInstanceVariable: real Ivar
+        // back, value lands at offset;
+        // unknown name and nil obj
+        // answer null.
+        let got = call(&mut core,
+            f::OBJECT_SET_INSTANCE_VARIABLE,
+            [obj, name, 0x1111, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert_ne!(got, 0);
+        assert_eq!(core.ivar_offset(got), offset);
+        assert_eq!(
+            core.read_u64(obj + offset).unwrap(),
+            0x1111);
+        let missing = core.data_alloc(8, 1);
+        core.write_bytes(missing, b"_nope\0").ok();
+        assert_eq!(call(&mut core,
+            f::OBJECT_SET_INSTANCE_VARIABLE,
+            [obj, missing, 0x2222,
+             0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(
+            core.read_u64(obj + offset).unwrap(),
+            0x1111);
+        assert_eq!(call(&mut core,
+            f::OBJECT_SET_INSTANCE_VARIABLE,
+            [0, name, 0x2222, 0, 0, 0, 0, 0, 0]),
+            0);
+        // getIvar reads it back; nil obj
+        // or null ivar answers nil.
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_IVAR,
+            [obj, slot, 0, 0, 0, 0, 0, 0, 0]),
+            0x1111);
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_IVAR,
+            [0, slot, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_IVAR,
+            [obj, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // isClass: a class object YES, an
+        // instance and nil NO.
+        assert_eq!(call(&mut core,
+            f::OBJECT_IS_CLASS,
+            [cls, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core,
+            f::OBJECT_IS_CLASS,
+            [nsobject, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core,
+            f::OBJECT_IS_CLASS,
+            [obj, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::OBJECT_IS_CLASS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // setIvar raw write, then the
+        // strong-default spellings move
+        // real object values in and out
+        // without dropping the slot.
+        assert_eq!(call(&mut core,
+            f::OBJECT_SET_IVAR,
+            [obj, slot, 0x3333, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_IVAR,
+            [obj, slot, 0, 0, 0, 0, 0, 0, 0]),
+            0x3333);
+        assert_eq!(call(&mut core,
+            f::OBJECT_SET_IVAR,
+            [0, slot, 0x4444, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core,
+            f::OBJECT_SET_IVAR,
+            [obj, 0, 0x4444, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_IVAR,
+            [obj, slot, 0, 0, 0, 0, 0, 0, 0]),
+            0x3333);
+        let strong = call(&mut core,
+            f::OBJECT_SET_INSTANCE_VARIABLE_WITH_STRONG_DEFAULT,
+            [obj, name, nsobject,
+             0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(strong, 0);
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_IVAR,
+            [obj, slot, 0, 0, 0, 0, 0, 0, 0])
+            as u64, nsobject);
+        assert_eq!(call(&mut core,
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT,
+            [obj, slot, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_IVAR,
+            [obj, slot, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
 }

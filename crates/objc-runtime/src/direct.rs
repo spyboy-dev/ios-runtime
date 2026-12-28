@@ -177,6 +177,11 @@ pub fn stub_for_symbol(name: &str) -> Option<(u64, u64)> {
         "_objc_msgSendSuper_stret" => (kind::MSGSEND_SUPER_STRET, 0),
         "_objc_msgSendSuper2" => (kind::MSGSEND_SUPER2, 0),
         "_objc_msgSendSuper2_stret" => (kind::MSGSEND_SUPER2_STRET, 0),
+        // FP-returning dispatch variants: same
+        // MSGSEND path, which already writes FP
+        // results to gate.v[0..].
+        "_objc_msgSend_fpret" => (kind::MSGSEND, 0),
+        "_objc_msgSend_fp2ret" => (kind::MSGSEND, 0),
         "_objc_retain" => (kind::RUNTIME_FN, rf::RETAIN),
         "_objc_release" => (kind::RUNTIME_FN, rf::RELEASE),
         "_objc_autorelease" => (kind::RUNTIME_FN, rf::AUTORELEASE),
@@ -5234,6 +5239,18 @@ impl BridgeCore {
         self.protocols.get(name).copied().unwrap_or(0)
     }
 
+    /// Registered protocols, name-sorted, for
+    /// objc_copyProtocolList.
+    pub fn protocol_list(&self) -> Vec<(String, u64)> {
+        let mut list: Vec<(String, u64)> = self
+            .protocols
+            .iter()
+            .map(|(name, addr)| (name.clone(), *addr))
+            .collect();
+        list.sort();
+        list
+    }
+
     /// objc_allocateProtocol.
     pub fn allocate_protocol(&mut self, name: &str) -> u64 {
         if self.protocols.contains_key(name) {
@@ -6084,6 +6101,19 @@ impl BridgeCore {
         self.retain(obj)
     }
 
+    /// objc_read_weak: like weak_load_retained
+    /// without the retain; a dead slot is
+    /// zeroed and answers nil.
+    pub fn weak_read(&mut self, slot: u64) -> u64 {
+        let obj = self.read_ptr(slot).unwrap_or(0);
+        if obj == 0 || !self.is_live(obj) {
+            self.write_u64(slot, 0);
+            self.weak_slots.remove(&slot);
+            return 0;
+        }
+        obj
+    }
+
     pub fn weak_copy(&mut self, dest: u64, src: u64) {
         let obj = self.read_ptr(src).unwrap_or(0);
         self.write_u64(dest, obj);
@@ -6112,6 +6142,24 @@ impl BridgeCore {
             self.retain(value);
             if let Some(old) = self.associated.insert((obj, key), value) {
                 self.release(old);
+            }
+        }
+    }
+
+    /// objc_removeAssociatedObjects: drop every
+    /// association on obj, releasing values.
+    pub fn associated_remove_all(&mut self, obj: u64) {
+        let keys: Vec<u64> = self
+            .associated
+            .keys()
+            .filter(|(owner, _)| *owner == obj)
+            .map(|(_, key)| *key)
+            .collect();
+        for key in keys {
+            if let Some(value) =
+                self.associated.remove(&(obj, key))
+            {
+                self.release(value);
             }
         }
     }
