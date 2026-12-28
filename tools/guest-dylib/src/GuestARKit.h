@@ -439,4 +439,35 @@ typedef struct ARSize {
 - (NSString *)description;
 @end
 
+@interface ARSkeleton : NSObject {
+@public
+    id _definition;
+    long _jointCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)definition;
+- (void)setDefinition:(id)value;
+- (long)jointCount;
+- (void)setJointCount:(long)value;
+- (NSString *)description;
+@end
+
+@interface ARSkeletonDefinition : NSObject {
+@public
+    long _jointCount;
+    id _jointNames;
+    id _parentIndices;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (long)jointCount;
+- (void)setJointCount:(long)value;
+- (id)jointNames;
+- (void)setJointNames:(id)value;
+- (id)parentIndices;
+- (void)setParentIndices:(id)value;
+- (NSString *)description;
+@end
+
 #endif

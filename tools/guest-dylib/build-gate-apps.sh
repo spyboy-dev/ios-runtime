@@ -891,3 +891,5 @@ build_one arraycastresult GateARRaycastResultApp com.example.gate.arraycastresul
 build_one arreferenceimage GateARReferenceImageApp com.example.gate.arreferenceimage arm64 "-framework ARKit"
 build_one arreferenceobject GateARReferenceObjectApp com.example.gate.arreferenceobject arm64 "-framework ARKit"
 build_one arsession GateARSessionApp com.example.gate.arsession arm64 "-framework ARKit"
+build_one arskeleton GateARSkeletonApp com.example.gate.arskeleton arm64 "-framework ARKit"
+build_one arskeletondefinition GateARSkeletonDefinitionApp com.example.gate.arskeletondefinition arm64 "-framework ARKit"

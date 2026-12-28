@@ -662,6 +662,47 @@ impl ARSession {
     }
 }
 
+/// An `ARSkeleton`: definition handle and joint count held real
+/// as set. No body is tracked.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ARSkeleton {
+    definition: u64,
+    joint_count: i64,
+}
+
+impl ARSkeleton {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_definition(&mut self, value: u64) { self.definition = value; }
+    pub fn definition(&self) -> u64 { self.definition }
+    pub fn set_joint_count(&mut self, value: i64) { self.joint_count = value; }
+    pub fn joint_count(&self) -> i64 { self.joint_count }
+    pub fn description(&self) -> String {
+        format!("<ARSkeleton: joint_count={}>", self.joint_count)
+    }
+}
+
+/// An `ARSkeletonDefinition`: joint count and joint-names/
+/// parent-indices handles held real as set. No skeleton is built.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ARSkeletonDefinition {
+    joint_count: i64,
+    joint_names: u64,
+    parent_indices: u64,
+}
+
+impl ARSkeletonDefinition {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_joint_count(&mut self, value: i64) { self.joint_count = value; }
+    pub fn joint_count(&self) -> i64 { self.joint_count }
+    pub fn set_joint_names(&mut self, value: u64) { self.joint_names = value; }
+    pub fn joint_names(&self) -> u64 { self.joint_names }
+    pub fn set_parent_indices(&mut self, value: u64) { self.parent_indices = value; }
+    pub fn parent_indices(&self) -> u64 { self.parent_indices }
+    pub fn description(&self) -> String {
+        format!("<ARSkeletonDefinition: joint_count={}>", self.joint_count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -999,6 +1040,30 @@ mod tests {
         other.set_view_rotation_angle(0.5);
         assert_eq!(other.view_rotation_angle(), 0.5);
         assert!(other.description().contains("ARSession"));
+    }
+
+    #[test]
+    fn skeleton_and_skeleton_definition_hold_real_values() {
+        let mut subject = ARSkeleton::new();
+        assert_eq!(subject.definition(), 0);
+        assert_eq!(subject.joint_count(), 0);
+        subject.set_definition(11);
+        assert_eq!(subject.definition(), 11);
+        subject.set_joint_count(7);
+        assert_eq!(subject.joint_count(), 7);
+        assert!(subject.description().contains("ARSkeleton"));
+
+        let mut other = ARSkeletonDefinition::new();
+        assert_eq!(other.joint_count(), 0);
+        assert_eq!(other.joint_names(), 0);
+        assert_eq!(other.parent_indices(), 0);
+        other.set_joint_count(7);
+        assert_eq!(other.joint_count(), 7);
+        other.set_joint_names(21);
+        assert_eq!(other.joint_names(), 21);
+        other.set_parent_indices(31);
+        assert_eq!(other.parent_indices(), 31);
+        assert!(other.description().contains("ARSkeletonDefinition"));
     }
 
 }

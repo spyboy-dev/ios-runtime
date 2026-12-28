@@ -1512,6 +1512,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "ARReferenceImage" => "NSObject",
         "ARReferenceObject" => "NSObject",
         "ARSession" => "NSObject",
+        "ARSkeleton" => "NSObject",
+        "ARSkeletonDefinition" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

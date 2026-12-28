@@ -671,3 +671,54 @@
         @"<ARSession: viewRotationAngle=%f>", _viewRotationAngle];
 }
 @end
+
+@implementation ARSkeleton
+// Definition/count held real. No tracking.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _definition = nil;
+        _jointCount = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)definition { return _definition; }
+- (void)setDefinition:(id)value { _definition = value; }
+- (long)jointCount { return _jointCount; }
+- (void)setJointCount:(long)value { _jointCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARSkeleton: jointCount=%ld>", _jointCount];
+}
+@end
+
+@implementation ARSkeletonDefinition
+// Count/handles held real. No skeleton built.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _jointCount = 0;
+        _jointNames = nil;
+        _parentIndices = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (long)jointCount { return _jointCount; }
+- (void)setJointCount:(long)value { _jointCount = value; }
+- (id)jointNames { return _jointNames; }
+- (void)setJointNames:(id)value { _jointNames = value; }
+- (id)parentIndices { return _parentIndices; }
+- (void)setParentIndices:(id)value { _parentIndices = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARSkeletonDefinition: jointCount=%ld>", _jointCount];
+}
+@end
