@@ -650,3 +650,57 @@ static char gw_string_buffer[1024];
 }
 
 @end
+
+@implementation WKContentRuleList
+// Rule count and enabled held real. No rules are compiled or applied.
+- (id)init {
+    self = [super init];
+    if (self) { _ruleCount = 0; _isEnabled = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)ruleCount { return _ruleCount; }
+- (void)setRuleCount:(NSUInteger)value {
+    _ruleCount = value;
+}
+- (BOOL)isEnabled { return _isEnabled; }
+- (void)setIsEnabled:(BOOL)value {
+    _isEnabled = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKContentRuleList: rule_count=%lu>", (unsigned long)_ruleCount];
+}
+@end
+
+@implementation WKContentRuleListStore
+// Stored count and lookup count held real; lookup returns NO, nothing is stored.
+- (id)init {
+    self = [super init];
+    if (self) { _storedCount = 0; _lookupCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)storedCount { return _storedCount; }
+- (void)setStoredCount:(NSUInteger)value {
+    _storedCount = value;
+}
+- (NSUInteger)lookupCount { return _lookupCount; }
+- (void)setLookupCount:(NSUInteger)value {
+    _lookupCount = value;
+}
+- (BOOL)lookup {
+    _lookupCount++;
+    return NO;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKContentRuleListStore: stored_count=%lu>", (unsigned long)_storedCount];
+}
+@end

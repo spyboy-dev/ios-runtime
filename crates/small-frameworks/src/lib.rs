@@ -17,6 +17,7 @@ pub mod tracking;
 pub mod uniform_type;
 pub mod video_subscriber;
 pub mod vision;
+pub mod webkit;
 pub mod watch_connectivity;
 pub mod visionkit;
 
@@ -52,6 +53,7 @@ pub use watch_connectivity::{
     WCSession, WCSessionFile, WCSessionFileTransfer,
     WCSessionUserInfoTransfer,
 };
+pub use webkit::{WKContentRuleList, WKContentRuleListStore};
 pub use video_subscriber::{
     VSUserAccountManager,
     VSSubscriptionRegistrationCenter, VSUserAccount,

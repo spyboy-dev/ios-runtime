@@ -261,4 +261,33 @@ enum {
 - (WKBackForwardList *)backForwardList;
 @end
 
+@interface WKContentRuleList : NSObject {
+@public
+    NSUInteger _ruleCount;
+    BOOL _isEnabled;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)ruleCount;
+- (void)setRuleCount:(NSUInteger)value;
+- (BOOL)isEnabled;
+- (void)setIsEnabled:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WKContentRuleListStore : NSObject {
+@public
+    NSUInteger _storedCount;
+    NSUInteger _lookupCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)storedCount;
+- (void)setStoredCount:(NSUInteger)value;
+- (NSUInteger)lookupCount;
+- (void)setLookupCount:(NSUInteger)value;
+- (BOOL)lookup;
+- (NSString *)description;
+@end
+
 #endif
