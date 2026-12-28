@@ -19,6 +19,7 @@ mkdir -p "$WORK/stub-libs/GuestFoundation.framework" \
   "$WORK/stub-libs/QuartzCore.framework" \
   "$WORK/stub-libs/UniformTypeIdentifiers.framework" \
   "$WORK/stub-libs/UserNotifications.framework" \
+  "$WORK/stub-libs/VideoSubscriberAccount.framework" \
   "$WORK/stub-libs/CoreFoundation.framework" \
   "$WORK/stub-libs/Foundation.framework"
 cp "$DIR/stub-libs/GuestFoundation.tbd" "$WORK/stub-libs/GuestFoundation.framework/GuestFoundation.tbd"
@@ -27,6 +28,7 @@ cp "$DIR/stub-libs/WebKit.tbd" "$WORK/stub-libs/WebKit.framework/WebKit.tbd"
 cp "$DIR/stub-libs/QuartzCore.tbd" "$WORK/stub-libs/QuartzCore.framework/QuartzCore.tbd"
 cp "$DIR/stub-libs/UniformTypeIdentifiers.tbd" "$WORK/stub-libs/UniformTypeIdentifiers.framework/UniformTypeIdentifiers.tbd"
 cp "$DIR/stub-libs/UserNotifications.tbd" "$WORK/stub-libs/UserNotifications.framework/UserNotifications.tbd"
+cp "$DIR/stub-libs/VideoSubscriberAccount.tbd" "$WORK/stub-libs/VideoSubscriberAccount.framework/VideoSubscriberAccount.tbd"
 cp "$DIR/../build-calculator/stub-libs/CoreFoundation.tbd" "$WORK/stub-libs/CoreFoundation.framework/CoreFoundation.tbd"
 cp "$DIR/../build-calculator/stub-libs/Foundation.tbd" "$WORK/stub-libs/Foundation.framework/Foundation.tbd"
 if ! grep -q "OBJC_CLASS_\$_NSURLRequest," "$WORK/stub-libs/Foundation.framework/Foundation.tbd"; then
@@ -754,3 +756,5 @@ build_one textinputnotificationaction GateTextInputNotificationActionApp com.exa
 build_one textinputnotificationresponse GateTextInputNotificationResponseApp com.example.gate.textinputnotificationresponse arm64 "-framework UserNotifications"
 build_one timeintervalnotificationtrigger GateTimeIntervalNotificationTriggerApp com.example.gate.timeintervalnotificationtrigger arm64 "-framework UserNotifications"
 build_one unusernotificationcenter GateUNUserNotificationCenterApp com.example.gate.unusernotificationcenter arm64 "-framework UserNotifications"
+build_one accountapplicationprovider GateAccountApplicationProviderApp com.example.gate.accountapplicationprovider arm64 "-framework VideoSubscriberAccount"
+build_one accountmanager GateAccountManagerApp com.example.gate.accountmanager arm64 "-framework VideoSubscriberAccount"
