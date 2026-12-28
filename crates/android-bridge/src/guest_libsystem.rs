@@ -5637,7 +5637,30 @@ pub mod libsys_fn {
     pub const HOST_PRIV_STATISTICS: u32 = 2172;
     pub const HOST_REBOOT: u32 = 2173;
     pub const HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER: u32 = 2174;
-    pub const LAST: u32 = 2174;
+    // Next named family in registry
+    // order past host_register_mach_
+    // voucher_attr_manager,
+    // re-verified registry-only and
+    // unwired (host_set_UNDServer/
+    // host_set_atm_diagnostic_flag/
+    // host_set_exception_ports
+    // already wired): host_register_
+    // well_known_mach_voucher_attr_
+    // manager, host_request_
+    // notification, host_security_
+    // create_task_token, host_
+    // security_set_task_token,
+    // host_set_multiuser_config_
+    // flags, host_set_special_port.
+    // Handlers follow next; nothing
+    // faked.
+    pub const HOST_REGISTER_WELL_KNOWN_MACH_VOUCHER_ATTR_MANAGER: u32 = 2175;
+    pub const HOST_REQUEST_NOTIFICATION: u32 = 2176;
+    pub const HOST_SECURITY_CREATE_TASK_TOKEN: u32 = 2177;
+    pub const HOST_SECURITY_SET_TASK_TOKEN: u32 = 2178;
+    pub const HOST_SET_MULTIUSER_CONFIG_FLAGS: u32 = 2179;
+    pub const HOST_SET_SPECIAL_PORT: u32 = 2180;
+    pub const LAST: u32 = 2180;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7088,6 +7111,18 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_host_reboot" => f::HOST_REBOOT,
         "_host_register_mach_voucher_attr_manager" =>
             f::HOST_REGISTER_MACH_VOUCHER_ATTR_MANAGER,
+        "_host_register_well_known_mach_voucher_attr_manager" =>
+            f::HOST_REGISTER_WELL_KNOWN_MACH_VOUCHER_ATTR_MANAGER,
+        "_host_request_notification" =>
+            f::HOST_REQUEST_NOTIFICATION,
+        "_host_security_create_task_token" =>
+            f::HOST_SECURITY_CREATE_TASK_TOKEN,
+        "_host_security_set_task_token" =>
+            f::HOST_SECURITY_SET_TASK_TOKEN,
+        "_host_set_multiuser_config_flags" =>
+            f::HOST_SET_MULTIUSER_CONFIG_FLAGS,
+        "_host_set_special_port" =>
+            f::HOST_SET_SPECIAL_PORT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
