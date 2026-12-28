@@ -17,12 +17,16 @@ mkdir -p "$WORK/stub-libs/GuestFoundation.framework" \
   "$WORK/stub-libs/UIKit.framework" \
   "$WORK/stub-libs/WebKit.framework" \
   "$WORK/stub-libs/QuartzCore.framework" \
+  "$WORK/stub-libs/UniformTypeIdentifiers.framework" \
+  "$WORK/stub-libs/UserNotifications.framework" \
   "$WORK/stub-libs/CoreFoundation.framework" \
   "$WORK/stub-libs/Foundation.framework"
 cp "$DIR/stub-libs/GuestFoundation.tbd" "$WORK/stub-libs/GuestFoundation.framework/GuestFoundation.tbd"
 cp "$DIR/stub-libs/UIKit.tbd" "$WORK/stub-libs/UIKit.framework/UIKit.tbd"
 cp "$DIR/stub-libs/WebKit.tbd" "$WORK/stub-libs/WebKit.framework/WebKit.tbd"
 cp "$DIR/stub-libs/QuartzCore.tbd" "$WORK/stub-libs/QuartzCore.framework/QuartzCore.tbd"
+cp "$DIR/stub-libs/UniformTypeIdentifiers.tbd" "$WORK/stub-libs/UniformTypeIdentifiers.framework/UniformTypeIdentifiers.tbd"
+cp "$DIR/stub-libs/UserNotifications.tbd" "$WORK/stub-libs/UserNotifications.framework/UserNotifications.tbd"
 cp "$DIR/../build-calculator/stub-libs/CoreFoundation.tbd" "$WORK/stub-libs/CoreFoundation.framework/CoreFoundation.tbd"
 cp "$DIR/../build-calculator/stub-libs/Foundation.tbd" "$WORK/stub-libs/Foundation.framework/Foundation.tbd"
 if ! grep -q "OBJC_CLASS_\$_NSURLRequest," "$WORK/stub-libs/Foundation.framework/Foundation.tbd"; then
@@ -726,3 +730,23 @@ build_one windowsceneactivationrequestoptions GateWindowSceneActivationRequestOp
 build_one windowscenedestructionrequestoptions GateWindowSceneDestructionRequestOptionsApp com.example.gate.windowscenedestructionrequestoptions
 build_one windowscenedraginteraction GateWindowSceneDragInteractionApp com.example.gate.windowscenedraginteraction
 build_one windowscenegeometry GateWindowSceneGeometryApp com.example.gate.windowscenegeometry
+build_one windowscenegeometrypreferences GateWindowSceneGeometryPreferencesApp com.example.gate.windowscenegeometrypreferences
+build_one windowscenegeometrypreferencesios GateWindowSceneGeometryPreferencesIOSApp com.example.gate.windowscenegeometrypreferencesios
+build_one windowscenegeometrypreferencesmac GateWindowSceneGeometryPreferencesMacApp com.example.gate.windowscenegeometrypreferencesmac
+build_one writingtoolscoordinator GateWritingToolsCoordinatorApp com.example.gate.writingtoolscoordinator
+build_one uttype GateUTTypeApp com.example.gate.uttype arm64 "-framework UniformTypeIdentifiers"
+build_one calendarnotificationtrigger GateCalendarNotificationTriggerApp com.example.gate.calendarnotificationtrigger arm64 "-framework UserNotifications"
+build_one locationnotificationtrigger GateLocationNotificationTriggerApp com.example.gate.locationnotificationtrigger arm64 "-framework UserNotifications"
+build_one mutablenotificationcontent GateMutableNotificationContentApp com.example.gate.mutablenotificationcontent arm64 "-framework UserNotifications"
+build_one notification GateNotificationApp com.example.gate.notification arm64 "-framework UserNotifications"
+build_one notificationaction GateNotificationActionApp com.example.gate.notificationaction arm64 "-framework UserNotifications"
+build_one notificationactionicon GateNotificationActionIconApp com.example.gate.notificationactionicon arm64 "-framework UserNotifications"
+build_one notificationattachment GateNotificationAttachmentApp com.example.gate.notificationattachment arm64 "-framework UserNotifications"
+build_one notificationattributedmessagecontext GateNotificationAttributedMessageContextApp com.example.gate.notificationattributedmessagecontext arm64 "-framework UserNotifications"
+build_one notificationcategory GateNotificationCategoryApp com.example.gate.notificationcategory arm64 "-framework UserNotifications"
+build_one notificationrequest GateNotificationRequestApp com.example.gate.notificationrequest arm64 "-framework UserNotifications"
+build_one notificationresponse GateNotificationResponseApp com.example.gate.notificationresponse arm64 "-framework UserNotifications"
+build_one notificationserviceextension GateNotificationServiceExtensionApp com.example.gate.notificationserviceextension arm64 "-framework UserNotifications"
+build_one notificationsettings GateNotificationSettingsApp com.example.gate.notificationsettings arm64 "-framework UserNotifications"
+build_one notificationsound GateNotificationSoundApp com.example.gate.notificationsound arm64 "-framework UserNotifications"
+build_one pushnotificationtrigger GatePushNotificationTriggerApp com.example.gate.pushnotificationtrigger arm64 "-framework UserNotifications"

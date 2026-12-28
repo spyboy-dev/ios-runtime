@@ -444,6 +444,10 @@ pub struct Wave2State {
     pub window_scene_destruction_request_options: HashMap<u64, WindowSceneDestructionRequestOptionsState>,
     pub window_scene_drag_interactions: HashMap<u64, WindowSceneDragInteractionState>,
     pub window_scene_geometries: HashMap<u64, WindowSceneGeometryState>,
+    pub window_scene_geometry_preferences: HashMap<u64, WindowSceneGeometryPreferencesState>,
+    pub window_scene_geometry_preferences_ios: HashMap<u64, WindowSceneGeometryPreferencesIOSState>,
+    pub window_scene_geometry_preferences_mac: HashMap<u64, WindowSceneGeometryPreferencesMacState>,
+    pub writing_tools_coordinators: HashMap<u64, WritingToolsCoordinatorState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -5319,6 +5323,53 @@ impl Default for WindowSceneGeometryState {
             system_frame: CGRect::new(0.0, 0.0, 0.0, 0.0),
         }
     }
+}
+
+/// A UIWindowSceneGeometryPreferences
+/// (gate widening 386). Base
+/// preferences object held real;
+/// no scene geometry change
+/// faked.
+#[derive(Debug, Clone, Default)]
+pub struct WindowSceneGeometryPreferencesState {}
+
+/// A UIWindowSceneGeometryPreferencesIOS
+/// (gate widening 387). Interface
+/// orientations mask held real;
+/// no scene geometry change
+/// faked.
+#[derive(Debug, Clone, Default)]
+pub struct WindowSceneGeometryPreferencesIOSState {
+    pub interface_orientations: i64,
+}
+
+/// A UIWindowSceneGeometryPreferencesMac
+/// (gate widening 388). System
+/// frame held real; no scene
+/// geometry change faked.
+#[derive(Debug, Clone)]
+pub struct WindowSceneGeometryPreferencesMacState {
+    pub system_frame: CGRect,
+}
+
+impl Default for WindowSceneGeometryPreferencesMacState {
+    fn default() -> Self {
+        Self { system_frame: CGRect::new(0.0, 0.0, 0.0, 0.0) }
+    }
+}
+
+/// A UIWritingToolsCoordinator
+/// (gate widening 389). Delegate
+/// and behavior values held real;
+/// no writing tools session
+/// faked, availability stays
+/// honestly unavailable.
+#[derive(Debug, Clone, Default)]
+pub struct WritingToolsCoordinatorState {
+    pub delegate: u64,
+    pub behavior: i64,
+    pub preferred_behavior: i64,
+    pub includes_text_list_markers: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -11015,6 +11066,14 @@ impl UIKitRuntime {
             Some("UIWindowSceneDragInteraction")
         } else if w.window_scene_geometries.contains_key(&handle) {
             Some("UIWindowSceneGeometry")
+        } else if w.writing_tools_coordinators.contains_key(&handle) {
+            Some("UIWritingToolsCoordinator")
+        } else if w.window_scene_geometry_preferences_mac.contains_key(&handle) {
+            Some("UIWindowSceneGeometryPreferencesMac")
+        } else if w.window_scene_geometry_preferences_ios.contains_key(&handle) {
+            Some("UIWindowSceneGeometryPreferencesIOS")
+        } else if w.window_scene_geometry_preferences.contains_key(&handle) {
+            Some("UIWindowSceneGeometryPreferences")
         } else if w.scene_activation_request_options.contains_key(&handle) {
             Some("UISceneActivationRequestOptions")
         } else if w.scene_closure_confirmations.contains_key(&handle) {

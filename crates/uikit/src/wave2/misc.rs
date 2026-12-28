@@ -18932,6 +18932,140 @@ fn window_scene_geometry_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: 
     Some(Ok(result))
 }
 
+fn window_scene_geometry_preferences_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 386. Base
+    // preferences held real; no
+    // geometry change faked.
+    let _ = args;
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.window_scene_geometry_preferences.insert(handle, WindowSceneGeometryPreferencesState::default());
+            DispatchValue::Object(handle)
+        }
+        "description" => DispatchValue::Text(
+            "<UIWindowSceneGeometryPreferences>".to_string()),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn window_scene_geometry_preferences_ios_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 387. Interface
+    // orientations mask held real;
+    // no geometry change faked.
+    let state = rt.wave2.window_scene_geometry_preferences_ios.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.window_scene_geometry_preferences_ios.insert(handle, WindowSceneGeometryPreferencesIOSState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithInterfaceOrientations:" => {
+            rt.wave2.window_scene_geometry_preferences_ios.insert(handle,
+                WindowSceneGeometryPreferencesIOSState { interface_orientations: int_arg(args, 0) });
+            DispatchValue::Object(handle)
+        }
+        "interfaceOrientations" => {
+            DispatchValue::Int(state.interface_orientations as u64)
+        }
+        "setInterfaceOrientations:" => {
+            if let Some(s) = rt.wave2.window_scene_geometry_preferences_ios.get_mut(&handle) {
+                s.interface_orientations = int_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "description" => DispatchValue::Text(format!(
+            "<UIWindowSceneGeometryPreferencesIOS: interfaceOrientations={}>",
+            state.interface_orientations)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn window_scene_geometry_preferences_mac_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 388. System
+    // frame held real; no geometry
+    // change faked.
+    let state = rt.wave2.window_scene_geometry_preferences_mac.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.window_scene_geometry_preferences_mac.insert(handle, WindowSceneGeometryPreferencesMacState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithSystemFrame:" => {
+            rt.wave2.window_scene_geometry_preferences_mac.insert(handle,
+                WindowSceneGeometryPreferencesMacState { system_frame: rect_arg(args, 0) });
+            DispatchValue::Object(handle)
+        }
+        "systemFrame" => DispatchValue::Rect(state.system_frame),
+        "setSystemFrame:" => {
+            if let Some(s) = rt.wave2.window_scene_geometry_preferences_mac.get_mut(&handle) {
+                s.system_frame = rect_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "description" => DispatchValue::Text(format!(
+            "<UIWindowSceneGeometryPreferencesMac: systemFrame={}x{}>",
+            state.system_frame.width(), state.system_frame.height())),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn writing_tools_coordinator_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 389. Delegate
+    // and behavior held real; no
+    // writing tools session faked.
+    let state = rt.wave2.writing_tools_coordinators.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.writing_tools_coordinators.insert(handle, WritingToolsCoordinatorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithDelegate:" => {
+            rt.wave2.writing_tools_coordinators.insert(handle,
+                WritingToolsCoordinatorState { delegate: object_arg(args, 0), ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            if let Some(s) = rt.wave2.writing_tools_coordinators.get_mut(&handle) {
+                s.delegate = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "behavior" => DispatchValue::Int(state.behavior as u64),
+        "setBehavior:" => {
+            if let Some(s) = rt.wave2.writing_tools_coordinators.get_mut(&handle) {
+                s.behavior = int_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "preferredBehavior" => DispatchValue::Int(state.preferred_behavior as u64),
+        "setPreferredBehavior:" => {
+            if let Some(s) = rt.wave2.writing_tools_coordinators.get_mut(&handle) {
+                s.preferred_behavior = int_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "includesTextListMarkers" => {
+            DispatchValue::Int(i64::from(state.includes_text_list_markers) as u64)
+        }
+        "setIncludesTextListMarkers:" => {
+            if let Some(s) = rt.wave2.writing_tools_coordinators.get_mut(&handle) {
+                s.includes_text_list_markers = bool_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "state" => DispatchValue::Int(0),
+        "isWritingToolsAvailable" => DispatchValue::Int(0),
+        "stopWritingTools" => DispatchValue::Void,
+        "description" => DispatchValue::Text(format!(
+            "<UIWritingToolsCoordinator: behavior={}>", state.behavior)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -21580,6 +21714,30 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(WindowSceneGeometryState::default);
     }
+    if rt.class_inherits(class_name, "UIWritingToolsCoordinator") {
+        rt.wave2
+            .writing_tools_coordinators
+            .entry(handle)
+            .or_insert_with(WritingToolsCoordinatorState::default);
+    }
+    if rt.class_inherits(class_name, "UIWindowSceneGeometryPreferencesMac") {
+        rt.wave2
+            .window_scene_geometry_preferences_mac
+            .entry(handle)
+            .or_insert_with(WindowSceneGeometryPreferencesMacState::default);
+    }
+    if rt.class_inherits(class_name, "UIWindowSceneGeometryPreferencesIOS") {
+        rt.wave2
+            .window_scene_geometry_preferences_ios
+            .entry(handle)
+            .or_insert_with(WindowSceneGeometryPreferencesIOSState::default);
+    }
+    if rt.class_inherits(class_name, "UIWindowSceneGeometryPreferences") {
+        rt.wave2
+            .window_scene_geometry_preferences
+            .entry(handle)
+            .or_insert_with(WindowSceneGeometryPreferencesState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -23654,6 +23812,26 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.writing_tools_coordinators.contains_key(&object) {
+        if let Some(result) = writing_tools_coordinator_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_geometry_preferences_mac.contains_key(&object) {
+        if let Some(result) = window_scene_geometry_preferences_mac_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_geometry_preferences_ios.contains_key(&object) {
+        if let Some(result) = window_scene_geometry_preferences_ios_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_geometry_preferences.contains_key(&object) {
+        if let Some(result) = window_scene_geometry_preferences_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     if rt.wave2.scene_activation_request_options.contains_key(&object) {
         if let Some(result) = scene_activation_options_dispatch(rt, object, selector, args) {
             return Some(result);
@@ -24445,6 +24623,24 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.window_scene_geometries.contains_key(&object) {
         return window_scene_geometry_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.writing_tools_coordinators.contains_key(&object) {
+        if let Some(result) = writing_tools_coordinator_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_geometry_preferences_mac.contains_key(&object) {
+        if let Some(result) = window_scene_geometry_preferences_mac_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_geometry_preferences_ios.contains_key(&object) {
+        if let Some(result) = window_scene_geometry_preferences_ios_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_geometry_preferences.contains_key(&object) {
+        return window_scene_geometry_preferences_dispatch(rt, object, selector, args);
     }
     if rt.wave2.scene_activation_request_options.contains_key(&object) {
         return scene_activation_options_dispatch(rt, object, selector, args);
@@ -28953,6 +29149,44 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("initWithCoder:", "@@:@"),
             ("interfaceOrientation", "q@:"),
             ("systemFrame", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("description", "@@:"),
+        ],
+        "UIWindowSceneGeometryPreferences" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("description", "@@:"),
+        ],
+        "UIWindowSceneGeometryPreferencesIOS" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithInterfaceOrientations:", "@@:q"),
+            ("interfaceOrientations", "q@:"),
+            ("setInterfaceOrientations:", "v@:q"),
+            ("description", "@@:"),
+        ],
+        "UIWindowSceneGeometryPreferencesMac" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithSystemFrame:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("systemFrame", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("setSystemFrame:", "v@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("description", "@@:"),
+        ],
+        "UIWritingToolsCoordinator" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithDelegate:", "@@:@"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("behavior", "q@:"),
+            ("setBehavior:", "v@:q"),
+            ("preferredBehavior", "q@:"),
+            ("setPreferredBehavior:", "v@:q"),
+            ("includesTextListMarkers", "B@:"),
+            ("setIncludesTextListMarkers:", "v@:B"),
+            ("state", "q@:"),
+            ("isWritingToolsAvailable", "B@:"),
+            ("stopWritingTools", "v@:"),
             ("description", "@@:"),
         ],
         "UIEvent" => vec![

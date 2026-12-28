@@ -26647,3 +26647,152 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         (long)_interfaceOrientation];
 }
 @end
+
+@implementation UIWindowSceneGeometryPreferences
+// Base preferences held real; no
+// geometry change faked.
+- (id)init {
+    return [super init];
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)description {
+    return @"<UIWindowSceneGeometryPreferences>";
+}
+@end
+
+@implementation UIWindowSceneGeometryPreferencesIOS
+// Interface orientations mask
+// held real; no geometry change
+// faked.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _interfaceOrientations = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)initWithInterfaceOrientations:(NSInteger)orientations {
+    self = [super init];
+    if (self) {
+        _interfaceOrientations = orientations;
+    }
+    return self;
+}
+- (NSInteger)interfaceOrientations {
+    return _interfaceOrientations;
+}
+- (void)setInterfaceOrientations:(NSInteger)orientations {
+    _interfaceOrientations = orientations;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIWindowSceneGeometryPreferencesIOS: interfaceOrientations=%ld>",
+        (long)_interfaceOrientations];
+}
+@end
+
+@implementation UIWindowSceneGeometryPreferencesMac
+// System frame held real; no
+// geometry change faked.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _systemFrame = CGRectMake(0, 0, 0, 0);
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)initWithSystemFrame:(CGRect)frame {
+    self = [super init];
+    if (self) {
+        _systemFrame = frame;
+    }
+    return self;
+}
+- (CGRect)systemFrame {
+    return _systemFrame;
+}
+- (void)setSystemFrame:(CGRect)frame {
+    _systemFrame = frame;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIWindowSceneGeometryPreferencesMac: systemFrame=%gx%g>",
+        _systemFrame.size.width, _systemFrame.size.height];
+}
+@end
+
+@implementation UIWritingToolsCoordinator
+// Delegate and behavior held
+// real; no writing tools
+// session faked, availability
+// honestly unavailable.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _delegate = nil;
+        _behavior = 0;
+        _preferredBehavior = 0;
+        _includesTextListMarkers = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)initWithDelegate:(id)delegate {
+    self = [self init];
+    if (self) {
+        _delegate = delegate;
+    }
+    return self;
+}
+- (id)delegate {
+    return _delegate;
+}
+- (void)setDelegate:(id)delegate {
+    _delegate = delegate;
+}
+- (NSInteger)behavior {
+    return _behavior;
+}
+- (void)setBehavior:(NSInteger)behavior {
+    _behavior = behavior;
+}
+- (NSInteger)preferredBehavior {
+    return _preferredBehavior;
+}
+- (void)setPreferredBehavior:(NSInteger)behavior {
+    _preferredBehavior = behavior;
+}
+- (BOOL)includesTextListMarkers {
+    return _includesTextListMarkers;
+}
+- (void)setIncludesTextListMarkers:(BOOL)includes {
+    _includesTextListMarkers = includes;
+}
+- (NSInteger)state {
+    return 0;
+}
+- (BOOL)isWritingToolsAvailable {
+    return NO;
+}
+- (void)stopWritingTools {
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIWritingToolsCoordinator: behavior=%ld>",
+        (long)_behavior];
+}
+@end

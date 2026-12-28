@@ -3942,6 +3942,10 @@ impl UIKitRuntime {
             ("UIWindowSceneDestructionRequestOptions", Some("UISceneDestructionRequestOptions")),
             ("UIWindowSceneDragInteraction", Some("NSObject")),
             ("UIWindowSceneGeometry", Some("NSObject")),
+            ("UIWindowSceneGeometryPreferences", Some("NSObject")),
+            ("UIWindowSceneGeometryPreferencesIOS", Some("UIWindowSceneGeometryPreferences")),
+            ("UIWindowSceneGeometryPreferencesMac", Some("UIWindowSceneGeometryPreferences")),
+            ("UIWritingToolsCoordinator", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19359,6 +19363,120 @@ mod tests {
 
 
 
+
+
+    #[test]
+    fn window_scene_geometry_preferences_mac_and_writing_tools_coordinator_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let mac = "UIWindowSceneGeometryPreferencesMac";
+        let coord = "UIWritingToolsCoordinator";
+
+        let a = rt.alloc_aux(mac);
+        rt.setup_aux_state(a, mac);
+        send(&mut rt, mac, "init", a, &[]);
+        assert_eq!(send(&mut rt, mac, "systemFrame", a, &[]),
+            DispatchValue::Rect(CGRect::new(0.0, 0.0, 0.0, 0.0)));
+        send(&mut rt, mac, "setSystemFrame:", a,
+            &[DispatchArg::Rect(CGRect::new(10.0, 20.0, 800.0, 600.0))]);
+        assert_eq!(send(&mut rt, mac, "systemFrame", a, &[]),
+            DispatchValue::Rect(CGRect::new(10.0, 20.0, 800.0, 600.0)));
+        let b = rt.alloc_aux(mac);
+        rt.setup_aux_state(b, mac);
+        send(&mut rt, mac, "initWithSystemFrame:", b,
+            &[DispatchArg::Rect(CGRect::new(0.0, 0.0, 1024.0, 768.0))]);
+        assert_eq!(send(&mut rt, mac, "systemFrame", b, &[]),
+            DispatchValue::Rect(CGRect::new(0.0, 0.0, 1024.0, 768.0)));
+        match send(&mut rt, mac, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIWindowSceneGeometryPreferencesMac"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+
+        let c = rt.alloc_aux(coord);
+        rt.setup_aux_state(c, coord);
+        send(&mut rt, coord, "init", c, &[]);
+        assert_eq!(send(&mut rt, coord, "delegate", c, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, coord, "behavior", c, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, coord, "isWritingToolsAvailable", c, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, coord, "state", c, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, coord, "setDelegate:", c, &[DispatchArg::Object(4242)]);
+        assert_eq!(send(&mut rt, coord, "delegate", c, &[]),
+            DispatchValue::Object(4242));
+        send(&mut rt, coord, "setBehavior:", c, &[DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, coord, "behavior", c, &[]),
+            DispatchValue::Int(2));
+        send(&mut rt, coord, "setPreferredBehavior:", c,
+            &[DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, coord, "preferredBehavior", c, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, coord, "setIncludesTextListMarkers:", c,
+            &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, coord, "includesTextListMarkers", c, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, coord, "stopWritingTools", c, &[]);
+        let d = rt.alloc_aux(coord);
+        rt.setup_aux_state(d, coord);
+        send(&mut rt, coord, "initWithDelegate:", d,
+            &[DispatchArg::Object(777)]);
+        assert_eq!(send(&mut rt, coord, "delegate", d, &[]),
+            DispatchValue::Object(777));
+        match send(&mut rt, coord, "description", c, &[]) {
+            DispatchValue::Text(t) => assert!(
+                t.contains("UIWritingToolsCoordinator"), "{t}"),
+            other => panic!("description {other:?}"),
+        }
+        assert!(rt.dispatch_value(mac, "interfaceOrientations", a, &[]).is_err());
+        assert!(rt.dispatch_value(coord, "systemFrame", c, &[]).is_err());
+    }
+
+    #[test]
+    fn window_scene_geometry_preferences_and_ios_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let pref = "UIWindowSceneGeometryPreferences";
+        let ios = "UIWindowSceneGeometryPreferencesIOS";
+
+        let a = rt.alloc_aux(pref);
+        rt.setup_aux_state(a, pref);
+        assert_eq!(send(&mut rt, pref, "init", a, &[]), DispatchValue::Object(a));
+        match send(&mut rt, pref, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIWindowSceneGeometryPreferences"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+
+        let b = rt.alloc_aux(ios);
+        rt.setup_aux_state(b, ios);
+        send(&mut rt, ios, "init", b, &[]);
+        assert_eq!(send(&mut rt, ios, "interfaceOrientations", b, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, ios, "setInterfaceOrientations:", b,
+            &[DispatchArg::Int(30)]);
+        assert_eq!(send(&mut rt, ios, "interfaceOrientations", b, &[]),
+            DispatchValue::Int(30));
+        let c = rt.alloc_aux(ios);
+        rt.setup_aux_state(c, ios);
+        send(&mut rt, ios, "initWithInterfaceOrientations:", c,
+            &[DispatchArg::Int(24)]);
+        assert_eq!(send(&mut rt, ios, "interfaceOrientations", c, &[]),
+            DispatchValue::Int(24));
+        match send(&mut rt, ios, "description", b, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIWindowSceneGeometryPreferencesIOS"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert!(rt.dispatch_value(pref, "interfaceOrientations", a, &[]).is_err());
+        assert!(rt.dispatch_value(ios, "systemFrame", b, &[]).is_err());
+    }
 
     #[test]
     fn window_scene_drag_interaction_and_geometry_hold_real_values() {
