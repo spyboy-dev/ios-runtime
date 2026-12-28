@@ -6466,7 +6466,22 @@ pub mod libsys_fn {
     pub const OPENDEV: u32 = 2436;
     pub const OPENPTY: u32 = 2437;
     pub const OPENX_NP: u32 = 2438;
-    pub const LAST: u32 = 2438;
+    // Next named family in registry
+    // order past openx_np,
+    // re-verified registry-only and
+    // unwired: panic, panic_init,
+    // pause, pclose, perror,
+    // pfctlinput (pathconf between
+    // them is already wired,
+    // skipped). Handlers follow
+    // next; nothing faked.
+    pub const PANIC: u32 = 2439;
+    pub const PANIC_INIT: u32 = 2440;
+    pub const PAUSE: u32 = 2441;
+    pub const PCLOSE: u32 = 2442;
+    pub const PERROR: u32 = 2443;
+    pub const PFCTLINPUT: u32 = 2444;
+    pub const LAST: u32 = 2444;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8258,6 +8273,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_opendev" => f::OPENDEV,
         "_openpty" => f::OPENPTY,
         "_openx_np" => f::OPENX_NP,
+        "_panic" => f::PANIC,
+        "_panic_init" => f::PANIC_INIT,
+        "_pause" => f::PAUSE,
+        "_pclose" => f::PCLOSE,
+        "_perror" => f::PERROR,
+        "_pfctlinput" => f::PFCTLINPUT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
