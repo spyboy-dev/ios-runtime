@@ -263,3 +263,53 @@
         @"<VNPoint: x=%f y=%f>", _x, _y];
 }
 @end
+
+@implementation VNRecognizedText
+// Confidence and candidate count held real as set;
+// no text is recognized or faked.
+- (id)init {
+    self = [super init];
+    if (self) { _confidence = 0; _candidateCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)confidence { return _confidence; }
+- (void)setConfidence:(double)confidence {
+    _confidence = confidence;
+}
+- (NSUInteger)candidateCount { return _candidateCount; }
+- (void)setCandidateCount:(NSUInteger)count {
+    _candidateCount = count;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNRecognizedText: confidence=%f>", _confidence];
+}
+@end
+
+@implementation VNRequest
+// Revision and cancel count held real as set/called;
+// no request is performed or faked.
+- (id)init {
+    self = [super init];
+    if (self) { _revision = 0; _cancelCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)revision { return _revision; }
+- (void)setRevision:(NSInteger)revision {
+    _revision = revision;
+}
+- (NSUInteger)cancelCount { return _cancelCount; }
+- (void)cancel { _cancelCount++; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNRequest: revision=%ld>", (long)_revision];
+}
+@end

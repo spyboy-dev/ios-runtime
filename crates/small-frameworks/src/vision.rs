@@ -259,6 +259,63 @@ impl VNPoint {
     }
 }
 
+
+/// A `VNRecognizedText`: confidence and candidate
+/// count held real as set. No text is recognized.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VNRecognizedText {
+    confidence: f64,
+    candidate_count: usize,
+}
+
+impl VNRecognizedText {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_confidence(&mut self, confidence: f64) {
+        self.confidence = confidence;
+    }
+    pub fn confidence(&self) -> f64 { self.confidence }
+    pub fn set_candidate_count(&mut self, count: usize) {
+        self.candidate_count = count;
+    }
+    pub fn candidate_count(&self) -> usize {
+        self.candidate_count
+    }
+    pub fn description(&self) -> String {
+        format!(
+            "<VNRecognizedText: confidence={}>",
+            self.confidence
+        )
+    }
+}
+
+/// A `VNRequest`: revision and cancel count held
+/// real as set/called. No request is performed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VNRequest {
+    revision: i64,
+    cancel_count: usize,
+}
+
+impl VNRequest {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_revision(&mut self, revision: i64) {
+        self.revision = revision;
+    }
+    pub fn revision(&self) -> i64 { self.revision }
+    pub fn cancel_count(&self) -> usize {
+        self.cancel_count
+    }
+    pub fn cancel(&mut self) {
+        self.cancel_count += 1;
+    }
+    pub fn description(&self) -> String {
+        format!(
+            "<VNRequest: revision={}>",
+            self.revision
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -365,5 +422,28 @@ mod tests {
         assert_eq!(point.y(), 4.0);
         assert_eq!(point.magnitude_squared(), 25.0);
         assert!(point.description().contains("VNPoint"));
+    }
+
+    #[test]
+    fn recognized_text_and_request_hold_real_values() {
+        let mut text = VNRecognizedText::new();
+        assert_eq!(text.confidence(), 0.0);
+        assert_eq!(text.candidate_count(), 0);
+        text.set_confidence(0.5);
+        text.set_candidate_count(3);
+        assert_eq!(text.confidence(), 0.5);
+        assert_eq!(text.candidate_count(), 3);
+        assert!(text
+            .description()
+            .contains("VNRecognizedText"));
+
+        let mut request = VNRequest::new();
+        assert_eq!(request.revision(), 0);
+        assert_eq!(request.cancel_count(), 0);
+        request.set_revision(1);
+        assert_eq!(request.revision(), 1);
+        request.cancel();
+        assert_eq!(request.cancel_count(), 1);
+        assert!(request.description().contains("VNRequest"));
     }
 }

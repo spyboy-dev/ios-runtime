@@ -43,7 +43,7 @@ pub use uniform_type::UTType;
 pub use vision::{
     VNCircle, VNContour, VNCoreMLModel, VNFaceLandmarkRegion, VNFaceLandmarks,
     VNGeometryUtils, VNImageRequestHandler, VNObservation,
-    VNPoint,
+    VNPoint, VNRecognizedText, VNRequest,
 };
 pub use video_subscriber::{
     VSUserAccountManager,

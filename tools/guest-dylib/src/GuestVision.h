@@ -146,4 +146,32 @@
 - (NSString *)description;
 @end
 
+@interface VNRecognizedText : NSObject {
+@public
+    double _confidence;
+    NSUInteger _candidateCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)confidence;
+- (void)setConfidence:(double)confidence;
+- (NSUInteger)candidateCount;
+- (void)setCandidateCount:(NSUInteger)count;
+- (NSString *)description;
+@end
+
+@interface VNRequest : NSObject {
+@public
+    NSInteger _revision;
+    NSUInteger _cancelCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)revision;
+- (void)setRevision:(NSInteger)revision;
+- (NSUInteger)cancelCount;
+- (void)cancel;
+- (NSString *)description;
+@end
+
 #endif
