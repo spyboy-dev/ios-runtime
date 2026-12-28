@@ -744,3 +744,5 @@ build_one notificationactionicon GateNotificationActionIconApp com.example.gate.
 build_one notificationattachment GateNotificationAttachmentApp com.example.gate.notificationattachment arm64 "-framework UserNotifications"
 build_one notificationattributedmessagecontext GateNotificationAttributedMessageContextApp com.example.gate.notificationattributedmessagecontext arm64 "-framework UserNotifications"
 build_one notificationcategory GateNotificationCategoryApp com.example.gate.notificationcategory arm64 "-framework UserNotifications"
+build_one notificationrequest GateNotificationRequestApp com.example.gate.notificationrequest arm64 "-framework UserNotifications"
+build_one notificationresponse GateNotificationResponseApp com.example.gate.notificationresponse arm64 "-framework UserNotifications"

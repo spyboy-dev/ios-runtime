@@ -223,4 +223,38 @@ hiddenPreviewsBodyPlaceholder:(NSString *)placeholder
 - (NSString *)description;
 @end
 
+@interface UNNotificationRequest : NSObject {
+@public
+    NSString *_identifier;
+    UNNotificationContent *_content;
+    UNNotificationTrigger *_trigger;
+}
++ (UNNotificationRequest *)
+    requestWithIdentifier:(NSString *)identifier
+                  content:(UNNotificationContent *)content
+                  trigger:(UNNotificationTrigger *)trigger;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithIdentifier:(NSString *)identifier
+                 content:(UNNotificationContent *)content
+                 trigger:(UNNotificationTrigger *)trigger;
+- (NSString *)identifier;
+- (UNNotificationContent *)content;
+- (UNNotificationTrigger *)trigger;
+- (NSString *)description;
+@end
+
+@interface UNNotificationResponse : NSObject {
+@public
+    UNNotification *_notification;
+    NSString *_actionIdentifier;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (UNNotification *)notification;
+- (NSString *)actionIdentifier;
+- (id)targetScene;
+- (NSString *)description;
+@end
+
 #endif

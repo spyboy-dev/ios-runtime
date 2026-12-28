@@ -464,6 +464,89 @@ impl UNNotificationCategory {
     }
 }
 
+
+/// A `UNNotificationRequest`: identifier, content snapshot
+/// and trigger repeats flag held real when present. No
+/// request is scheduled or delivered.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UNNotificationRequest {
+    identifier: String,
+    content: Option<UNNotificationContent>,
+    trigger_repeats: Option<bool>,
+}
+
+impl UNNotificationRequest {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn with_identifier_content_trigger(
+        identifier: &str,
+        content: Option<UNNotificationContent>,
+        trigger_repeats: Option<bool>,
+    ) -> Self {
+        Self {
+            identifier: identifier.to_string(),
+            content,
+            trigger_repeats,
+        }
+    }
+
+    pub fn identifier(&self) -> &str { &self.identifier }
+    pub fn content(&self) -> Option<&UNNotificationContent> {
+        self.content.as_ref()
+    }
+    pub fn trigger_repeats(&self) -> Option<bool> {
+        self.trigger_repeats
+    }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNNotificationRequest: identifier={} trigger_repeats={:?}>",
+            self.identifier, self.trigger_repeats
+        )
+    }
+}
+
+/// A `UNNotificationResponse`: the notification's request
+/// identifier and the action identifier held real when
+/// present. A fresh value has neither, no target scene is
+/// invented, and no response is delivered.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UNNotificationResponse {
+    notification_request_identifier: Option<String>,
+    action_identifier: Option<String>,
+}
+
+impl UNNotificationResponse {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn with_notification_and_action(
+        notification_request_identifier: Option<&str>,
+        action_identifier: Option<&str>,
+    ) -> Self {
+        Self {
+            notification_request_identifier:
+                notification_request_identifier.map(str::to_string),
+            action_identifier: action_identifier.map(str::to_string),
+        }
+    }
+
+    pub fn notification_request_identifier(&self) -> Option<&str> {
+        self.notification_request_identifier.as_deref()
+    }
+    pub fn action_identifier(&self) -> Option<&str> {
+        self.action_identifier.as_deref()
+    }
+    pub fn target_scene(&self) -> Option<&str> { None }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNNotificationResponse: notification={:?} action={:?}>",
+            self.notification_request_identifier,
+            self.action_identifier
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -615,5 +698,33 @@ mod tests {
         assert_eq!(empty.identifier(), "");
         assert!(empty.action_identifiers().is_empty());
         assert_eq!(empty.options(), 0);
+    }
+
+    #[test]
+    fn notification_request_and_response_hold_real_values() {
+        let mut mutable = UNMutableNotificationContent::new();
+        mutable.set_title("Hi");
+        let request = UNNotificationRequest::with_identifier_content_trigger(
+            "req-1", Some(mutable.snapshot()), Some(true),
+        );
+        assert_eq!(request.identifier(), "req-1");
+        assert_eq!(request.content().map(|c| c.title()), Some("Hi"));
+        assert_eq!(request.trigger_repeats(), Some(true));
+        assert!(request.description().contains("UNNotificationRequest"));
+        let empty = UNNotificationRequest::new();
+        assert_eq!(empty.identifier(), "");
+        assert!(empty.content().is_none());
+        assert_eq!(empty.trigger_repeats(), None);
+
+        let response = UNNotificationResponse::with_notification_and_action(
+            Some("req-1"), Some("reply"),
+        );
+        assert_eq!(response.notification_request_identifier(), Some("req-1"));
+        assert_eq!(response.action_identifier(), Some("reply"));
+        assert_eq!(response.target_scene(), None);
+        assert!(response.description().contains("UNNotificationResponse"));
+        let fresh = UNNotificationResponse::new();
+        assert_eq!(fresh.notification_request_identifier(), None);
+        assert_eq!(fresh.action_identifier(), None);
     }
 }

@@ -38,7 +38,8 @@ pub use user_notifications::{
     UNNotification, UNNotificationAction, UNNotificationActionIcon,
     UNNotificationAttachment,
     UNNotificationAttributedMessageContext, UNNotificationCategory,
-    UNNotificationContent,
+    UNNotificationContent, UNNotificationRequest,
+    UNNotificationResponse,
     UNNotificationTrigger,
 };
 pub use visits::{CLVisit, CLVisitMonitor};

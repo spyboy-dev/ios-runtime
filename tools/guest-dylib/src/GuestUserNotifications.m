@@ -399,3 +399,74 @@ hiddenPreviewsBodyPlaceholder:(NSString *)placeholder
         _identifier, (unsigned long)_options];
 }
 @end
+
+@implementation UNNotificationRequest
+// Identifier, content and trigger held real as supplied;
+// no request is scheduled or delivered.
++ (UNNotificationRequest *)
+    requestWithIdentifier:(NSString *)identifier
+                  content:(UNNotificationContent *)content
+                  trigger:(UNNotificationTrigger *)trigger {
+    return [[UNNotificationRequest alloc]
+        initWithIdentifier:identifier content:content
+        trigger:trigger];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _identifier = @"";
+        _content = nil;
+        _trigger = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)initWithIdentifier:(NSString *)identifier
+                 content:(UNNotificationContent *)content
+                 trigger:(UNNotificationTrigger *)trigger {
+    self = [super init];
+    if (self) {
+        _identifier = identifier;
+        _content = content;
+        _trigger = trigger;
+    }
+    return self;
+}
+- (NSString *)identifier { return _identifier; }
+- (UNNotificationContent *)content { return _content; }
+- (UNNotificationTrigger *)trigger { return _trigger; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UNNotificationRequest: identifier=%@ content=%@ trigger=%@>",
+        _identifier, _content, _trigger];
+}
+@end
+
+@implementation UNNotificationResponse
+// A response is created by the system on delivery; a
+// fresh value honestly has no notification, action or
+// target scene, and none is invented.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _notification = nil;
+        _actionIdentifier = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (UNNotification *)notification { return _notification; }
+- (NSString *)actionIdentifier { return _actionIdentifier; }
+- (id)targetScene { return nil; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UNNotificationResponse: notification=%@ action=%@>",
+        _notification, _actionIdentifier];
+}
+@end
