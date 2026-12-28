@@ -868,6 +868,91 @@ impl UNTextInputNotificationResponse {
     }
 }
 
+/// A `UNTimeIntervalNotificationTrigger`: interval and
+/// repeats held real as supplied. No notification is
+/// scheduled and no next trigger date is faked.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct UNTimeIntervalNotificationTrigger {
+    trigger: UNNotificationTrigger,
+    time_interval: f64,
+}
+
+impl UNTimeIntervalNotificationTrigger {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn with_time_interval(time_interval: f64, repeats: bool) -> Self {
+        Self {
+            trigger: UNNotificationTrigger { repeats },
+            time_interval,
+        }
+    }
+
+    pub fn repeats(&self) -> bool { self.trigger.repeats() }
+    pub fn time_interval(&self) -> f64 { self.time_interval }
+
+    /// No clock or scheduler is wired here, so no next
+    /// fire date is invented.
+    pub fn next_trigger_date(&self) -> Option<f64> { None }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNTimeIntervalNotificationTrigger: \
+             interval={} repeats={}>",
+            self.time_interval,
+            self.repeats()
+        )
+    }
+}
+
+/// A `UNUserNotificationCenter`: delegate presence,
+/// category identifiers and badge count held real as
+/// supplied. Nothing is scheduled, delivered or
+/// authorized; pending and delivered stay honestly
+/// empty and content extensions are not supported.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UNUserNotificationCenter {
+    delegate_present: bool,
+    category_identifiers: Vec<String>,
+    badge_count: i64,
+}
+
+impl UNUserNotificationCenter {
+    pub fn new() -> Self { Self::default() }
+    pub fn current() -> Self { Self::default() }
+
+    pub fn set_delegate_present(&mut self, present: bool) {
+        self.delegate_present = present;
+    }
+    pub fn delegate_present(&self) -> bool { self.delegate_present }
+
+    pub fn set_category_identifiers(&mut self, ids: &[&str]) {
+        self.category_identifiers =
+            ids.iter().map(|s| s.to_string()).collect();
+    }
+    pub fn category_identifiers(&self) -> &[String] {
+        &self.category_identifiers
+    }
+
+    pub fn set_badge_count(&mut self, count: i64) {
+        self.badge_count = count;
+    }
+    pub fn badge_count(&self) -> i64 { self.badge_count }
+
+    pub fn supports_content_extensions(&self) -> bool { false }
+    pub fn pending_count(&self) -> usize { 0 }
+    pub fn delivered_count(&self) -> usize { 0 }
+    pub fn authorization_granted(&self) -> bool { false }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNUserNotificationCenter: categories={} \
+             badge={}>",
+            self.category_identifiers.len(),
+            self.badge_count
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1154,5 +1239,41 @@ mod tests {
         assert_eq!(fresh.notification_request_identifier(), None);
         assert_eq!(fresh.action_identifier(), None);
         assert_eq!(fresh.user_text(), None);
+    }
+
+    #[test]
+    fn time_interval_trigger_and_user_center_hold_real_values() {
+        let trigger =
+            UNTimeIntervalNotificationTrigger::with_time_interval(90.0, true);
+        assert_eq!(trigger.time_interval(), 90.0);
+        assert!(trigger.repeats());
+        assert_eq!(trigger.next_trigger_date(), None);
+        assert!(trigger
+            .description()
+            .contains("UNTimeIntervalNotificationTrigger"));
+        let fresh = UNTimeIntervalNotificationTrigger::new();
+        assert_eq!(fresh.time_interval(), 0.0);
+        assert!(!fresh.repeats());
+
+        let mut center = UNUserNotificationCenter::current();
+        assert!(!center.delegate_present());
+        assert!(center.category_identifiers().is_empty());
+        assert_eq!(center.badge_count(), 0);
+        assert!(!center.supports_content_extensions());
+        assert_eq!(center.pending_count(), 0);
+        assert_eq!(center.delivered_count(), 0);
+        assert!(!center.authorization_granted());
+        center.set_delegate_present(true);
+        center.set_category_identifiers(&["alarm", "reply"]);
+        center.set_badge_count(3);
+        assert!(center.delegate_present());
+        assert_eq!(
+            center.category_identifiers(),
+            ["alarm".to_string(), "reply".to_string()]
+        );
+        assert_eq!(center.badge_count(), 3);
+        assert!(center
+            .description()
+            .contains("UNUserNotificationCenter"));
     }
 }

@@ -392,4 +392,56 @@ textInputPlaceholder:(NSString *)textInputPlaceholder;
 - (NSString *)description;
 @end
 
+@interface UNTimeIntervalNotificationTrigger
+    : UNNotificationTrigger {
+@public
+    double _timeInterval;
+}
++ (UNTimeIntervalNotificationTrigger *)
+    triggerWithTimeInterval:(double)timeInterval
+                    repeats:(BOOL)repeats;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTimeInterval:(double)timeInterval
+                   repeats:(BOOL)repeats;
+- (double)timeInterval;
+- (NSDate *)nextTriggerDate;
+- (NSString *)description;
+@end
+
+@class NSSet;
+
+@interface UNUserNotificationCenter : NSObject {
+@public
+    id _delegate;
+    NSSet *_categories;
+    NSInteger _badgeCount;
+}
++ (UNUserNotificationCenter *)currentNotificationCenter;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (void)setNotificationCategories:(NSSet *)categories;
+- (NSSet *)notificationCategories;
+- (BOOL)supportsContentExtensions;
+- (NSInteger)badgeCount;
+- (void)setBadgeCount:(NSInteger)count
+    withCompletionHandler:(void (^)(id error))handler;
+- (void)requestAuthorizationWithOptions:(NSUInteger)options
+    completionHandler:
+        (void (^)(BOOL granted, id error))handler;
+- (void)getNotificationSettingsWithCompletionHandler:
+    (void (^)(UNNotificationSettings *settings))handler;
+- (void)getPendingNotificationRequestsWithCompletionHandler:
+    (void (^)(NSArray *requests))handler;
+- (void)getDeliveredNotificationsWithCompletionHandler:
+    (void (^)(NSArray *notifications))handler;
+- (void)getNotificationCategoriesWithCompletionHandler:
+    (void (^)(NSSet *categories))handler;
+- (void)removeAllPendingNotificationRequests;
+- (void)removeAllDeliveredNotifications;
+- (NSString *)description;
+@end
+
 #endif

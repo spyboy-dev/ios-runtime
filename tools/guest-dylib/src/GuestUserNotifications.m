@@ -766,3 +766,114 @@ textInputPlaceholder:(NSString *)textInputPlaceholder {
         _actionIdentifier, _userText];
 }
 @end
+
+@implementation UNTimeIntervalNotificationTrigger
+// Interval and repeats held real as supplied; no
+// notification is scheduled and no next trigger date
+// is faked.
++ (UNTimeIntervalNotificationTrigger *)
+    triggerWithTimeInterval:(double)timeInterval
+                    repeats:(BOOL)repeats {
+    return [[UNTimeIntervalNotificationTrigger alloc]
+        initWithTimeInterval:timeInterval repeats:repeats];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _timeInterval = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)initWithTimeInterval:(double)timeInterval
+                   repeats:(BOOL)repeats {
+    self = [super init];
+    if (self) {
+        _timeInterval = timeInterval;
+        _repeats = repeats;
+    }
+    return self;
+}
+- (double)timeInterval { return _timeInterval; }
+- (NSDate *)nextTriggerDate { return nil; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UNTimeIntervalNotificationTrigger: "
+        @"interval=%f repeats=%d>",
+        _timeInterval, (int)_repeats];
+}
+@end
+
+@implementation UNUserNotificationCenter
+// Delegate, categories and badge count held real as
+// supplied. Nothing is scheduled, delivered or
+// authorized; pending and delivered stay honestly
+// empty and authorization answers not granted.
++ (UNUserNotificationCenter *)currentNotificationCenter {
+    static UNUserNotificationCenter *center = nil;
+    if (!center) {
+        center = [[UNUserNotificationCenter alloc] init];
+    }
+    return center;
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _delegate = nil;
+        _categories = nil;
+        _badgeCount = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate { _delegate = delegate; }
+- (void)setNotificationCategories:(NSSet *)categories {
+    _categories = categories;
+}
+- (NSSet *)notificationCategories { return _categories; }
+- (BOOL)supportsContentExtensions { return NO; }
+- (NSInteger)badgeCount { return _badgeCount; }
+- (void)setBadgeCount:(NSInteger)count
+    withCompletionHandler:(void (^)(id error))handler {
+    _badgeCount = count;
+    if (handler) handler(nil);
+}
+- (void)requestAuthorizationWithOptions:(NSUInteger)options
+    completionHandler:
+        (void (^)(BOOL granted, id error))handler {
+    (void)options;
+    if (handler) handler(NO, nil);
+}
+- (void)getNotificationSettingsWithCompletionHandler:
+    (void (^)(UNNotificationSettings *settings))handler {
+    if (handler) {
+        handler([[UNNotificationSettings alloc] init]);
+    }
+}
+- (void)getPendingNotificationRequestsWithCompletionHandler:
+    (void (^)(NSArray *requests))handler {
+    if (handler) handler([NSArray array]);
+}
+- (void)getDeliveredNotificationsWithCompletionHandler:
+    (void (^)(NSArray *notifications))handler {
+    if (handler) handler([NSArray array]);
+}
+- (void)getNotificationCategoriesWithCompletionHandler:
+    (void (^)(NSSet *categories))handler {
+    if (handler) handler(_categories);
+}
+- (void)removeAllPendingNotificationRequests {}
+- (void)removeAllDeliveredNotifications {}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UNUserNotificationCenter: badge=%ld>",
+        (long)_badgeCount];
+}
+@end
