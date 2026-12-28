@@ -16440,6 +16440,113 @@ fn processor_info_words(flavor: u32) -> Option<Vec<u32>> {
     Some(words)
 }
 
+/// Split a method type encoding into
+/// tokens: return type first, then
+/// arguments. Offsets and frame size
+/// are skipped; qualifiers, balanced
+/// struct/union/array forms, pointer
+/// pointees, bitfields and @"Class"
+/// stay inside their token.
+fn method_encoding_tokens(
+    encoding: &str,
+) -> Vec<String> {
+    let b = encoding.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < b.len() {
+        if b[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < b.len()
+            && matches!(b[i],
+                b'r' | b'n' | b'N' | b'o'
+                | b'O' | b'R' | b'V')
+        {
+            i += 1;
+        }
+        if i >= b.len() {
+            break;
+        }
+        // One type, recursing through
+        // pointer pointees.
+        loop {
+            match b[i] {
+                b'{' | b'(' | b'[' => {
+                    let open = b[i];
+                    let close = match open {
+                        b'{' => b'}',
+                        b'(' => b')',
+                        _ => b']',
+                    };
+                    let mut depth = 0i32;
+                    while i < b.len() {
+                        if b[i] == b'"' {
+                            i += 1;
+                            while i < b.len()
+                                && b[i] != b'"'
+                            {
+                                i += 1;
+                            }
+                        } else if b[i] == open {
+                            depth += 1;
+                        } else if b[i] == close {
+                            depth -= 1;
+                            if depth == 0 {
+                                i += 1;
+                                break;
+                            }
+                        }
+                        i += 1;
+                    }
+                    break;
+                }
+                b'^' => {
+                    i += 1;
+                    if i >= b.len() {
+                        break;
+                    }
+                }
+                b'b' => {
+                    i += 1;
+                    while i < b.len()
+                        && b[i].is_ascii_digit()
+                    {
+                        i += 1;
+                    }
+                    break;
+                }
+                b'@' => {
+                    i += 1;
+                    if i < b.len() && b[i] == b'"' {
+                        i += 1;
+                        while i < b.len()
+                            && b[i] != b'"'
+                        {
+                            i += 1;
+                        }
+                        if i < b.len() {
+                            i += 1;
+                        }
+                    } else if i < b.len()
+                        && b[i] == b'?'
+                    {
+                        i += 1;
+                    }
+                    break;
+                }
+                _ => {
+                    i += 1;
+                    break;
+                }
+            }
+        }
+        out.push(encoding[start..i].to_string());
+    }
+    out
+}
+
 fn ret(gate: &mut DirectGate, value: u64) {
     gate.x[0] = value;
 }
@@ -50953,132 +51060,8 @@ fn call_libsys_fn_tail(
             } else {
                 read_cstr_lossy(core, types_ptr)
             };
-            let tokens: Vec<String> = {
-                let b = encoding.as_bytes();
-                let mut out = Vec::new();
-                let mut i = 0usize;
-                while i < b.len() {
-                    if b[i].is_ascii_digit() {
-                        i += 1;
-                        continue;
-                    }
-                    let start = i;
-                    while i < b.len()
-                        && matches!(b[i],
-                            b'r' | b'n' | b'N'
-                            | b'o' | b'O' | b'R'
-                            | b'V')
-                    {
-                        i += 1;
-                    }
-                    if i >= b.len() {
-                        break;
-                    }
-                    match b[i] {
-                        b'{' | b'(' | b'[' => {
-                            let close = match b[i] {
-                                b'{' => b'}',
-                                b'(' => b')',
-                                _ => b']',
-                            };
-                            let open = b[i];
-                            let mut depth = 0i32;
-                            while i < b.len() {
-                                if b[i] == b'"' {
-                                    i += 1;
-                                    while i < b.len()
-                                        && b[i] != b'"'
-                                    {
-                                        i += 1;
-                                    }
-                                } else if b[i] == open {
-                                    depth += 1;
-                                } else if b[i] == close {
-                                    depth -= 1;
-                                    if depth == 0 {
-                                        i += 1;
-                                        break;
-                                    }
-                                }
-                                i += 1;
-                            }
-                        }
-                        b'^' => {
-                            // Pointer: the pointee
-                            // type is part of the
-                            // same token; rescan
-                            // it as a nested type
-                            // by falling through
-                            // one more round.
-                            i += 1;
-                            if i < b.len()
-                                && matches!(b[i],
-                                    b'{' | b'(' | b'[')
-                            {
-                                let close =
-                                    match b[i] {
-                                        b'{' => b'}',
-                                        b'(' => b')',
-                                        _ => b']',
-                                    };
-                                let open = b[i];
-                                let mut depth = 0i32;
-                                while i < b.len() {
-                                    if b[i] == open {
-                                        depth += 1;
-                                    } else if b[i]
-                                        == close
-                                    {
-                                        depth -= 1;
-                                        if depth == 0 {
-                                            i += 1;
-                                            break;
-                                        }
-                                    }
-                                    i += 1;
-                                }
-                            } else if i < b.len() {
-                                i += 1;
-                            }
-                        }
-                        b'b' => {
-                            i += 1;
-                            while i < b.len()
-                                && b[i]
-                                    .is_ascii_digit()
-                            {
-                                i += 1;
-                            }
-                        }
-                        b'@' => {
-                            i += 1;
-                            if i < b.len()
-                                && b[i] == b'"'
-                            {
-                                i += 1;
-                                while i < b.len()
-                                    && b[i] != b'"'
-                                {
-                                    i += 1;
-                                }
-                                if i < b.len() {
-                                    i += 1;
-                                }
-                            } else if i < b.len()
-                                && b[i] == b'?'
-                            {
-                                i += 1;
-                            }
-                        }
-                        _ => {
-                            i += 1;
-                        }
-                    }
-                    out.push(encoding[start..i]
-                        .to_string());
-                }
-                out
-            };
+            let tokens =
+                method_encoding_tokens(&encoding);
             if index == f::METHOD_GET_DESCRIPTION {
                 // objc_method_description
                 // {SEL name; char *types;} in
@@ -51142,6 +51125,141 @@ fn call_libsys_fn_tail(
                     None => ret(gate, 0),
                 }
             }
+        }
+        f::METHOD_GET_NUMBER_OF_ARGUMENTS
+        | f::METHOD_GET_RETURN_TYPE => {
+            // Same method slot and tokens
+            // as the copy forms: argument
+            // count includes self and _cmd;
+            // a null method or missing
+            // encoding counts 0 and leaves
+            // an empty return-type string.
+            let types_ptr = if x[0] == 0 {
+                0
+            } else {
+                core.read_u64(x[0] + 8)
+                    .unwrap_or(0)
+            };
+            let encoding = if types_ptr == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, types_ptr)
+            };
+            let tokens =
+                method_encoding_tokens(&encoding);
+            if index
+                == f::METHOD_GET_NUMBER_OF_ARGUMENTS
+            {
+                ret(gate, tokens.len()
+                    .saturating_sub(1) as u64);
+            } else {
+                let token = tokens.first()
+                    .map(String::as_str)
+                    .unwrap_or("");
+                if x[1] != 0 && x[2] > 0 {
+                    write_cstr(core, x[1], token,
+                        x[2] as usize);
+                }
+                ret(gate, 0);
+            }
+        }
+        f::METHOD_INVOKE
+        | f::METHOD_INVOKE_STRET => {
+            // method_invoke(receiver, method,
+            // ...) and the stret form
+            // (stret, receiver, method, ...):
+            // call the slot IMP with self,
+            // _cmd and the forwarded
+            // registers; stret travels in
+            // x8. A null method or zero IMP
+            // answers 0; a dispatch failure
+            // also answers 0 rather than
+            // taking the host down (real
+            // libobjc would crash).
+            let stret = index
+                == f::METHOD_INVOKE_STRET;
+            let (receiver, method, first) =
+                if stret {
+                    (x[1], x[2], 3usize)
+                } else {
+                    (x[0], x[1], 2usize)
+                };
+            let sel = if method == 0 {
+                0
+            } else {
+                core.read_u64(method)
+                    .unwrap_or(0)
+            };
+            let imp = if method == 0 {
+                0
+            } else {
+                core.read_u64(method + 16)
+                    .unwrap_or(0)
+            };
+            if imp == 0 {
+                ret(gate, 0);
+            } else {
+                let mut args = vec![receiver, sel];
+                args.extend_from_slice(
+                    &x[first..8]);
+                let result = if stret {
+                    core.call_guest_fn_sret(
+                        imp, &args, x[0])
+                } else {
+                    let floats: Vec<f64> = gate.v
+                        .iter()
+                        .map(|v| f64::from_bits(
+                            *v as u64))
+                        .collect();
+                    core.call_guest_fn(
+                        imp, &args, &floats)
+                };
+                ret(gate, result.unwrap_or(0));
+            }
+        }
+        f::MIG_ALLOCATE => {
+            // mig_allocate(size): zeroed
+            // reply-buffer storage on the
+            // guest heap (real MIG uses
+            // mach_vm_allocate); an absurd
+            // size answers NULL.
+            if x[0] > 256 * 1024 * 1024 {
+                ret(gate, 0);
+            } else {
+                let size = x[0].max(16);
+                let mut state = cell.borrow_mut();
+                let addr = state.libsys
+                    .heap_alloc(core, size, 16);
+                drop(state);
+                if addr != 0 {
+                    put_bytes(core, addr,
+                        &vec![0u8; size as usize]);
+                }
+                ret(gate, addr);
+            }
+        }
+        f::MIG_DEALLOC_REPLY_PORT => {
+            // mig_dealloc_reply_port(port):
+            // drop the reply port name from
+            // the mach registry, void; an
+            // unknown name is ignored.
+            let mut state = cell.borrow_mut();
+            let name = x[0] as u32;
+            let _ = state.libsys.mach_ipc
+                .deallocate(name);
+            if !state.libsys.mach_ipc.rights()
+                .port_names().contains(&name)
+            {
+                state.libsys.port_contexts
+                    .remove(&name);
+                state.libsys.port_guards
+                    .remove(&name);
+                state.libsys.port_mscounts
+                    .remove(&name);
+                state.libsys.port_qlimits
+                    .remove(&name);
+            }
+            ret(gate, 0);
         }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
@@ -87618,7 +87736,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87980,7 +88098,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -88367,7 +88485,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -88724,7 +88842,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -88871,7 +88989,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89079,7 +89197,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::MIG_DEALLOC_REPLY_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89377,7 +89495,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::MIG_DEALLOC_REPLY_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89789,7 +89907,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::MIG_DEALLOC_REPLY_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90082,7 +90200,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90326,7 +90444,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90475,7 +90593,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90696,7 +90814,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90966,7 +91084,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91239,7 +91357,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91516,7 +91634,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91804,7 +91922,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92155,7 +92273,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92593,7 +92711,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92911,7 +93029,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93185,7 +93303,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93487,7 +93605,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93851,7 +93969,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94143,7 +94261,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94423,7 +94541,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94663,7 +94781,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -94945,7 +95063,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95167,7 +95285,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95396,7 +95514,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95606,7 +95724,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95839,7 +95957,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96038,7 +96156,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96144,7 +96262,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96224,7 +96342,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96322,7 +96440,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96464,7 +96582,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96643,7 +96761,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96748,7 +96866,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96851,7 +96969,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97010,7 +97128,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::MIG_DEALLOC_REPLY_PORT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97210,7 +97328,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97370,7 +97488,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::MIG_DEALLOC_REPLY_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97486,7 +97604,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97614,7 +97732,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97702,7 +97820,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97785,7 +97903,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::MIG_DEALLOC_REPLY_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97906,7 +98024,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::METHOD_GET_DESCRIPTION);
+            f::MIG_DEALLOC_REPLY_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98004,7 +98122,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::MIG_DEALLOC_REPLY_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98094,7 +98212,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::METHOD_GET_DESCRIPTION);
+        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98189,7 +98307,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::MIG_DEALLOC_REPLY_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98313,7 +98431,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::METHOD_GET_DESCRIPTION);
+                   f::MIG_DEALLOC_REPLY_PORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98411,5 +98529,138 @@ mod tests {
         assert_eq!(call(&mut core,
             f::METHOD_GET_DESCRIPTION,
             [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
+    #[test]
+    fn method_get_number_of_arguments_method_get_return_type_method_invoke_method_invoke_stret_mig_allocate_mig_dealloc_reply_port_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_method_getNumberOfArguments",
+             f::METHOD_GET_NUMBER_OF_ARGUMENTS),
+            ("_method_getReturnType",
+             f::METHOD_GET_RETURN_TYPE),
+            ("_method_invoke", f::METHOD_INVOKE),
+            ("_method_invoke_stret",
+             f::METHOD_INVOKE_STRET),
+            ("_mig_allocate", f::MIG_ALLOCATE),
+            ("_mig_dealloc_reply_port",
+             f::MIG_DEALLOC_REPLY_PORT),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::MIG_DEALLOC_REPLY_PORT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let out = core.data_alloc(1024, 8);
+        // Method slot with a real guest
+        // IMP: add x0, x2, x3; ret.
+        let sel = out;
+        core.write_bytes(sel, b"add:to:\0").unwrap();
+        let types = out + 64;
+        core.write_bytes(types, b"i24@0:8i16i20\0")
+            .unwrap();
+        let code = out + 128;
+        core.write_bytes(code,
+            &0x8b03_0040u32.to_le_bytes()).unwrap();
+        core.write_bytes(code + 4,
+            &0xd65f_03c0u32.to_le_bytes()).unwrap();
+        let method = out + 192;
+        core.write_bytes(method,
+            &sel.to_le_bytes()).unwrap();
+        core.write_bytes(method + 8,
+            &types.to_le_bytes()).unwrap();
+        core.write_bytes(method + 16,
+            &code.to_le_bytes()).unwrap();
+        // Count includes self and _cmd.
+        assert_eq!(call(&mut core,
+            f::METHOD_GET_NUMBER_OF_ARGUMENTS,
+            [method, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::METHOD_GET_NUMBER_OF_ARGUMENTS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let buf = out + 256;
+        core.write_bytes(buf, b"xxxxxxxx").unwrap();
+        call(&mut core, f::METHOD_GET_RETURN_TYPE,
+            [method, buf, 8, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(buf, 2).unwrap(),
+                   b"i\0");
+        call(&mut core, f::METHOD_GET_RETURN_TYPE,
+            [0, buf, 8, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(buf, 1).unwrap(),
+                   b"\0");
+        // Invoke runs the IMP: 40 + 2.
+        // Guest execution only counts
+        // when the bridge really runs
+        // it (host probe, sort-test
+        // pattern); dispatch failure
+        // answers 0.
+        let receiver = out + 320;
+        let guest_runs = core
+            .call_guest_fn(code,
+                &[receiver, sel, 40, 2], &[])
+            .map(|v| v == 42)
+            .unwrap_or(false);
+        if guest_runs {
+            assert_eq!(call(&mut core,
+                f::METHOD_INVOKE,
+                [receiver, method, 40, 2,
+                 0, 0, 0, 0, 0]), 42);
+        }
+        assert_eq!(call(&mut core, f::METHOD_INVOKE,
+            [receiver, 0, 40, 2, 0, 0, 0, 0, 0]), 0);
+        // Stret IMP: str x2, [x8]; ret.
+        core.write_bytes(code,
+            &0xf900_0102u32.to_le_bytes()).unwrap();
+        let stret = out + 384;
+        core.write_bytes(stret,
+            &0u64.to_le_bytes()).unwrap();
+        call(&mut core, f::METHOD_INVOKE_STRET,
+            [stret, receiver, method, 0xbeef,
+             0, 0, 0, 0, 0]);
+        if guest_runs {
+            assert_eq!(
+                core.read_u64(stret).unwrap(),
+                0xbeef);
+        }
+        assert_eq!(call(&mut core,
+            f::METHOD_INVOKE_STRET,
+            [stret, receiver, 0, 1, 0, 0, 0, 0, 0]),
+            0);
+        // mig_allocate: zeroed, writable;
+        // absurd size NULL.
+        let mem = call(&mut core, f::MIG_ALLOCATE,
+            [64, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(mem != 0);
+        assert_eq!(core.read_bytes(mem, 64).unwrap(),
+                   vec![0u8; 64]);
+        core.write_bytes(mem, b"mig\0").unwrap();
+        assert_eq!(core.read_bytes(mem, 4).unwrap(),
+                   b"mig\0");
+        assert_eq!(call(&mut core, f::MIG_ALLOCATE,
+            [1 << 40, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Dealloc reply port: unknown name
+        // ignored, void.
+        call(&mut core, f::MIG_DEALLOC_REPLY_PORT,
+            [0x1234, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::MIG_DEALLOC_REPLY_PORT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]);
     }
 }
