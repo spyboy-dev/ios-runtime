@@ -49,4 +49,30 @@
 - (NSString *)description;
 @end
 
+@interface VSAccountManagerResult : NSObject {
+@public
+    BOOL _cancelled;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (void)cancel;
+- (BOOL)isCancelled;
+- (NSString *)description;
+@end
+@interface VSAccountMetadata : NSObject {
+@public
+    NSString *_accountProviderIdentifier;
+    id _accountProviderResponse;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)accountProviderIdentifier;
+- (void)setAccountProviderIdentifier:(NSString *)identifier;
+- (id)accountProviderResponse;
+- (void)setAccountProviderResponse:(id)response;
+- (id)SAMLAttributeQueryResponse;
+- (id)authenticationExpirationDate;
+- (id)verificationData;
+- (NSString *)description;
+@end
 #endif

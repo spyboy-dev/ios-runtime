@@ -80,6 +80,60 @@ impl VSAccountManager {
     }
 }
 
+
+/// A `VSAccountManagerResult`: cancellation held real.
+/// No account request is run or completed here.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VSAccountManagerResult {
+    cancelled: bool,
+}
+
+impl VSAccountManagerResult {
+    pub fn new() -> Self { Self::default() }
+    pub fn cancel(&mut self) { self.cancelled = true; }
+    pub fn is_cancelled(&self) -> bool { self.cancelled }
+    pub fn description(&self) -> String {
+        format!(
+            "<VSAccountManagerResult: cancelled={}>",
+            self.cancelled
+        )
+    }
+}
+
+/// A `VSAccountMetadata`: provider identifier held real
+/// as supplied. No SAML answer, expiration date or
+/// verification data is invented.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VSAccountMetadata {
+    account_provider_identifier: String,
+    has_provider_response: bool,
+}
+
+impl VSAccountMetadata {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_account_provider_identifier(
+        &mut self, identifier: &str,
+    ) {
+        self.account_provider_identifier =
+            identifier.to_string();
+    }
+    pub fn account_provider_identifier(&self) -> &str {
+        &self.account_provider_identifier
+    }
+    pub fn set_has_provider_response(&mut self, has: bool) {
+        self.has_provider_response = has;
+    }
+    pub fn has_provider_response(&self) -> bool {
+        self.has_provider_response
+    }
+    pub fn description(&self) -> String {
+        format!(
+            "<VSAccountMetadata: provider={}>",
+            self.account_provider_identifier
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,5 +164,30 @@ mod tests {
         assert_eq!(manager.enqueued_requests(), 2);
         assert_eq!(manager.access_status(), 0);
         assert!(manager.description().contains("VSAccountManager"));
+    }
+
+    #[test]
+    fn manager_result_and_metadata_hold_real_values() {
+        let mut result = VSAccountManagerResult::new();
+        assert!(!result.is_cancelled());
+        result.cancel();
+        assert!(result.is_cancelled());
+        assert!(result
+            .description()
+            .contains("VSAccountManagerResult"));
+
+        let mut metadata = VSAccountMetadata::new();
+        assert_eq!(metadata.account_provider_identifier(), "");
+        assert!(!metadata.has_provider_response());
+        metadata.set_account_provider_identifier("com.example.tv");
+        metadata.set_has_provider_response(true);
+        assert_eq!(
+            metadata.account_provider_identifier(),
+            "com.example.tv"
+        );
+        assert!(metadata.has_provider_response());
+        assert!(metadata
+            .description()
+            .contains("VSAccountMetadata"));
     }
 }

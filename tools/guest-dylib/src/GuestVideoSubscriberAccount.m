@@ -74,3 +74,62 @@
         (unsigned long)_enqueuedRequests];
 }
 @end
+
+@implementation VSAccountManagerResult
+// Cancellation held real; no account request is run
+// or completed here.
+- (id)init {
+    self = [super init];
+    if (self) { _cancelled = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (void)cancel { _cancelled = YES; }
+- (BOOL)isCancelled { return _cancelled; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VSAccountManagerResult: cancelled=%d>",
+        (int)_cancelled];
+}
+@end
+
+@implementation VSAccountMetadata
+// Provider identifier and response held real as
+// supplied. No SAML answer, expiration date or
+// verification data is invented: all stay nil.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _accountProviderIdentifier = @"";
+        _accountProviderResponse = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)accountProviderIdentifier {
+    return _accountProviderIdentifier;
+}
+- (void)setAccountProviderIdentifier:(NSString *)identifier {
+    _accountProviderIdentifier = identifier;
+}
+- (id)accountProviderResponse {
+    return _accountProviderResponse;
+}
+- (void)setAccountProviderResponse:(id)response {
+    _accountProviderResponse = response;
+}
+- (id)SAMLAttributeQueryResponse { return nil; }
+- (id)authenticationExpirationDate { return nil; }
+- (id)verificationData { return nil; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VSAccountMetadata: provider=%@>",
+        _accountProviderIdentifier];
+}
+@end
