@@ -909,3 +909,5 @@ build_one avaudiofile GateAVAudioFileApp com.example.gate.avaudiofile arm64 "-fr
 build_one avaudioformat GateAVAudioFormatApp com.example.gate.avaudioformat arm64 "-framework AVFAudio"
 build_one avaudiomixingdestination GateAVAudioMixingDestinationApp com.example.gate.avaudiomixingdestination arm64 "-framework AVFAudio"
 build_one avaudionode GateAVAudioNodeApp com.example.gate.avaudionode arm64 "-framework AVFAudio"
+build_one avaudiorecorder GateAVAudioRecorderApp com.example.gate.avaudiorecorder arm64 "-framework AVFAudio"
+build_one avaudioroutingarbiter GateAVAudioRoutingArbiterApp com.example.gate.avaudioroutingarbiter arm64 "-framework AVFAudio"

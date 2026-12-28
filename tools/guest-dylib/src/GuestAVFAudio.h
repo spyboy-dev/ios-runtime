@@ -193,4 +193,38 @@
 - (NSString *)description;
 @end
 
+@interface AVAudioRecorder : NSObject {
+@public
+    id _url;
+    id _format;
+    id _settings;
+    id _delegate;
+    BOOL _meteringEnabled;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)url;
+- (void)setUrl:(id)value;
+- (id)format;
+- (void)setFormat:(id)value;
+- (id)settings;
+- (void)setSettings:(id)value;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (BOOL)isMeteringEnabled;
+- (void)setMeteringEnabled:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVAudioRoutingArbiter : NSObject {
+@public
+    long _category;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (long)category;
+- (void)setCategory:(long)value;
+- (NSString *)description;
+@end
+
 #endif

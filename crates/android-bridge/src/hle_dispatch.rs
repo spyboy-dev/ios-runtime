@@ -1528,6 +1528,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVAudioFormat" => "NSObject",
         "AVAudioMixingDestination" => "NSObject",
         "AVAudioNode" => "NSObject",
+        "AVAudioRecorder" => "NSObject",
+        "AVAudioRoutingArbiter" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

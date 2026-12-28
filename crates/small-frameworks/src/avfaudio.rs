@@ -241,6 +241,49 @@ impl AVAudioNode {
     }
 }
 
+/// An `AVAudioRecorder`: url, format, settings and delegate handles and metering-enabled flag held real as set. No audio is recorded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioRecorder {
+    url: u64,
+    format: u64,
+    settings: u64,
+    delegate: u64,
+    metering_enabled: bool,
+}
+
+impl AVAudioRecorder {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_url(&mut self, value: u64) { self.url = value; }
+    pub fn url(&self) -> u64 { self.url }
+    pub fn set_format(&mut self, value: u64) { self.format = value; }
+    pub fn format(&self) -> u64 { self.format }
+    pub fn set_settings(&mut self, value: u64) { self.settings = value; }
+    pub fn settings(&self) -> u64 { self.settings }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn set_metering_enabled(&mut self, value: bool) { self.metering_enabled = value; }
+    pub fn metering_enabled(&self) -> bool { self.metering_enabled }
+    pub fn is_metering_enabled(&self) -> bool { self.metering_enabled }
+    pub fn description(&self) -> String {
+        format!("<AVAudioRecorder: metering_enabled={}>", self.metering_enabled)
+    }
+}
+
+/// An `AVAudioRoutingArbiter`: arbitration category held real as set. No routing is arbitrated.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioRoutingArbiter {
+    category: i64,
+}
+
+impl AVAudioRoutingArbiter {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_category(&mut self, value: i64) { self.category = value; }
+    pub fn category(&self) -> i64 { self.category }
+    pub fn description(&self) -> String {
+        format!("<AVAudioRoutingArbiter: category={}>", self.category)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,6 +455,34 @@ mod tests {
         other.set_latency(0.5);
         assert_eq!(other.latency(), 0.5);
         assert!(other.description().contains("AVAudioNode"));
+    }
+
+    #[test]
+    fn audio_recorder_and_audio_routing_arbiter_hold_real_values() {
+        let mut subject = AVAudioRecorder::new();
+        assert_eq!(subject.url(), 0);
+        assert_eq!(subject.format(), 0);
+        assert_eq!(subject.settings(), 0);
+        assert_eq!(subject.delegate(), 0);
+        assert_eq!(subject.metering_enabled(), false);
+        subject.set_url(11);
+        assert_eq!(subject.url(), 11);
+        subject.set_format(21);
+        assert_eq!(subject.format(), 21);
+        subject.set_settings(31);
+        assert_eq!(subject.settings(), 31);
+        subject.set_delegate(41);
+        assert_eq!(subject.delegate(), 41);
+        subject.set_metering_enabled(true);
+        assert_eq!(subject.metering_enabled(), true);
+        assert_eq!(subject.is_metering_enabled(), true);
+        assert!(subject.description().contains("AVAudioRecorder"));
+
+        let mut other = AVAudioRoutingArbiter::new();
+        assert_eq!(other.category(), 0);
+        other.set_category(7);
+        assert_eq!(other.category(), 7);
+        assert!(other.description().contains("AVAudioRoutingArbiter"));
     }
 
 }

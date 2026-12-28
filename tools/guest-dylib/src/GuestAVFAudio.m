@@ -302,3 +302,57 @@
         @"<AVAudioNode: numberOfInputs=%ld>", _numberOfInputs];
 }
 @end
+
+@implementation AVAudioRecorder
+// Values held real as set. No audio is recorded.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _url = nil;
+        _format = nil;
+        _settings = nil;
+        _delegate = nil;
+        _meteringEnabled = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)url { return _url; }
+- (void)setUrl:(id)value { _url = value; }
+- (id)format { return _format; }
+- (void)setFormat:(id)value { _format = value; }
+- (id)settings { return _settings; }
+- (void)setSettings:(id)value { _settings = value; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (BOOL)isMeteringEnabled { return _meteringEnabled; }
+- (void)setMeteringEnabled:(BOOL)value { _meteringEnabled = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<AVAudioRecorder: meteringEnabled=%d>", _meteringEnabled];
+}
+@end
+
+@implementation AVAudioRoutingArbiter
+// Values held real as set. No routing is arbitrated.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _category = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (long)category { return _category; }
+- (void)setCategory:(long)value { _category = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<AVAudioRoutingArbiter: category=%ld>", _category];
+}
+@end
