@@ -236,4 +236,54 @@
 - (NSString *)description;
 @end
 
+
+@interface ARPlaneGeometry : NSObject {
+@public
+    long _vertexCount;
+    id _vertices;
+    long _boundaryVertexCount;
+    id _boundaryVertices;
+    long _textureCoordinateCount;
+    id _textureCoordinates;
+    long _triangleCount;
+    id _triangleIndices;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (long)vertexCount;
+- (void)setVertexCount:(long)value;
+- (id)vertices;
+- (void)setVertices:(id)value;
+- (long)boundaryVertexCount;
+- (void)setBoundaryVertexCount:(long)value;
+- (id)boundaryVertices;
+- (void)setBoundaryVertices:(id)value;
+- (long)textureCoordinateCount;
+- (void)setTextureCoordinateCount:(long)value;
+- (id)textureCoordinates;
+- (void)setTextureCoordinates:(id)value;
+- (long)triangleCount;
+- (void)setTriangleCount:(long)value;
+- (id)triangleIndices;
+- (void)setTriangleIndices:(id)value;
+- (NSString *)description;
+@end
+
+@interface ARPointCloud : NSObject {
+@public
+    long _count;
+    id _points;
+    id _identifiers;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (long)count;
+- (void)setCount:(long)value;
+- (id)points;
+- (void)setPoints:(id)value;
+- (id)identifiers;
+- (void)setIdentifiers:(id)value;
+- (NSString *)description;
+@end
+
 #endif

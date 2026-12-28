@@ -393,6 +393,79 @@ impl ARPlaneExtent {
     }
 }
 
+/// An `ARPlaneGeometry`: vertex/boundary/texture/triangle counts and
+/// buffer handles held real as set. No plane geometry is built.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ARPlaneGeometry {
+    vertex_count: u64,
+    vertices: u64,
+    boundary_vertex_count: u64,
+    boundary_vertices: u64,
+    texture_coordinate_count: u64,
+    texture_coordinates: u64,
+    triangle_count: u64,
+    triangle_indices: u64,
+}
+
+impl ARPlaneGeometry {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_vertex_count(&mut self, value: u64) { self.vertex_count = value; }
+    pub fn vertex_count(&self) -> u64 { self.vertex_count }
+    pub fn set_vertices(&mut self, value: u64) { self.vertices = value; }
+    pub fn vertices(&self) -> u64 { self.vertices }
+    pub fn set_boundary_vertex_count(&mut self, value: u64) {
+        self.boundary_vertex_count = value;
+    }
+    pub fn boundary_vertex_count(&self) -> u64 { self.boundary_vertex_count }
+    pub fn set_boundary_vertices(&mut self, value: u64) {
+        self.boundary_vertices = value;
+    }
+    pub fn boundary_vertices(&self) -> u64 { self.boundary_vertices }
+    pub fn set_texture_coordinate_count(&mut self, value: u64) {
+        self.texture_coordinate_count = value;
+    }
+    pub fn texture_coordinate_count(&self) -> u64 {
+        self.texture_coordinate_count
+    }
+    pub fn set_texture_coordinates(&mut self, value: u64) {
+        self.texture_coordinates = value;
+    }
+    pub fn texture_coordinates(&self) -> u64 { self.texture_coordinates }
+    pub fn set_triangle_count(&mut self, value: u64) {
+        self.triangle_count = value;
+    }
+    pub fn triangle_count(&self) -> u64 { self.triangle_count }
+    pub fn set_triangle_indices(&mut self, value: u64) {
+        self.triangle_indices = value;
+    }
+    pub fn triangle_indices(&self) -> u64 { self.triangle_indices }
+    pub fn description(&self) -> String {
+        format!("<ARPlaneGeometry: vertexCount={}>", self.vertex_count)
+    }
+}
+
+/// An `ARPointCloud`: count and points/identifiers handles held real
+/// as set. No feature points are detected or tracked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ARPointCloud {
+    count: u64,
+    points: u64,
+    identifiers: u64,
+}
+
+impl ARPointCloud {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_count(&mut self, value: u64) { self.count = value; }
+    pub fn count(&self) -> u64 { self.count }
+    pub fn set_points(&mut self, value: u64) { self.points = value; }
+    pub fn points(&self) -> u64 { self.points }
+    pub fn set_identifiers(&mut self, value: u64) { self.identifiers = value; }
+    pub fn identifiers(&self) -> u64 { self.identifiers }
+    pub fn description(&self) -> String {
+        format!("<ARPointCloud: count={}>", self.count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -569,5 +642,47 @@ mod tests {
         extent.set_rotation_on_y_axis(0.75);
         assert_eq!(extent.rotation_on_y_axis(), 0.75);
         assert!(extent.description().contains("ARPlaneExtent"));
+    }
+
+    #[test]
+    fn plane_geometry_and_point_cloud_hold_real_values() {
+        let mut geometry = ARPlaneGeometry::new();
+        assert_eq!(geometry.vertex_count(), 0);
+        assert_eq!(geometry.vertices(), 0);
+        assert_eq!(geometry.boundary_vertex_count(), 0);
+        assert_eq!(geometry.boundary_vertices(), 0);
+        assert_eq!(geometry.texture_coordinate_count(), 0);
+        assert_eq!(geometry.texture_coordinates(), 0);
+        assert_eq!(geometry.triangle_count(), 0);
+        assert_eq!(geometry.triangle_indices(), 0);
+        geometry.set_vertex_count(11);
+        assert_eq!(geometry.vertex_count(), 11);
+        geometry.set_vertices(12);
+        assert_eq!(geometry.vertices(), 12);
+        geometry.set_boundary_vertex_count(13);
+        assert_eq!(geometry.boundary_vertex_count(), 13);
+        geometry.set_boundary_vertices(14);
+        assert_eq!(geometry.boundary_vertices(), 14);
+        geometry.set_texture_coordinate_count(15);
+        assert_eq!(geometry.texture_coordinate_count(), 15);
+        geometry.set_texture_coordinates(16);
+        assert_eq!(geometry.texture_coordinates(), 16);
+        geometry.set_triangle_count(17);
+        assert_eq!(geometry.triangle_count(), 17);
+        geometry.set_triangle_indices(18);
+        assert_eq!(geometry.triangle_indices(), 18);
+        assert!(geometry.description().contains("ARPlaneGeometry"));
+
+        let mut cloud = ARPointCloud::new();
+        assert_eq!(cloud.count(), 0);
+        assert_eq!(cloud.points(), 0);
+        assert_eq!(cloud.identifiers(), 0);
+        cloud.set_count(21);
+        assert_eq!(cloud.count(), 21);
+        cloud.set_points(22);
+        assert_eq!(cloud.points(), 22);
+        cloud.set_identifiers(23);
+        assert_eq!(cloud.identifiers(), 23);
+        assert!(cloud.description().contains("ARPointCloud"));
     }
 }

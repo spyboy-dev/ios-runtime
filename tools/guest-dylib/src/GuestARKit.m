@@ -410,3 +410,68 @@
         @"<ARPlaneExtent: width=%f>", _width];
 }
 @end
+
+@implementation ARPlaneGeometry
+// Counts and buffer handles held real. No plane geometry built.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _vertexCount = 0; _vertices = nil;
+        _boundaryVertexCount = 0; _boundaryVertices = nil;
+        _textureCoordinateCount = 0; _textureCoordinates = nil;
+        _triangleCount = 0; _triangleIndices = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (long)vertexCount { return _vertexCount; }
+- (void)setVertexCount:(long)value { _vertexCount = value; }
+- (id)vertices { return _vertices; }
+- (void)setVertices:(id)value { _vertices = value; }
+- (long)boundaryVertexCount { return _boundaryVertexCount; }
+- (void)setBoundaryVertexCount:(long)value {
+    _boundaryVertexCount = value;
+}
+- (id)boundaryVertices { return _boundaryVertices; }
+- (void)setBoundaryVertices:(id)value { _boundaryVertices = value; }
+- (long)textureCoordinateCount { return _textureCoordinateCount; }
+- (void)setTextureCoordinateCount:(long)value {
+    _textureCoordinateCount = value;
+}
+- (id)textureCoordinates { return _textureCoordinates; }
+- (void)setTextureCoordinates:(id)value { _textureCoordinates = value; }
+- (long)triangleCount { return _triangleCount; }
+- (void)setTriangleCount:(long)value { _triangleCount = value; }
+- (id)triangleIndices { return _triangleIndices; }
+- (void)setTriangleIndices:(id)value { _triangleIndices = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARPlaneGeometry: vertexCount=%ld>", _vertexCount];
+}
+@end
+
+@implementation ARPointCloud
+// Count and buffer handles held real. No points detected or tracked.
+- (id)init {
+    self = [super init];
+    if (self) { _count = 0; _points = nil; _identifiers = nil; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (long)count { return _count; }
+- (void)setCount:(long)value { _count = value; }
+- (id)points { return _points; }
+- (void)setPoints:(id)value { _points = value; }
+- (id)identifiers { return _identifiers; }
+- (void)setIdentifiers:(id)value { _identifiers = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARPointCloud: count=%ld>", _count];
+}
+@end

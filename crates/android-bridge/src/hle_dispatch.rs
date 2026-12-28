@@ -1504,6 +1504,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "ARMatteGenerator" => "NSObject",
         "ARMeshGeometry" => "NSObject",
         "ARPlaneExtent" => "NSObject",
+        "ARPlaneGeometry" => "NSObject",
+        "ARPointCloud" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",
