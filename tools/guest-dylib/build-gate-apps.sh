@@ -816,3 +816,5 @@ build_one wkpdfconfiguration GateWKPDFConfigurationApp com.example.gate.wkpdfcon
 build_one wkpreviewelementinfo GateWKPreviewElementInfoApp com.example.gate.wkpreviewelementinfo arm64 "-framework WebKit"
 build_one wkscriptmessage GateWKScriptMessageApp com.example.gate.wkscriptmessage arm64 "-framework WebKit"
 build_one wksecurityorigin GateWKSecurityOriginApp com.example.gate.wksecurityorigin arm64 "-framework WebKit"
+build_one wksnapshotconfiguration GateWKSnapshotConfigurationApp com.example.gate.wksnapshotconfiguration arm64 "-framework WebKit"
+build_one wkwebextension GateWKWebExtensionApp com.example.gate.wkwebextension arm64 "-framework WebKit"

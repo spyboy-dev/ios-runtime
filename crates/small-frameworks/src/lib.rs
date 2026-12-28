@@ -65,6 +65,7 @@ pub use webkit::{
     WKNavigationResponse, WKOpenPanelParameters,
     WKPDFConfiguration, WKPreviewElementInfo,
     WKScriptMessage, WKSecurityOrigin,
+    WKSnapshotConfiguration, WKWebExtension,
 };
 pub use video_subscriber::{
     VSUserAccountManager,

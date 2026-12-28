@@ -455,6 +455,50 @@ impl WKSecurityOrigin {
     }
 }
 
+/// A `WKSnapshotConfiguration`: after-screen-updates flag and snapshot width held real as set. No snapshot is taken.
+#[derive(Debug, Clone, Default, PartialEq, )]
+pub struct WKSnapshotConfiguration {
+    after_screen_updates: bool,
+    snapshot_width: f64,
+}
+
+impl WKSnapshotConfiguration {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_after_screen_updates(&mut self, value: bool) {
+        self.after_screen_updates = value;
+    }
+    pub fn after_screen_updates(&self) -> bool { self.after_screen_updates }
+    pub fn set_snapshot_width(&mut self, value: f64) {
+        self.snapshot_width = value;
+    }
+    pub fn snapshot_width(&self) -> f64 { self.snapshot_width }
+    pub fn description(&self) -> String {
+        format!("<WKSnapshotConfiguration: after_screen_updates={}>", self.after_screen_updates)
+    }
+}
+
+/// A `WKWebExtension`: permission and content-script counts held real as set. No extension is loaded.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKWebExtension {
+    permission_count: usize,
+    content_script_count: usize,
+}
+
+impl WKWebExtension {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_permission_count(&mut self, value: usize) {
+        self.permission_count = value;
+    }
+    pub fn permission_count(&self) -> usize { self.permission_count }
+    pub fn set_content_script_count(&mut self, value: usize) {
+        self.content_script_count = value;
+    }
+    pub fn content_script_count(&self) -> usize { self.content_script_count }
+    pub fn description(&self) -> String {
+        format!("<WKWebExtension: permission_count={}>", self.permission_count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -670,5 +714,26 @@ mod tests {
         origin.set_port(443);
         assert_eq!(origin.port(), 443);
         assert!(origin.description().contains("WKSecurityOrigin"));
+    }
+
+    #[test]
+    fn snapshot_configuration_and_web_extension_hold_real_values() {
+        let mut configuration = WKSnapshotConfiguration::new();
+        assert_eq!(configuration.after_screen_updates(), false);
+        assert_eq!(configuration.snapshot_width(), 0.0);
+        configuration.set_after_screen_updates(true);
+        assert_eq!(configuration.after_screen_updates(), true);
+        configuration.set_snapshot_width(390.0);
+        assert_eq!(configuration.snapshot_width(), 390.0);
+        assert!(configuration.description().contains("WKSnapshotConfiguration"));
+
+        let mut extension = WKWebExtension::new();
+        assert_eq!(extension.permission_count(), 0);
+        assert_eq!(extension.content_script_count(), 0);
+        extension.set_permission_count(3);
+        assert_eq!(extension.permission_count(), 3);
+        extension.set_content_script_count(2);
+        assert_eq!(extension.content_script_count(), 2);
+        assert!(extension.description().contains("WKWebExtension"));
     }
 }

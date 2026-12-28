@@ -1161,3 +1161,53 @@ static char gw_string_buffer[1024];
         @"<WKSecurityOrigin: host_length=%lu>", (unsigned long)_hostLength];
 }
 @end
+
+@implementation WKSnapshotConfiguration
+// After-screen-updates flag and snapshot width held real. No snapshot is taken.
+- (id)init {
+    self = [super init];
+    if (self) { _afterScreenUpdates = NO; _snapshotWidth = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)afterScreenUpdates { return _afterScreenUpdates; }
+- (void)setAfterScreenUpdates:(BOOL)value {
+    _afterScreenUpdates = value;
+}
+- (double)snapshotWidth { return _snapshotWidth; }
+- (void)setSnapshotWidth:(double)value {
+    _snapshotWidth = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKSnapshotConfiguration: after_screen_updates=%d>", (int)_afterScreenUpdates];
+}
+@end
+
+@implementation WKWebExtension
+// Permission and content-script counts held real. No extension is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _permissionCount = 0; _contentScriptCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)permissionCount { return _permissionCount; }
+- (void)setPermissionCount:(NSUInteger)value {
+    _permissionCount = value;
+}
+- (NSUInteger)contentScriptCount { return _contentScriptCount; }
+- (void)setContentScriptCount:(NSUInteger)value {
+    _contentScriptCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKWebExtension: permission_count=%lu>", (unsigned long)_permissionCount];
+}
+@end

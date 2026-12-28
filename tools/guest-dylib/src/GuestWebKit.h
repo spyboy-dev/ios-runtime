@@ -546,4 +546,32 @@ enum {
 - (NSString *)description;
 @end
 
+@interface WKSnapshotConfiguration : NSObject {
+@public
+    BOOL _afterScreenUpdates;
+    double _snapshotWidth;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)afterScreenUpdates;
+- (void)setAfterScreenUpdates:(BOOL)value;
+- (double)snapshotWidth;
+- (void)setSnapshotWidth:(double)value;
+- (NSString *)description;
+@end
+
+@interface WKWebExtension : NSObject {
+@public
+    NSUInteger _permissionCount;
+    NSUInteger _contentScriptCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)permissionCount;
+- (void)setPermissionCount:(NSUInteger)value;
+- (NSUInteger)contentScriptCount;
+- (void)setContentScriptCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
 #endif
