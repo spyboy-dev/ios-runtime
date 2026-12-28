@@ -1518,6 +1518,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "ARVideoFormat" => "NSObject",
         "ARWorldMap" => "NSObject",
         "AVAudioApplication" => "NSObject",
+        "AVAudioBuffer" => "NSObject",
+        "AVAudioChannelLayout" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

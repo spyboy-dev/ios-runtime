@@ -4,5 +4,5 @@ targets: [ arm64-ios ]
 install-name: '/System/Library/Frameworks/AVFAudio.framework/AVFAudio'
 exports:
   - targets: [ arm64-ios ]
-    symbols: [ _OBJC_CLASS_$_AVAudioApplication, _OBJC_METACLASS_$_AVAudioApplication ]
+    symbols: [ _OBJC_CLASS_$_AVAudioApplication, _OBJC_METACLASS_$_AVAudioApplication, _OBJC_CLASS_$_AVAudioBuffer, _OBJC_METACLASS_$_AVAudioBuffer, _OBJC_CLASS_$_AVAudioChannelLayout, _OBJC_METACLASS_$_AVAudioChannelLayout ]
 ...

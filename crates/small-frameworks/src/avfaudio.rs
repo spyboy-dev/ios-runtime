@@ -28,6 +28,48 @@ impl AVAudioApplication {
     }
 }
 
+/// An `AVAudioBuffer`: format, frameCapacity, frameLength held real as set.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioBuffer {
+    format: i64,
+    frame_capacity: u64,
+    frame_length: u64,
+}
+
+impl AVAudioBuffer {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_format(&mut self, value: i64) { self.format = value; }
+    pub fn format(&self) -> i64 { self.format }
+    pub fn set_frame_capacity(&mut self, value: u64) { self.frame_capacity = value; }
+    pub fn frame_capacity(&self) -> u64 { self.frame_capacity }
+    pub fn set_frame_length(&mut self, value: u64) { self.frame_length = value; }
+    pub fn frame_length(&self) -> u64 { self.frame_length }
+    pub fn description(&self) -> String {
+        format!("<AVAudioBuffer: format={}>", self.format)
+    }
+}
+
+/// An `AVAudioChannelLayout`: layoutTag, channelCount, layout held real as set.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioChannelLayout {
+    layout_tag: u64,
+    channel_count: u64,
+    layout: i64,
+}
+
+impl AVAudioChannelLayout {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_layout_tag(&mut self, value: u64) { self.layout_tag = value; }
+    pub fn layout_tag(&self) -> u64 { self.layout_tag }
+    pub fn set_channel_count(&mut self, value: u64) { self.channel_count = value; }
+    pub fn channel_count(&self) -> u64 { self.channel_count }
+    pub fn set_layout(&mut self, value: i64) { self.layout = value; }
+    pub fn layout(&self) -> i64 { self.layout }
+    pub fn description(&self) -> String {
+        format!("<AVAudioChannelLayout: layout_tag={}>", self.layout_tag)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -63,4 +105,31 @@ mod tests {
         assert_eq!(other.microphone_injection_permission(), 7);
         assert!(other.description().contains("AVAudioApplication"));
     }
+    #[test]
+    fn audio_buffer_and_audio_channel_layout_hold_real_values() {
+        let mut subject = AVAudioBuffer::new();
+        assert_eq!(subject.format(), 0);
+        assert_eq!(subject.frame_capacity(), 0);
+        assert_eq!(subject.frame_length(), 0);
+        subject.set_format(11);
+        assert_eq!(subject.format(), 11);
+        subject.set_frame_capacity(17);
+        assert_eq!(subject.frame_capacity(), 17);
+        subject.set_frame_length(27);
+        assert_eq!(subject.frame_length(), 27);
+        assert!(subject.description().contains("AVAudioBuffer"));
+
+        let mut other = AVAudioChannelLayout::new();
+        assert_eq!(other.layout_tag(), 0);
+        assert_eq!(other.channel_count(), 0);
+        assert_eq!(other.layout(), 0);
+        other.set_layout_tag(7);
+        assert_eq!(other.layout_tag(), 7);
+        other.set_channel_count(17);
+        assert_eq!(other.channel_count(), 17);
+        other.set_layout(31);
+        assert_eq!(other.layout(), 31);
+        assert!(other.description().contains("AVAudioChannelLayout"));
+    }
+
 }

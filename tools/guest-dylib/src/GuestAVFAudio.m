@@ -29,3 +29,57 @@
         @"<AVAudioApplication: recordPermission=%ld>", _recordPermission];
 }
 @end
+
+@implementation AVAudioBuffer
+// Values held real as set.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _format = nil;
+        _frameCapacity = 0;
+        _frameLength = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)format { return _format; }
+- (void)setFormat:(id)value { _format = value; }
+- (unsigned long)frameCapacity { return _frameCapacity; }
+- (void)setFrameCapacity:(unsigned long)value { _frameCapacity = value; }
+- (unsigned long)frameLength { return _frameLength; }
+- (void)setFrameLength:(unsigned long)value { _frameLength = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<AVAudioBuffer: format=%p>", _format];
+}
+@end
+
+@implementation AVAudioChannelLayout
+// Values held real as set.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _layoutTag = 0;
+        _channelCount = 0;
+        _layout = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (unsigned long)layoutTag { return _layoutTag; }
+- (void)setLayoutTag:(unsigned long)value { _layoutTag = value; }
+- (unsigned long)channelCount { return _channelCount; }
+- (void)setChannelCount:(unsigned long)value { _channelCount = value; }
+- (id)layout { return _layout; }
+- (void)setLayout:(id)value { _layout = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<AVAudioChannelLayout: layoutTag=%lu>", _layoutTag];
+}
+@end

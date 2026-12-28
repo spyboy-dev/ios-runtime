@@ -20,4 +20,38 @@
 - (NSString *)description;
 @end
 
+@interface AVAudioBuffer : NSObject {
+@public
+    id _format;
+    unsigned long _frameCapacity;
+    unsigned long _frameLength;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)format;
+- (void)setFormat:(id)value;
+- (unsigned long)frameCapacity;
+- (void)setFrameCapacity:(unsigned long)value;
+- (unsigned long)frameLength;
+- (void)setFrameLength:(unsigned long)value;
+- (NSString *)description;
+@end
+
+@interface AVAudioChannelLayout : NSObject {
+@public
+    unsigned long _layoutTag;
+    unsigned long _channelCount;
+    id _layout;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (unsigned long)layoutTag;
+- (void)setLayoutTag:(unsigned long)value;
+- (unsigned long)channelCount;
+- (void)setChannelCount:(unsigned long)value;
+- (id)layout;
+- (void)setLayout:(id)value;
+- (NSString *)description;
+@end
+
 #endif
