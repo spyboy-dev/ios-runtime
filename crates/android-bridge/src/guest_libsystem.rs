@@ -6425,7 +6425,28 @@ pub mod libsys_fn {
     pub const OBJECT_COPY_FROM_ZONE: u32 = 2424;
     pub const OBJECT_GET_INDEXED_IVARS: u32 = 2425;
     pub const OBJECT_GET_INSTANCE_VARIABLE: u32 = 2426;
-    pub const LAST: u32 = 2426;
+        // Next named family in registry
+    // order past
+    // object_getInstanceVariable,
+    // re-verified registry-only and
+    // unwired: object_getIvar,
+    // object_isClass,
+    // object_setInstanceVariable,
+    // object_setInstanceVariableWith-
+    // StrongDefault, object_setIvar,
+    // object_setIvarWithStrongDefault
+    // (object_setClass between them
+    // is already wired in
+    // objc-runtime, skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJECT_GET_IVAR: u32 = 2427;
+    pub const OBJECT_IS_CLASS: u32 = 2428;
+    pub const OBJECT_SET_INSTANCE_VARIABLE: u32 = 2429;
+    pub const OBJECT_SET_INSTANCE_VARIABLE_WITH_STRONG_DEFAULT: u32 = 2430;
+    pub const OBJECT_SET_IVAR: u32 = 2431;
+    pub const OBJECT_SET_IVAR_WITH_STRONG_DEFAULT: u32 = 2432;
+    pub const LAST: u32 = 2432;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8205,6 +8226,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_object_copyFromZone" => f::OBJECT_COPY_FROM_ZONE,
         "_object_getIndexedIvars" => f::OBJECT_GET_INDEXED_IVARS,
         "_object_getInstanceVariable" => f::OBJECT_GET_INSTANCE_VARIABLE,
+        "_object_getIvar" => f::OBJECT_GET_IVAR,
+        "_object_isClass" => f::OBJECT_IS_CLASS,
+        "_object_setInstanceVariable" => f::OBJECT_SET_INSTANCE_VARIABLE,
+        "_object_setInstanceVariableWithStrongDefault" => f::OBJECT_SET_INSTANCE_VARIABLE_WITH_STRONG_DEFAULT,
+        "_object_setIvar" => f::OBJECT_SET_IVAR,
+        "_object_setIvarWithStrongDefault" => f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
