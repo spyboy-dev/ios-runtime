@@ -767,6 +767,192 @@ impl UNPushNotificationTrigger {
     }
 }
 
+
+/// A `UNTextInputNotificationAction`: identifier, title,
+/// options, text-input button title and placeholder held
+/// real as supplied. No action is presented and no text
+/// input is shown or collected.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UNTextInputNotificationAction {
+    action: UNNotificationAction,
+    text_input_button_title: Option<String>,
+    text_input_placeholder: Option<String>,
+}
+
+impl UNTextInputNotificationAction {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn with_identifier_title_options_text_input(
+        identifier: &str,
+        title: &str,
+        options: u64,
+        text_input_button_title: Option<&str>,
+        text_input_placeholder: Option<&str>,
+    ) -> Self {
+        Self {
+            action: UNNotificationAction::with_identifier_title_options(
+                identifier, title, options,
+            ),
+            text_input_button_title:
+                text_input_button_title.map(str::to_string),
+            text_input_placeholder:
+                text_input_placeholder.map(str::to_string),
+        }
+    }
+
+    pub fn identifier(&self) -> &str { self.action.identifier() }
+    pub fn title(&self) -> &str { self.action.title() }
+    pub fn options(&self) -> u64 { self.action.options() }
+    pub fn text_input_button_title(&self) -> Option<&str> {
+        self.text_input_button_title.as_deref()
+    }
+    pub fn text_input_placeholder(&self) -> Option<&str> {
+        self.text_input_placeholder.as_deref()
+    }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNTextInputNotificationAction: identifier={} \
+             button={:?} placeholder={:?}>",
+            self.identifier(),
+            self.text_input_button_title,
+            self.text_input_placeholder
+        )
+    }
+}
+
+/// A `UNTextInputNotificationResponse`: the notification's
+/// request identifier, action identifier and user-entered
+/// text held real when present. A fresh value has none of
+/// them, no target scene is invented, and no response is
+/// delivered.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UNTextInputNotificationResponse {
+    response: UNNotificationResponse,
+    user_text: Option<String>,
+}
+
+impl UNTextInputNotificationResponse {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn with_notification_action_user_text(
+        notification_request_identifier: Option<&str>,
+        action_identifier: Option<&str>,
+        user_text: Option<&str>,
+    ) -> Self {
+        Self {
+            response: UNNotificationResponse::with_notification_and_action(
+                notification_request_identifier, action_identifier,
+            ),
+            user_text: user_text.map(str::to_string),
+        }
+    }
+
+    pub fn notification_request_identifier(&self) -> Option<&str> {
+        self.response.notification_request_identifier()
+    }
+    pub fn action_identifier(&self) -> Option<&str> {
+        self.response.action_identifier()
+    }
+    pub fn target_scene(&self) -> Option<&str> { None }
+    pub fn user_text(&self) -> Option<&str> {
+        self.user_text.as_deref()
+    }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNTextInputNotificationResponse: action={:?} \
+             user_text={:?}>",
+            self.action_identifier(), self.user_text
+        )
+    }
+}
+
+/// A `UNTimeIntervalNotificationTrigger`: interval and
+/// repeats held real as supplied. No notification is
+/// scheduled and no next trigger date is faked.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct UNTimeIntervalNotificationTrigger {
+    trigger: UNNotificationTrigger,
+    time_interval: f64,
+}
+
+impl UNTimeIntervalNotificationTrigger {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn with_time_interval(time_interval: f64, repeats: bool) -> Self {
+        Self {
+            trigger: UNNotificationTrigger { repeats },
+            time_interval,
+        }
+    }
+
+    pub fn repeats(&self) -> bool { self.trigger.repeats() }
+    pub fn time_interval(&self) -> f64 { self.time_interval }
+
+    /// No clock or scheduler is wired here, so no next
+    /// fire date is invented.
+    pub fn next_trigger_date(&self) -> Option<f64> { None }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNTimeIntervalNotificationTrigger: \
+             interval={} repeats={}>",
+            self.time_interval,
+            self.repeats()
+        )
+    }
+}
+
+/// A `UNUserNotificationCenter`: delegate presence,
+/// category identifiers and badge count held real as
+/// supplied. Nothing is scheduled, delivered or
+/// authorized; pending and delivered stay honestly
+/// empty and content extensions are not supported.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UNUserNotificationCenter {
+    delegate_present: bool,
+    category_identifiers: Vec<String>,
+    badge_count: i64,
+}
+
+impl UNUserNotificationCenter {
+    pub fn new() -> Self { Self::default() }
+    pub fn current() -> Self { Self::default() }
+
+    pub fn set_delegate_present(&mut self, present: bool) {
+        self.delegate_present = present;
+    }
+    pub fn delegate_present(&self) -> bool { self.delegate_present }
+
+    pub fn set_category_identifiers(&mut self, ids: &[&str]) {
+        self.category_identifiers =
+            ids.iter().map(|s| s.to_string()).collect();
+    }
+    pub fn category_identifiers(&self) -> &[String] {
+        &self.category_identifiers
+    }
+
+    pub fn set_badge_count(&mut self, count: i64) {
+        self.badge_count = count;
+    }
+    pub fn badge_count(&self) -> i64 { self.badge_count }
+
+    pub fn supports_content_extensions(&self) -> bool { false }
+    pub fn pending_count(&self) -> usize { 0 }
+    pub fn delivered_count(&self) -> usize { 0 }
+    pub fn authorization_granted(&self) -> bool { false }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNUserNotificationCenter: categories={} \
+             badge={}>",
+            self.category_identifiers.len(),
+            self.badge_count
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1014,5 +1200,80 @@ mod tests {
         assert!(push
             .description()
             .contains("UNPushNotificationTrigger"));
+    }
+
+    #[test]
+    fn text_input_action_and_response_hold_real_values() {
+        let action =
+            UNTextInputNotificationAction::with_identifier_title_options_text_input(
+                "reply", "Reply", 1, Some("Send"), Some("Type here"),
+            );
+        assert_eq!(action.identifier(), "reply");
+        assert_eq!(action.title(), "Reply");
+        assert_eq!(action.options(), 1);
+        assert_eq!(action.text_input_button_title(), Some("Send"));
+        assert_eq!(action.text_input_placeholder(), Some("Type here"));
+        assert!(action
+            .description()
+            .contains("UNTextInputNotificationAction"));
+        let fresh = UNTextInputNotificationAction::new();
+        assert_eq!(fresh.identifier(), "");
+        assert_eq!(fresh.text_input_button_title(), None);
+        assert_eq!(fresh.text_input_placeholder(), None);
+
+        let response =
+            UNTextInputNotificationResponse::with_notification_action_user_text(
+                Some("req-1"), Some("reply"), Some("hello"),
+            );
+        assert_eq!(
+            response.notification_request_identifier(),
+            Some("req-1")
+        );
+        assert_eq!(response.action_identifier(), Some("reply"));
+        assert_eq!(response.user_text(), Some("hello"));
+        assert_eq!(response.target_scene(), None);
+        assert!(response
+            .description()
+            .contains("UNTextInputNotificationResponse"));
+        let fresh = UNTextInputNotificationResponse::new();
+        assert_eq!(fresh.notification_request_identifier(), None);
+        assert_eq!(fresh.action_identifier(), None);
+        assert_eq!(fresh.user_text(), None);
+    }
+
+    #[test]
+    fn time_interval_trigger_and_user_center_hold_real_values() {
+        let trigger =
+            UNTimeIntervalNotificationTrigger::with_time_interval(90.0, true);
+        assert_eq!(trigger.time_interval(), 90.0);
+        assert!(trigger.repeats());
+        assert_eq!(trigger.next_trigger_date(), None);
+        assert!(trigger
+            .description()
+            .contains("UNTimeIntervalNotificationTrigger"));
+        let fresh = UNTimeIntervalNotificationTrigger::new();
+        assert_eq!(fresh.time_interval(), 0.0);
+        assert!(!fresh.repeats());
+
+        let mut center = UNUserNotificationCenter::current();
+        assert!(!center.delegate_present());
+        assert!(center.category_identifiers().is_empty());
+        assert_eq!(center.badge_count(), 0);
+        assert!(!center.supports_content_extensions());
+        assert_eq!(center.pending_count(), 0);
+        assert_eq!(center.delivered_count(), 0);
+        assert!(!center.authorization_granted());
+        center.set_delegate_present(true);
+        center.set_category_identifiers(&["alarm", "reply"]);
+        center.set_badge_count(3);
+        assert!(center.delegate_present());
+        assert_eq!(
+            center.category_identifiers(),
+            ["alarm".to_string(), "reply".to_string()]
+        );
+        assert_eq!(center.badge_count(), 3);
+        assert!(center
+            .description()
+            .contains("UNUserNotificationCenter"));
     }
 }

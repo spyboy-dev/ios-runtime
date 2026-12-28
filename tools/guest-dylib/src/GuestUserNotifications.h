@@ -343,4 +343,105 @@ typedef void (^UNNotificationContentHandler)(
 - (NSString *)description;
 @end
 
+
+@interface UNTextInputNotificationAction : UNNotificationAction {
+@public
+    NSString *_textInputButtonTitle;
+    NSString *_textInputPlaceholder;
+    id _icon;
+}
++ (UNTextInputNotificationAction *)
+    actionWithIdentifier:(NSString *)identifier
+                   title:(NSString *)title
+                 options:(NSUInteger)options
+    textInputButtonTitle:(NSString *)textInputButtonTitle
+textInputPlaceholder:(NSString *)textInputPlaceholder;
++ (UNTextInputNotificationAction *)
+    actionWithIdentifier:(NSString *)identifier
+                   title:(NSString *)title
+                 options:(NSUInteger)options
+                    icon:(id)icon
+    textInputButtonTitle:(NSString *)textInputButtonTitle
+textInputPlaceholder:(NSString *)textInputPlaceholder;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithIdentifier:(NSString *)identifier
+                   title:(NSString *)title
+                 options:(NSUInteger)options
+    textInputButtonTitle:(NSString *)textInputButtonTitle
+textInputPlaceholder:(NSString *)textInputPlaceholder;
+- (id)initWithIdentifier:(NSString *)identifier
+                   title:(NSString *)title
+                 options:(NSUInteger)options
+                    icon:(id)icon
+    textInputButtonTitle:(NSString *)textInputButtonTitle
+textInputPlaceholder:(NSString *)textInputPlaceholder;
+- (NSString *)textInputButtonTitle;
+- (NSString *)textInputPlaceholder;
+- (id)icon;
+- (NSString *)description;
+@end
+
+@interface UNTextInputNotificationResponse : UNNotificationResponse {
+@public
+    NSString *_userText;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)userText;
+- (NSString *)description;
+@end
+
+@interface UNTimeIntervalNotificationTrigger
+    : UNNotificationTrigger {
+@public
+    double _timeInterval;
+}
++ (UNTimeIntervalNotificationTrigger *)
+    triggerWithTimeInterval:(double)timeInterval
+                    repeats:(BOOL)repeats;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTimeInterval:(double)timeInterval
+                   repeats:(BOOL)repeats;
+- (double)timeInterval;
+- (NSDate *)nextTriggerDate;
+- (NSString *)description;
+@end
+
+@class NSSet;
+
+@interface UNUserNotificationCenter : NSObject {
+@public
+    id _delegate;
+    NSSet *_categories;
+    NSInteger _badgeCount;
+}
++ (UNUserNotificationCenter *)currentNotificationCenter;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (void)setNotificationCategories:(NSSet *)categories;
+- (NSSet *)notificationCategories;
+- (BOOL)supportsContentExtensions;
+- (NSInteger)badgeCount;
+- (void)setBadgeCount:(NSInteger)count
+    withCompletionHandler:(void (^)(id error))handler;
+- (void)requestAuthorizationWithOptions:(NSUInteger)options
+    completionHandler:
+        (void (^)(BOOL granted, id error))handler;
+- (void)getNotificationSettingsWithCompletionHandler:
+    (void (^)(UNNotificationSettings *settings))handler;
+- (void)getPendingNotificationRequestsWithCompletionHandler:
+    (void (^)(NSArray *requests))handler;
+- (void)getDeliveredNotificationsWithCompletionHandler:
+    (void (^)(NSArray *notifications))handler;
+- (void)getNotificationCategoriesWithCompletionHandler:
+    (void (^)(NSSet *categories))handler;
+- (void)removeAllPendingNotificationRequests;
+- (void)removeAllDeliveredNotifications;
+- (NSString *)description;
+@end
+
 #endif

@@ -516,7 +516,7 @@ build_one proxy GateProxyApp com.example.gate.proxy
 build_one urlhandle GateURLHandleApp com.example.gate.urlhandle
 build_one usernotification GateUserNotificationApp com.example.gate.usernotification
 build_one usernotificationaction GateUserNotificationActionApp com.example.gate.usernotificationaction
-build_one usernotificationcenter GateUserNotificationCenterApp com.example.gate.usernotificationcenter
+build_one unusernotificationcenter GateUNUserNotificationCenterApp com.example.gate.unusernotificationcenter
 build_one xpccoder GateXPCCoderApp com.example.gate.xpccoder
 build_one userscripttask GateUserScriptTaskApp com.example.gate.userscripttask
 build_one userunixtask GateUserUnixTaskApp com.example.gate.userunixtask
@@ -750,3 +750,7 @@ build_one notificationserviceextension GateNotificationServiceExtensionApp com.e
 build_one notificationsettings GateNotificationSettingsApp com.example.gate.notificationsettings arm64 "-framework UserNotifications"
 build_one notificationsound GateNotificationSoundApp com.example.gate.notificationsound arm64 "-framework UserNotifications"
 build_one pushnotificationtrigger GatePushNotificationTriggerApp com.example.gate.pushnotificationtrigger arm64 "-framework UserNotifications"
+build_one textinputnotificationaction GateTextInputNotificationActionApp com.example.gate.textinputnotificationaction arm64 "-framework UserNotifications"
+build_one textinputnotificationresponse GateTextInputNotificationResponseApp com.example.gate.textinputnotificationresponse arm64 "-framework UserNotifications"
+build_one timeintervalnotificationtrigger GateTimeIntervalNotificationTriggerApp com.example.gate.timeintervalnotificationtrigger arm64 "-framework UserNotifications"
+build_one unusernotificationcenter GateUNUserNotificationCenterApp com.example.gate.unusernotificationcenter arm64 "-framework UserNotifications"
