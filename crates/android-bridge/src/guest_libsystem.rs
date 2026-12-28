@@ -5699,7 +5699,24 @@ pub mod libsys_fn {
     pub const INET_NSAP_ADDR: u32 = 2190;
     pub const INET_NSAP_NTOA: u32 = 2191;
     pub const IRUSEROK: u32 = 2192;
-    pub const LAST: u32 = 2192;
+    // Next named family in registry
+    // order past iruserok, re-verified
+    // registry-only and unwired
+    // (isalnum/isalpha/isascii/isatty/
+    // isblank/iscntrl/isdigit/isgraph/
+    // islower already wired):
+    // iruserok_sa, ishexnumber,
+    // isideogram, isnumber,
+    // isphonogram, isrune.
+    // Handlers follow next; nothing
+    // faked.
+    pub const IRUSEROK_SA: u32 = 2193;
+    pub const ISHEXNUMBER: u32 = 2194;
+    pub const ISIDEOGRAM: u32 = 2195;
+    pub const ISNUMBER: u32 = 2196;
+    pub const ISPHONOGRAM: u32 = 2197;
+    pub const ISRUNE: u32 = 2198;
+    pub const LAST: u32 = 2198;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7177,6 +7194,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_inet_nsap_addr" => f::INET_NSAP_ADDR,
         "_inet_nsap_ntoa" => f::INET_NSAP_NTOA,
         "_iruserok" => f::IRUSEROK,
+        "_iruserok_sa" => f::IRUSEROK_SA,
+        "_ishexnumber" => f::ISHEXNUMBER,
+        "_isideogram" => f::ISIDEOGRAM,
+        "_isnumber" => f::ISNUMBER,
+        "_isphonogram" => f::ISPHONOGRAM,
+        "_isrune" => f::ISRUNE,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
