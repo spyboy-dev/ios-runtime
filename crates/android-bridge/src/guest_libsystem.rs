@@ -10180,6 +10180,11 @@ pub struct LibSysState {
     /// forwarding itself is owned by
     /// the objc-runtime dispatch path.
     objc_forward_handler: (u64, u64),
+    /// objc_setUncaughtExceptionHandler
+    /// fn, recorded only, never invoked
+    /// (no uncaught-exception delivery
+    /// from this bridge yet).
+    objc_uncaught_exception_handler: u64,
     /// regcomp(3) compiled patterns by guest
     /// regex_t address; regfree drops the entry.
     regex_compiled: HashMap<u64, CompiledRegex>,
@@ -10685,6 +10690,7 @@ impl LibSysState {
             objc_exception_matcher: 0,
             objc_exception_preprocessor: 0,
             objc_forward_handler: (0, 0),
+            objc_uncaught_exception_handler: 0,
             regex_compiled: HashMap::new(),
             sched_policy: 1,
             sched_priority: 31,
@@ -54063,6 +54069,60 @@ fn call_libsys_fn_tail(
                 (x[0], x[1]);
             ret(gate, 0);
         }
+        f::OBJC_SET_UNCAUGHT_EXCEPTION_HANDLER => {
+            // objc_setUncaughtException-
+            // Handler(fn): record fn,
+            // replacing any previous; null
+            // clears it. Stated limit: the
+            // handler is never invoked, this
+            // bridge has no uncaught-
+            // exception delivery path yet.
+            // Void return.
+            let mut state = cell.borrow_mut();
+            state.libsys
+                .objc_uncaught_exception_handler =
+                x[0];
+            ret(gate, 0);
+        }
+        f::OBJC_SET_COLLECTION_RATIO_LEGACY => {
+            // objc_set_collection_ratio(
+            // ratio): legacy spelling of
+            // objc_setCollectionRatio, same
+            // recorded double in v0 and same
+            // stated no-collector limit.
+            // Void return.
+            let mut state = cell.borrow_mut();
+            state.libsys.objc_collection_ratio =
+                f64::from_bits(gate.v[0] as u64);
+            ret(gate, 0);
+        }
+        f::OBJC_SET_COLLECTION_THRESHOLD_LEGACY => {
+            // objc_set_collection_threshold(
+            // threshold): legacy spelling of
+            // objc_setCollectionThreshold,
+            // same recorded size and stated
+            // no-collector limit. Void
+            // return.
+            let mut state = cell.borrow_mut();
+            state.libsys
+                .objc_collection_threshold = x[0];
+            ret(gate, 0);
+        }
+        f::OBJC_START_COLLECTOR_THREAD
+        | f::OBJC_START_COLLECTOR_THREAD_LEGACY
+        | f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR => {
+            // objc_startCollectorThread() /
+            // objc_start_collector_thread() /
+            // objc_unregisterThreadWith-
+            // Collector(): GC-era collector
+            // lifecycle. No collector runs
+            // in this runtime, so there is
+            // no thread to start and no
+            // registration to drop; the void
+            // calls are stated no-ops, never
+            // a faked GC.
+            ret(gate, 0);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -91999,7 +92059,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_SET_FORWARD_HANDLER);
+                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -92297,7 +92357,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_SET_FORWARD_HANDLER);
+                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -92709,7 +92769,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_SET_FORWARD_HANDLER);
+                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -93246,7 +93306,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_SET_FORWARD_HANDLER);
+                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93616,7 +93676,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_SET_FORWARD_HANDLER);
+                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -98087,7 +98147,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_SET_FORWARD_HANDLER);
+                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99930,7 +99990,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_SET_FORWARD_HANDLER);
+                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -100290,7 +100350,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_SET_FORWARD_HANDLER);
+                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100705,7 +100765,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_SET_FORWARD_HANDLER);
+                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100826,7 +100886,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_SET_FORWARD_HANDLER);
+            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100924,7 +100984,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_SET_FORWARD_HANDLER);
+                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101109,7 +101169,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_SET_FORWARD_HANDLER);
+                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101233,7 +101293,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_SET_FORWARD_HANDLER);
+                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101355,7 +101415,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_SET_FORWARD_HANDLER);
+                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101488,7 +101548,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJC_SET_FORWARD_HANDLER);
+                   f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102016,7 +102076,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_SET_FORWARD_HANDLER);
+        assert_eq!(f::LAST, f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102150,7 +102210,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_SET_FORWARD_HANDLER);
+            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102343,7 +102403,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_SET_FORWARD_HANDLER);
+        assert_eq!(f::LAST, f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102551,7 +102611,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJC_SET_FORWARD_HANDLER);
+        assert_eq!(f::LAST, f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102708,7 +102768,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_SET_FORWARD_HANDLER);
+            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102816,7 +102876,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_SET_FORWARD_HANDLER);
+            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102912,7 +102972,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_SET_FORWARD_HANDLER);
+            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103076,7 +103136,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_SET_FORWARD_HANDLER);
+            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103385,7 +103445,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_SET_FORWARD_HANDLER);
+            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -103564,7 +103624,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_SET_FORWARD_HANDLER);
+            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -103724,7 +103784,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJC_SET_FORWARD_HANDLER);
+            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -103826,6 +103886,118 @@ mod tests {
             [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
         assert_eq!(cell.borrow().libsys
             .objc_forward_handler, (0, 0));
+    }
+
+    #[test]
+    fn objc_set_uncaught_exception_handler_set_collection_ratio_legacy_set_collection_threshold_legacy_start_collector_thread_start_collector_thread_legacy_unregister_thread_with_collector_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_objc_setUncaughtExceptionHandler",
+             f::OBJC_SET_UNCAUGHT_EXCEPTION_HANDLER),
+            ("_objc_set_collection_ratio",
+             f::OBJC_SET_COLLECTION_RATIO_LEGACY),
+            ("_objc_set_collection_threshold",
+             f::OBJC_SET_COLLECTION_THRESHOLD_LEGACY),
+            ("_objc_startCollectorThread",
+             f::OBJC_START_COLLECTOR_THREAD),
+            ("_objc_start_collector_thread",
+             f::OBJC_START_COLLECTOR_THREAD_LEGACY),
+            ("_objc_unregisterThreadWithCollector",
+             f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR);
+        // The setHook trio between them is
+        // already wired SET_HOOK in
+        // objc-runtime, skipped here.
+        for symbol in [
+            "_objc_setHook_getClass",
+            "_objc_setHook_getImageName",
+            "_objc_setHook_lazyClassNamer",
+        ] {
+            assert_eq!(
+                objc_runtime::direct::stub_for_symbol(
+                    symbol)
+                    .map(|(kind, _)| kind),
+                Some(objc_runtime::direct::kind::RUNTIME_FN),
+                "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        // setUncaughtExceptionHandler:
+        // recorded, replaced, null clears.
+        assert_eq!(call(&mut core,
+            f::OBJC_SET_UNCAUGHT_EXCEPTION_HANDLER,
+            [0x1111, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_uncaught_exception_handler,
+            0x1111);
+        assert_eq!(call(&mut core,
+            f::OBJC_SET_UNCAUGHT_EXCEPTION_HANDLER,
+            [0x2222, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_uncaught_exception_handler,
+            0x2222);
+        assert_eq!(call(&mut core,
+            f::OBJC_SET_UNCAUGHT_EXCEPTION_HANDLER,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_uncaught_exception_handler, 0);
+        // Legacy ratio/threshold spellings
+        // move the same recorded state as
+        // the camelCase setters.
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index:
+                f::OBJC_SET_COLLECTION_RATIO_LEGACY
+                    as u64,
+            x: [0; 9],
+            _pad: 0,
+            v: [0.5f64.to_bits() as u128, 0, 0, 0,
+                0, 0, 0, 0],
+            sp: 0, lr: 0,
+        };
+        call_libsys_fn(&cell, &mut core,
+            f::OBJC_SET_COLLECTION_RATIO_LEGACY,
+            &mut gate)
+            .unwrap();
+        assert_eq!(gate.x[0], 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_collection_ratio, 0.5);
+        assert_eq!(call(&mut core,
+            f::OBJC_SET_COLLECTION_THRESHOLD_LEGACY,
+            [16384, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_collection_threshold, 16384);
+        // Collector lifecycle trio: stated
+        // GC no-ops.
+        for index in [
+            f::OBJC_START_COLLECTOR_THREAD,
+            f::OBJC_START_COLLECTOR_THREAD_LEGACY,
+            f::OBJC_UNREGISTER_THREAD_WITH_COLLECTOR,
+        ] {
+            assert_eq!(call(&mut core, index,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
     }
 
 }
