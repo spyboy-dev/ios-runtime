@@ -6596,7 +6596,33 @@ pub mod libsys_fn {
     pub const POWL: u32 = 2484;
     pub const PROCESSOR_CONTROL: u32 = 2485;
     pub const PROCESSOR_EXIT: u32 = 2486;
-    pub const LAST: u32 = 2486;
+    // Next named family in registry
+    // order past processor_exit,
+    // re-verified registry-only and
+    // unwired: processor_set_create,
+    // processor_set_destroy,
+    // processor_set_policy_control,
+    // processor_set_stack_usage,
+    // processor_set_statistics,
+    // processor_set_tasks_with_flavor
+    // (processor_get_assignment/
+    // processor_info/
+    // processor_set_default/
+    // processor_set_info/
+    // processor_set_max_priority/
+    // processor_set_policy_disable/
+    // processor_set_policy_enable/
+    // processor_set_tasks/
+    // processor_set_threads already
+    // wired, skipped). Handlers
+    // follow next; nothing faked.
+    pub const PROCESSOR_SET_CREATE: u32 = 2487;
+    pub const PROCESSOR_SET_DESTROY: u32 = 2488;
+    pub const PROCESSOR_SET_POLICY_CONTROL: u32 = 2489;
+    pub const PROCESSOR_SET_STACK_USAGE: u32 = 2490;
+    pub const PROCESSOR_SET_STATISTICS: u32 = 2491;
+    pub const PROCESSOR_SET_TASKS_WITH_FLAVOR: u32 = 2492;
+    pub const LAST: u32 = 2492;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8436,6 +8462,16 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_powl" => f::POWL,
         "_processor_control" => f::PROCESSOR_CONTROL,
         "_processor_exit" => f::PROCESSOR_EXIT,
+        "_processor_set_create" => f::PROCESSOR_SET_CREATE,
+        "_processor_set_destroy" => f::PROCESSOR_SET_DESTROY,
+        "_processor_set_policy_control" =>
+            f::PROCESSOR_SET_POLICY_CONTROL,
+        "_processor_set_stack_usage" =>
+            f::PROCESSOR_SET_STACK_USAGE,
+        "_processor_set_statistics" =>
+            f::PROCESSOR_SET_STATISTICS,
+        "_processor_set_tasks_with_flavor" =>
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
