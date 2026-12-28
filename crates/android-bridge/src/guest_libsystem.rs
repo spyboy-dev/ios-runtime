@@ -6529,7 +6529,23 @@ pub mod libsys_fn {
     pub const POSIX_SPAWNATTR_DESTROY: u32 = 2460;
     pub const POSIX_SPAWNATTR_GETARCHPREF_NP: u32 = 2461;
     pub const POSIX_SPAWNATTR_GETBINPREF_NP: u32 = 2462;
-    pub const LAST: u32 = 2462;
+    // Next named family in registry
+    // order past spawnattr
+    // getbinpref_np, re-verified
+    // registry-only and unwired:
+    // getflags, getpgroup,
+    // getschedparam,
+    // getschedpolicy,
+    // getsigdefault, getsigmask.
+    // Handlers follow next;
+    // nothing faked.
+    pub const POSIX_SPAWNATTR_GETFLAGS: u32 = 2463;
+    pub const POSIX_SPAWNATTR_GETPGROUP: u32 = 2464;
+    pub const POSIX_SPAWNATTR_GETSCHEDPARAM: u32 = 2465;
+    pub const POSIX_SPAWNATTR_GETSCHEDPOLICY: u32 = 2466;
+    pub const POSIX_SPAWNATTR_GETSIGDEFAULT: u32 = 2467;
+    pub const POSIX_SPAWNATTR_GETSIGMASK: u32 = 2468;
+    pub const LAST: u32 = 2468;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8345,6 +8361,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_posix_spawnattr_destroy" => f::POSIX_SPAWNATTR_DESTROY,
         "_posix_spawnattr_getarchpref_np" => f::POSIX_SPAWNATTR_GETARCHPREF_NP,
         "_posix_spawnattr_getbinpref_np" => f::POSIX_SPAWNATTR_GETBINPREF_NP,
+        "_posix_spawnattr_getflags" => f::POSIX_SPAWNATTR_GETFLAGS,
+        "_posix_spawnattr_getpgroup" => f::POSIX_SPAWNATTR_GETPGROUP,
+        "_posix_spawnattr_getschedparam" => f::POSIX_SPAWNATTR_GETSCHEDPARAM,
+        "_posix_spawnattr_getschedpolicy" => f::POSIX_SPAWNATTR_GETSCHEDPOLICY,
+        "_posix_spawnattr_getsigdefault" => f::POSIX_SPAWNATTR_GETSIGDEFAULT,
+        "_posix_spawnattr_getsigmask" => f::POSIX_SPAWNATTR_GETSIGMASK,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
