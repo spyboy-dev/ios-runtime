@@ -210,6 +210,55 @@ impl VNImageRequestHandler {
     }
 }
 
+
+/// A `VNObservation`: confidence and revision held
+/// real as set. No observation is produced or faked.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VNObservation {
+    confidence: f64,
+    revision: i64,
+}
+
+impl VNObservation {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_confidence(&mut self, confidence: f64) {
+        self.confidence = confidence;
+    }
+    pub fn confidence(&self) -> f64 { self.confidence }
+    pub fn set_revision(&mut self, revision: i64) {
+        self.revision = revision;
+    }
+    pub fn revision(&self) -> i64 { self.revision }
+    pub fn description(&self) -> String {
+        format!(
+            "<VNObservation: confidence={}>",
+            self.confidence
+        )
+    }
+}
+
+/// A `VNPoint`: x and y held real as set; squared
+/// magnitude computed from them. No point is detected.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VNPoint {
+    x: f64,
+    y: f64,
+}
+
+impl VNPoint {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_x(&mut self, x: f64) { self.x = x; }
+    pub fn x(&self) -> f64 { self.x }
+    pub fn set_y(&mut self, y: f64) { self.y = y; }
+    pub fn y(&self) -> f64 { self.y }
+    pub fn magnitude_squared(&self) -> f64 {
+        self.x * self.x + self.y * self.y
+    }
+    pub fn description(&self) -> String {
+        format!("<VNPoint: x={} y={}>", self.x, self.y)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,5 +344,26 @@ mod tests {
         assert!(handler
             .description()
             .contains("VNImageRequestHandler"));
+    }
+
+    #[test]
+    fn observation_and_point_hold_real_values() {
+        let mut obs = VNObservation::new();
+        assert_eq!(obs.confidence(), 0.0);
+        assert_eq!(obs.revision(), 0);
+        obs.set_confidence(0.75);
+        obs.set_revision(2);
+        assert_eq!(obs.confidence(), 0.75);
+        assert_eq!(obs.revision(), 2);
+        assert!(obs.description().contains("VNObservation"));
+
+        let mut point = VNPoint::new();
+        assert_eq!(point.magnitude_squared(), 0.0);
+        point.set_x(3.0);
+        point.set_y(4.0);
+        assert_eq!(point.x(), 3.0);
+        assert_eq!(point.y(), 4.0);
+        assert_eq!(point.magnitude_squared(), 25.0);
+        assert!(point.description().contains("VNPoint"));
     }
 }

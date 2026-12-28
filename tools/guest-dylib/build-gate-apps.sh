@@ -776,3 +776,5 @@ build_one vnfacelandmarkregion GateVNFaceLandmarkRegionApp com.example.gate.vnfa
 build_one vnfacelandmarks GateVNFaceLandmarksApp com.example.gate.vnfacelandmarks arm64 "-framework Vision"
 build_one vngeometryutils GateVNGeometryUtilsApp com.example.gate.vngeometryutils arm64 "-framework Vision"
 build_one vnimagerequesthandler GateVNImageRequestHandlerApp com.example.gate.vnimagerequesthandler arm64 "-framework Vision"
+build_one vnobservation GateVNObservationApp com.example.gate.vnobservation arm64 "-framework Vision"
+build_one vnpoint GateVNPointApp com.example.gate.vnpoint arm64 "-framework Vision"

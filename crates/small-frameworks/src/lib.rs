@@ -42,7 +42,8 @@ pub use tracking::{TrackingManager, TrackingStatus};
 pub use uniform_type::UTType;
 pub use vision::{
     VNCircle, VNContour, VNCoreMLModel, VNFaceLandmarkRegion, VNFaceLandmarks,
-    VNGeometryUtils, VNImageRequestHandler,
+    VNGeometryUtils, VNImageRequestHandler, VNObservation,
+    VNPoint,
 };
 pub use video_subscriber::{
     VSUserAccountManager,

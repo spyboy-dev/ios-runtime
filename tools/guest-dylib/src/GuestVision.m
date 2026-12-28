@@ -214,3 +214,52 @@
         (long)_orientation];
 }
 @end
+
+@implementation VNObservation
+// Confidence and revision held real as set; no
+// observation is produced or faked.
+- (id)init {
+    self = [super init];
+    if (self) { _confidence = 0; _revision = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)confidence { return _confidence; }
+- (void)setConfidence:(double)confidence {
+    _confidence = confidence;
+}
+- (NSInteger)revision { return _revision; }
+- (void)setRevision:(NSInteger)revision {
+    _revision = revision;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNObservation: confidence=%f>", _confidence];
+}
+@end
+
+@implementation VNPoint
+// X and y held real as set; squared magnitude
+// computed from them. No point is detected.
+- (id)init {
+    self = [super init];
+    if (self) { _x = 0; _y = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)x { return _x; }
+- (void)setX:(double)x { _x = x; }
+- (double)y { return _y; }
+- (void)setY:(double)y { _y = y; }
+- (double)magnitudeSquared { return _x * _x + _y * _y; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNPoint: x=%f y=%f>", _x, _y];
+}
+@end
