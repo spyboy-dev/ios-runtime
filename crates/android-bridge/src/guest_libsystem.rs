@@ -9718,6 +9718,9 @@ pub struct LibSysState {
     /// Default processor-set port (pset0), 0 until
     /// a processor-set call first allocates it.
     processor_set_port: u32,
+    /// Cached mig reply port name,
+    /// 0 until first mig_get_reply_port.
+    mig_reply_port: u32,
     /// Processor-set max_priority ceiling, band
     /// top 47 until processor_set_max_priority
     /// moves it; processor_set_info reads it.
@@ -10194,6 +10197,7 @@ impl LibSysState {
             pthread_concurrency: 0,
             processor_ports: [0; 4],
             processor_set_port: 0,
+            mig_reply_port: 0,
             processor_set_max_priority: 47,
             clock_ports: [0; 2],
             clock_ctrl_ports: [0; 2],
@@ -51281,6 +51285,101 @@ fn call_libsys_fn_tail(
             }
             ret(gate, 0);
         }
+
+        f::MIG_DEALLOCATE => {
+            // mig_deallocate(addr, size):
+            // release a mig_allocate buffer
+            // back to the guest heap, void.
+            // Unknown or null addresses are
+            // ignored (heap_free_block only
+            // frees blocks it handed out).
+            if x[0] != 0 {
+                let mut state = cell.borrow_mut();
+                state.libsys.heap_free_block(x[0]);
+            }
+            ret(gate, 0);
+        }
+        f::MIG_GET_REPLY_PORT
+        | f::MIG_REPLY_SETUP => {
+            // mig_get_reply_port() and
+            // mig_reply_setup(): the cached
+            // per-thread reply port,
+            // allocating a fresh receive
+            // right when the cache is empty
+            // or its name was deallocated.
+            // One guest thread model, so one
+            // cache slot. 0 is allocation
+            // failure.
+            let mut state = cell.borrow_mut();
+            let cached = state.libsys.mig_reply_port;
+            if cached == 0
+                || !state.libsys.mach_ipc.rights()
+                    .port_names().contains(&cached)
+            {
+                state.libsys.mig_reply_port =
+                    state.libsys.mach_ipc.reply_port();
+            }
+            ret(gate,
+                state.libsys.mig_reply_port as u64);
+        }
+        f::MIG_PUT_REPLY_PORT => {
+            // mig_put_reply_port(port): hand
+            // a reply port back to the cache
+            // for the next get; when the
+            // cache already holds a
+            // different live port the extra
+            // is deallocated, the libmig
+            // rule. Void.
+            let mut state = cell.borrow_mut();
+            let port = x[0] as u32;
+            if port != 0 {
+                let cached =
+                    state.libsys.mig_reply_port;
+                if cached == 0 || cached == port {
+                    state.libsys.mig_reply_port =
+                        port;
+                } else {
+                    let _ = state.libsys.mach_ipc
+                        .deallocate(port);
+                }
+            }
+            ret(gate, 0);
+        }
+        f::MIG_STRNCPY
+        | f::MIG_STRNCPY_ZEROFILL => {
+            // mig_strncpy(dst, src, len) and
+            // the zerofill form: copy at
+            // most len bytes, stopping at
+            // the source NUL; zerofill pads
+            // the rest of the len window
+            // with zeros, plain leaves it.
+            // Returns the bytes copied
+            // before the NUL (len when the
+            // source fills the window).
+            // Null dst/src or len <= 0
+            // copies nothing, returns 0.
+            let len = x[2] as i64;
+            if x[0] == 0 || x[1] == 0 || len <= 0 {
+                ret(gate, 0);
+            } else {
+                let len = len as usize;
+                let src = guest_bytes(core, x[1],
+                    len.min(1 << 20));
+                let copied = src.iter()
+                    .position(|b| *b == 0)
+                    .unwrap_or(src.len());
+                let mut buf = src[..copied].to_vec();
+                if index
+                    == f::MIG_STRNCPY_ZEROFILL
+                {
+                    buf.resize(len, 0);
+                } else if copied < len {
+                    buf.push(0);
+                }
+                put_bytes(core, x[0], &buf);
+                ret(gate, copied as u64);
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -87756,7 +87855,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88118,7 +88217,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -88505,7 +88604,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -88862,7 +88961,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -89009,7 +89108,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89217,7 +89316,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_DEALLOC_REPLY_PORT);
+                   f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89515,7 +89614,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_DEALLOC_REPLY_PORT);
+                   f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89927,7 +90026,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_DEALLOC_REPLY_PORT);
+                   f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90220,7 +90319,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90464,7 +90563,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_DEALLOC_REPLY_PORT);
+                   f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90613,7 +90712,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90834,7 +90933,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_DEALLOC_REPLY_PORT);
+                   f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91104,7 +91203,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91377,7 +91476,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91654,7 +91753,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91942,7 +92041,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92293,7 +92392,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92731,7 +92830,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93049,7 +93148,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93323,7 +93422,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93625,7 +93724,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93989,7 +94088,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94281,7 +94380,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94561,7 +94660,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94801,7 +94900,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -95083,7 +95182,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95305,7 +95404,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_DEALLOC_REPLY_PORT);
+                   f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95534,7 +95633,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95744,7 +95843,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95977,7 +96076,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96176,7 +96275,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96282,7 +96381,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96362,7 +96461,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96460,7 +96559,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96602,7 +96701,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96781,7 +96880,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96886,7 +96985,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96989,7 +97088,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97148,7 +97247,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_DEALLOC_REPLY_PORT);
+                   f::MIG_STRNCPY_ZEROFILL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97348,7 +97447,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97508,7 +97607,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_DEALLOC_REPLY_PORT);
+                   f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97624,7 +97723,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97752,7 +97851,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97840,7 +97939,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97923,7 +98022,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_DEALLOC_REPLY_PORT);
+                   f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98044,7 +98143,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::MIG_DEALLOC_REPLY_PORT);
+            f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98142,7 +98241,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_DEALLOC_REPLY_PORT);
+                   f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98232,7 +98331,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MIG_DEALLOC_REPLY_PORT);
+        assert_eq!(f::LAST, f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98327,7 +98426,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_DEALLOC_REPLY_PORT);
+                   f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98451,7 +98550,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_DEALLOC_REPLY_PORT);
+                   f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98573,7 +98672,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MIG_DEALLOC_REPLY_PORT);
+                   f::MIG_STRNCPY_ZEROFILL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98683,4 +98782,111 @@ mod tests {
         call(&mut core, f::MIG_DEALLOC_REPLY_PORT,
             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
     }
+
+    #[test]
+    fn mig_deallocate_mig_get_reply_port_mig_put_reply_port_mig_reply_setup_mig_strncpy_mig_strncpy_zerofill_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_mig_deallocate", f::MIG_DEALLOCATE),
+            ("_mig_get_reply_port",
+             f::MIG_GET_REPLY_PORT),
+            ("_mig_put_reply_port",
+             f::MIG_PUT_REPLY_PORT),
+            ("_mig_reply_setup",
+             f::MIG_REPLY_SETUP),
+            ("_mig_strncpy", f::MIG_STRNCPY),
+            ("_mig_strncpy_zerofill",
+             f::MIG_STRNCPY_ZEROFILL),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::MIG_STRNCPY_ZEROFILL);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        // Reply port: cached, same name on
+        // repeat get and setup; put keeps
+        // it; deallocating the cached name
+        // makes the next get allocate a
+        // fresh live name.
+        let port = call(&mut core,
+            f::MIG_GET_REPLY_PORT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(port != 0);
+        assert_eq!(call(&mut core,
+            f::MIG_GET_REPLY_PORT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), port);
+        assert_eq!(call(&mut core,
+            f::MIG_REPLY_SETUP,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), port);
+        call(&mut core, f::MIG_PUT_REPLY_PORT,
+            [port as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core,
+            f::MIG_GET_REPLY_PORT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), port);
+        call(&mut core, f::MIG_DEALLOC_REPLY_PORT,
+            [port as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let port2 = call(&mut core,
+            f::MIG_GET_REPLY_PORT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(port2 != 0);
+        // mig_allocate/mig_deallocate round
+        // trip; null and unknown ignored.
+        let mem = call(&mut core, f::MIG_ALLOCATE,
+            [64, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(mem != 0);
+        call(&mut core, f::MIG_DEALLOCATE,
+            [mem, 64, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::MIG_DEALLOCATE,
+            [0, 64, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::MIG_DEALLOCATE,
+            [0x1234, 64, 0, 0, 0, 0, 0, 0, 0]);
+        // strncpy forms.
+        let out = core.data_alloc(1024, 8);
+        let src = out;
+        core.write_bytes(src, b"hello\0").unwrap();
+        let dst = out + 64;
+        core.write_bytes(dst, b"xxxxxxxx").unwrap();
+        assert_eq!(call(&mut core, f::MIG_STRNCPY,
+            [dst, src, 8, 0, 0, 0, 0, 0, 0]), 5);
+        assert_eq!(core.read_bytes(dst, 8).unwrap(),
+                   b"hello\0xx");
+        core.write_bytes(dst, b"xxxxxxxx").unwrap();
+        assert_eq!(call(&mut core,
+            f::MIG_STRNCPY_ZEROFILL,
+            [dst, src, 8, 0, 0, 0, 0, 0, 0]), 5);
+        assert_eq!(core.read_bytes(dst, 8).unwrap(),
+                   b"hello\0\0\0");
+        // Window smaller than source: fills
+        // it, no NUL, returns len.
+        assert_eq!(call(&mut core, f::MIG_STRNCPY,
+            [dst, src, 3, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(core.read_bytes(dst, 3).unwrap(),
+                   b"hel");
+        assert_eq!(call(&mut core, f::MIG_STRNCPY,
+            [0, src, 8, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::MIG_STRNCPY,
+            [dst, 0, 8, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::MIG_STRNCPY_ZEROFILL,
+            [dst, src, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
 }
