@@ -5829,7 +5829,24 @@ pub mod libsys_fn {
     pub const LROUNDF: u32 = 2238;
     pub const LROUNDL: u32 = 2239;
     pub const LSTATX64_NP: u32 = 2240;
-    pub const LAST: u32 = 2240;
+    // Next named family in registry
+    // order past lstatx64_np,
+    // re-verified registry-only and
+    // unwired: lstatx_np,
+    // mach_eventlink_associate,
+    // mach_eventlink_create,
+    // mach_eventlink_destroy,
+    // mach_eventlink_disassociate,
+    // mach_generate_activity_id.
+    // Handlers follow next; nothing
+    // faked.
+    pub const LSTATX_NP: u32 = 2241;
+    pub const MACH_EVENTLINK_ASSOCIATE: u32 = 2242;
+    pub const MACH_EVENTLINK_CREATE: u32 = 2243;
+    pub const MACH_EVENTLINK_DESTROY: u32 = 2244;
+    pub const MACH_EVENTLINK_DISASSOCIATE: u32 = 2245;
+    pub const MACH_GENERATE_ACTIVITY_ID: u32 = 2246;
+    pub const LAST: u32 = 2246;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7358,6 +7375,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_lroundf" => f::LROUNDF,
         "_lroundl" => f::LROUNDL,
         "_lstatx64_np" => f::LSTATX64_NP,
+        "_lstatx_np" => f::LSTATX_NP,
+        "_mach_eventlink_associate" =>
+            f::MACH_EVENTLINK_ASSOCIATE,
+        "_mach_eventlink_create" =>
+            f::MACH_EVENTLINK_CREATE,
+        "_mach_eventlink_destroy" =>
+            f::MACH_EVENTLINK_DESTROY,
+        "_mach_eventlink_disassociate" =>
+            f::MACH_EVENTLINK_DISASSOCIATE,
+        "_mach_generate_activity_id" =>
+            f::MACH_GENERATE_ACTIVITY_ID,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
