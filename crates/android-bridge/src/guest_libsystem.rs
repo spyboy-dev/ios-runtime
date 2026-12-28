@@ -9005,6 +9005,15 @@ pub struct LibSysState {
     /// host_set_UNDServer, 0 (MACH_PORT_NULL)
     /// until set.
     und_server_port: u32,
+    /// Default memory manager port handed
+    /// out / set through
+    /// host_default_memory_manager, 0
+    /// until first handed out or set.
+    default_memory_manager_port: u32,
+    /// I/O Kit master port handed out by
+    /// host_get_io_main, 0 until first
+    /// handed out.
+    io_main_port: u32,
     /// ATM diagnostic flag word, 0 until set.
     atm_diagnostic_flag: u32,
     /// Mach lock sets by namespace name: held
@@ -9428,6 +9437,8 @@ impl LibSysState {
             clock_ports: [0; 2],
             clock_ctrl_ports: [0; 2],
             und_server_port: 0,
+            default_memory_manager_port: 0,
+            io_main_port: 0,
             atm_diagnostic_flag: 0,
             lock_sets: HashMap::new(),
             exception_ports: [Vec::new(), Vec::new(), Vec::new()],
@@ -15418,6 +15429,29 @@ fn clock_service_port(state: &mut LibSysState, id: usize) -> u32 {
         }
     }
     let name = state.clock_ports[id];
+    if name != 0 {
+        let _ = state.mach_ipc.mod_refs(name, 0, 1);
+    }
+    name
+}
+
+/// Modelled host service port: allocate the
+/// name once (existing 0 = not yet), every
+/// handout takes a fresh send reference, the
+/// clock_service_port shape for the default
+/// memory manager / io_main ports. Caller
+/// stores the returned name. 0 is failure.
+fn host_service_port(
+    state: &mut LibSysState,
+    existing: u32,
+) -> u32 {
+    let mut name = existing;
+    if name == 0 {
+        if let Ok(allocated) = state.mach_ipc.allocate(1) {
+            let _ = state.mach_ipc.insert_right(allocated, 0);
+            name = allocated;
+        }
+    }
     if name != 0 {
         let _ = state.mach_ipc.mod_refs(name, 0, 1);
     }
@@ -22758,6 +22792,20 @@ const TRY_AGAIN: i32 = 2;
 const NO_RECOVERY: i32 = 3;
 const NO_DATA: i32 = 4;
 const NETDB_INTERNAL: i32 = -1;
+
+/// hstrerror/herror message text for an
+/// h_errno code, libSystem's wording.
+fn hstrerror_text(code: i32) -> &'static str {
+    match code {
+        0 => "Resolver Error 0 (no error)",
+        HOST_NOT_FOUND => "Unknown host",
+        TRY_AGAIN => "Host name lookup failure",
+        NO_RECOVERY => "Unknown server error",
+        NO_DATA => "No address associated with name",
+        NETDB_INTERNAL => "Resolver internal error",
+        _ => "Unknown resolver error",
+    }
+}
 
 /// The modelled /etc/hosts table, in file order:
 /// (name, aliases, address). gethostent iterates
@@ -44037,15 +44085,7 @@ fn call_libsys_fn_tail(
             ret(gate, 0);
         }
         f::HSTRERROR => {
-            let text = match x[0] as i32 {
-                0 => "Resolver Error 0 (no error)",
-                HOST_NOT_FOUND => "Unknown host",
-                TRY_AGAIN => "Host name lookup failure",
-                NO_RECOVERY => "Unknown server error",
-                NO_DATA => "No address associated with name",
-                NETDB_INTERNAL => "Resolver internal error",
-                _ => "Unknown resolver error",
-            };
+            let text = hstrerror_text(x[0] as i32);
             let mut state = cell.borrow_mut();
             let addr = netdb_cstr(core, &mut state.libsys, text);
             ret(gate, addr);
@@ -47115,6 +47155,225 @@ fn call_libsys_fn_tail(
                     6 // KERN_RESOURCE_SHORTAGE
                 } else {
                     put_bytes(core, outp, &name.to_le_bytes());
+                    0
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::HERROR => {
+            // herror(s): "s: <h_errno text>"
+            // to guest stderr, bare text when
+            // s is NULL or empty; errno kept,
+            // the warn shape.
+            let prefix = if x[0] != 0 {
+                read_cstr_lossy(core, x[0])
+            } else {
+                String::new()
+            };
+            let mut state = cell.borrow_mut();
+            let saved_errno = state.libsys.errno_value(core);
+            let slot = state.libsys.ensure_h_errno_slot(core);
+            let code = i32::from_le_bytes(
+                guest_bytes(core, slot, 4)
+                    .try_into()
+                    .unwrap_or([0; 4]),
+            );
+            let mut line = String::new();
+            if !prefix.is_empty() {
+                line.push_str(&prefix);
+                line.push_str(": ");
+            }
+            line.push_str(hstrerror_text(code));
+            line.push('\n');
+            state.libsys.ensure_files(core);
+            {
+                let HleState { libsys, log_lines, .. } =
+                    &mut *state;
+                libsys.fd_write(
+                    log_lines, 2, line.as_bytes(),
+                );
+            }
+            state.libsys.set_errno(core, saved_errno);
+            ret(gate, 0);
+        }
+        f::HOST_CHECK_MULTIUSER_MODE => {
+            // host_check_multiuser_mode(
+            // host_priv): KERN_SUCCESS only
+            // when multiuser mode is on. The
+            // guest is a single mobile user,
+            // so a valid host port answers
+            // KERN_FAILURE honestly; NULL is
+            // KERN_INVALID_ARGUMENT, any
+            // other name KERN_INVALID_HOST.
+            let kr: u32 = if x[0] as u32 == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if x[0] as u32
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                5 // KERN_FAILURE: single user
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::HOST_CREATE_MACH_VOUCHER
+        | f::HOST_CREATE_MACH_VOUCHER_TRAP => {
+            // host_create_mach_voucher[_trap](
+            // host, recipes, recipes_size,
+            // &voucher). An empty recipe list
+            // mints a real attribute-less
+            // voucher name (adoptable through
+            // the voucher family). Attribute
+            // recipes are not modelled, so a
+            // well-formed non-empty list is
+            // KERN_NOT_SUPPORTED with the
+            // out slot untouched, never a
+            // faked voucher; a recipe whose
+            // content overruns the list is
+            // KERN_INVALID_ARGUMENT.
+            let (host, recipes, size, outp) =
+                (x[0] as u32, x[1], x[2] as usize, x[3]);
+            let kr: u32 = if outp == 0
+                || (size > 0 && recipes == 0)
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else if host
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else if size == 0 {
+                let name = {
+                    let mut state = cell.borrow_mut();
+                    host_service_port(&mut state.libsys, 0)
+                };
+                if name == 0 {
+                    6 // KERN_RESOURCE_SHORTAGE
+                } else {
+                    put_bytes(
+                        core, outp, &name.to_le_bytes(),
+                    );
+                    0
+                }
+            } else {
+                // Walk recipe headers (key,
+                // command, previous_voucher,
+                // content_size: 16 bytes)
+                // plus content.
+                let bytes = guest_bytes(core, recipes, size);
+                let mut at = 0usize;
+                let mut malformed = bytes.len() < size;
+                while !malformed && at < size {
+                    if size - at < 16 {
+                        malformed = true;
+                        break;
+                    }
+                    let content = u32::from_le_bytes(
+                        bytes[at + 12..at + 16]
+                            .try_into()
+                            .unwrap_or([0; 4]),
+                    ) as usize;
+                    at += 16;
+                    if content > size - at {
+                        malformed = true;
+                        break;
+                    }
+                    at += content;
+                }
+                if malformed {
+                    4 // KERN_INVALID_ARGUMENT
+                } else {
+                    46 // KERN_NOT_SUPPORTED
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::HOST_DEFAULT_MEMORY_MANAGER => {
+            // host_default_memory_manager(
+            // host_priv, &default_manager):
+            // inout. A non-null entry value
+            // installs that send right as
+            // the default and the previous
+            // default comes back; a null
+            // entry just reads the current
+            // modelled default.
+            let (host, outp) = (x[0] as u32, x[1]);
+            let kr: u32 = if outp == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if host
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                let entry = u32::from_le_bytes(
+                    guest_bytes(core, outp, 4)
+                        .try_into()
+                        .unwrap_or([0; 4]),
+                );
+                let mut state = cell.borrow_mut();
+                if entry != 0
+                    && !state
+                        .libsys
+                        .mach_ipc
+                        .rights()
+                        .is_allocated(entry)
+                {
+                    15 // KERN_INVALID_NAME
+                } else {
+                    let existing = state
+                        .libsys
+                        .default_memory_manager_port;
+                    let previous = host_service_port(
+                        &mut state.libsys, existing,
+                    );
+                    if previous == 0 {
+                        6 // KERN_RESOURCE_SHORTAGE
+                    } else {
+                        state.libsys.default_memory_manager_port =
+                            if entry != 0 {
+                                entry
+                            } else {
+                                previous
+                            };
+                        put_bytes(
+                            core, outp,
+                            &previous.to_le_bytes(),
+                        );
+                        0
+                    }
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::HOST_GET_IO_MAIN => {
+            // host_get_io_main(host_priv,
+            // &io_main): the modelled I/O
+            // Kit master port, same name on
+            // every handout, fresh send
+            // reference each time.
+            let (host, outp) = (x[0] as u32, x[1]);
+            let kr: u32 = if outp == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if host
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                let name = {
+                    let mut state = cell.borrow_mut();
+                    let existing =
+                        state.libsys.io_main_port;
+                    let name = host_service_port(
+                        &mut state.libsys, existing,
+                    );
+                    state.libsys.io_main_port = name;
+                    name
+                };
+                if name == 0 {
+                    6 // KERN_RESOURCE_SHORTAGE
+                } else {
+                    put_bytes(
+                        core, outp, &name.to_le_bytes(),
+                    );
                     0
                 }
             };
@@ -83595,7 +83854,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -83957,7 +84216,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -84344,7 +84603,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -84701,7 +84960,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -84848,7 +85107,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -85056,7 +85315,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GRANTPT);
+                   f::HOST_GET_IO_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -85354,7 +85613,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GRANTPT);
+                   f::HOST_GET_IO_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -85766,7 +86025,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GRANTPT);
+                   f::HOST_GET_IO_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86059,7 +86318,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86303,7 +86562,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GRANTPT);
+                   f::HOST_GET_IO_MAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86452,7 +86711,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86673,7 +86932,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GRANTPT);
+                   f::HOST_GET_IO_MAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86943,7 +87202,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87216,7 +87475,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87493,7 +87752,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87781,7 +88040,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88132,7 +88391,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88570,7 +88829,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88888,7 +89147,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89162,7 +89421,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89464,7 +89723,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89828,7 +90087,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90120,7 +90379,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90400,7 +90659,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90640,7 +90899,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GRANTPT);
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -90889,5 +91148,226 @@ mod tests {
             [9999, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
         assert_eq!(errno(&mut core), EBADF);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn herror_host_check_multiuser_mode_host_create_mach_voucher_host_create_mach_voucher_trap_host_default_memory_manager_host_get_io_main_guest_round_trip() {
+        // herror writes h_errno text
+        // to stderr, multiuser check
+        // is honestly single-user,
+        // empty-recipe voucher mints
+        // and adopts, attribute
+        // recipes KERN_NOT_SUPPORTED,
+        // default memory manager is
+        // inout get/set, io_main is a
+        // stable modelled port.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_herror", f::HERROR),
+            ("_host_check_multiuser_mode",
+             f::HOST_CHECK_MULTIUSER_MODE),
+            ("_host_create_mach_voucher",
+             f::HOST_CREATE_MACH_VOUCHER),
+            ("_host_create_mach_voucher_trap",
+             f::HOST_CREATE_MACH_VOUCHER_TRAP),
+            ("_host_default_memory_manager",
+             f::HOST_DEFAULT_MEMORY_MANAGER),
+            ("_host_get_io_main",
+             f::HOST_GET_IO_MAIN),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::HOST_GET_IO_MAIN);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let u32_at = |core: &BridgeCore, at: u64| -> u32 {
+            u32::from_le_bytes(
+                core.read_bytes(at, 4)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        let host = u64::from(
+            darwin_kernel::mach_ipc::HOST_SELF_PORT,
+        );
+        // herror: prefix + text, bare
+        // text on NULL, errno kept.
+        cell.borrow_mut()
+            .libsys
+            .set_h_errno(&mut core, HOST_NOT_FOUND);
+        cell.borrow_mut()
+            .libsys
+            .set_errno(&mut core, ENOENT);
+        let msg = write_cstr(&mut core, "lookup");
+        call(&mut core, f::HERROR,
+             [msg, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::HERROR, [0; 9]);
+        assert_eq!(cell.borrow().log_lines, vec![
+            "lookup: Unknown host",
+            "Unknown host",
+        ]);
+        assert_eq!(
+            cell.borrow_mut()
+                .libsys
+                .errno_value(&mut core),
+            ENOENT);
+        // host_check_multiuser_mode:
+        // valid host KERN_FAILURE
+        // (single user), NULL 4,
+        // stranger 22.
+        assert_eq!(call(
+            &mut core,
+            f::HOST_CHECK_MULTIUSER_MODE,
+            [host, 0, 0, 0, 0, 0, 0, 0, 0]), 5);
+        assert_eq!(call(
+            &mut core,
+            f::HOST_CHECK_MULTIUSER_MODE,
+            [0; 9]), 4);
+        assert_eq!(call(
+            &mut core,
+            f::HOST_CHECK_MULTIUSER_MODE,
+            [9999, 0, 0, 0, 0, 0, 0, 0, 0]), 22);
+        // Empty-recipe voucher mints a
+        // name the voucher family
+        // adopts and copies back.
+        let out = core.data_alloc(4, 4);
+        core.write_bytes(out, &0u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::HOST_CREATE_MACH_VOUCHER,
+            [host, 0, 0, out, 0, 0, 0, 0, 0]), 0);
+        let voucher = u32_at(&core, out);
+        assert!(voucher != 0);
+        assert_eq!(call(
+            &mut core, f::VOUCHER_ADOPT,
+            [u64::from(voucher),
+             0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::VOUCHER_COPY, [0; 9]),
+            i64::from(voucher));
+        // Well-formed attribute recipe
+        // (key 1, command 1, no
+        // previous, 4 content bytes):
+        // KERN_NOT_SUPPORTED, out
+        // untouched. Overrun content
+        // and NULL recipes judged.
+        let recipe = core.data_alloc(20, 4);
+        core.write_bytes(recipe, &[
+            1, 0, 0, 0, 1, 0, 0, 0,
+            0, 0, 0, 0, 4, 0, 0, 0,
+            0xaa, 0xbb, 0xcc, 0xdd,
+        ]).unwrap();
+        core.write_bytes(out, &77u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core,
+            f::HOST_CREATE_MACH_VOUCHER_TRAP,
+            [host, recipe, 20, out,
+             0, 0, 0, 0, 0]), 46);
+        assert_eq!(u32_at(&core, out), 77);
+        core.write_bytes(
+            recipe + 12, &99u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::HOST_CREATE_MACH_VOUCHER,
+            [host, recipe, 20, out,
+             0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(
+            &mut core, f::HOST_CREATE_MACH_VOUCHER,
+            [host, 0, 20, out, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(
+            &mut core, f::HOST_CREATE_MACH_VOUCHER,
+            [host, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(
+            &mut core, f::HOST_CREATE_MACH_VOUCHER,
+            [9999, 0, 0, out, 0, 0, 0, 0, 0]), 22);
+        // host_default_memory_manager:
+        // null entry reads modelled
+        // default, installing the
+        // voucher right returns the
+        // previous and reads back,
+        // stranger right judged.
+        core.write_bytes(out, &0u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core,
+            f::HOST_DEFAULT_MEMORY_MANAGER,
+            [host, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let modelled = u32_at(&core, out);
+        assert!(modelled != 0);
+        core.write_bytes(
+            out, &voucher.to_le_bytes()).unwrap();
+        assert_eq!(call(
+            &mut core,
+            f::HOST_DEFAULT_MEMORY_MANAGER,
+            [host, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(u32_at(&core, out), modelled);
+        core.write_bytes(out, &0u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core,
+            f::HOST_DEFAULT_MEMORY_MANAGER,
+            [host, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(u32_at(&core, out), voucher);
+        core.write_bytes(out, &9999u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core,
+            f::HOST_DEFAULT_MEMORY_MANAGER,
+            [host, out, 0, 0, 0, 0, 0, 0, 0]), 15);
+        assert_eq!(call(
+            &mut core,
+            f::HOST_DEFAULT_MEMORY_MANAGER,
+            [host, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(
+            &mut core,
+            f::HOST_DEFAULT_MEMORY_MANAGER,
+            [9999, out, 0, 0, 0, 0, 0, 0, 0]), 22);
+        // host_get_io_main: stable
+        // modelled name, judged args.
+        core.write_bytes(out, &0u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::HOST_GET_IO_MAIN,
+            [host, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let io_main = u32_at(&core, out);
+        assert!(io_main != 0 && io_main != modelled);
+        core.write_bytes(out, &0u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::HOST_GET_IO_MAIN,
+            [host, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(u32_at(&core, out), io_main);
+        assert_eq!(call(
+            &mut core, f::HOST_GET_IO_MAIN,
+            [host, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(
+            &mut core, f::HOST_GET_IO_MAIN,
+            [9999, out, 0, 0, 0, 0, 0, 0, 0]), 22);
     }
 }
