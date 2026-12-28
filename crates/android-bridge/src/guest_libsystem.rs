@@ -6500,7 +6500,20 @@ pub mod libsys_fn {
     pub const POSIX2TIME: u32 = 2448;
     pub const POSIX_MADVISE: u32 = 2449;
     pub const POSIX_OPENPT: u32 = 2450;
-    pub const LAST: u32 = 2450;
+    // Next named family in registry
+    // order past posix_openpt,
+    // re-verified registry-only and
+    // unwired: posix_spawn and the
+    // first five file-actions add*
+    // calls. Handlers follow next;
+    // nothing faked.
+    pub const POSIX_SPAWN: u32 = 2451;
+    pub const POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR_NP: u32 = 2452;
+    pub const POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE: u32 = 2453;
+    pub const POSIX_SPAWN_FILE_ACTIONS_ADDDUP2: u32 = 2454;
+    pub const POSIX_SPAWN_FILE_ACTIONS_ADDFCHDIR_NP: u32 = 2455;
+    pub const POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP: u32 = 2456;
+    pub const LAST: u32 = 2456;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8304,6 +8317,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_posix2time" => f::POSIX2TIME,
         "_posix_madvise" => f::POSIX_MADVISE,
         "_posix_openpt" => f::POSIX_OPENPT,
+        "_posix_spawn" => f::POSIX_SPAWN,
+        "_posix_spawn_file_actions_addchdir_np" => f::POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR_NP,
+        "_posix_spawn_file_actions_addclose" => f::POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE,
+        "_posix_spawn_file_actions_adddup2" => f::POSIX_SPAWN_FILE_ACTIONS_ADDDUP2,
+        "_posix_spawn_file_actions_addfchdir_np" => f::POSIX_SPAWN_FILE_ACTIONS_ADDFCHDIR_NP,
+        "_posix_spawn_file_actions_addinherit_np" => f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
