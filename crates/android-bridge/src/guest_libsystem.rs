@@ -6481,7 +6481,24 @@ pub mod libsys_fn {
     pub const PCLOSE: u32 = 2442;
     pub const PERROR: u32 = 2443;
     pub const PFCTLINPUT: u32 = 2444;
-    pub const LAST: u32 = 2444;
+    // Next named family in registry
+    // order past pfctlinput,
+    // re-verified registry-only and
+    // unwired: pidlock, popen,
+    // port_obj_init, posix2time,
+    // posix_madvise, posix_openpt
+    // (pid_for_task, pipe, poll and
+    // posix_memalign between them
+    // are already wired, skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const PIDLOCK: u32 = 2445;
+    pub const POPEN: u32 = 2446;
+    pub const PORT_OBJ_INIT: u32 = 2447;
+    pub const POSIX2TIME: u32 = 2448;
+    pub const POSIX_MADVISE: u32 = 2449;
+    pub const POSIX_OPENPT: u32 = 2450;
+    pub const LAST: u32 = 2450;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8279,6 +8296,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_pclose" => f::PCLOSE,
         "_perror" => f::PERROR,
         "_pfctlinput" => f::PFCTLINPUT,
+        "_pidlock" => f::PIDLOCK,
+        "_popen" => f::POPEN,
+        "_port_obj_init" => f::PORT_OBJ_INIT,
+        "_posix2time" => f::POSIX2TIME,
+        "_posix_madvise" => f::POSIX_MADVISE,
+        "_posix_openpt" => f::POSIX_OPENPT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
