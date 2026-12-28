@@ -313,3 +313,57 @@
         @"<VNRequest: revision=%ld>", (long)_revision];
 }
 @end
+
+@implementation VNSequenceRequestHandler
+// Frame index and perform count held real; no
+// sequence request is performed, so
+// performRequests:error: honestly returns NO.
+- (id)init {
+    self = [super init];
+    if (self) { _frameIndex = 0; _performCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)frameIndex { return _frameIndex; }
+- (void)setFrameIndex:(NSInteger)index {
+    _frameIndex = index;
+}
+- (NSUInteger)performCount { return _performCount; }
+- (BOOL)performRequests:(id)requests error:(id *)error {
+    (void)requests;
+    (void)error;
+    _performCount++;
+    return NO;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNSequenceRequestHandler: frame=%ld>",
+        (long)_frameIndex];
+}
+@end
+
+@implementation VNVector
+// X and y held real as set; squared magnitude
+// computed from them. Nothing is tracked.
+- (id)init {
+    self = [super init];
+    if (self) { _x = 0; _y = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)x { return _x; }
+- (void)setX:(double)x { _x = x; }
+- (double)y { return _y; }
+- (void)setY:(double)y { _y = y; }
+- (double)magnitudeSquared { return _x * _x + _y * _y; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNVector: x=%f y=%f>", _x, _y];
+}
+@end

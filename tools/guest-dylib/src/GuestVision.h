@@ -174,4 +174,33 @@
 - (NSString *)description;
 @end
 
+@interface VNSequenceRequestHandler : NSObject {
+@public
+    NSInteger _frameIndex;
+    NSUInteger _performCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)frameIndex;
+- (void)setFrameIndex:(NSInteger)index;
+- (NSUInteger)performCount;
+- (BOOL)performRequests:(id)requests error:(id *)error;
+- (NSString *)description;
+@end
+
+@interface VNVector : NSObject {
+@public
+    double _x;
+    double _y;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)x;
+- (void)setX:(double)x;
+- (double)y;
+- (void)setY:(double)y;
+- (double)magnitudeSquared;
+- (NSString *)description;
+@end
+
 #endif

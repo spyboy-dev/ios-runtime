@@ -780,3 +780,5 @@ build_one vnobservation GateVNObservationApp com.example.gate.vnobservation arm6
 build_one vnpoint GateVNPointApp com.example.gate.vnpoint arm64 "-framework Vision"
 build_one vnrecognizedtext GateVNRecognizedTextApp com.example.gate.vnrecognizedtext arm64 "-framework Vision"
 build_one vnrequest GateVNRequestApp com.example.gate.vnrequest arm64 "-framework Vision"
+build_one vnsequencerequesthandler GateVNSequenceRequestHandlerApp com.example.gate.vnsequencerequesthandler arm64 "-framework Vision"
+build_one vnvector GateVNVectorApp com.example.gate.vnvector arm64 "-framework Vision"

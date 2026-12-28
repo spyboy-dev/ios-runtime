@@ -316,6 +316,59 @@ impl VNRequest {
     }
 }
 
+
+/// A `VNSequenceRequestHandler`: frame index and
+/// perform count held real as set/called. No sequence
+/// request is performed and no tracking is faked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VNSequenceRequestHandler {
+    frame_index: i64,
+    perform_count: usize,
+}
+
+impl VNSequenceRequestHandler {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_frame_index(&mut self, index: i64) {
+        self.frame_index = index;
+    }
+    pub fn frame_index(&self) -> i64 { self.frame_index }
+    pub fn perform_count(&self) -> usize {
+        self.perform_count
+    }
+    pub fn perform_requests(&mut self) -> bool {
+        self.perform_count += 1;
+        false
+    }
+    pub fn description(&self) -> String {
+        format!(
+            "<VNSequenceRequestHandler: frame={}>",
+            self.frame_index
+        )
+    }
+}
+
+/// A `VNVector`: x and y held real as set; squared
+/// magnitude computed from them. Nothing is tracked.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VNVector {
+    x: f64,
+    y: f64,
+}
+
+impl VNVector {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_x(&mut self, x: f64) { self.x = x; }
+    pub fn x(&self) -> f64 { self.x }
+    pub fn set_y(&mut self, y: f64) { self.y = y; }
+    pub fn y(&self) -> f64 { self.y }
+    pub fn magnitude_squared(&self) -> f64 {
+        self.x * self.x + self.y * self.y
+    }
+    pub fn description(&self) -> String {
+        format!("<VNVector: x={} y={}>", self.x, self.y)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -445,5 +498,28 @@ mod tests {
         request.cancel();
         assert_eq!(request.cancel_count(), 1);
         assert!(request.description().contains("VNRequest"));
+    }
+
+    #[test]
+    fn sequence_handler_and_vector_hold_real_values() {
+        let mut handler = VNSequenceRequestHandler::new();
+        assert_eq!(handler.frame_index(), 0);
+        assert_eq!(handler.perform_count(), 0);
+        handler.set_frame_index(7);
+        assert_eq!(handler.frame_index(), 7);
+        assert!(!handler.perform_requests());
+        assert_eq!(handler.perform_count(), 1);
+        assert!(handler
+            .description()
+            .contains("VNSequenceRequestHandler"));
+
+        let mut vector = VNVector::new();
+        assert_eq!(vector.magnitude_squared(), 0.0);
+        vector.set_x(6.0);
+        vector.set_y(8.0);
+        assert_eq!(vector.x(), 6.0);
+        assert_eq!(vector.y(), 8.0);
+        assert_eq!(vector.magnitude_squared(), 100.0);
+        assert!(vector.description().contains("VNVector"));
     }
 }
