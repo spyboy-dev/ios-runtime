@@ -232,6 +232,76 @@ impl VSAccountProviderResponse {
     }
 }
 
+
+/// A `VSAppleSubscription`: customer ID and product
+/// codes held real as supplied; no subscription is
+/// purchased or verified.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VSAppleSubscription {
+    customer_id: String,
+    product_codes: Vec<String>,
+}
+
+impl VSAppleSubscription {
+    pub fn new() -> Self { Self::default() }
+    pub fn with_customer_id_product_codes(
+        customer_id: &str, product_codes: &[&str],
+    ) -> Self {
+        Self {
+            customer_id: customer_id.to_string(),
+            product_codes: product_codes
+                .iter().map(|s| s.to_string()).collect(),
+        }
+    }
+    pub fn customer_id(&self) -> &str { &self.customer_id }
+    pub fn product_codes(&self) -> &[String] {
+        &self.product_codes
+    }
+    pub fn description(&self) -> String {
+        format!(
+            "<VSAppleSubscription: customer={}>",
+            self.customer_id
+        )
+    }
+}
+
+/// A `VSSubscription`: billing identifier, access level
+/// and tier identifiers held real as set; no
+/// entitlement is granted or checked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VSSubscription {
+    billing_identifier: String,
+    access_level: i64,
+    tier_identifiers: Vec<String>,
+}
+
+impl VSSubscription {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_billing_identifier(&mut self, id: &str) {
+        self.billing_identifier = id.to_string();
+    }
+    pub fn billing_identifier(&self) -> &str {
+        &self.billing_identifier
+    }
+    pub fn set_access_level(&mut self, level: i64) {
+        self.access_level = level;
+    }
+    pub fn access_level(&self) -> i64 { self.access_level }
+    pub fn set_tier_identifiers(&mut self, tiers: &[&str]) {
+        self.tier_identifiers =
+            tiers.iter().map(|s| s.to_string()).collect();
+    }
+    pub fn tier_identifiers(&self) -> &[String] {
+        &self.tier_identifiers
+    }
+    pub fn description(&self) -> String {
+        format!(
+            "<VSSubscription: billing={} level={}>",
+            self.billing_identifier, self.access_level
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,5 +388,29 @@ mod tests {
         assert!(response
             .description()
             .contains("VSAccountProviderResponse"));
+    }
+
+    #[test]
+    fn apple_subscription_and_subscription_hold_real_values() {
+        let fresh = VSAppleSubscription::new();
+        assert_eq!(fresh.customer_id(), "");
+        assert!(fresh.product_codes().is_empty());
+        let made = VSAppleSubscription::with_customer_id_product_codes(
+            "cust.1", &["prod.monthly", "prod.yearly"],
+        );
+        assert_eq!(made.customer_id(), "cust.1");
+        assert_eq!(made.product_codes().len(), 2);
+        assert_eq!(made.product_codes()[0], "prod.monthly");
+        assert!(made.description().contains("VSAppleSubscription"));
+
+        let mut sub = VSSubscription::new();
+        assert_eq!(sub.access_level(), 0);
+        sub.set_billing_identifier("bill.1");
+        sub.set_access_level(2);
+        sub.set_tier_identifiers(&["tier.basic"]);
+        assert_eq!(sub.billing_identifier(), "bill.1");
+        assert_eq!(sub.access_level(), 2);
+        assert_eq!(sub.tier_identifiers().len(), 1);
+        assert!(sub.description().contains("VSSubscription"));
     }
 }

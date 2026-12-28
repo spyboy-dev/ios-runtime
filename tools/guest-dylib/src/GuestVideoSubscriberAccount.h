@@ -116,4 +116,36 @@
 - (void)setStatus:(NSInteger)status;
 - (NSString *)description;
 @end
+@interface VSAppleSubscription : NSObject {
+@public
+    NSString *_customerID;
+    NSArray *_productCodes;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithCustomerID:(NSString *)customerID
+            productCodes:(NSArray *)productCodes;
+- (NSString *)customerID;
+- (NSArray *)productCodes;
+- (NSString *)description;
+@end
+@interface VSSubscription : NSObject {
+@public
+    NSString *_billingIdentifier;
+    NSInteger _accessLevel;
+    NSArray *_tierIdentifiers;
+    id _expirationDate;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)billingIdentifier;
+- (void)setBillingIdentifier:(NSString *)identifier;
+- (NSInteger)accessLevel;
+- (void)setAccessLevel:(NSInteger)level;
+- (NSArray *)tierIdentifiers;
+- (void)setTierIdentifiers:(NSArray *)tiers;
+- (id)expirationDate;
+- (void)setExpirationDate:(id)date;
+- (NSString *)description;
+@end
 #endif

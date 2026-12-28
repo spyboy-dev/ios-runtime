@@ -225,3 +225,77 @@
         (long)_status];
 }
 @end
+
+@implementation VSAppleSubscription
+// Customer ID and product codes held real as supplied;
+// no subscription is purchased or verified here.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _customerID = @"";
+        _productCodes = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)initWithCustomerID:(NSString *)customerID
+            productCodes:(NSArray *)productCodes {
+    self = [super init];
+    if (self) {
+        _customerID = customerID;
+        _productCodes = productCodes;
+    }
+    return self;
+}
+- (NSString *)customerID { return _customerID; }
+- (NSArray *)productCodes { return _productCodes; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VSAppleSubscription: customer=%@>",
+        _customerID];
+}
+@end
+
+@implementation VSSubscription
+// Billing identifier, access level, tiers and
+// expiration held real as set; no entitlement is
+// granted or checked here.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _billingIdentifier = @"";
+        _accessLevel = 0;
+        _tierIdentifiers = nil;
+        _expirationDate = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)billingIdentifier { return _billingIdentifier; }
+- (void)setBillingIdentifier:(NSString *)identifier {
+    _billingIdentifier = identifier;
+}
+- (NSInteger)accessLevel { return _accessLevel; }
+- (void)setAccessLevel:(NSInteger)level {
+    _accessLevel = level;
+}
+- (NSArray *)tierIdentifiers { return _tierIdentifiers; }
+- (void)setTierIdentifiers:(NSArray *)tiers {
+    _tierIdentifiers = tiers;
+}
+- (id)expirationDate { return _expirationDate; }
+- (void)setExpirationDate:(id)date {
+    _expirationDate = date;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VSSubscription: billing=%@ level=%ld>",
+        _billingIdentifier, (long)_accessLevel];
+}
+@end

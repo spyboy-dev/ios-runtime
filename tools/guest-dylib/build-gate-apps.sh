@@ -762,3 +762,5 @@ build_one accountmanagerresult GateAccountManagerResultApp com.example.gate.acco
 build_one accountmetadata GateAccountMetadataApp com.example.gate.accountmetadata arm64 "-framework VideoSubscriberAccount"
 build_one accountmetadatarequest GateAccountMetadataRequestApp com.example.gate.accountmetadatarequest arm64 "-framework VideoSubscriberAccount"
 build_one accountproviderresponse GateAccountProviderResponseApp com.example.gate.accountproviderresponse arm64 "-framework VideoSubscriberAccount"
+build_one applesubscription GateAppleSubscriptionApp com.example.gate.applesubscription arm64 "-framework VideoSubscriberAccount"
+build_one vssubscription GateVSSubscriptionApp com.example.gate.vssubscription arm64 "-framework VideoSubscriberAccount"
