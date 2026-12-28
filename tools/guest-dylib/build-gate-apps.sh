@@ -893,3 +893,5 @@ build_one arreferenceobject GateARReferenceObjectApp com.example.gate.arreferenc
 build_one arsession GateARSessionApp com.example.gate.arsession arm64 "-framework ARKit"
 build_one arskeleton GateARSkeletonApp com.example.gate.arskeleton arm64 "-framework ARKit"
 build_one arskeletondefinition GateARSkeletonDefinitionApp com.example.gate.arskeletondefinition arm64 "-framework ARKit"
+build_one artrackedraycast GateARTrackedRaycastApp com.example.gate.artrackedraycast arm64 "-framework ARKit"
+build_one arvideoformat GateARVideoFormatApp com.example.gate.arvideoformat arm64 "-framework ARKit"

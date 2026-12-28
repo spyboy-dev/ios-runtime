@@ -722,3 +722,69 @@
         @"<ARSkeletonDefinition: jointCount=%ld>", _jointCount];
 }
 @end
+
+@implementation ARTrackedRaycast
+// Flag/handler held real. No raycast run.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _tracking = NO;
+        _updateHandler = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)tracking { return _tracking; }
+- (void)setTracking:(BOOL)value { _tracking = value; }
+- (id)updateHandler { return _updateHandler; }
+- (void)setUpdateHandler:(id)value { _updateHandler = value; }
+- (BOOL)isTracking { return _tracking; }
+- (void)stopTracking { _tracking = NO; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARTrackedRaycast: tracking=%d>", _tracking];
+}
+@end
+
+@implementation ARVideoFormat
+// Values/flags held real. No format selected.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _captureDevicePosition = 0;
+        _captureDeviceType = 0;
+        _framesPerSecond = 0;
+        _imageResolution.width = 0; _imageResolution.height = 0;
+        _recommendedForHighResolutionFrameCapturing = NO;
+        _videoHDRSupported = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (long)captureDevicePosition { return _captureDevicePosition; }
+- (void)setCaptureDevicePosition:(long)value { _captureDevicePosition = value; }
+- (long)captureDeviceType { return _captureDeviceType; }
+- (void)setCaptureDeviceType:(long)value { _captureDeviceType = value; }
+- (long)framesPerSecond { return _framesPerSecond; }
+- (void)setFramesPerSecond:(long)value { _framesPerSecond = value; }
+- (ARSize)imageResolution { return _imageResolution; }
+- (void)setImageResolution:(ARSize)value { _imageResolution = value; }
+- (BOOL)recommendedForHighResolutionFrameCapturing { return _recommendedForHighResolutionFrameCapturing; }
+- (void)setRecommendedForHighResolutionFrameCapturing:(BOOL)value { _recommendedForHighResolutionFrameCapturing = value; }
+- (BOOL)videoHDRSupported { return _videoHDRSupported; }
+- (void)setVideoHDRSupported:(BOOL)value { _videoHDRSupported = value; }
+- (BOOL)isRecommendedForHighResolutionFrameCapturing {
+    return _recommendedForHighResolutionFrameCapturing;
+}
+- (BOOL)isVideoHDRSupported { return _videoHDRSupported; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARVideoFormat: framesPerSecond=%ld>", _framesPerSecond];
+}
+@end

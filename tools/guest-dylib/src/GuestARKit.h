@@ -470,4 +470,48 @@ typedef struct ARSize {
 - (NSString *)description;
 @end
 
+@interface ARTrackedRaycast : NSObject {
+@public
+    BOOL _tracking;
+    id _updateHandler;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)tracking;
+- (void)setTracking:(BOOL)value;
+- (id)updateHandler;
+- (void)setUpdateHandler:(id)value;
+- (BOOL)isTracking;
+- (void)stopTracking;
+- (NSString *)description;
+@end
+
+@interface ARVideoFormat : NSObject {
+@public
+    long _captureDevicePosition;
+    long _captureDeviceType;
+    long _framesPerSecond;
+    ARSize _imageResolution;
+    BOOL _recommendedForHighResolutionFrameCapturing;
+    BOOL _videoHDRSupported;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (long)captureDevicePosition;
+- (void)setCaptureDevicePosition:(long)value;
+- (long)captureDeviceType;
+- (void)setCaptureDeviceType:(long)value;
+- (long)framesPerSecond;
+- (void)setFramesPerSecond:(long)value;
+- (ARSize)imageResolution;
+- (void)setImageResolution:(ARSize)value;
+- (BOOL)recommendedForHighResolutionFrameCapturing;
+- (void)setRecommendedForHighResolutionFrameCapturing:(BOOL)value;
+- (BOOL)videoHDRSupported;
+- (void)setVideoHDRSupported:(BOOL)value;
+- (BOOL)isRecommendedForHighResolutionFrameCapturing;
+- (BOOL)isVideoHDRSupported;
+- (NSString *)description;
+@end
+
 #endif

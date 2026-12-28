@@ -703,6 +703,64 @@ impl ARSkeletonDefinition {
     }
 }
 
+/// An `ARTrackedRaycast`: tracking flag and update-handler handle
+/// held real as set; stopTracking clears the flag. No raycast
+/// is run or tracked.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ARTrackedRaycast {
+    tracking: bool,
+    update_handler: u64,
+}
+
+impl ARTrackedRaycast {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_tracking(&mut self, value: bool) { self.tracking = value; }
+    pub fn tracking(&self) -> bool { self.tracking }
+    pub fn set_update_handler(&mut self, value: u64) { self.update_handler = value; }
+    pub fn update_handler(&self) -> u64 { self.update_handler }
+    pub fn is_tracking(&self) -> bool { self.tracking }
+    pub fn stop_tracking(&mut self) { self.tracking = false; }
+    pub fn description(&self) -> String {
+        format!("<ARTrackedRaycast: tracking={}>", self.tracking)
+    }
+}
+
+/// An `ARVideoFormat`: capture device position/type, frames per
+/// second, image resolution and recommended/HDR flags held real
+/// as set. No capture format is selected.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ARVideoFormat {
+    capture_device_position: i64,
+    capture_device_type: i64,
+    frames_per_second: i64,
+    image_resolution: [f64; 2],
+    recommended_for_high_resolution_frame_capturing: bool,
+    video_hdr_supported: bool,
+}
+
+impl ARVideoFormat {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_capture_device_position(&mut self, value: i64) { self.capture_device_position = value; }
+    pub fn capture_device_position(&self) -> i64 { self.capture_device_position }
+    pub fn set_capture_device_type(&mut self, value: i64) { self.capture_device_type = value; }
+    pub fn capture_device_type(&self) -> i64 { self.capture_device_type }
+    pub fn set_frames_per_second(&mut self, value: i64) { self.frames_per_second = value; }
+    pub fn frames_per_second(&self) -> i64 { self.frames_per_second }
+    pub fn set_image_resolution(&mut self, value: [f64; 2]) { self.image_resolution = value; }
+    pub fn image_resolution(&self) -> [f64; 2] { self.image_resolution }
+    pub fn set_recommended_for_high_resolution_frame_capturing(&mut self, value: bool) { self.recommended_for_high_resolution_frame_capturing = value; }
+    pub fn recommended_for_high_resolution_frame_capturing(&self) -> bool { self.recommended_for_high_resolution_frame_capturing }
+    pub fn set_video_hdr_supported(&mut self, value: bool) { self.video_hdr_supported = value; }
+    pub fn video_hdr_supported(&self) -> bool { self.video_hdr_supported }
+    pub fn is_recommended_for_high_resolution_frame_capturing(&self) -> bool {
+        self.recommended_for_high_resolution_frame_capturing
+    }
+    pub fn is_video_hdr_supported(&self) -> bool { self.video_hdr_supported }
+    pub fn description(&self) -> String {
+        format!("<ARVideoFormat: frames_per_second={}>", self.frames_per_second)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1064,6 +1122,44 @@ mod tests {
         other.set_parent_indices(31);
         assert_eq!(other.parent_indices(), 31);
         assert!(other.description().contains("ARSkeletonDefinition"));
+    }
+
+    #[test]
+    fn tracked_raycast_and_video_format_hold_real_values() {
+        let mut subject = ARTrackedRaycast::new();
+        assert_eq!(subject.tracking(), false);
+        assert_eq!(subject.update_handler(), 0);
+        subject.set_tracking(true);
+        assert_eq!(subject.tracking(), true);
+        subject.set_update_handler(21);
+        assert_eq!(subject.update_handler(), 21);
+        assert!(subject.is_tracking());
+        subject.stop_tracking();
+        assert!(!subject.tracking());
+        assert!(subject.description().contains("ARTrackedRaycast"));
+
+        let mut other = ARVideoFormat::new();
+        assert_eq!(other.capture_device_position(), 0);
+        assert_eq!(other.capture_device_type(), 0);
+        assert_eq!(other.frames_per_second(), 0);
+        assert_eq!(other.image_resolution(), [0.0; 2]);
+        assert_eq!(other.recommended_for_high_resolution_frame_capturing(), false);
+        assert_eq!(other.video_hdr_supported(), false);
+        other.set_capture_device_position(7);
+        assert_eq!(other.capture_device_position(), 7);
+        other.set_capture_device_type(7);
+        assert_eq!(other.capture_device_type(), 7);
+        other.set_frames_per_second(7);
+        assert_eq!(other.frames_per_second(), 7);
+        other.set_image_resolution([1920.0, 1080.0]);
+        assert_eq!(other.image_resolution(), [1920.0, 1080.0]);
+        other.set_recommended_for_high_resolution_frame_capturing(true);
+        assert_eq!(other.recommended_for_high_resolution_frame_capturing(), true);
+        other.set_video_hdr_supported(true);
+        assert_eq!(other.video_hdr_supported(), true);
+        assert!(other.is_recommended_for_high_resolution_frame_capturing());
+        assert!(other.is_video_hdr_supported());
+        assert!(other.description().contains("ARVideoFormat"));
     }
 
 }
