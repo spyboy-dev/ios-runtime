@@ -5752,7 +5752,23 @@ pub mod libsys_fn {
     pub const KDEBUG_SIGNPOST_START: u32 = 2208;
     pub const KEXT_REQUEST: u32 = 2209;
     pub const KMOD_CONTROL: u32 = 2210;
-    pub const LAST: u32 = 2210;
+    // Next named family in registry
+    // order past kmod_control,
+    // re-verified registry-only and
+    // unwired (kevent/kevent64/kill/
+    // killpg/kqueue and l64a..ldexpf
+    // already wired): kmod_create,
+    // kmod_destroy, kmod_get_info,
+    // ldexpl, lgamma, lgammaf.
+    // Handlers follow next; nothing
+    // faked.
+    pub const KMOD_CREATE: u32 = 2211;
+    pub const KMOD_DESTROY: u32 = 2212;
+    pub const KMOD_GET_INFO: u32 = 2213;
+    pub const LDEXPL: u32 = 2214;
+    pub const LGAMMA: u32 = 2215;
+    pub const LGAMMAF: u32 = 2216;
+    pub const LAST: u32 = 2216;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7250,6 +7266,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::KDEBUG_SIGNPOST_START,
         "_kext_request" => f::KEXT_REQUEST,
         "_kmod_control" => f::KMOD_CONTROL,
+        "_kmod_create" => f::KMOD_CREATE,
+        "_kmod_destroy" => f::KMOD_DESTROY,
+        "_kmod_get_info" => f::KMOD_GET_INFO,
+        "_ldexpl" => f::LDEXPL,
+        "_lgamma" => f::LGAMMA,
+        "_lgammaf" => f::LGAMMAF,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
