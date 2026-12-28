@@ -5983,7 +5983,28 @@ pub mod libsys_fn {
     pub const MALLOC_ZONE_BATCH_MALLOC: u32 = 2286;
     pub const MALLOC_ZONE_CHECK: u32 = 2287;
     pub const MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING: u32 = 2288;
-    pub const LAST: u32 = 2288;
+    // Next named family in registry
+    // order past
+    // malloc_zone_disable_discharge_checking,
+    // re-verified registry-only and
+    // unwired (malloc_zone_free,
+    // malloc_zone_from_ptr and
+    // malloc_zone_malloc already wired):
+    // malloc_zone_discharge,
+    // malloc_zone_enable_discharge_checking,
+    // malloc_zone_enumerate_discharged_pointers,
+    // malloc_zone_log,
+    // malloc_zone_memalign,
+    // malloc_zone_pressure_relief.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MALLOC_ZONE_DISCHARGE: u32 = 2289;
+    pub const MALLOC_ZONE_ENABLE_DISCHARGE_CHECKING: u32 = 2290;
+    pub const MALLOC_ZONE_ENUMERATE_DISCHARGED_POINTERS: u32 = 2291;
+    pub const MALLOC_ZONE_LOG: u32 = 2292;
+    pub const MALLOC_ZONE_MEMALIGN: u32 = 2293;
+    pub const MALLOC_ZONE_PRESSURE_RELIEF: u32 = 2294;
+    pub const LAST: u32 = 2294;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7600,6 +7621,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::MALLOC_ZONE_CHECK,
         "_malloc_zone_disable_discharge_checking" =>
             f::MALLOC_ZONE_DISABLE_DISCHARGE_CHECKING,
+        "_malloc_zone_discharge" =>
+            f::MALLOC_ZONE_DISCHARGE,
+        "_malloc_zone_enable_discharge_checking" =>
+            f::MALLOC_ZONE_ENABLE_DISCHARGE_CHECKING,
+        "_malloc_zone_enumerate_discharged_pointers" =>
+            f::MALLOC_ZONE_ENUMERATE_DISCHARGED_POINTERS,
+        "_malloc_zone_log" => f::MALLOC_ZONE_LOG,
+        "_malloc_zone_memalign" =>
+            f::MALLOC_ZONE_MEMALIGN,
+        "_malloc_zone_pressure_relief" =>
+            f::MALLOC_ZONE_PRESSURE_RELIEF,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
