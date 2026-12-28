@@ -6229,7 +6229,24 @@ pub mod libsys_fn {
     pub const OBJC_ALLOCATE_OBJECT: u32 = 2370;
     pub const OBJC_ASSERT_REGISTERED_THREAD_WITH_COLLECTOR: u32 = 2371;
     pub const OBJC_ASSIGN_GLOBAL: u32 = 2372;
-    pub const LAST: u32 = 2372;
+        // Next named family in registry
+    // order past objc_assign_global,
+    // re-verified registry-only and
+    // unwired: objc_assign_ivar,
+    // objc_assign_strongCast,
+    // objc_assign_threadlocal,
+    // objc_assign_weak,
+    // objc_atomicCompareAndSwapGlobal,
+    // objc_atomicCompareAndSwapGlobalBarrier.
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJC_ASSIGN_IVAR: u32 = 2373;
+    pub const OBJC_ASSIGN_STRONG_CAST: u32 = 2374;
+    pub const OBJC_ASSIGN_THREADLOCAL: u32 = 2375;
+    pub const OBJC_ASSIGN_WEAK: u32 = 2376;
+    pub const OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL: u32 = 2377;
+    pub const OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER: u32 = 2378;
+    pub const LAST: u32 = 2378;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7955,6 +7972,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_objc_allocate_object" => f::OBJC_ALLOCATE_OBJECT,
         "_objc_assertRegisteredThreadWithCollector" => f::OBJC_ASSERT_REGISTERED_THREAD_WITH_COLLECTOR,
         "_objc_assign_global" => f::OBJC_ASSIGN_GLOBAL,
+        "_objc_assign_ivar" => f::OBJC_ASSIGN_IVAR,
+        "_objc_assign_strongCast" => f::OBJC_ASSIGN_STRONG_CAST,
+        "_objc_assign_threadlocal" => f::OBJC_ASSIGN_THREADLOCAL,
+        "_objc_assign_weak" => f::OBJC_ASSIGN_WEAK,
+        "_objc_atomicCompareAndSwapGlobal" => f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL,
+        "_objc_atomicCompareAndSwapGlobalBarrier" => f::OBJC_ATOMIC_COMPARE_AND_SWAP_GLOBAL_BARRIER,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
