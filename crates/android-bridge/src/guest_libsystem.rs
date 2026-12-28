@@ -6088,7 +6088,21 @@ pub mod libsys_fn {
     pub const METHOD_INVOKE_STRET: u32 = 2316;
     pub const MIG_ALLOCATE: u32 = 2317;
     pub const MIG_DEALLOC_REPLY_PORT: u32 = 2318;
-    pub const LAST: u32 = 2318;
+        // Next named family in registry
+    // order past mig_dealloc_reply_port,
+    // re-verified registry-only and
+    // unwired:
+    // mig_deallocate, mig_get_reply_port, mig_put_reply_port,
+    // mig_reply_setup, mig_strncpy, mig_strncpy_zerofill.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MIG_DEALLOCATE: u32 = 2319;
+    pub const MIG_GET_REPLY_PORT: u32 = 2320;
+    pub const MIG_PUT_REPLY_PORT: u32 = 2321;
+    pub const MIG_REPLY_SETUP: u32 = 2322;
+    pub const MIG_STRNCPY: u32 = 2323;
+    pub const MIG_STRNCPY_ZEROFILL: u32 = 2324;
+    pub const LAST: u32 = 2324;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7760,6 +7774,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mig_allocate" => f::MIG_ALLOCATE,
         "_mig_dealloc_reply_port" =>
             f::MIG_DEALLOC_REPLY_PORT,
+        "_mig_deallocate" => f::MIG_DEALLOCATE,
+        "_mig_get_reply_port" => f::MIG_GET_REPLY_PORT,
+        "_mig_put_reply_port" => f::MIG_PUT_REPLY_PORT,
+        "_mig_reply_setup" => f::MIG_REPLY_SETUP,
+        "_mig_strncpy" => f::MIG_STRNCPY,
+        "_mig_strncpy_zerofill" => f::MIG_STRNCPY_ZEROFILL,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
