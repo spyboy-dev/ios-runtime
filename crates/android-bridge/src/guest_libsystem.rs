@@ -6289,7 +6289,32 @@ pub mod libsys_fn {
     pub const OBJC_COPY_CLASS_LIST: u32 = 2388;
     pub const OBJC_COPY_CLASS_NAMES_FOR_IMAGE: u32 = 2389;
     pub const OBJC_COPY_IMAGE_NAMES: u32 = 2390;
-    pub const LAST: u32 = 2390;
+        // Next named family in registry
+    // order past objc_copyImageNames,
+    // re-verified registry-only and
+    // unwired: objc_copyProtocolList,
+    // objc_duplicateClass,
+    // objc_enumerateClasses,
+    // objc_exception_throw,
+    // objc_finalizeOnMainThread,
+    // objc_getClassList
+    // (objc_destructInstance,
+    // objc_disposeClassPair,
+    // objc_end_catch,
+    // objc_enumerationMutation,
+    // objc_exception_rethrow,
+    // objc_getAssociatedObject and
+    // objc_getClass between them are
+    // already wired, skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJC_COPY_PROTOCOL_LIST: u32 = 2391;
+    pub const OBJC_DUPLICATE_CLASS: u32 = 2392;
+    pub const OBJC_ENUMERATE_CLASSES: u32 = 2393;
+    pub const OBJC_EXCEPTION_THROW: u32 = 2394;
+    pub const OBJC_FINALIZE_ON_MAIN_THREAD: u32 = 2395;
+    pub const OBJC_GET_CLASS_LIST: u32 = 2396;
+    pub const LAST: u32 = 2396;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8033,6 +8058,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_objc_copyClassList" => f::OBJC_COPY_CLASS_LIST,
         "_objc_copyClassNamesForImage" => f::OBJC_COPY_CLASS_NAMES_FOR_IMAGE,
         "_objc_copyImageNames" => f::OBJC_COPY_IMAGE_NAMES,
+        "_objc_copyProtocolList" => f::OBJC_COPY_PROTOCOL_LIST,
+        "_objc_duplicateClass" => f::OBJC_DUPLICATE_CLASS,
+        "_objc_enumerateClasses" => f::OBJC_ENUMERATE_CLASSES,
+        "_objc_exception_throw" => f::OBJC_EXCEPTION_THROW,
+        "_objc_finalizeOnMainThread" => f::OBJC_FINALIZE_ON_MAIN_THREAD,
+        "_objc_getClassList" => f::OBJC_GET_CLASS_LIST,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
