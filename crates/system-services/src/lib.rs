@@ -35,7 +35,8 @@ pub use ndef::{NFCNDEFMessage, NFCNDEFPayload, NFCNDEFRecord, NFCNDEFTag, NFCTyp
 pub use user_notifications::{
     DateMatchingComponents, UNCalendarNotificationTrigger,
     UNLocationNotificationTrigger, UNMutableNotificationContent,
-    UNNotificationContent, UNNotificationTrigger,
+    UNNotification, UNNotificationAction, UNNotificationContent,
+    UNNotificationTrigger,
 };
 pub use visits::{CLVisit, CLVisitMonitor};
 pub use nfc::{NdefRecord, NdefRecordKind, NfcSessionState, NfcTag, NfcTagReaderSession};

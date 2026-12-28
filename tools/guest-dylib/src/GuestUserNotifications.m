@@ -125,3 +125,64 @@
     _categoryIdentifier = identifier;
 }
 @end
+
+@implementation UNNotification
+// Request and date held real when present; a fresh
+// value has neither and nothing is delivered.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _request = nil;
+        _date = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (UNNotificationRequest *)request { return _request; }
+- (NSDate *)date { return _date; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UNNotification: request=%@ date=%@>",
+        _request, _date];
+}
+@end
+
+@implementation UNNotificationAction
+// Identifier, title and options held real; no action
+// is presented or invoked.
++ (UNNotificationAction *)
+    actionWithIdentifier:(NSString *)identifier
+                   title:(NSString *)title
+                 options:(NSUInteger)options {
+    UNNotificationAction *action =
+        [[UNNotificationAction alloc] init];
+    action->_identifier = identifier;
+    action->_title = title;
+    action->_options = options;
+    return action;
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _identifier = @"";
+        _title = @"";
+        _options = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)identifier { return _identifier; }
+- (NSString *)title { return _title; }
+- (NSUInteger)options { return _options; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UNNotificationAction: identifier=%@ title=%@ options=%lu>",
+        _identifier, _title, (unsigned long)_options];
+}
+@end

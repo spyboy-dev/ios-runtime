@@ -207,6 +207,85 @@ impl UNMutableNotificationContent {
     }
 }
 
+/// A `UNNotification`: the delivered notification's request
+/// identifier and delivery date held real when present.
+/// Nothing is delivered here: a fresh value has neither,
+/// and no request or date is invented.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UNNotification {
+    request_identifier: Option<String>,
+    date_epoch: Option<f64>,
+}
+
+impl UNNotification {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_request_and_date(
+        request_identifier: Option<&str>,
+        date_epoch: Option<f64>,
+    ) -> Self {
+        Self {
+            request_identifier: request_identifier.map(str::to_string),
+            date_epoch,
+        }
+    }
+
+    pub fn request_identifier(&self) -> Option<&str> {
+        self.request_identifier.as_deref()
+    }
+
+    pub fn date_epoch(&self) -> Option<f64> {
+        self.date_epoch
+    }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNNotification: request={:?} date={:?}>",
+            self.request_identifier, self.date_epoch
+        )
+    }
+}
+
+/// A `UNNotificationAction`: identifier, title and options
+/// bitmask held real. No action is presented or invoked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UNNotificationAction {
+    identifier: String,
+    title: String,
+    options: u64,
+}
+
+impl UNNotificationAction {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_identifier_title_options(
+        identifier: &str,
+        title: &str,
+        options: u64,
+    ) -> Self {
+        Self {
+            identifier: identifier.to_string(),
+            title: title.to_string(),
+            options,
+        }
+    }
+
+    pub fn identifier(&self) -> &str { &self.identifier }
+    pub fn title(&self) -> &str { &self.title }
+    pub fn options(&self) -> u64 { self.options }
+
+    pub fn description(&self) -> String {
+        format!(
+            "<UNNotificationAction: identifier={} title={} options={}>",
+            self.identifier, self.title, self.options
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,5 +353,29 @@ mod tests {
         content.set_badge(None);
         assert_eq!(content.badge(), None);
         assert_eq!(snap.badge(), Some(3));
+    }
+
+    #[test]
+    fn notification_and_action_hold_real_values() {
+        let fresh = UNNotification::new();
+        assert_eq!(fresh.request_identifier(), None);
+        assert_eq!(fresh.date_epoch(), None);
+        let delivered = UNNotification::with_request_and_date(
+            Some("req-1"),
+            Some(1_700_000_000.0),
+        );
+        assert_eq!(delivered.request_identifier(), Some("req-1"));
+        assert_eq!(delivered.date_epoch(), Some(1_700_000_000.0));
+        assert!(delivered.description().contains("UNNotification"));
+
+        let action = UNNotificationAction::with_identifier_title_options(
+            "reply", "Reply", 4,
+        );
+        assert_eq!(action.identifier(), "reply");
+        assert_eq!(action.title(), "Reply");
+        assert_eq!(action.options(), 4);
+        let empty = UNNotificationAction::new();
+        assert_eq!(empty.identifier(), "");
+        assert_eq!(empty.options(), 0);
     }
 }

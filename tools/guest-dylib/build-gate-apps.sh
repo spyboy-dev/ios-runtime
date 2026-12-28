@@ -738,3 +738,5 @@ build_one uttype GateUTTypeApp com.example.gate.uttype arm64 "-framework Uniform
 build_one calendarnotificationtrigger GateCalendarNotificationTriggerApp com.example.gate.calendarnotificationtrigger arm64 "-framework UserNotifications"
 build_one locationnotificationtrigger GateLocationNotificationTriggerApp com.example.gate.locationnotificationtrigger arm64 "-framework UserNotifications"
 build_one mutablenotificationcontent GateMutableNotificationContentApp com.example.gate.mutablenotificationcontent arm64 "-framework UserNotifications"
+build_one notification GateNotificationApp com.example.gate.notification arm64 "-framework UserNotifications"
+build_one notificationaction GateNotificationActionApp com.example.gate.notificationaction arm64 "-framework UserNotifications"

@@ -84,4 +84,36 @@
 - (void)setCategoryIdentifier:(NSString *)identifier;
 @end
 
+@class UNNotificationRequest;
+
+@interface UNNotification : NSObject {
+@public
+    UNNotificationRequest *_request;
+    NSDate *_date;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (UNNotificationRequest *)request;
+- (NSDate *)date;
+- (NSString *)description;
+@end
+
+@interface UNNotificationAction : NSObject {
+@public
+    NSString *_identifier;
+    NSString *_title;
+    NSUInteger _options;
+}
++ (UNNotificationAction *)
+    actionWithIdentifier:(NSString *)identifier
+                   title:(NSString *)title
+                 options:(NSUInteger)options;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)identifier;
+- (NSString *)title;
+- (NSUInteger)options;
+- (NSString *)description;
+@end
+
 #endif
