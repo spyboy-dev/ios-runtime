@@ -5864,7 +5864,27 @@ pub mod libsys_fn {
     pub const MACH_MEMORY_ENTRY_OWNERSHIP: u32 = 2250;
     pub const MACH_MEMORY_ENTRY_PURGABLE_CONTROL: u32 = 2251;
     pub const MACH_MEMORY_INFO: u32 = 2252;
-    pub const LAST: u32 = 2252;
+    // Next named family in registry
+    // order past mach_memory_info,
+    // re-verified registry-only and
+    // unwired (mach_msg/mach_msg_destroy/
+    // mach_msg_receive/mach_msg_send
+    // already wired):
+    // mach_memory_object_memory_entry,
+    // mach_memory_object_memory_entry_64,
+    // mach_msg_server,
+    // mach_msg_server_importance,
+    // mach_msg_server_once,
+    // mach_port_get_service_port_info.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MACH_MEMORY_OBJECT_MEMORY_ENTRY: u32 = 2253;
+    pub const MACH_MEMORY_OBJECT_MEMORY_ENTRY_64: u32 = 2254;
+    pub const MACH_MSG_SERVER: u32 = 2255;
+    pub const MACH_MSG_SERVER_IMPORTANCE: u32 = 2256;
+    pub const MACH_MSG_SERVER_ONCE: u32 = 2257;
+    pub const MACH_PORT_GET_SERVICE_PORT_INFO: u32 = 2258;
+    pub const LAST: u32 = 2258;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7416,6 +7436,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::MACH_MEMORY_ENTRY_PURGABLE_CONTROL,
         "_mach_memory_info" =>
             f::MACH_MEMORY_INFO,
+        "_mach_memory_object_memory_entry" =>
+            f::MACH_MEMORY_OBJECT_MEMORY_ENTRY,
+        "_mach_memory_object_memory_entry_64" =>
+            f::MACH_MEMORY_OBJECT_MEMORY_ENTRY_64,
+        "_mach_msg_server" => f::MACH_MSG_SERVER,
+        "_mach_msg_server_importance" =>
+            f::MACH_MSG_SERVER_IMPORTANCE,
+        "_mach_msg_server_once" =>
+            f::MACH_MSG_SERVER_ONCE,
+        "_mach_port_get_service_port_info" =>
+            f::MACH_PORT_GET_SERVICE_PORT_INFO,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
