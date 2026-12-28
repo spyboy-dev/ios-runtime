@@ -887,3 +887,5 @@ build_one arplanegeometry GateARPlaneGeometryApp com.example.gate.arplanegeometr
 build_one arpointcloud GateARPointCloudApp com.example.gate.arpointcloud arm64 "-framework ARKit"
 build_one arquicklookpreviewitem GateARQuickLookPreviewItemApp com.example.gate.arquicklookpreviewitem arm64 "-framework ARKit"
 build_one arraycastquery GateARRaycastQueryApp com.example.gate.arraycastquery arm64 "-framework ARKit"
+build_one arraycastresult GateARRaycastResultApp com.example.gate.arraycastresult arm64 "-framework ARKit"
+build_one arreferenceimage GateARReferenceImageApp com.example.gate.arreferenceimage arm64 "-framework ARKit"

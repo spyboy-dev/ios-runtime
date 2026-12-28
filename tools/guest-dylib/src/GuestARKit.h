@@ -329,4 +329,59 @@ typedef struct ARFloat3 {
 - (NSString *)description;
 @end
 
+typedef struct ARFloat4x4 {
+    float m[16];
+} ARFloat4x4;
+
+typedef struct ARSize {
+    double width;
+    double height;
+} ARSize;
+
+@interface ARRaycastResult : NSObject {
+@public
+    id _anchor;
+    long _target;
+    long _targetAlignment;
+    ARFloat4x4 _worldTransform;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)anchor;
+- (void)setAnchor:(id)value;
+- (long)target;
+- (void)setTarget:(long)value;
+- (long)targetAlignment;
+- (void)setTargetAlignment:(long)value;
+- (ARFloat4x4)worldTransform;
+- (void)setWorldTransform:(ARFloat4x4)value;
+- (NSString *)description;
+@end
+
+@interface ARReferenceImage : NSObject {
+@public
+    id _image;
+    long _orientation;
+    double _physicalWidth;
+    ARSize _physicalSize;
+    id _name;
+    id _resourceGroupName;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)image;
+- (void)setImage:(id)value;
+- (long)orientation;
+- (void)setOrientation:(long)value;
+- (double)physicalWidth;
+- (void)setPhysicalWidth:(double)value;
+- (ARSize)physicalSize;
+- (void)setPhysicalSize:(ARSize)value;
+- (id)name;
+- (void)setName:(id)value;
+- (id)resourceGroupName;
+- (void)setResourceGroupName:(id)value;
+- (NSString *)description;
+@end
+
 #endif

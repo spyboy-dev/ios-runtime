@@ -526,6 +526,75 @@ impl ARRaycastQuery {
     }
 }
 
+/// An `ARRaycastResult`: anchor handle, target/alignment values
+/// and world transform held real as set. No raycast is run.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ARRaycastResult {
+    anchor: u64,
+    target: i64,
+    target_alignment: i64,
+    world_transform: [f32; 16],
+}
+
+impl ARRaycastResult {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_anchor(&mut self, value: u64) { self.anchor = value; }
+    pub fn anchor(&self) -> u64 { self.anchor }
+    pub fn set_target(&mut self, value: i64) { self.target = value; }
+    pub fn target(&self) -> i64 { self.target }
+    pub fn set_target_alignment(&mut self, value: i64) {
+        self.target_alignment = value;
+    }
+    pub fn target_alignment(&self) -> i64 { self.target_alignment }
+    pub fn set_world_transform(&mut self, value: [f32; 16]) {
+        self.world_transform = value;
+    }
+    pub fn world_transform(&self) -> [f32; 16] { self.world_transform }
+    pub fn description(&self) -> String {
+        format!("<ARRaycastResult: target={}>", self.target)
+    }
+}
+
+/// An `ARReferenceImage`: image/name/group handles, orientation
+/// and physical width/size held real as set. No image is tracked.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ARReferenceImage {
+    image: u64,
+    orientation: i64,
+    physical_width: f64,
+    physical_size: [f64; 2],
+    name: u64,
+    resource_group_name: u64,
+}
+
+impl ARReferenceImage {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_image(&mut self, value: u64) { self.image = value; }
+    pub fn image(&self) -> u64 { self.image }
+    pub fn set_orientation(&mut self, value: i64) {
+        self.orientation = value;
+    }
+    pub fn orientation(&self) -> i64 { self.orientation }
+    pub fn set_physical_width(&mut self, value: f64) {
+        self.physical_width = value;
+    }
+    pub fn physical_width(&self) -> f64 { self.physical_width }
+    pub fn set_physical_size(&mut self, value: [f64; 2]) {
+        self.physical_size = value;
+    }
+    pub fn physical_size(&self) -> [f64; 2] { self.physical_size }
+    pub fn set_name(&mut self, value: u64) { self.name = value; }
+    pub fn name(&self) -> u64 { self.name }
+    pub fn set_resource_group_name(&mut self, value: u64) {
+        self.resource_group_name = value;
+    }
+    pub fn resource_group_name(&self) -> u64 { self.resource_group_name }
+    pub fn description(&self) -> String {
+        format!("<ARReferenceImage: physicalWidth={}>",
+            self.physical_width)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -773,6 +842,48 @@ mod tests {
         query.set_target_alignment(1);
         assert_eq!(query.target_alignment(), 1);
         assert!(query.description().contains("ARRaycastQuery"));
+    }
+
+    #[test]
+    fn raycast_result_and_reference_image_hold_real_values() {
+        let mut result = ARRaycastResult::new();
+        assert_eq!(result.anchor(), 0);
+        assert_eq!(result.target(), 0);
+        assert_eq!(result.target_alignment(), 0);
+        assert_eq!(result.world_transform(), [0.0; 16]);
+        result.set_anchor(11);
+        assert_eq!(result.anchor(), 11);
+        result.set_target(2);
+        assert_eq!(result.target(), 2);
+        result.set_target_alignment(1);
+        assert_eq!(result.target_alignment(), 1);
+        let mut transform = [0.0f32; 16];
+        transform[0] = 1.0;
+        transform[12] = 4.0;
+        result.set_world_transform(transform);
+        assert_eq!(result.world_transform(), transform);
+        assert!(result.description().contains("ARRaycastResult"));
+
+        let mut image = ARReferenceImage::new();
+        assert_eq!(image.image(), 0);
+        assert_eq!(image.orientation(), 0);
+        assert_eq!(image.physical_width(), 0.0);
+        assert_eq!(image.physical_size(), [0.0, 0.0]);
+        assert_eq!(image.name(), 0);
+        assert_eq!(image.resource_group_name(), 0);
+        image.set_image(21);
+        assert_eq!(image.image(), 21);
+        image.set_orientation(1);
+        assert_eq!(image.orientation(), 1);
+        image.set_physical_width(0.2);
+        assert_eq!(image.physical_width(), 0.2);
+        image.set_physical_size([0.2, 0.3]);
+        assert_eq!(image.physical_size(), [0.2, 0.3]);
+        image.set_name(22);
+        assert_eq!(image.name(), 22);
+        image.set_resource_group_name(23);
+        assert_eq!(image.resource_group_name(), 23);
+        assert!(image.description().contains("ARReferenceImage"));
     }
 
 }

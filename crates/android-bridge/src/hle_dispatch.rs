@@ -1508,6 +1508,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "ARPointCloud" => "NSObject",
         "ARQuickLookPreviewItem" => "NSObject",
         "ARRaycastQuery" => "NSObject",
+        "ARRaycastResult" => "NSObject",
+        "ARReferenceImage" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

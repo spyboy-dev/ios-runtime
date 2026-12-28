@@ -535,3 +535,64 @@
         @"<ARRaycastQuery: target=%ld>", _target];
 }
 @end
+
+@implementation ARRaycastResult
+// Anchor/target/transform held real. No raycast run.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _anchor = nil; _target = 0; _targetAlignment = 0;
+        for (int i = 0; i < 16; i++) _worldTransform.m[i] = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)anchor { return _anchor; }
+- (void)setAnchor:(id)value { _anchor = value; }
+- (long)target { return _target; }
+- (void)setTarget:(long)value { _target = value; }
+- (long)targetAlignment { return _targetAlignment; }
+- (void)setTargetAlignment:(long)value { _targetAlignment = value; }
+- (ARFloat4x4)worldTransform { return _worldTransform; }
+- (void)setWorldTransform:(ARFloat4x4)value { _worldTransform = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARRaycastResult: target=%ld>", _target];
+}
+@end
+
+@implementation ARReferenceImage
+// Image/name handles and physical size held real. No tracking.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _image = nil; _orientation = 0; _physicalWidth = 0;
+        _physicalSize.width = 0; _physicalSize.height = 0;
+        _name = nil; _resourceGroupName = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)image { return _image; }
+- (void)setImage:(id)value { _image = value; }
+- (long)orientation { return _orientation; }
+- (void)setOrientation:(long)value { _orientation = value; }
+- (double)physicalWidth { return _physicalWidth; }
+- (void)setPhysicalWidth:(double)value { _physicalWidth = value; }
+- (ARSize)physicalSize { return _physicalSize; }
+- (void)setPhysicalSize:(ARSize)value { _physicalSize = value; }
+- (id)name { return _name; }
+- (void)setName:(id)value { _name = value; }
+- (id)resourceGroupName { return _resourceGroupName; }
+- (void)setResourceGroupName:(id)value { _resourceGroupName = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARReferenceImage: physicalWidth=%f>", _physicalWidth];
+}
+@end
