@@ -5846,7 +5846,25 @@ pub mod libsys_fn {
     pub const MACH_EVENTLINK_DESTROY: u32 = 2244;
     pub const MACH_EVENTLINK_DISASSOCIATE: u32 = 2245;
     pub const MACH_GENERATE_ACTIVITY_ID: u32 = 2246;
-    pub const LAST: u32 = 2246;
+    // Next named family in registry
+    // order past mach_generate_activity_id,
+    // re-verified registry-only and
+    // unwired (mach_host_self already
+    // wired): mach_make_memory_entry,
+    // mach_make_memory_entry_64,
+    // mach_memory_entry_access_tracking,
+    // mach_memory_entry_ownership,
+    // mach_memory_entry_purgable_control,
+    // mach_memory_info.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MACH_MAKE_MEMORY_ENTRY: u32 = 2247;
+    pub const MACH_MAKE_MEMORY_ENTRY_64: u32 = 2248;
+    pub const MACH_MEMORY_ENTRY_ACCESS_TRACKING: u32 = 2249;
+    pub const MACH_MEMORY_ENTRY_OWNERSHIP: u32 = 2250;
+    pub const MACH_MEMORY_ENTRY_PURGABLE_CONTROL: u32 = 2251;
+    pub const MACH_MEMORY_INFO: u32 = 2252;
+    pub const LAST: u32 = 2252;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7386,6 +7404,18 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::MACH_EVENTLINK_DISASSOCIATE,
         "_mach_generate_activity_id" =>
             f::MACH_GENERATE_ACTIVITY_ID,
+        "_mach_make_memory_entry" =>
+            f::MACH_MAKE_MEMORY_ENTRY,
+        "_mach_make_memory_entry_64" =>
+            f::MACH_MAKE_MEMORY_ENTRY_64,
+        "_mach_memory_entry_access_tracking" =>
+            f::MACH_MEMORY_ENTRY_ACCESS_TRACKING,
+        "_mach_memory_entry_ownership" =>
+            f::MACH_MEMORY_ENTRY_OWNERSHIP,
+        "_mach_memory_entry_purgable_control" =>
+            f::MACH_MEMORY_ENTRY_PURGABLE_CONTROL,
+        "_mach_memory_info" =>
+            f::MACH_MEMORY_INFO,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
