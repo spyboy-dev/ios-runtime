@@ -8812,4 +8812,40 @@ typedef struct {
 - (NSString *)description;
 @end
 
+@interface UIWindowSceneGeometryPreferencesMac : UIWindowSceneGeometryPreferences {
+@public
+    CGRect _systemFrame;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithSystemFrame:(CGRect)frame;
+- (CGRect)systemFrame;
+- (void)setSystemFrame:(CGRect)frame;
+- (NSString *)description;
+@end
+
+@interface UIWritingToolsCoordinator : NSObject {
+@public
+    id _delegate;
+    NSInteger _behavior;
+    NSInteger _preferredBehavior;
+    BOOL _includesTextListMarkers;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithDelegate:(id)delegate;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (NSInteger)behavior;
+- (void)setBehavior:(NSInteger)behavior;
+- (NSInteger)preferredBehavior;
+- (void)setPreferredBehavior:(NSInteger)behavior;
+- (BOOL)includesTextListMarkers;
+- (void)setIncludesTextListMarkers:(BOOL)includes;
+- (NSInteger)state;
+- (BOOL)isWritingToolsAvailable;
+- (void)stopWritingTools;
+- (NSString *)description;
+@end
+
 #endif
