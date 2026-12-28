@@ -56247,6 +56247,143 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::PROCESSOR_SET_CREATE => {
+            // processor_set_create(
+            // host_priv, &new_set,
+            // &new_set_name): make a
+            // second processor set. The
+            // guest model has the one
+            // set (pset0) every other
+            // processor-set call
+            // recognizes, and no empty
+            // second set to hand out,
+            // so a well-formed call on
+            // the host port answers
+            // KERN_NOT_SUPPORTED (46),
+            // stated, both outs
+            // untouched, never the
+            // default set passed off as
+            // a new one. A NULL out is
+            // KERN_INVALID_ARGUMENT (4),
+            // a non-host port
+            // KERN_INVALID_HOST (22),
+            // the processor_set_default
+            // order.
+            let kr: u32 = if x[1] == 0 || x[2] == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if x[0] as u32
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::PROCESSOR_SET_DESTROY
+        | f::PROCESSOR_SET_POLICY_CONTROL
+        | f::PROCESSOR_SET_STACK_USAGE
+        | f::PROCESSOR_SET_STATISTICS => {
+            // destroy(pset);
+            // policy_control(pset,
+            // flavor, policy_info,
+            // count, change);
+            // stack_usage(pset, &ltotal,
+            // &space, &resident,
+            // &maxusage, &maxstack);
+            // statistics(pset_name,
+            // flavor, info_out, &count).
+            // The one guest set cannot
+            // be destroyed under the
+            // running guest, has no
+            // policy-default state past
+            // the enable/disable/
+            // max_priority calls
+            // already wired, and no
+            // kernel-stack or load
+            // accounting to report (the
+            // processor_set_info
+            // BASIC_INFO rule), so a
+            // handed-out set port
+            // answers
+            // KERN_NOT_SUPPORTED (46),
+            // stated, every out
+            // untouched, never faked
+            // numbers. A port never
+            // handed out, a NULL out,
+            // or (policy_control) a
+            // NULL policy_info / zero
+            // count is
+            // KERN_INVALID_ARGUMENT (4).
+            let name = x[0] as u32;
+            let known = name != 0 && name
+                == cell.borrow().libsys.processor_set_port;
+            let bad = !known || match index {
+                f::PROCESSOR_SET_POLICY_CONTROL =>
+                    x[2] == 0 || x[3] as u32 == 0,
+                f::PROCESSOR_SET_STACK_USAGE =>
+                    x[1] == 0 || x[2] == 0 || x[3] == 0
+                        || x[4] == 0 || x[5] == 0,
+                f::PROCESSOR_SET_STATISTICS =>
+                    x[2] == 0 || x[3] == 0,
+                _ => false,
+            };
+            ret(gate, u64::from(if bad { 4u32 } else { 46 }));
+        }
+        f::PROCESSOR_SET_TASKS_WITH_FLAVOR => {
+            // processor_set_tasks_with_
+            // flavor(pset, flavor,
+            // &task_list, &count): the
+            // processor_set_tasks list
+            // at a task flavor
+            // (TASK_FLAVOR_CONTROL 0 /
+            // READ 1 / INSPECT 2 / NAME
+            // 3, mach/task.h). The one
+            // guest task is its own
+            // task at every flavor, so
+            // the same one-port array
+            // (fresh send reference,
+            // vm_deallocate-able) is
+            // the honest list. A port
+            // never handed out, a
+            // flavor past NAME, or a
+            // NULL out is
+            // KERN_INVALID_ARGUMENT (4).
+            let (name, flavor, arrayp, countp) =
+                (x[0] as u32, x[1] as u32, x[2], x[3]);
+            let known = name != 0 && name
+                == cell.borrow().libsys.processor_set_port;
+            let kr: u32 = if arrayp == 0 || countp == 0
+                || !known || flavor > 3
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else {
+                let member =
+                    darwin_kernel::mach_ipc::TASK_SELF_PORT;
+                let array = {
+                    let mut state = cell.borrow_mut();
+                    let array = state.libsys
+                        .heap_alloc(core, 4, 16384);
+                    if array != 0 {
+                        let _ = state.libsys.mach_ipc
+                            .mod_refs(member, 0, 1);
+                    }
+                    array
+                };
+                if array == 0 {
+                    6 // KERN_RESOURCE_SHORTAGE
+                } else {
+                    put_bytes(core, array,
+                              &member.to_le_bytes());
+                    put_bytes(core, arrayp,
+                              &array.to_le_bytes());
+                    put_bytes(core, countp,
+                              &1u32.to_le_bytes());
+                    0
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -94181,7 +94318,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_EXIT);
+                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -94479,7 +94616,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_EXIT);
+                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -94891,7 +95028,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_EXIT);
+                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -95428,7 +95565,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_EXIT);
+                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95798,7 +95935,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_EXIT);
+                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -100269,7 +100406,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_EXIT);
+                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -102112,7 +102249,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_EXIT);
+                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -102472,7 +102609,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_EXIT);
+                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102887,7 +103024,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_EXIT);
+                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103008,7 +103145,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_EXIT);
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103106,7 +103243,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_EXIT);
+                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103291,7 +103428,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_EXIT);
+                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103415,7 +103552,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_EXIT);
+                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103537,7 +103674,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_EXIT);
+                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103670,7 +103807,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_EXIT);
+                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104332,7 +104469,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_EXIT);
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104890,7 +105027,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_EXIT);
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104998,7 +105135,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_EXIT);
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105094,7 +105231,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_EXIT);
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105258,7 +105395,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_EXIT);
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105567,7 +105704,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_EXIT);
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -105746,7 +105883,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_EXIT);
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -105906,7 +106043,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_EXIT);
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -106034,7 +106171,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_EXIT);
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -106145,7 +106282,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_EXIT);
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -106302,7 +106439,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_EXIT);
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -106660,7 +106797,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PROCESSOR_EXIT);
+        assert_eq!(f::LAST, f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -106776,7 +106913,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PROCESSOR_EXIT);
+        assert_eq!(f::LAST, f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -106928,7 +107065,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_EXIT);
+                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107037,7 +107174,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PROCESSOR_EXIT);
+        assert_eq!(f::LAST, f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107174,7 +107311,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PROCESSOR_EXIT);
+        assert_eq!(f::LAST, f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107267,7 +107404,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_EXIT);
+                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107387,7 +107524,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PROCESSOR_EXIT);
+        assert_eq!(f::LAST, f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107523,7 +107660,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PROCESSOR_EXIT);
+        assert_eq!(f::LAST, f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107633,6 +107770,148 @@ mod tests {
         }
         assert_eq!(call(&mut core, f::POSIX_SPAWNATTR_DESTROY,
             [slot, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
+    #[test]
+    fn processor_set_create_destroy_policy_control_stack_usage_statistics_tasks_with_flavor_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_processor_set_create",
+             f::PROCESSOR_SET_CREATE),
+            ("_processor_set_destroy",
+             f::PROCESSOR_SET_DESTROY),
+            ("_processor_set_policy_control",
+             f::PROCESSOR_SET_POLICY_CONTROL),
+            ("_processor_set_stack_usage",
+             f::PROCESSOR_SET_STACK_USAGE),
+            ("_processor_set_statistics",
+             f::PROCESSOR_SET_STATISTICS),
+            ("_processor_set_tasks_with_flavor",
+             f::PROCESSOR_SET_TASKS_WITH_FLAVOR),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        // No set handed out yet.
+        assert_eq!(call(&mut core, f::PROCESSOR_SET_DESTROY,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        let psetp = core.data_alloc(8, 8);
+        assert_eq!(call(&mut core, f::PROCESSOR_SET_DEFAULT,
+            [3, psetp, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let pset = u64::from(u32::from_le_bytes(
+            guest_bytes(&core, psetp, 4).try_into().unwrap()));
+        assert_ne!(pset, 0);
+        // create: no second set, outs untouched.
+        let newp = core.data_alloc(8, 8);
+        let namep = core.data_alloc(8, 8);
+        core.write_u64(newp, 0xaaaa);
+        core.write_u64(namep, 0xbbbb);
+        assert_eq!(call(&mut core, f::PROCESSOR_SET_CREATE,
+            [3, newp, namep, 0, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(core.read_u64(newp).unwrap(), 0xaaaa);
+        assert_eq!(core.read_u64(namep).unwrap(), 0xbbbb);
+        assert_eq!(call(&mut core, f::PROCESSOR_SET_CREATE,
+            [3, 0, namep, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core, f::PROCESSOR_SET_CREATE,
+            [99, newp, namep, 0, 0, 0, 0, 0, 0]), 22);
+        // destroy / policy_control / stack_usage /
+        // statistics on the one set: not supported,
+        // outs untouched; unknown port or null
+        // out is invalid argument.
+        assert_eq!(call(&mut core, f::PROCESSOR_SET_DESTROY,
+            [pset, 0, 0, 0, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(call(&mut core, f::PROCESSOR_SET_DESTROY,
+            [0x7777, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        let info = core.data_alloc(8, 8);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_POLICY_CONTROL,
+            [pset, 1, info, 1, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_POLICY_CONTROL,
+            [pset, 1, 0, 1, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_POLICY_CONTROL,
+            [pset, 1, info, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_POLICY_CONTROL,
+            [0x7777, 1, info, 1, 0, 0, 0, 0, 0]), 4);
+        let outs: Vec<u64> = (0..5)
+            .map(|_| core.data_alloc(8, 8)).collect();
+        for out in &outs {
+            core.write_u64(*out, 0xcccc);
+        }
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_STACK_USAGE,
+            [pset, outs[0], outs[1], outs[2], outs[3],
+             outs[4], 0, 0, 0]), 46);
+        for out in &outs {
+            assert_eq!(core.read_u64(*out).unwrap(), 0xcccc);
+        }
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_STACK_USAGE,
+            [pset, outs[0], outs[1], outs[2], outs[3],
+             0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_STACK_USAGE,
+            [0x7777, outs[0], outs[1], outs[2], outs[3],
+             outs[4], 0, 0, 0]), 4);
+        let countp = core.data_alloc(8, 8);
+        core.write_u64(countp, 7);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_STATISTICS,
+            [pset, 1, info, countp, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(core.read_u64(countp).unwrap(), 7);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_STATISTICS,
+            [pset, 1, info, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_STATISTICS,
+            [0x7777, 1, info, countp, 0, 0, 0, 0, 0]), 4);
+        // tasks_with_flavor: the one guest task at
+        // every task flavor; the set survived the
+        // refused destroy above.
+        for flavor in 0..=3u64 {
+            let listp = core.data_alloc(8, 8);
+            let cntp = core.data_alloc(8, 8);
+            assert_eq!(call(&mut core,
+                f::PROCESSOR_SET_TASKS_WITH_FLAVOR,
+                [pset, flavor, listp, cntp, 0, 0, 0, 0, 0]),
+                0, "flavor {flavor}");
+            let list = core.read_u64(listp).unwrap();
+            assert_eq!(u32::from_le_bytes(
+                guest_bytes(&core, list, 4)
+                    .try_into().unwrap()), 1);
+            assert_eq!(u32::from_le_bytes(
+                guest_bytes(&core, cntp, 4)
+                    .try_into().unwrap()), 1);
+        }
+        let listp = core.data_alloc(8, 8);
+        let cntp = core.data_alloc(8, 8);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR,
+            [pset, 4, listp, cntp, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR,
+            [0x7777, 0, listp, cntp, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR,
+            [pset, 0, 0, cntp, 0, 0, 0, 0, 0]), 4);
     }
 
 }
