@@ -6158,7 +6158,23 @@ pub mod libsys_fn {
     pub const NEW_PRINTF_DOMAIN: u32 = 2346;
     pub const NEXTAFTERL: u32 = 2347;
     pub const NEXTTOWARD: u32 = 2348;
-    pub const LAST: u32 = 2348;
+        // Next named family in registry
+    // order past nexttoward,
+    // re-verified registry-only and
+    // unwired (nftw/nice/nl_langinfo
+    // already wired, skipped):
+    // nexttowardf, nexttowardl,
+    // nextwctype, nfssvc,
+    // notify_cancel, notify_check.
+    // Handlers follow next; nothing
+    // faked.
+    pub const NEXTTOWARDF: u32 = 2349;
+    pub const NEXTTOWARDL: u32 = 2350;
+    pub const NEXTWCTYPE: u32 = 2351;
+    pub const NFSSVC: u32 = 2352;
+    pub const NOTIFY_CANCEL: u32 = 2353;
+    pub const NOTIFY_CHECK: u32 = 2354;
+    pub const LAST: u32 = 2354;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7860,6 +7876,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_new_printf_domain" => f::NEW_PRINTF_DOMAIN,
         "_nextafterl" => f::NEXTAFTERL,
         "_nexttoward" => f::NEXTTOWARD,
+        "_nexttowardf" => f::NEXTTOWARDF,
+        "_nexttowardl" => f::NEXTTOWARDL,
+        "_nextwctype" => f::NEXTWCTYPE,
+        "_nfssvc" => f::NFSSVC,
+        "_notify_cancel" => f::NOTIFY_CANCEL,
+        "_notify_check" => f::NOTIFY_CHECK,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
