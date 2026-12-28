@@ -17,12 +17,16 @@ mkdir -p "$WORK/stub-libs/GuestFoundation.framework" \
   "$WORK/stub-libs/UIKit.framework" \
   "$WORK/stub-libs/WebKit.framework" \
   "$WORK/stub-libs/QuartzCore.framework" \
+  "$WORK/stub-libs/UniformTypeIdentifiers.framework" \
+  "$WORK/stub-libs/UserNotifications.framework" \
   "$WORK/stub-libs/CoreFoundation.framework" \
   "$WORK/stub-libs/Foundation.framework"
 cp "$DIR/stub-libs/GuestFoundation.tbd" "$WORK/stub-libs/GuestFoundation.framework/GuestFoundation.tbd"
 cp "$DIR/stub-libs/UIKit.tbd" "$WORK/stub-libs/UIKit.framework/UIKit.tbd"
 cp "$DIR/stub-libs/WebKit.tbd" "$WORK/stub-libs/WebKit.framework/WebKit.tbd"
 cp "$DIR/stub-libs/QuartzCore.tbd" "$WORK/stub-libs/QuartzCore.framework/QuartzCore.tbd"
+cp "$DIR/stub-libs/UniformTypeIdentifiers.tbd" "$WORK/stub-libs/UniformTypeIdentifiers.framework/UniformTypeIdentifiers.tbd"
+cp "$DIR/stub-libs/UserNotifications.tbd" "$WORK/stub-libs/UserNotifications.framework/UserNotifications.tbd"
 cp "$DIR/../build-calculator/stub-libs/CoreFoundation.tbd" "$WORK/stub-libs/CoreFoundation.framework/CoreFoundation.tbd"
 cp "$DIR/../build-calculator/stub-libs/Foundation.tbd" "$WORK/stub-libs/Foundation.framework/Foundation.tbd"
 if ! grep -q "OBJC_CLASS_\$_NSURLRequest," "$WORK/stub-libs/Foundation.framework/Foundation.tbd"; then
@@ -730,3 +734,5 @@ build_one windowscenegeometrypreferences GateWindowSceneGeometryPreferencesApp c
 build_one windowscenegeometrypreferencesios GateWindowSceneGeometryPreferencesIOSApp com.example.gate.windowscenegeometrypreferencesios
 build_one windowscenegeometrypreferencesmac GateWindowSceneGeometryPreferencesMacApp com.example.gate.windowscenegeometrypreferencesmac
 build_one writingtoolscoordinator GateWritingToolsCoordinatorApp com.example.gate.writingtoolscoordinator
+build_one uttype GateUTTypeApp com.example.gate.uttype arm64 "-framework UniformTypeIdentifiers"
+build_one calendarnotificationtrigger GateCalendarNotificationTriggerApp com.example.gate.calendarnotificationtrigger arm64 "-framework UserNotifications"

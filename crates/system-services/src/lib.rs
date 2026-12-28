@@ -20,6 +20,7 @@ pub mod regions;
 pub mod round2;
 pub mod round3;
 pub mod significant;
+pub mod user_notifications;
 pub mod visits;
 
 pub use beacons::{
@@ -31,6 +32,9 @@ pub use bluetooth3::CBDescriptor;
 pub use nfc3::NFCNDEFReaderSession;
 pub use geocoder::{CLGeocoder, CLPlacemark};
 pub use ndef::{NFCNDEFMessage, NFCNDEFPayload, NFCNDEFRecord, NFCNDEFTag, NFCTypeNameFormat, NdefError};
+pub use user_notifications::{
+    DateMatchingComponents, UNCalendarNotificationTrigger, UNNotificationTrigger,
+};
 pub use visits::{CLVisit, CLVisitMonitor};
 pub use nfc::{NdefRecord, NdefRecordKind, NfcSessionState, NfcTag, NfcTagReaderSession};
 pub use nfc2::{MifareFamily, NFCFeliCaTag, NFCISO7816Tag, NFCMiFareTag};
