@@ -742,4 +742,32 @@ enum {
 - (NSString *)description;
 @end
 
+@interface WebScriptObject : NSObject {
+@public
+    NSUInteger _keyCount;
+    NSUInteger _exceptionCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)keyCount;
+- (void)setKeyCount:(NSUInteger)value;
+- (NSUInteger)exceptionCount;
+- (void)setExceptionCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WebUndefined : NSObject {
+@public
+    BOOL _isUndefined;
+    NSUInteger _placeholderCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isUndefined;
+- (void)setIsUndefined:(BOOL)value;
+- (NSUInteger)placeholderCount;
+- (void)setPlaceholderCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
 #endif

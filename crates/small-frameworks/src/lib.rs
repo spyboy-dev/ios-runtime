@@ -72,6 +72,7 @@ pub use webkit::{
     WebDataSource, WebFrame,
     WebHistory, WebHistoryItem,
     WebPreferences, WebResource,
+    WebScriptObject, WebUndefined,
 };
 pub use video_subscriber::{
     VSUserAccountManager,

@@ -1511,3 +1511,53 @@ static char gw_string_buffer[1024];
         @"<WebResource: data_length=%lu>", (unsigned long)_dataLength];
 }
 @end
+
+@implementation WebScriptObject
+// Key and exception counts held real. No script is evaluated.
+- (id)init {
+    self = [super init];
+    if (self) { _keyCount = 0; _exceptionCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)keyCount { return _keyCount; }
+- (void)setKeyCount:(NSUInteger)value {
+    _keyCount = value;
+}
+- (NSUInteger)exceptionCount { return _exceptionCount; }
+- (void)setExceptionCount:(NSUInteger)value {
+    _exceptionCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebScriptObject: key_count=%lu>", (unsigned long)_keyCount];
+}
+@end
+
+@implementation WebUndefined
+// Undefined flag and placeholder count held real. No script is evaluated.
+- (id)init {
+    self = [super init];
+    if (self) { _isUndefined = NO; _placeholderCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)isUndefined { return _isUndefined; }
+- (void)setIsUndefined:(BOOL)value {
+    _isUndefined = value;
+}
+- (NSUInteger)placeholderCount { return _placeholderCount; }
+- (void)setPlaceholderCount:(NSUInteger)value {
+    _placeholderCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebUndefined: is_undefined=%d>", (int)_isUndefined];
+}
+@end

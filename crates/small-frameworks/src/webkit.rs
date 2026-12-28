@@ -763,6 +763,50 @@ impl WebResource {
     }
 }
 
+/// A `WebScriptObject`: key and exception counts held real as set. No script is evaluated.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WebScriptObject {
+    key_count: usize,
+    exception_count: usize,
+}
+
+impl WebScriptObject {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_key_count(&mut self, value: usize) {
+        self.key_count = value;
+    }
+    pub fn key_count(&self) -> usize { self.key_count }
+    pub fn set_exception_count(&mut self, value: usize) {
+        self.exception_count = value;
+    }
+    pub fn exception_count(&self) -> usize { self.exception_count }
+    pub fn description(&self) -> String {
+        format!("<WebScriptObject: key_count={}>", self.key_count)
+    }
+}
+
+/// A `WebUndefined`: undefined flag and placeholder count held real as set. No script is evaluated.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WebUndefined {
+    is_undefined: bool,
+    placeholder_count: usize,
+}
+
+impl WebUndefined {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_is_undefined(&mut self, value: bool) {
+        self.is_undefined = value;
+    }
+    pub fn is_undefined(&self) -> bool { self.is_undefined }
+    pub fn set_placeholder_count(&mut self, value: usize) {
+        self.placeholder_count = value;
+    }
+    pub fn placeholder_count(&self) -> usize { self.placeholder_count }
+    pub fn description(&self) -> String {
+        format!("<WebUndefined: is_undefined={}>", self.is_undefined)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1125,5 +1169,26 @@ mod tests {
         resource.set_frame_name_length(4);
         assert_eq!(resource.frame_name_length(), 4);
         assert!(resource.description().contains("WebResource"));
+    }
+
+    #[test]
+    fn web_script_object_and_undefined_hold_real_values() {
+        let mut object = WebScriptObject::new();
+        assert_eq!(object.key_count(), 0);
+        assert_eq!(object.exception_count(), 0);
+        object.set_key_count(2);
+        assert_eq!(object.key_count(), 2);
+        object.set_exception_count(1);
+        assert_eq!(object.exception_count(), 1);
+        assert!(object.description().contains("WebScriptObject"));
+
+        let mut undefined = WebUndefined::new();
+        assert_eq!(undefined.is_undefined(), false);
+        assert_eq!(undefined.placeholder_count(), 0);
+        undefined.set_is_undefined(true);
+        assert_eq!(undefined.is_undefined(), true);
+        undefined.set_placeholder_count(1);
+        assert_eq!(undefined.placeholder_count(), 1);
+        assert!(undefined.description().contains("WebUndefined"));
     }
 }
