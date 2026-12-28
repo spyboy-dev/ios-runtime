@@ -5554,7 +5554,30 @@ pub mod libsys_fn {
     pub const GETLCID: u32 = 2148;
     pub const GETPASS: u32 = 2149;
     pub const GETPEEREID: u32 = 2150;
-    pub const LAST: u32 = 2150;
+    // Next named family in registry
+    // order past getpeereid,
+    // re-verified registry-only and
+    // unwired (getpeername/getpgid/
+    // getpgrp/getpid/getppid/
+    // getpriority/getprogname/
+    // getproto*/getpwent/getpwnam*/
+    // getpwuid* already wired, and
+    // getrlimit/getrusage/getserv*/
+    // getsid/getsock*/getsubopt/
+    // gettimeofday/gettty*/getuid/
+    // getusershell/getutx* after):
+    // getpwuuid, getpwuuid_r,
+    // getrpcbyname, getrpcbynumber,
+    // getrpcent, getsgroups_np.
+    // Handler follow next; nothing
+    // faked.
+    pub const GETPWUUID: u32 = 2151;
+    pub const GETPWUUID_R: u32 = 2152;
+    pub const GETRPCBYNAME: u32 = 2153;
+    pub const GETRPCBYNUMBER: u32 = 2154;
+    pub const GETRPCENT: u32 = 2155;
+    pub const GETSGROUPS_NP: u32 = 2156;
+    pub const LAST: u32 = 2156;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6971,6 +6994,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_getlcid" => f::GETLCID,
         "_getpass" => f::GETPASS,
         "_getpeereid" => f::GETPEEREID,
+        "_getpwuuid" => f::GETPWUUID,
+        "_getpwuuid_r" => f::GETPWUUID_R,
+        "_getrpcbyname" => f::GETRPCBYNAME,
+        "_getrpcbynumber" =>
+            f::GETRPCBYNUMBER,
+        "_getrpcent" => f::GETRPCENT,
+        "_getsgroups_np" => f::GETSGROUPS_NP,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
