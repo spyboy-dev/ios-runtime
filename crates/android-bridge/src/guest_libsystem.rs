@@ -42036,47 +42036,316 @@ fn call_libsys_fn_rest(
                 None => ret(gate, 0),
             }
         }
-        f::GETSGROUPS_NP => {
-            // getsgroups_np(groups, max):
-            // the supplementary group set,
-            // guest_groups without the
-            // primary egid 20 (everyone
-            // 12, localaccounts 61), the
-            // same identity getgroups
-            // publishes. max 0 answers the
-            // count alone, a negative max
-            // or one too small is -1
-            // EINVAL and a NULL array
+        f::GETSGROUPS_NP | f::GETWGROUPS_NP => {
+            // getsgroups_np(&ngroups,
+            // groups) and
+            // getwgroups_np(&ngroups,
+            // groups): Darwin's UUID
+            // group lists (unistd.h:
+            // int *, uuid_t). *ngroups
+            // is the capacity in UUIDs
+            // on entry and the count on
+            // return. Supplementary
+            // groups are guest_groups
+            // without the primary egid
+            // 20 (everyone 12,
+            // localaccounts 61), each
+            // as its mbr group UUID
+            // (FFFFEEEE-DDDD-CCCC-BBBB-
+            // AAAA000000xx). No
+            // workgroup membership is
+            // modelled, so wgroups is
+            // an honest empty list.
+            // Capacity 0 answers the
+            // count alone, a negative
+            // capacity or one too
+            // small is -1 EINVAL with
+            // *ngroups set to the
+            // needed count, NULL
+            // ngroups or a NULL array
             // with room claimed is -1
-            // EFAULT, the getgroups rule.
+            // EFAULT.
             let mut state = cell.borrow_mut();
-            let groups: Vec<u32> = state
-                .libsys
-                .guest_groups
-                .iter()
-                .copied()
-                .filter(|gid| *gid != 20)
-                .collect();
-            let max = x[1] as i32;
-            let count = groups.len() as i32;
-            if max < 0 || (max > 0 && max < count) {
+            let gids: Vec<u32> =
+                if index == f::GETSGROUPS_NP {
+                    state
+                        .libsys
+                        .guest_groups
+                        .iter()
+                        .copied()
+                        .filter(|gid| *gid != 20)
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+            let count = gids.len() as i32;
+            let cap = if x[0] != 0 {
+                core.read_bytes(x[0], 4)
+                    .ok()
+                    .map(|b| {
+                        i32::from_le_bytes(
+                            b.try_into().unwrap(),
+                        )
+                    })
+            } else {
+                None
+            };
+            match cap {
+                None => {
+                    fail(core, &mut state, gate, EFAULT)
+                }
+                Some(cap) if cap < 0 => {
+                    fail(core, &mut state, gate, EINVAL)
+                }
+                Some(cap) if cap > 0 && cap < count => {
+                    put_bytes(
+                        core, x[0],
+                        &count.to_le_bytes(),
+                    );
+                    fail(core, &mut state, gate, EINVAL);
+                }
+                Some(0) => {
+                    put_bytes(
+                        core, x[0],
+                        &count.to_le_bytes(),
+                    );
+                    ret_i64(gate, 0);
+                }
+                Some(_) => {
+                    if count > 0
+                        && (x[1] == 0
+                            || core
+                                .read_bytes(
+                                    x[1],
+                                    gids.len() * 16,
+                                )
+                                .is_err())
+                    {
+                        fail(
+                            core, &mut state, gate,
+                            EFAULT,
+                        );
+                    } else {
+                        let mut bytes = Vec::new();
+                        for gid in &gids {
+                            bytes.extend_from_slice(&[
+                                0xff, 0xff, 0xee, 0xee,
+                                0xdd, 0xdd, 0xcc, 0xcc,
+                                0xbb, 0xbb, 0xaa, 0xaa,
+                                0x00, 0x00,
+                                (gid >> 8) as u8,
+                                *gid as u8,
+                            ]);
+                        }
+                        if !bytes.is_empty() {
+                            put_bytes(core, x[1], &bytes);
+                        }
+                        put_bytes(
+                            core, x[0],
+                            &count.to_le_bytes(),
+                        );
+                        ret_i64(gate, 0);
+                    }
+                }
+            }
+        }
+        f::GETSOURCEFILTER => {
+            // getsourcefilter(s,
+            // interface, group,
+            // grouplen, &fmode,
+            // &numsrc, slist): the RFC
+            // 3678 generic form of
+            // getipv4sourcefilter.
+            // This bridge tracks no
+            // multicast membership or
+            // source-filter state, so
+            // a valid datagram socket
+            // and a multicast group
+            // answer ENOTSUP with
+            // every output untouched
+            // rather than a faked
+            // INCLUDE/EXCLUDE list. A
+            // bad fd is EBADF/ENOTSOCK,
+            // a stream socket
+            // EOPNOTSUPP, a NULL/short
+            // group or NULL/unmapped
+            // fmode/numsrc (or slist
+            // when *numsrc > 0)
+            // EFAULT, a group family
+            // that is not the socket's
+            // EAFNOSUPPORT, and a
+            // non-multicast group
+            // EINVAL. Darwin sockaddr:
+            // sa_len, sa_family, then
+            // the address (in_addr at
+            // +4, in6_addr at +8).
+            let mut state = cell.borrow_mut();
+            let sock = match sock_of(&state, x[0] as i32) {
+                Ok(sock) => sock,
+                Err(e) => {
+                    fail(core, &mut state, gate, e);
+                    return Ok(());
+                }
+            };
+            let (family, socktype) = {
+                let sock = sock.borrow();
+                (sock.family(), sock.socktype())
+            };
+            use crate::guest_sockets as gs;
+            if socktype != gs::SOCK_DGRAM {
+                fail(core, &mut state, gate, gs::EOPNOTSUPP);
+                return Ok(());
+            }
+            let grouplen = x[3] as i32;
+            let group = if x[2] != 0 && grouplen >= 2 {
+                guest_bytes(
+                    core, x[2],
+                    (grouplen as usize).min(128),
+                )
+            } else {
+                Vec::new()
+            };
+            if group.len() < 2 {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            let gfamily = i32::from(group[1]);
+            if gfamily != family
+                || (gfamily != gs::AF_INET
+                    && gfamily != gs::AF_INET6)
+            {
+                fail(
+                    core, &mut state, gate,
+                    gs::EAFNOSUPPORT,
+                );
+                return Ok(());
+            }
+            let multicast = if gfamily == gs::AF_INET {
+                group.len() >= 8
+                    && (224..=239).contains(&group[4])
+            } else {
+                group.len() >= 24 && group[8] == 0xff
+            };
+            if !multicast {
                 fail(core, &mut state, gate, EINVAL);
-            } else if max == 0 {
-                ret_i64(gate, i64::from(count));
-            } else if x[0] == 0
-                || core
-                    .read_bytes(x[0], groups.len() * 4)
-                    .is_err()
+                return Ok(());
+            }
+            let numsrc = if x[5] != 0 {
+                core.read_bytes(x[5], 4)
+                    .ok()
+                    .map(|b| {
+                        i32::from_le_bytes(
+                            b.try_into().unwrap(),
+                        )
+                    })
+            } else {
+                None
+            };
+            if x[4] == 0
+                || core.read_bytes(x[4], 4).is_err()
+                || numsrc.is_none()
+                || numsrc.unwrap() < 0
+                || (numsrc.unwrap() > 0
+                    && (x[6] == 0
+                        || core
+                            .read_bytes(
+                                x[6],
+                                (numsrc.unwrap() as usize)
+                                    .min(1024)
+                                    * 128,
+                            )
+                            .is_err()))
             {
                 fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            fail(core, &mut state, gate, ENOTSUP);
+        }
+        f::GETVFSBYNAME => {
+            // getvfsbyname(name, vfc):
+            // fill struct vfsconf for
+            // a configured filesystem.
+            // The one guest volume is
+            // apfs (the statfs/
+            // getfsstat view), so that
+            // name fills vfc_name,
+            // vfc_refcount 1 (the one
+            // mount) and zero flags/
+            // reserved; vfc_typenum
+            // stays 0, no kernel type
+            // number is modelled and
+            // none is invented. Any
+            // other name is -1 ENOENT,
+            // NULL/unmapped name or
+            // vfc -1 EFAULT, vfc
+            // untouched on failure.
+            // Layout: vfc_name[16] 0,
+            // vfc_typenum 16,
+            // vfc_refcount 20,
+            // vfc_flags 24,
+            // vfc_reserved1 28,
+            // vfc_reserved2 32.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0
+                || core.read_bytes(x[0], 1).is_err()
+                || x[1] == 0
+                || core.read_bytes(x[1], 36).is_err()
+            {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            let name = read_cstr_lossy(core, x[0]);
+            if name != "apfs" {
+                fail(core, &mut state, gate, ENOENT);
+                return Ok(());
+            }
+            let mut b = [0u8; 36];
+            b[..5].copy_from_slice(b"apfs\0");
+            b[20..24].copy_from_slice(&1i32.to_le_bytes());
+            put_bytes(core, x[1], &b);
+            ret_i64(gate, 0);
+        }
+        f::GETWC | f::GETWCHAR => {
+            // getwc(stream) is fgetwc;
+            // getwchar() is
+            // getwc(stdin). One wide
+            // character decoded as
+            // UTF-8, WEOF (-1) at EOF
+            // or on error (EILSEQ
+            // invalid sequence, EBADF
+            // unknown FILE), the
+            // fgetwc rule.
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(core);
+            let stream = if index == f::GETWCHAR {
+                state.libsys.stdin_file
             } else {
-                let mut bytes = Vec::new();
-                for gid in &groups {
-                    bytes
-                        .extend_from_slice(&gid.to_le_bytes());
+                x[0]
+            };
+            match read_wide_char(&mut state, stream) {
+                Ok(Some(ch)) => ret_i64(gate, ch as i64),
+                Ok(None) => ret_i64(gate, -1),
+                Err(e) => {
+                    state.libsys.set_errno(core, e);
+                    ret_i64(gate, -1);
                 }
-                put_bytes(core, x[0], &bytes);
-                ret_i64(gate, i64::from(count));
+            }
+        }
+        f::GRANTPT => {
+            // grantpt(fd): grant access
+            // to the slave pty. The
+            // guest has no pty masters
+            // (the ptsname verdict),
+            // so no fd names one: an
+            // open fd is -1 ENOTTY, an
+            // unknown/closed fd -1
+            // EBADF.
+            let mut state = cell.borrow_mut();
+            match tc_tty_guest(&mut state, core, &x) {
+                Ok(_) => {
+                    fail(core, &mut state, gate, ENOTTY)
+                }
+                Err(e) => fail(core, &mut state, gate, e),
             }
         }
         // --- strings ---
@@ -83298,7 +83567,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        assert_eq!(f::LAST, f::GRANTPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -83660,7 +83929,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        assert_eq!(f::LAST, f::GRANTPT);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -84047,7 +84316,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        assert_eq!(f::LAST, f::GRANTPT);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -84404,7 +84673,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        assert_eq!(f::LAST, f::GRANTPT);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -84551,7 +84820,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        assert_eq!(f::LAST, f::GRANTPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -84759,7 +85028,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETSGROUPS_NP);
+                   f::GRANTPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -85057,7 +85326,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETSGROUPS_NP);
+                   f::GRANTPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -85469,7 +85738,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETSGROUPS_NP);
+                   f::GRANTPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -85762,7 +86031,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        assert_eq!(f::LAST, f::GRANTPT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86006,7 +86275,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETSGROUPS_NP);
+                   f::GRANTPT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86155,7 +86424,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        assert_eq!(f::LAST, f::GRANTPT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86376,7 +86645,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::GETSGROUPS_NP);
+                   f::GRANTPT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86646,7 +86915,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        assert_eq!(f::LAST, f::GRANTPT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -86919,7 +87188,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        assert_eq!(f::LAST, f::GRANTPT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87196,7 +87465,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        assert_eq!(f::LAST, f::GRANTPT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87484,7 +87753,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        assert_eq!(f::LAST, f::GRANTPT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87835,7 +88104,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        assert_eq!(f::LAST, f::GRANTPT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88273,7 +88542,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        assert_eq!(f::LAST, f::GRANTPT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88591,7 +88860,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        assert_eq!(f::LAST, f::GRANTPT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88865,7 +89134,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        assert_eq!(f::LAST, f::GRANTPT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89167,7 +89436,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        assert_eq!(f::LAST, f::GRANTPT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89531,7 +89800,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        assert_eq!(f::LAST, f::GRANTPT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89823,7 +90092,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        assert_eq!(f::LAST, f::GRANTPT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90103,7 +90372,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETSGROUPS_NP);
+        assert_eq!(f::LAST, f::GRANTPT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90276,29 +90545,321 @@ mod tests {
                 &core,
                 core.read_u64(again as u64).unwrap()),
             "portmapper");
-        // getsgroups_np: supplementary
-        // 12/61, count-only, judged.
-        let groups = core.data_alloc(64, 4);
+        // getsgroups_np(&n, groups):
+        // supplementary 12/61 as
+        // mbr group UUIDs, count in
+        // *n, judged.
+        let groups = core.data_alloc(64, 8);
+        let ngroups = core.data_alloc(4, 4);
+        core.write_bytes(ngroups, &4i32.to_le_bytes())
+            .unwrap();
         assert_eq!(call(
             &mut core, f::GETSGROUPS_NP,
-            [groups, 16, 0, 0, 0, 0, 0, 0, 0]), 2);
-        assert_eq!(i32_at(&core, groups), 12);
-        assert_eq!(i32_at(&core, groups + 4), 61);
+            [ngroups, groups, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32_at(&core, ngroups), 2);
+        assert_eq!(
+            &core.read_bytes(groups, 16).unwrap()[12..],
+            &[0, 0, 0, 12]);
+        assert_eq!(
+            &core.read_bytes(groups + 16, 16).unwrap()[12..],
+            &[0, 0, 0, 61]);
+        core.write_bytes(ngroups, &0i32.to_le_bytes())
+            .unwrap();
         assert_eq!(call(
             &mut core, f::GETSGROUPS_NP,
-            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+            [ngroups, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32_at(&core, ngroups), 2);
+        core.write_bytes(ngroups, &1i32.to_le_bytes())
+            .unwrap();
         assert_eq!(call(
             &mut core, f::GETSGROUPS_NP,
-            [groups, 1, 0, 0, 0, 0, 0, 0, 0]), -1);
+            [ngroups, groups, 0, 0, 0, 0, 0, 0, 0]), -1);
         assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(i32_at(&core, ngroups), 2);
+        core.write_bytes(ngroups, &4i32.to_le_bytes())
+            .unwrap();
         assert_eq!(call(
             &mut core, f::GETSGROUPS_NP,
-            [0, 16, 0, 0, 0, 0, 0, 0, 0]), -1);
+            [ngroups, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
         assert_eq!(errno(&mut core), EFAULT);
         assert_eq!(call(
             &mut core, f::GETSGROUPS_NP,
-            [groups, (-1i64) as u64,
-             0, 0, 0, 0, 0, 0, 0]), -1);
+            [0, groups, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+    }
+
+    #[test]
+    fn getsourcefilter_getvfsbyname_getwc_getwchar_getwgroups_np_grantpt_guest_round_trip() {
+        // getsourcefilter ENOTSUP on
+        // a valid multicast query,
+        // getvfsbyname fills apfs,
+        // getwc/getwchar decode wide
+        // stdin/file input,
+        // getwgroups_np is honestly
+        // empty, grantpt ENOTTY.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_getsourcefilter", f::GETSOURCEFILTER),
+            ("_getvfsbyname", f::GETVFSBYNAME),
+            ("_getwc", f::GETWC),
+            ("_getwchar", f::GETWCHAR),
+            ("_getwgroups_np", f::GETWGROUPS_NP),
+            ("_grantpt", f::GRANTPT),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::GRANTPT);
+        // gmtime stays the GMTIME
+        // alias, not a new index.
+        assert_eq!(
+            libsys_fn_for_symbol("_gmtime"),
+            Some(f::GMTIME));
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let i32_at = |core: &BridgeCore, at: u64| -> i32 {
+            i32::from_le_bytes(
+                core.read_bytes(at, 4)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        // getsourcefilter: dgram +
+        // 239.0.0.1 group ENOTSUP,
+        // outputs untouched; judged.
+        let sock = call(&mut core, f::SOCKET,
+                        [2, 2, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(sock > 2, "{sock}");
+        let group = core.data_alloc(16, 4);
+        core.write_bytes(group, &[
+            16, 2, 0, 0, 239, 0, 0, 1,
+            0, 0, 0, 0, 0, 0, 0, 0,
+        ]).unwrap();
+        let fmode = core.data_alloc(4, 4);
+        let numsrc = core.data_alloc(4, 4);
+        let slist = core.data_alloc(128, 8);
+        core.write_bytes(fmode, &77i32.to_le_bytes())
+            .unwrap();
+        core.write_bytes(numsrc, &0i32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::GETSOURCEFILTER,
+            [sock as u64, 0, group, 16, fmode,
+             numsrc, slist, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert_eq!(i32_at(&core, fmode), 77);
+        assert_eq!(i32_at(&core, numsrc), 0);
+        // Non-multicast group EINVAL.
+        core.write_bytes(group + 4, &[127])
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::GETSOURCEFILTER,
+            [sock as u64, 0, group, 16, fmode,
+             numsrc, slist, 0, 0]), -1);
         assert_eq!(errno(&mut core), EINVAL);
+        core.write_bytes(group + 4, &[239])
+            .unwrap();
+        // Family mismatch EAFNOSUPPORT,
+        // NULL group/fmode EFAULT,
+        // bad fd EBADF.
+        core.write_bytes(group + 1, &[30])
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::GETSOURCEFILTER,
+            [sock as u64, 0, group, 16, fmode,
+             numsrc, slist, 0, 0]), -1);
+        assert_eq!(errno(&mut core),
+                   crate::guest_sockets::EAFNOSUPPORT);
+        core.write_bytes(group + 1, &[2])
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::GETSOURCEFILTER,
+            [sock as u64, 0, 0, 16, fmode,
+             numsrc, slist, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call(
+            &mut core, f::GETSOURCEFILTER,
+            [sock as u64, 0, group, 16, 0,
+             numsrc, slist, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call(
+            &mut core, f::GETSOURCEFILTER,
+            [9999, 0, group, 16, fmode,
+             numsrc, slist, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        let stream = call(&mut core, f::SOCKET,
+                          [2, 1, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(
+            &mut core, f::GETSOURCEFILTER,
+            [stream as u64, 0, group, 16, fmode,
+             numsrc, slist, 0, 0]), -1);
+        assert_eq!(errno(&mut core),
+                   crate::guest_sockets::EOPNOTSUPP);
+        // getvfsbyname: apfs fills,
+        // other names ENOENT.
+        let apfs = write_cstr(&mut core, "apfs");
+        let vfc = core.data_alloc(64, 8);
+        core.write_bytes(vfc, &[0xa5; 64])
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::GETVFSBYNAME,
+            [apfs, vfc, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(
+            &core.read_bytes(vfc, 16).unwrap()[..5],
+            b"apfs\0");
+        assert_eq!(i32_at(&core, vfc + 16), 0);
+        assert_eq!(i32_at(&core, vfc + 20), 1);
+        assert_eq!(i32_at(&core, vfc + 24), 0);
+        let hfs = write_cstr(&mut core, "hfs");
+        assert_eq!(call(
+            &mut core, f::GETVFSBYNAME,
+            [hfs, vfc, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOENT);
+        assert_eq!(call(
+            &mut core, f::GETVFSBYNAME,
+            [0, vfc, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call(
+            &mut core, f::GETVFSBYNAME,
+            [apfs, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // getwc over a real file,
+        // getwchar over stdin.
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-getwc-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("wide.txt"),
+                       "A\u{e9}\u{20ac}")
+            .unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let path = write_cstr(&mut core,
+                              "/wide.txt");
+        let fd = call(&mut core, f::OPEN,
+                      [path, 0, 0, 0, 0, 0,
+                       0, 0, 0]);
+        assert!(fd > 2, "{fd}");
+        let mode_r = write_cstr(&mut core, "r");
+        let stream_f = call(
+            &mut core, f::FDOPEN,
+            [fd as u64, mode_r, 0, 0, 0, 0,
+             0, 0, 0]);
+        assert_ne!(stream_f, 0);
+        assert_eq!(call(
+            &mut core, f::GETWC,
+            [stream_f as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), b'A' as i64);
+        assert_eq!(call(
+            &mut core, f::GETWC,
+            [stream_f as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), 0xe9);
+        assert_eq!(call(
+            &mut core, f::GETWC,
+            [stream_f as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), 0x20ac);
+        assert_eq!(call(
+            &mut core, f::GETWC,
+            [stream_f as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), -1);
+        assert_eq!(call(
+            &mut core, f::GETWC,
+            [0xdead, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EBADF);
+        {
+            use std::io::{Seek, SeekFrom, Write};
+            let mut host =
+                std::fs::OpenOptions::new()
+                    .read(true).write(true)
+                    .create(true).truncate(true)
+                    .open(root.join("stdin.txt"))
+                    .unwrap();
+            host.write_all("Hi\u{e9}".as_bytes())
+                .unwrap();
+            host.seek(SeekFrom::Start(0))
+                .unwrap();
+            let stdin = cell.borrow_mut()
+                .libsys.file_for_fd(&mut core, 0);
+            cell.borrow_mut().libsys.fds
+                .insert(0, Fd::File(host));
+            assert_eq!(stdin, cell.borrow()
+                       .libsys.stdin_file);
+        }
+        assert_eq!(call(
+            &mut core, f::GETWCHAR, [0; 9]),
+            b'H' as i64);
+        assert_eq!(call(
+            &mut core, f::GETWCHAR, [0; 9]),
+            b'i' as i64);
+        assert_eq!(call(
+            &mut core, f::GETWCHAR, [0; 9]),
+            0xe9);
+        assert_eq!(call(
+            &mut core, f::GETWCHAR, [0; 9]), -1);
+        // getwgroups_np: empty list,
+        // count 0, judged.
+        let groups = core.data_alloc(64, 8);
+        let ngroups = core.data_alloc(4, 4);
+        core.write_bytes(ngroups, &4i32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::GETWGROUPS_NP,
+            [ngroups, groups, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32_at(&core, ngroups), 0);
+        core.write_bytes(ngroups, &(-1i32).to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::GETWGROUPS_NP,
+            [ngroups, groups, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(
+            &mut core, f::GETWGROUPS_NP,
+            [0, groups, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // grantpt: open fd ENOTTY,
+        // unknown fd EBADF.
+        assert_eq!(call(
+            &mut core, f::GRANTPT,
+            [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), ENOTTY);
+        assert_eq!(call(
+            &mut core, f::GRANTPT,
+            [9999, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
