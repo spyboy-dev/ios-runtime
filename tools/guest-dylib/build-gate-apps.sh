@@ -881,3 +881,5 @@ build_one argeometrysource GateARGeometrySourceApp com.example.gate.argeometryso
 build_one arhittestresult GateARHitTestResultApp com.example.gate.arhittestresult arm64 "-framework ARKit"
 build_one arlightestimate GateARLightEstimateApp com.example.gate.arlightestimate arm64 "-framework ARKit"
 build_one armattegenerator GateARMatteGeneratorApp com.example.gate.armattegenerator arm64 "-framework ARKit"
+build_one armeshgeometry GateARMeshGeometryApp com.example.gate.armeshgeometry arm64 "-framework ARKit"
+build_one arplaneextent GateARPlaneExtentApp com.example.gate.arplaneextent arm64 "-framework ARKit"

@@ -198,4 +198,42 @@
 - (NSString *)description;
 @end
 
+
+@interface ARMeshGeometry : NSObject {
+@public
+    id _vertices;
+    id _normals;
+    id _faces;
+    id _classification;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)vertices;
+- (void)setVertices:(id)value;
+- (id)normals;
+- (void)setNormals:(id)value;
+- (id)faces;
+- (void)setFaces:(id)value;
+- (id)classification;
+- (void)setClassification:(id)value;
+- (NSString *)description;
+@end
+
+@interface ARPlaneExtent : NSObject {
+@public
+    double _width;
+    double _height;
+    double _rotationOnYAxis;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)width;
+- (void)setWidth:(double)value;
+- (double)height;
+- (void)setHeight:(double)value;
+- (double)rotationOnYAxis;
+- (void)setRotationOnYAxis:(double)value;
+- (NSString *)description;
+@end
+
 #endif

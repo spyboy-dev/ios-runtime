@@ -357,3 +357,56 @@
         (long)_matteResolution];
 }
 @end
+
+@implementation ARMeshGeometry
+// Mesh source handles held real. No mesh built or classified.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _vertices = nil; _normals = nil;
+        _faces = nil; _classification = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)vertices { return _vertices; }
+- (void)setVertices:(id)value { _vertices = value; }
+- (id)normals { return _normals; }
+- (void)setNormals:(id)value { _normals = value; }
+- (id)faces { return _faces; }
+- (void)setFaces:(id)value { _faces = value; }
+- (id)classification { return _classification; }
+- (void)setClassification:(id)value { _classification = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARMeshGeometry: vertices=%p>", _vertices];
+}
+@end
+
+@implementation ARPlaneExtent
+// Width/height/rotation held real. No plane detected or tracked.
+- (id)init {
+    self = [super init];
+    if (self) { _width = 0; _height = 0; _rotationOnYAxis = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)width { return _width; }
+- (void)setWidth:(double)value { _width = value; }
+- (double)height { return _height; }
+- (void)setHeight:(double)value { _height = value; }
+- (double)rotationOnYAxis { return _rotationOnYAxis; }
+- (void)setRotationOnYAxis:(double)value {
+    _rotationOnYAxis = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARPlaneExtent: width=%f>", _width];
+}
+@end

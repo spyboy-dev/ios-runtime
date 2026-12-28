@@ -342,6 +342,57 @@ impl ARMatteGenerator {
     }
 }
 
+/// An `ARMeshGeometry`: vertices, normals, faces and classification
+/// handles held real as set. No mesh is built or classified.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ARMeshGeometry {
+    vertices: u64,
+    normals: u64,
+    faces: u64,
+    classification: u64,
+}
+
+impl ARMeshGeometry {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_vertices(&mut self, value: u64) { self.vertices = value; }
+    pub fn vertices(&self) -> u64 { self.vertices }
+    pub fn set_normals(&mut self, value: u64) { self.normals = value; }
+    pub fn normals(&self) -> u64 { self.normals }
+    pub fn set_faces(&mut self, value: u64) { self.faces = value; }
+    pub fn faces(&self) -> u64 { self.faces }
+    pub fn set_classification(&mut self, value: u64) {
+        self.classification = value;
+    }
+    pub fn classification(&self) -> u64 { self.classification }
+    pub fn description(&self) -> String {
+        format!("<ARMeshGeometry: vertices={}>", self.vertices)
+    }
+}
+
+/// An `ARPlaneExtent`: width, height and rotation on the Y axis
+/// held real as set. No plane is detected or tracked.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ARPlaneExtent {
+    width: f64,
+    height: f64,
+    rotation_on_y_axis: f64,
+}
+
+impl ARPlaneExtent {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_width(&mut self, value: f64) { self.width = value; }
+    pub fn width(&self) -> f64 { self.width }
+    pub fn set_height(&mut self, value: f64) { self.height = value; }
+    pub fn height(&self) -> f64 { self.height }
+    pub fn set_rotation_on_y_axis(&mut self, value: f64) {
+        self.rotation_on_y_axis = value;
+    }
+    pub fn rotation_on_y_axis(&self) -> f64 { self.rotation_on_y_axis }
+    pub fn description(&self) -> String {
+        format!("<ARPlaneExtent: width={}>", self.width)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -488,5 +539,35 @@ mod tests {
         generator.set_device(7);
         assert_eq!(generator.device(), 7);
         assert!(generator.description().contains("ARMatteGenerator"));
+    }
+
+    #[test]
+    fn mesh_geometry_and_plane_extent_hold_real_values() {
+        let mut mesh = ARMeshGeometry::new();
+        assert_eq!(mesh.vertices(), 0);
+        assert_eq!(mesh.normals(), 0);
+        assert_eq!(mesh.faces(), 0);
+        assert_eq!(mesh.classification(), 0);
+        mesh.set_vertices(11);
+        assert_eq!(mesh.vertices(), 11);
+        mesh.set_normals(12);
+        assert_eq!(mesh.normals(), 12);
+        mesh.set_faces(13);
+        assert_eq!(mesh.faces(), 13);
+        mesh.set_classification(14);
+        assert_eq!(mesh.classification(), 14);
+        assert!(mesh.description().contains("ARMeshGeometry"));
+
+        let mut extent = ARPlaneExtent::new();
+        assert_eq!(extent.width(), 0.0);
+        assert_eq!(extent.height(), 0.0);
+        assert_eq!(extent.rotation_on_y_axis(), 0.0);
+        extent.set_width(1.5);
+        assert_eq!(extent.width(), 1.5);
+        extent.set_height(2.5);
+        assert_eq!(extent.height(), 2.5);
+        extent.set_rotation_on_y_axis(0.75);
+        assert_eq!(extent.rotation_on_y_axis(), 0.75);
+        assert!(extent.description().contains("ARPlaneExtent"));
     }
 }
