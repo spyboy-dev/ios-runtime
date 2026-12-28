@@ -6130,7 +6130,21 @@ pub mod libsys_fn {
     pub const MPOOL_PUT: u32 = 2334;
     pub const MPOOL_STAT: u32 = 2335;
     pub const MPOOL_SYNC: u32 = 2336;
-    pub const LAST: u32 = 2336;
+        // Next named family in registry
+    // order past mpool_sync,
+    // re-verified registry-only and
+    // unwired (mprotect/mrand48/msync already wired, skipped):
+    // msgctl, msgget, msgrcv,
+    // msgsnd, msgsys, mstats.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MSGCTL: u32 = 2337;
+    pub const MSGGET: u32 = 2338;
+    pub const MSGRCV: u32 = 2339;
+    pub const MSGSND: u32 = 2340;
+    pub const MSGSYS: u32 = 2341;
+    pub const MSTATS: u32 = 2342;
+    pub const LAST: u32 = 2342;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7820,6 +7834,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mpool_put" => f::MPOOL_PUT,
         "_mpool_stat" => f::MPOOL_STAT,
         "_mpool_sync" => f::MPOOL_SYNC,
+        "_msgctl" => f::MSGCTL,
+        "_msgget" => f::MSGGET,
+        "_msgrcv" => f::MSGRCV,
+        "_msgsnd" => f::MSGSND,
+        "_msgsys" => f::MSGSYS,
+        "_mstats" => f::MSTATS,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
