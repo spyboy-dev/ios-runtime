@@ -444,6 +444,8 @@ pub struct Wave2State {
     pub window_scene_destruction_request_options: HashMap<u64, WindowSceneDestructionRequestOptionsState>,
     pub window_scene_drag_interactions: HashMap<u64, WindowSceneDragInteractionState>,
     pub window_scene_geometries: HashMap<u64, WindowSceneGeometryState>,
+    pub window_scene_geometry_preferences: HashMap<u64, WindowSceneGeometryPreferencesState>,
+    pub window_scene_geometry_preferences_ios: HashMap<u64, WindowSceneGeometryPreferencesIOSState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -5319,6 +5321,24 @@ impl Default for WindowSceneGeometryState {
             system_frame: CGRect::new(0.0, 0.0, 0.0, 0.0),
         }
     }
+}
+
+/// A UIWindowSceneGeometryPreferences
+/// (gate widening 386). Base
+/// preferences object held real;
+/// no scene geometry change
+/// faked.
+#[derive(Debug, Clone, Default)]
+pub struct WindowSceneGeometryPreferencesState {}
+
+/// A UIWindowSceneGeometryPreferencesIOS
+/// (gate widening 387). Interface
+/// orientations mask held real;
+/// no scene geometry change
+/// faked.
+#[derive(Debug, Clone, Default)]
+pub struct WindowSceneGeometryPreferencesIOSState {
+    pub interface_orientations: i64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -11009,6 +11029,10 @@ impl UIKitRuntime {
             Some("UIWindowSceneDragInteraction")
         } else if w.window_scene_geometries.contains_key(&handle) {
             Some("UIWindowSceneGeometry")
+        } else if w.window_scene_geometry_preferences_ios.contains_key(&handle) {
+            Some("UIWindowSceneGeometryPreferencesIOS")
+        } else if w.window_scene_geometry_preferences.contains_key(&handle) {
+            Some("UIWindowSceneGeometryPreferences")
         } else if w.scene_activation_request_options.contains_key(&handle) {
             Some("UISceneActivationRequestOptions")
         } else if w.scene_closure_confirmations.contains_key(&handle) {

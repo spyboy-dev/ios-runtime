@@ -18932,6 +18932,55 @@ fn window_scene_geometry_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: 
     Some(Ok(result))
 }
 
+fn window_scene_geometry_preferences_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 386. Base
+    // preferences held real; no
+    // geometry change faked.
+    let _ = args;
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.window_scene_geometry_preferences.insert(handle, WindowSceneGeometryPreferencesState::default());
+            DispatchValue::Object(handle)
+        }
+        "description" => DispatchValue::Text(
+            "<UIWindowSceneGeometryPreferences>".to_string()),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn window_scene_geometry_preferences_ios_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 387. Interface
+    // orientations mask held real;
+    // no geometry change faked.
+    let state = rt.wave2.window_scene_geometry_preferences_ios.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.window_scene_geometry_preferences_ios.insert(handle, WindowSceneGeometryPreferencesIOSState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithInterfaceOrientations:" => {
+            rt.wave2.window_scene_geometry_preferences_ios.insert(handle,
+                WindowSceneGeometryPreferencesIOSState { interface_orientations: int_arg(args, 0) });
+            DispatchValue::Object(handle)
+        }
+        "interfaceOrientations" => {
+            DispatchValue::Int(state.interface_orientations as u64)
+        }
+        "setInterfaceOrientations:" => {
+            if let Some(s) = rt.wave2.window_scene_geometry_preferences_ios.get_mut(&handle) {
+                s.interface_orientations = int_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "description" => DispatchValue::Text(format!(
+            "<UIWindowSceneGeometryPreferencesIOS: interfaceOrientations={}>",
+            state.interface_orientations)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -21560,6 +21609,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(WindowSceneGeometryState::default);
     }
+    if rt.class_inherits(class_name, "UIWindowSceneGeometryPreferencesIOS") {
+        rt.wave2
+            .window_scene_geometry_preferences_ios
+            .entry(handle)
+            .or_insert_with(WindowSceneGeometryPreferencesIOSState::default);
+    }
+    if rt.class_inherits(class_name, "UIWindowSceneGeometryPreferences") {
+        rt.wave2
+            .window_scene_geometry_preferences
+            .entry(handle)
+            .or_insert_with(WindowSceneGeometryPreferencesState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -23634,6 +23695,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.window_scene_geometry_preferences_ios.contains_key(&object) {
+        if let Some(result) = window_scene_geometry_preferences_ios_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_geometry_preferences.contains_key(&object) {
+        if let Some(result) = window_scene_geometry_preferences_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     if rt.wave2.scene_activation_request_options.contains_key(&object) {
         if let Some(result) = scene_activation_options_dispatch(rt, object, selector, args) {
             return Some(result);
@@ -24425,6 +24496,14 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.window_scene_geometries.contains_key(&object) {
         return window_scene_geometry_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.window_scene_geometry_preferences_ios.contains_key(&object) {
+        if let Some(result) = window_scene_geometry_preferences_ios_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_geometry_preferences.contains_key(&object) {
+        return window_scene_geometry_preferences_dispatch(rt, object, selector, args);
     }
     if rt.wave2.scene_activation_request_options.contains_key(&object) {
         return scene_activation_options_dispatch(rt, object, selector, args);
@@ -28933,6 +29012,19 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("initWithCoder:", "@@:@"),
             ("interfaceOrientation", "q@:"),
             ("systemFrame", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("description", "@@:"),
+        ],
+        "UIWindowSceneGeometryPreferences" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("description", "@@:"),
+        ],
+        "UIWindowSceneGeometryPreferencesIOS" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithInterfaceOrientations:", "@@:q"),
+            ("interfaceOrientations", "q@:"),
+            ("setInterfaceOrientations:", "v@:q"),
             ("description", "@@:"),
         ],
         "UIEvent" => vec![

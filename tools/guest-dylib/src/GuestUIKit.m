@@ -26541,3 +26541,53 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         (long)_interfaceOrientation];
 }
 @end
+
+@implementation UIWindowSceneGeometryPreferences
+// Base preferences held real; no
+// geometry change faked.
+- (id)init {
+    return [super init];
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)description {
+    return @"<UIWindowSceneGeometryPreferences>";
+}
+@end
+
+@implementation UIWindowSceneGeometryPreferencesIOS
+// Interface orientations mask
+// held real; no geometry change
+// faked.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _interfaceOrientations = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)initWithInterfaceOrientations:(NSInteger)orientations {
+    self = [super init];
+    if (self) {
+        _interfaceOrientations = orientations;
+    }
+    return self;
+}
+- (NSInteger)interfaceOrientations {
+    return _interfaceOrientations;
+}
+- (void)setInterfaceOrientations:(NSInteger)orientations {
+    _interfaceOrientations = orientations;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIWindowSceneGeometryPreferencesIOS: interfaceOrientations=%ld>",
+        (long)_interfaceOrientations];
+}
+@end

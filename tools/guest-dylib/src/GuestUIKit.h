@@ -8794,4 +8794,22 @@ typedef struct {
 - (NSString *)description;
 @end
 
+@interface UIWindowSceneGeometryPreferences : NSObject
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)description;
+@end
+
+@interface UIWindowSceneGeometryPreferencesIOS : UIWindowSceneGeometryPreferences {
+@public
+    NSInteger _interfaceOrientations;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithInterfaceOrientations:(NSInteger)orientations;
+- (NSInteger)interfaceOrientations;
+- (void)setInterfaceOrientations:(NSInteger)orientations;
+- (NSString *)description;
+@end
+
 #endif

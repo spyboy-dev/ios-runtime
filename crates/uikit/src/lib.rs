@@ -3945,6 +3945,8 @@ impl UIKitRuntime {
             ("UIWindowSceneDestructionRequestOptions", Some("UISceneDestructionRequestOptions")),
             ("UIWindowSceneDragInteraction", Some("NSObject")),
             ("UIWindowSceneGeometry", Some("NSObject")),
+            ("UIWindowSceneGeometryPreferences", Some("NSObject")),
+            ("UIWindowSceneGeometryPreferencesIOS", Some("UIWindowSceneGeometryPreferences")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19362,6 +19364,49 @@ mod tests {
 
 
 
+
+
+    #[test]
+    fn window_scene_geometry_preferences_and_ios_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let pref = "UIWindowSceneGeometryPreferences";
+        let ios = "UIWindowSceneGeometryPreferencesIOS";
+
+        let a = rt.alloc_aux(pref);
+        rt.setup_aux_state(a, pref);
+        assert_eq!(send(&mut rt, pref, "init", a, &[]), DispatchValue::Object(a));
+        match send(&mut rt, pref, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIWindowSceneGeometryPreferences"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+
+        let b = rt.alloc_aux(ios);
+        rt.setup_aux_state(b, ios);
+        send(&mut rt, ios, "init", b, &[]);
+        assert_eq!(send(&mut rt, ios, "interfaceOrientations", b, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, ios, "setInterfaceOrientations:", b,
+            &[DispatchArg::Int(30)]);
+        assert_eq!(send(&mut rt, ios, "interfaceOrientations", b, &[]),
+            DispatchValue::Int(30));
+        let c = rt.alloc_aux(ios);
+        rt.setup_aux_state(c, ios);
+        send(&mut rt, ios, "initWithInterfaceOrientations:", c,
+            &[DispatchArg::Int(24)]);
+        assert_eq!(send(&mut rt, ios, "interfaceOrientations", c, &[]),
+            DispatchValue::Int(24));
+        match send(&mut rt, ios, "description", b, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIWindowSceneGeometryPreferencesIOS"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert!(rt.dispatch_value(pref, "interfaceOrientations", a, &[]).is_err());
+        assert!(rt.dispatch_value(ios, "systemFrame", b, &[]).is_err());
+    }
 
     #[test]
     fn window_scene_drag_interaction_and_geometry_hold_real_values() {
