@@ -22,6 +22,7 @@ pub mod watch_connectivity;
 pub mod visionkit;
 pub mod xctest;
 pub mod iad_os;
+pub mod arkit;
 
 pub use adsupport::IdentifierManager;
 pub use localauth::{AuthContext, AuthPolicy};
@@ -91,6 +92,7 @@ pub use xctest::{
     XCTStorageMetric, XCTestRun,
 };
 pub use iad_os::{ADClient, OSLog, OSObject};
+pub use arkit::{ARAnchor, ARBody2D};
 pub use video_subscriber::{
     VSUserAccountManager,
     VSSubscriptionRegistrationCenter, VSUserAccount,

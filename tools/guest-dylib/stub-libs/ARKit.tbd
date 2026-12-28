@@ -1,0 +1,8 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-ios ]
+install-name: '/System/Library/Frameworks/ARKit.framework/ARKit'
+exports:
+  - targets: [ arm64-ios ]
+    symbols: [ _OBJC_CLASS_$_ARAnchor, _OBJC_METACLASS_$_ARAnchor, _OBJC_CLASS_$_ARBody2D, _OBJC_METACLASS_$_ARBody2D ]
+...
