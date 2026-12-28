@@ -9387,6 +9387,13 @@ pub struct LibSysState {
     /// shared by the voucher/task/thread
     /// spellings on the one guest thread.
     current_voucher: u32,
+    /// Live mach_eventlink names ->
+    /// associated thread port (0 = none).
+    eventlinks: HashMap<u32, u32>,
+    /// Next mach_generate_activity_id
+    /// value; ids are handed out in
+    /// monotonic blocks, never reused.
+    next_activity_id: u64,
     /// task/thread suspend counts (one guest
     /// thread: counted, never parked).
     task_suspend_count: u32,
@@ -9801,6 +9808,8 @@ impl LibSysState {
             port_qlimits: HashMap::new(),
             port_seqnos: HashMap::new(),
             current_voucher: 0,
+            eventlinks: HashMap::new(),
+            next_activity_id: 1,
             task_suspend_count: 0,
             thread_suspend_count: 0,
             thread_states: HashMap::new(),
@@ -49198,7 +49207,7 @@ fn call_libsys_fn_tail(
             };
             ret_i64(gate, result);
         }
-        f::LSTATX64_NP => {
+        f::LSTATX64_NP | f::LSTATX_NP => {
             // lstatx64_np(path, sb, fsec):
             // lstat plus the filesec
             // property bag. The stat
@@ -49252,6 +49261,159 @@ fn call_libsys_fn_tail(
                          errno_of(&e))
                 }
             }
+        }
+        f::MACH_EVENTLINK_CREATE => {
+            // mach_eventlink_create(task,
+            // &eventlink): mint a real port
+            // name in the Mach namespace and
+            // record it unassociated. No
+            // kernel wait queue exists, so
+            // association is bookkeeping
+            // only; nothing signals or
+            // parks a thread here.
+            let (task, outp) = (x[0] as u32, x[1]);
+            let kr: u32 = if outp == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else {
+                let name = {
+                    let mut state = cell.borrow_mut();
+                    let name = host_service_port(
+                        &mut state.libsys, 0,
+                    );
+                    if name != 0 {
+                        state
+                            .libsys
+                            .eventlinks
+                            .insert(name, 0);
+                    }
+                    name
+                };
+                if name == 0 {
+                    6 // KERN_RESOURCE_SHORTAGE
+                } else {
+                    put_bytes(
+                        core, outp, &name.to_le_bytes(),
+                    );
+                    0
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_EVENTLINK_ASSOCIATE
+        | f::MACH_EVENTLINK_DISASSOCIATE => {
+            // mach_eventlink_associate(task,
+            // eventlink, thread, wait_option)
+            // / mach_eventlink_disassociate(
+            // task, eventlink, thread): the
+            // one guest thread associates
+            // with / disassociates from a
+            // live eventlink. Wait options
+            // are 0..=2; re-associating the
+            // same thread is a no-op success,
+            // disassociating an unassociated
+            // link likewise. Unknown link
+            // is KERN_INVALID_NAME, stranger
+            // task/thread judged as elsewhere.
+            let associate =
+                index == f::MACH_EVENTLINK_ASSOCIATE;
+            let (task, link, thread, option) = (
+                x[0] as u32,
+                x[1] as u32,
+                x[2] as u32,
+                x[3] as u32,
+            );
+            let kr: u32 = if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else if thread
+                != darwin_kernel::mach_ipc::THREAD_SELF_PORT
+                || (associate && option > 2)
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else {
+                let mut state = cell.borrow_mut();
+                match state.libsys.eventlinks.get_mut(&link)
+                {
+                    Some(slot) => {
+                        *slot = if associate {
+                            thread
+                        } else {
+                            0
+                        };
+                        0
+                    }
+                    None => 15, // KERN_INVALID_NAME
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_EVENTLINK_DESTROY => {
+            // mach_eventlink_destroy(task,
+            // eventlink): drop the record
+            // and deallocate the name, so a
+            // second destroy (or associate)
+            // is KERN_INVALID_NAME.
+            let (task, link) = (x[0] as u32, x[1] as u32);
+            let kr: u32 = if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else {
+                let mut state = cell.borrow_mut();
+                if state
+                    .libsys
+                    .eventlinks
+                    .remove(&link)
+                    .is_some()
+                {
+                    let _ = state
+                        .libsys
+                        .mach_ipc
+                        .deallocate(link);
+                    0
+                } else {
+                    15 // KERN_INVALID_NAME
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_GENERATE_ACTIVITY_ID => {
+            // mach_generate_activity_id(task,
+            // count, &activity_id): reserve a
+            // block of count activity ids and
+            // write the first. Ids are
+            // monotonic and never reused, the
+            // only property callers rely on;
+            // no activity registry is faked.
+            let (task, count, outp) =
+                (x[0] as u32, x[1], x[2]);
+            let kr: u32 = if outp == 0 || count == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else {
+                let mut state = cell.borrow_mut();
+                let first = state.libsys.next_activity_id;
+                match first.checked_add(count) {
+                    Some(next) => {
+                        state.libsys.next_activity_id = next;
+                        put_bytes(
+                            core, outp,
+                            &first.to_le_bytes(),
+                        );
+                        0
+                    }
+                    None => 6, // KERN_RESOURCE_SHORTAGE
+                }
+            };
+            ret(gate, u64::from(kr));
         }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
@@ -85728,7 +85890,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86090,7 +86252,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -86477,7 +86639,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -86834,7 +86996,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -86981,7 +87143,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87189,7 +87351,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::LSTATX64_NP);
+                   f::MACH_GENERATE_ACTIVITY_ID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87487,7 +87649,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::LSTATX64_NP);
+                   f::MACH_GENERATE_ACTIVITY_ID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87899,7 +88061,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::LSTATX64_NP);
+                   f::MACH_GENERATE_ACTIVITY_ID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88192,7 +88354,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88436,7 +88598,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::LSTATX64_NP);
+                   f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88585,7 +88747,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88806,7 +88968,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::LSTATX64_NP);
+                   f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89076,7 +89238,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89349,7 +89511,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89626,7 +89788,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89914,7 +90076,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90265,7 +90427,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90703,7 +90865,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91021,7 +91183,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91295,7 +91457,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91597,7 +91759,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91961,7 +92123,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92253,7 +92415,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92533,7 +92695,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92773,7 +92935,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -93055,7 +93217,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93277,7 +93439,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::LSTATX64_NP);
+                   f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93506,7 +93668,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93716,7 +93878,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93949,7 +94111,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94148,7 +94310,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94254,7 +94416,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94334,7 +94496,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94432,7 +94594,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94574,7 +94736,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94753,7 +94915,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94858,7 +95020,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94961,7 +95123,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::LSTATX64_NP);
+        assert_eq!(f::LAST, f::MACH_GENERATE_ACTIVITY_ID);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95096,5 +95258,206 @@ mod tests {
             [path, out, fsec, 0, 0, 0, 0, 0, 0]),
             -1);
         assert_eq!(errno(&mut core), ENOENT);
+    }
+    #[test]
+    fn lstatx_np_mach_eventlink_associate_mach_eventlink_create_mach_eventlink_destroy_mach_eventlink_disassociate_mach_generate_activity_id_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_lstatx_np", f::LSTATX_NP),
+            ("_mach_eventlink_associate",
+             f::MACH_EVENTLINK_ASSOCIATE),
+            ("_mach_eventlink_create",
+             f::MACH_EVENTLINK_CREATE),
+            ("_mach_eventlink_destroy",
+             f::MACH_EVENTLINK_DESTROY),
+            ("_mach_eventlink_disassociate",
+             f::MACH_EVENTLINK_DISASSOCIATE),
+            ("_mach_generate_activity_id",
+             f::MACH_GENERATE_ACTIVITY_ID),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::MACH_GENERATE_ACTIVITY_ID);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let task = u64::from(
+            darwin_kernel::mach_ipc::TASK_SELF_PORT);
+        let thread = u64::from(
+            darwin_kernel::mach_ipc::THREAD_SELF_PORT);
+        // lstatx_np: same stat+filesec
+        // fill as lstatx64_np on a real
+        // guest file; unknown fsec
+        // EINVAL, missing path ENOENT.
+        let out = core.data_alloc(1024, 8);
+        let path = out + 512;
+        core.write_bytes(
+            path,
+            format!("/tmp/iosrt-lstatxnp-{}\0",
+                    std::process::id())
+                .as_bytes(),
+        ).unwrap();
+        let fd = call(
+            &mut core, f::OPEN,
+            [path, 0x602, 0o640, 0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 0, "open fd={fd}");
+        assert_eq!(call(
+            &mut core, f::CLOSE,
+            [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        let fsec = call(
+            &mut core, f::FILESEC_INIT,
+            [0; 9]) as u64;
+        assert!(fsec != 0);
+        assert_eq!(call(
+            &mut core, f::LSTATX_NP,
+            [path, out, fsec, 0, 0, 0, 0, 0, 0]),
+            0);
+        let prop = out + 768;
+        assert_eq!(call(
+            &mut core, f::FILESEC_GET_PROPERTY,
+            [fsec, 5, prop, 0, 0, 0, 0, 0, 0]),
+            0);
+        let mode = u32::from_le_bytes(
+            core.read_bytes(prop, 4).unwrap()
+                .try_into().unwrap());
+        assert_eq!(mode & 0o600, 0o600,
+                   "mode {mode:o}");
+        assert_eq!(call(
+            &mut core, f::LSTATX_NP,
+            [path, out, 0xdead, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // Eventlink create/associate/
+        // disassociate/destroy round
+        // trip; stranger task/thread,
+        // bad option and unknown link
+        // judged, second destroy is
+        // KERN_INVALID_NAME.
+        let slot = out + 800;
+        core.write_bytes(slot, &0u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::MACH_EVENTLINK_CREATE,
+            [task, slot, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let link = u64::from(u32::from_le_bytes(
+            core.read_bytes(slot, 4).unwrap()
+                .try_into().unwrap()));
+        assert!(link != 0);
+        assert_eq!(call(
+            &mut core, f::MACH_EVENTLINK_CREATE,
+            [9999, slot, 0, 0, 0, 0, 0, 0, 0]),
+            16);
+        assert_eq!(call(
+            &mut core, f::MACH_EVENTLINK_CREATE,
+            [task, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_EVENTLINK_ASSOCIATE,
+            [task, link, thread, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_EVENTLINK_ASSOCIATE,
+            [task, link, thread, 2, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_EVENTLINK_ASSOCIATE,
+            [task, link, thread, 9, 0, 0, 0, 0, 0]),
+            4);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_EVENTLINK_ASSOCIATE,
+            [task, link, 9999, 0, 0, 0, 0, 0, 0]),
+            4);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_EVENTLINK_ASSOCIATE,
+            [9999, link, thread, 0, 0, 0, 0, 0, 0]),
+            16);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_EVENTLINK_DISASSOCIATE,
+            [task, link, thread, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(
+            &mut core, f::MACH_EVENTLINK_DESTROY,
+            [task, link, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::MACH_EVENTLINK_DESTROY,
+            [task, link, 0, 0, 0, 0, 0, 0, 0]),
+            15);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_EVENTLINK_ASSOCIATE,
+            [task, link, thread, 0, 0, 0, 0, 0, 0]),
+            15);
+        // Activity ids: monotonic blocks,
+        // never reused; count 0 / null
+        // out judged, stranger task 16.
+        let id_slot = out + 816;
+        assert_eq!(call(
+            &mut core,
+            f::MACH_GENERATE_ACTIVITY_ID,
+            [task, 3, id_slot, 0, 0, 0, 0, 0, 0]),
+            0);
+        let first = u64::from_le_bytes(
+            core.read_bytes(id_slot, 8).unwrap()
+                .try_into().unwrap());
+        assert!(first != 0);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_GENERATE_ACTIVITY_ID,
+            [task, 1, id_slot, 0, 0, 0, 0, 0, 0]),
+            0);
+        let second = u64::from_le_bytes(
+            core.read_bytes(id_slot, 8).unwrap()
+                .try_into().unwrap());
+        assert_eq!(second, first + 3);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_GENERATE_ACTIVITY_ID,
+            [task, 0, id_slot, 0, 0, 0, 0, 0, 0]),
+            4);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_GENERATE_ACTIVITY_ID,
+            [task, 1, 0, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(
+            &mut core,
+            f::MACH_GENERATE_ACTIVITY_ID,
+            [9999, 1, id_slot, 0, 0, 0, 0, 0, 0]),
+            16);
     }
 }
