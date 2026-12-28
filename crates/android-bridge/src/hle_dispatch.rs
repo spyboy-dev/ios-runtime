@@ -1471,6 +1471,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "XCTMeasureOptions" => "NSObject",
         "XCTMemoryMetric" => "NSObject",
         "XCTOSSignpostMetric" => "NSObject",
+        "XCTPerformanceMeasurement" => "NSObject",
+        "XCTPerformanceMeasurementTimestamp" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

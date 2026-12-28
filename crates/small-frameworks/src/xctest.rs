@@ -223,6 +223,50 @@ impl XCTOSSignpostMetric {
     }
 }
 
+/// A `XCTPerformanceMeasurement`: measurement count and average held real as set. No performance is measured.
+#[derive(Debug, Clone, Default, PartialEq, )]
+pub struct XCTPerformanceMeasurement {
+    measurement_count: usize,
+    average: f64,
+}
+
+impl XCTPerformanceMeasurement {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_measurement_count(&mut self, value: usize) {
+        self.measurement_count = value;
+    }
+    pub fn measurement_count(&self) -> usize { self.measurement_count }
+    pub fn set_average(&mut self, value: f64) {
+        self.average = value;
+    }
+    pub fn average(&self) -> f64 { self.average }
+    pub fn description(&self) -> String {
+        format!("<XCTPerformanceMeasurement: measurement_count={}>", self.measurement_count)
+    }
+}
+
+/// A `XCTPerformanceMeasurementTimestamp`: sequence and seconds held real as set. No timestamp is captured.
+#[derive(Debug, Clone, Default, PartialEq, )]
+pub struct XCTPerformanceMeasurementTimestamp {
+    sequence: i64,
+    seconds: f64,
+}
+
+impl XCTPerformanceMeasurementTimestamp {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_sequence(&mut self, value: i64) {
+        self.sequence = value;
+    }
+    pub fn sequence(&self) -> i64 { self.sequence }
+    pub fn set_seconds(&mut self, value: f64) {
+        self.seconds = value;
+    }
+    pub fn seconds(&self) -> f64 { self.seconds }
+    pub fn description(&self) -> String {
+        format!("<XCTPerformanceMeasurementTimestamp: sequence={}>", self.sequence)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -330,5 +374,26 @@ mod tests {
         signpost.set_subsystem_count(2);
         assert_eq!(signpost.subsystem_count(), 2);
         assert!(signpost.description().contains("XCTOSSignpostMetric"));
+    }
+
+    #[test]
+    fn performance_measurement_and_timestamp_hold_real_values() {
+        let mut measurement = XCTPerformanceMeasurement::new();
+        assert_eq!(measurement.measurement_count(), 0);
+        assert_eq!(measurement.average(), 0.0);
+        measurement.set_measurement_count(9);
+        assert_eq!(measurement.measurement_count(), 9);
+        measurement.set_average(1.5);
+        assert_eq!(measurement.average(), 1.5);
+        assert!(measurement.description().contains("XCTPerformanceMeasurement"));
+
+        let mut timestamp = XCTPerformanceMeasurementTimestamp::new();
+        assert_eq!(timestamp.sequence(), 0);
+        assert_eq!(timestamp.seconds(), 0.0);
+        timestamp.set_sequence(3);
+        assert_eq!(timestamp.sequence(), 3);
+        timestamp.set_seconds(2.5);
+        assert_eq!(timestamp.seconds(), 2.5);
+        assert!(timestamp.description().contains("XCTPerformanceMeasurementTimestamp"));
     }
 }

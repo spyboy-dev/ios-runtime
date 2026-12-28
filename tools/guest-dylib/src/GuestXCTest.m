@@ -249,3 +249,53 @@
         @"<XCTOSSignpostMetric: signpost_count=%lu>", (unsigned long)_signpostCount];
 }
 @end
+
+@implementation XCTPerformanceMeasurement
+// Measurement count and average held real. No performance is measured.
+- (id)init {
+    self = [super init];
+    if (self) { _measurementCount = 0; _average = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)measurementCount { return _measurementCount; }
+- (void)setMeasurementCount:(NSUInteger)value {
+    _measurementCount = value;
+}
+- (double)average { return _average; }
+- (void)setAverage:(double)value {
+    _average = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTPerformanceMeasurement: measurement_count=%lu>", (unsigned long)_measurementCount];
+}
+@end
+
+@implementation XCTPerformanceMeasurementTimestamp
+// Sequence and seconds held real. No timestamp is captured.
+- (id)init {
+    self = [super init];
+    if (self) { _sequence = 0; _seconds = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)sequence { return _sequence; }
+- (void)setSequence:(NSInteger)value {
+    _sequence = value;
+}
+- (double)seconds { return _seconds; }
+- (void)setSeconds:(double)value {
+    _seconds = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTPerformanceMeasurementTimestamp: sequence=%ld>", (long)_sequence];
+}
+@end

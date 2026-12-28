@@ -844,3 +844,5 @@ build_one xctissuereference GateXCTIssueReferenceApp com.example.gate.xctissuere
 build_one xctmeasureoptions GateXCTMeasureOptionsApp com.example.gate.xctmeasureoptions arm64 "-framework XCTest"
 build_one xctmemorymetric GateXCTMemoryMetricApp com.example.gate.xctmemorymetric arm64 "-framework XCTest"
 build_one xctossignpostmetric GateXCTOSSignpostMetricApp com.example.gate.xctossignpostmetric arm64 "-framework XCTest"
+build_one xctperformancemeasurement GateXCTPerformanceMeasurementApp com.example.gate.xctperformancemeasurement arm64 "-framework XCTest"
+build_one xctperformancemeasurementtimestamp GateXCTPerformanceMeasurementTimestampApp com.example.gate.xctperformancemeasurementtimestamp arm64 "-framework XCTest"

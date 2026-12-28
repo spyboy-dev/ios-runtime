@@ -142,4 +142,32 @@
 - (NSString *)description;
 @end
 
+@interface XCTPerformanceMeasurement : NSObject {
+@public
+    NSUInteger _measurementCount;
+    double _average;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)measurementCount;
+- (void)setMeasurementCount:(NSUInteger)value;
+- (double)average;
+- (void)setAverage:(double)value;
+- (NSString *)description;
+@end
+
+@interface XCTPerformanceMeasurementTimestamp : NSObject {
+@public
+    NSInteger _sequence;
+    double _seconds;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)sequence;
+- (void)setSequence:(NSInteger)value;
+- (double)seconds;
+- (void)setSeconds:(double)value;
+- (NSString *)description;
+@end
+
 #endif

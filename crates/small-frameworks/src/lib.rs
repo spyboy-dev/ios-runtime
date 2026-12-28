@@ -81,6 +81,7 @@ pub use xctest::{
     XCTExpectedFailure, XCTHitchMetric,
     XCTIssueReference, XCTMeasureOptions,
     XCTMemoryMetric, XCTOSSignpostMetric,
+    XCTPerformanceMeasurement, XCTPerformanceMeasurementTimestamp,
 };
 pub use video_subscriber::{
     VSUserAccountManager,
