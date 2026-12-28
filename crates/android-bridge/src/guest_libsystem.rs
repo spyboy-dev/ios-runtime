@@ -56415,6 +56415,235 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::PROCESSOR_START => {
+            // processor_start(processor):
+            // bring a processor online.
+            // The guest model processors
+            // from host_processors are
+            // already running and cannot
+            // be controlled, exited, or
+            // restarted (the
+            // processor_control/exit
+            // rule), so a handed-out
+            // processor port answers
+            // KERN_NOT_SUPPORTED (46),
+            // stated, never a faked
+            // success. A port never
+            // handed out is
+            // KERN_INVALID_ARGUMENT (4).
+            let port = x[0] as u32;
+            let known = port != 0 && cell.borrow().libsys
+                .processor_ports.contains(&port);
+            ret(gate, u64::from(if known { 46u32 } else { 4 }));
+        }
+        f::PROFIL => {
+            // profil(buf, bufsiz, offset,
+            // scale): PC-sampling
+            // profiling into buf. The
+            // guest has no sampling
+            // profiler, so enabling
+            // (scale != 0) is -1/ENOSYS,
+            // stated, buf untouched,
+            // never faked samples; a
+            // NULL buf or zero bufsiz on
+            // an enable is -1/EINVAL
+            // first. Disabling (scale 0)
+            // is the truthful no-op: no
+            // profiling is running, so
+            // it succeeds with 0.
+            if x[3] as u32 == 0 {
+                ret(gate, 0);
+            } else {
+                let errno = if x[0] == 0 || x[1] == 0 {
+                    EINVAL
+                } else {
+                    ENOSYS
+                };
+                let mut state = cell.borrow_mut();
+                fail(core, &mut state, gate, errno);
+            }
+        }
+        f::PROPERTY_COPY_ATTRIBUTE_LIST
+        | f::PROPERTY_COPY_ATTRIBUTE_VALUE
+        | f::PROPERTY_GET_ATTRIBUTES
+        | f::PROPERTY_GET_NAME => {
+            // property_getName(property) /
+            // property_getAttributes
+            // (property) /
+            // property_copyAttributeValue
+            // (property, attributeName) /
+            // property_copyAttributeList
+            // (property, &outCount): read
+            // the objc_property_t the
+            // guest holds, property_t
+            // { const char *name; const
+            // char *attributes; } (the
+            // method_getName offset-0
+            // rule). getName/getAttributes
+            // return those pointers
+            // themselves. The attribute
+            // string is comma-separated
+            // single-letter names with
+            // the rest as value
+            // (T@"NSString",C,N,V_name);
+            // commas inside quotes or
+            // {}[]() nesting are part of
+            // the value, not separators.
+            // copyAttributeValue returns a
+            // heap copy of the value
+            // (empty for a valueless
+            // attribute like N), NULL
+            // when the name is absent.
+            // copyAttributeList returns
+            // one heap block: the
+            // {name, value} pointer array
+            // then its strings, so the
+            // caller's single free()
+            // releases all of it, and
+            // *outCount when given. A
+            // NULL/unreadable property or
+            // an empty name is NULL for
+            // all four, outCount
+            // untouched, never an
+            // invented name or attribute.
+            let raw = guest_bytes(core, x[0], 16);
+            let (namep, attrp) = if raw.len() == 16 {
+                (u64::from_le_bytes(
+                     raw[0..8].try_into().unwrap()),
+                 u64::from_le_bytes(
+                     raw[8..16].try_into().unwrap()))
+            } else {
+                (0, 0)
+            };
+            let name = read_cstr_lossy(core, namep);
+            let attrs = read_cstr_lossy(core, attrp);
+            let mut parsed: Vec<(String, String)> =
+                Vec::new();
+            if !name.is_empty() && !attrs.is_empty() {
+                let mut parts: Vec<String> = Vec::new();
+                let mut cur = String::new();
+                let mut depth = 0i32;
+                let mut quoted = false;
+                for ch in attrs.chars() {
+                    match ch {
+                        '"' => {
+                            quoted = !quoted;
+                            cur.push(ch);
+                        }
+                        '{' | '[' | '(' if !quoted => {
+                            depth += 1;
+                            cur.push(ch);
+                        }
+                        '}' | ']' | ')' if !quoted => {
+                            depth -= 1;
+                            cur.push(ch);
+                        }
+                        ',' if !quoted && depth == 0 => {
+                            parts.push(core::mem::take(
+                                &mut cur));
+                        }
+                        _ => cur.push(ch),
+                    }
+                }
+                parts.push(cur);
+                if depth == 0 && !quoted
+                    && parts.iter().all(|p| !p.is_empty())
+                {
+                    parsed = parts.iter().map(|p| {
+                        let mut chars = p.chars();
+                        let key = chars.next().unwrap()
+                            .to_string();
+                        (key, chars.collect())
+                    }).collect();
+                }
+            }
+            let result: u64 = match index {
+                f::PROPERTY_GET_NAME => {
+                    if name.is_empty() { 0 } else { namep }
+                }
+                f::PROPERTY_GET_ATTRIBUTES => {
+                    if name.is_empty() { 0 } else { attrp }
+                }
+                f::PROPERTY_COPY_ATTRIBUTE_VALUE => {
+                    let want = read_cstr_lossy(core, x[1]);
+                    match parsed.iter()
+                        .find(|(key, _)| *key == want)
+                    {
+                        None => 0,
+                        Some((_, value)) => {
+                            let addr = cell.borrow_mut()
+                                .libsys.heap_alloc(
+                                    core,
+                                    value.len() as u64 + 1,
+                                    8);
+                            if addr != 0 {
+                                put_bytes(core, addr,
+                                          value.as_bytes());
+                                put_bytes(
+                                    core,
+                                    addr + value.len() as u64,
+                                    &[0]);
+                            }
+                            addr
+                        }
+                    }
+                }
+                _ => {
+                    // copyAttributeList
+                    if parsed.is_empty() {
+                        0
+                    } else {
+                        let strings: u64 = parsed.iter()
+                            .map(|(key, value)| {
+                                key.len() as u64 + 1
+                                    + value.len() as u64 + 1
+                            }).sum();
+                        let block = cell.borrow_mut()
+                            .libsys.heap_alloc(
+                                core,
+                                16 * parsed.len() as u64
+                                    + strings,
+                                16);
+                        if block == 0 {
+                            0
+                        } else {
+                            let mut at = block
+                                + 16 * parsed.len() as u64;
+                            for (i, (key, value))
+                                in parsed.iter().enumerate()
+                            {
+                                let entry = block
+                                    + 16 * i as u64;
+                                put_bytes(core, entry,
+                                          &at.to_le_bytes());
+                                put_bytes(core, at,
+                                          key.as_bytes());
+                                put_bytes(core,
+                                    at + key.len() as u64,
+                                    &[0]);
+                                at += key.len() as u64 + 1;
+                                put_bytes(core, entry + 8,
+                                          &at.to_le_bytes());
+                                put_bytes(core, at,
+                                          value.as_bytes());
+                                put_bytes(core,
+                                    at + value.len() as u64,
+                                    &[0]);
+                                at += value.len() as u64 + 1;
+                            }
+                            if x[1] != 0 {
+                                put_bytes(
+                                    core, x[1],
+                                    &(parsed.len() as u32)
+                                        .to_le_bytes());
+                            }
+                            block
+                        }
+                    }
+                }
+            };
+            ret(gate, result);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -94349,7 +94578,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+                   f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -94647,7 +94876,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+                   f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -95059,7 +95288,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+                   f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -95596,7 +95825,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+                   f::PROPERTY_GET_NAME);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95966,7 +96195,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+                   f::PROPERTY_GET_NAME);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -100437,7 +100666,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+                   f::PROPERTY_GET_NAME);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -102280,7 +102509,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+                   f::PROPERTY_GET_NAME);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -102640,7 +102869,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+                   f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103055,7 +103284,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+                   f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103176,7 +103405,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+            f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103274,7 +103503,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+                   f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103459,7 +103688,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+                   f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103583,7 +103812,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+                   f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103705,7 +103934,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+                   f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103838,7 +104067,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+                   f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104500,7 +104729,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+            f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105058,7 +105287,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+            f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105166,7 +105395,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+            f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105262,7 +105491,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+            f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105426,7 +105655,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+            f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105735,7 +105964,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+            f::PROPERTY_GET_NAME);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -105914,7 +106143,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+            f::PROPERTY_GET_NAME);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -106074,7 +106303,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+            f::PROPERTY_GET_NAME);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -106202,7 +106431,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+            f::PROPERTY_GET_NAME);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -106313,7 +106542,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+            f::PROPERTY_GET_NAME);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -106470,7 +106699,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+            f::PROPERTY_GET_NAME);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -106828,7 +107057,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+        assert_eq!(f::LAST, f::PROPERTY_GET_NAME);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -106944,7 +107173,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+        assert_eq!(f::LAST, f::PROPERTY_GET_NAME);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -107096,7 +107325,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+                   f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107205,7 +107434,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+        assert_eq!(f::LAST, f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107342,7 +107571,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+        assert_eq!(f::LAST, f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107435,7 +107664,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+                   f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107555,7 +107784,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+        assert_eq!(f::LAST, f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107691,7 +107920,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+        assert_eq!(f::LAST, f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107825,7 +108054,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROCESSOR_SET_TASKS_WITH_FLAVOR);
+                   f::PROPERTY_GET_NAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107943,6 +108172,181 @@ mod tests {
         assert_eq!(call(&mut core,
             f::PROCESSOR_SET_TASKS_WITH_FLAVOR,
             [pset, 0, 0, cntp, 0, 0, 0, 0, 0]), 4);
+    }
+
+    #[test]
+    fn processor_start_profil_property_copy_attribute_list_value_get_attributes_get_name_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_processor_start", f::PROCESSOR_START),
+            ("_profil", f::PROFIL),
+            ("_property_copyAttributeList",
+             f::PROPERTY_COPY_ATTRIBUTE_LIST),
+            ("_property_copyAttributeValue",
+             f::PROPERTY_COPY_ATTRIBUTE_VALUE),
+            ("_property_getAttributes",
+             f::PROPERTY_GET_ATTRIBUTES),
+            ("_property_getName", f::PROPERTY_GET_NAME),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::PROPERTY_GET_NAME);
+        // property_* were not already wired in
+        // objc-runtime either.
+        for symbol in ["_property_copyAttributeList",
+                       "_property_copyAttributeValue",
+                       "_property_getAttributes",
+                       "_property_getName"] {
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // processor_start: no port handed out yet,
+        // then a real one from host_processors.
+        assert_eq!(call(&mut core, f::PROCESSOR_START,
+            [3, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        let listp = core.data_alloc(8, 8);
+        let countp = core.data_alloc(8, 8);
+        assert_eq!(call(&mut core, f::HOST_PROCESSORS,
+            [3, listp, countp, 0, 0, 0, 0, 0, 0]), 0);
+        let list = core.read_u64(listp).unwrap();
+        let proc_port = u64::from(u32::from_le_bytes(
+            guest_bytes(&core, list, 4).try_into().unwrap()));
+        assert_ne!(proc_port, 0);
+        assert_eq!(call(&mut core, f::PROCESSOR_START,
+            [proc_port, 0, 0, 0, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(call(&mut core, f::PROCESSOR_START,
+            [0x7777, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core, f::PROCESSOR_START,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        // profil: disable is a truthful no-op;
+        // enabling is ENOSYS with buf untouched;
+        // NULL buf / zero size is EINVAL first.
+        let buf = core.data_alloc(64, 8);
+        core.write_u64(buf, 0xdddd);
+        assert_eq!(call(&mut core, f::PROFIL,
+            [buf, 64, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::PROFIL,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::PROFIL,
+            [buf, 64, 0x1000, 0x8000, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOSYS);
+        assert_eq!(core.read_u64(buf).unwrap(), 0xdddd);
+        assert_eq!(call(&mut core, f::PROFIL,
+            [0, 64, 0, 0x8000, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::PROFIL,
+            [buf, 0, 0, 0x8000, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // property_*: a guest property_t
+        // {name, attributes} round-trips.
+        let namep = write_bytes_nul(&mut core, b"title");
+        let attrp = write_bytes_nul(&mut core,
+            b"T@\"NSString\",C,N,V_title");
+        let prop = core.data_alloc(16, 8);
+        core.write_u64(prop, namep);
+        core.write_u64(prop + 8, attrp);
+        assert_eq!(call(&mut core, f::PROPERTY_GET_NAME,
+            [prop, 0, 0, 0, 0, 0, 0, 0, 0]),
+            namep as i64);
+        assert_eq!(call(&mut core,
+            f::PROPERTY_GET_ATTRIBUTES,
+            [prop, 0, 0, 0, 0, 0, 0, 0, 0]),
+            attrp as i64);
+        for (key, want) in [("T", "@\"NSString\""),
+                            ("C", ""), ("N", ""),
+                            ("V", "_title")] {
+            let keyp = write_bytes_nul(
+                &mut core, key.as_bytes());
+            let got = call(&mut core,
+                f::PROPERTY_COPY_ATTRIBUTE_VALUE,
+                [prop, keyp, 0, 0, 0, 0, 0, 0, 0]);
+            assert_ne!(got, 0, "{key}");
+            assert_eq!(read_cstr_lossy(&core, got as u64),
+                       want, "{key}");
+        }
+        for key in ["R", "TQ", ""] {
+            let keyp = write_bytes_nul(
+                &mut core, key.as_bytes());
+            assert_eq!(call(&mut core,
+                f::PROPERTY_COPY_ATTRIBUTE_VALUE,
+                [prop, keyp, 0, 0, 0, 0, 0, 0, 0]),
+                0, "{key}");
+        }
+        assert_eq!(call(&mut core,
+            f::PROPERTY_COPY_ATTRIBUTE_VALUE,
+            [prop, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let outp = core.data_alloc(8, 8);
+        core.write_u64(outp, 7);
+        let entries = call(&mut core,
+            f::PROPERTY_COPY_ATTRIBUTE_LIST,
+            [prop, outp, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(entries, 0);
+        assert_eq!(u32::from_le_bytes(
+            guest_bytes(&core, outp, 4).try_into().unwrap()),
+            4);
+        for (i, (key, want)) in [("T", "@\"NSString\""),
+                                 ("C", ""), ("N", ""),
+                                 ("V", "_title")]
+            .iter().enumerate()
+        {
+            let entry = entries + 16 * i as u64;
+            assert_eq!(read_cstr_lossy(&core,
+                core.read_u64(entry).unwrap()), *key);
+            assert_eq!(read_cstr_lossy(&core,
+                core.read_u64(entry + 8).unwrap()), *want);
+        }
+        // Commas inside {} nesting stay in the value.
+        let name2 = write_bytes_nul(&mut core, b"frame");
+        let attr2 = write_bytes_nul(&mut core,
+            b"T{CGRect={CGPoint=dd},{CGSize=dd}},N,V_frame");
+        let prop2 = core.data_alloc(16, 8);
+        core.write_u64(prop2, name2);
+        core.write_u64(prop2 + 8, attr2);
+        let keyp = write_bytes_nul(&mut core, b"T");
+        let got = call(&mut core,
+            f::PROPERTY_COPY_ATTRIBUTE_VALUE,
+            [prop2, keyp, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(read_cstr_lossy(&core, got as u64),
+                   "{CGRect={CGPoint=dd},{CGSize=dd}}");
+        // NULL / empty-name property: NULL from all
+        // four, outCount untouched.
+        let empty = core.data_alloc(16, 8);
+        core.write_u64(empty, 0);
+        core.write_u64(empty + 8, attrp);
+        for bad in [0, empty] {
+            assert_eq!(call(&mut core, f::PROPERTY_GET_NAME,
+                [bad, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(call(&mut core,
+                f::PROPERTY_GET_ATTRIBUTES,
+                [bad, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+            let keyp = write_bytes_nul(&mut core, b"T");
+            assert_eq!(call(&mut core,
+                f::PROPERTY_COPY_ATTRIBUTE_VALUE,
+                [bad, keyp, 0, 0, 0, 0, 0, 0, 0]), 0);
+            core.write_u64(outp, 9);
+            assert_eq!(call(&mut core,
+                f::PROPERTY_COPY_ATTRIBUTE_LIST,
+                [bad, outp, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(core.read_u64(outp).unwrap(), 9);
+        }
     }
 
 }
