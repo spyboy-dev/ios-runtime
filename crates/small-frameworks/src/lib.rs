@@ -17,6 +17,7 @@ pub mod tracking;
 pub mod uniform_type;
 pub mod video_subscriber;
 pub mod vision;
+pub mod visionkit;
 
 pub use adsupport::IdentifierManager;
 pub use localauth::{AuthContext, AuthPolicy};
@@ -45,6 +46,7 @@ pub use vision::{
     VNGeometryUtils, VNImageRequestHandler, VNObservation,
     VNPoint, VNRecognizedText, VNRequest, VNSequenceRequestHandler, VNVector, VNVideoProcessor, VNVideoProcessorCadence,
 };
+pub use visionkit::{VNDocumentCameraScan};
 pub use video_subscriber::{
     VSUserAccountManager,
     VSSubscriptionRegistrationCenter, VSUserAccount,

@@ -422,3 +422,28 @@
         @"<VNVideoProcessorCadence: interval=%f>", _interval];
 }
 @end
+
+@implementation VNVideoProcessorRequestProcessingOptions
+// Cadence interval and request limit held real. No request is processed.
+- (id)init {
+    self = [super init];
+    if (self) { _cadenceInterval = 0; _requestLimit = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)cadenceInterval { return _cadenceInterval; }
+- (void)setCadenceInterval:(double)value {
+    _cadenceInterval = value;
+}
+- (NSUInteger)requestLimit { return _requestLimit; }
+- (void)setRequestLimit:(NSUInteger)value {
+    _requestLimit = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNVideoProcessorRequestProcessingOptions: cadence_interval=%f>", _cadenceInterval];
+}
+@end

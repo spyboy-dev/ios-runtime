@@ -233,4 +233,18 @@
 - (NSString *)description;
 @end
 
+@interface VNVideoProcessorRequestProcessingOptions : NSObject {
+@public
+    double _cadenceInterval;
+    NSUInteger _requestLimit;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)cadenceInterval;
+- (void)setCadenceInterval:(double)value;
+- (NSUInteger)requestLimit;
+- (void)setRequestLimit:(NSUInteger)value;
+- (NSString *)description;
+@end
+
 #endif

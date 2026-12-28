@@ -420,6 +420,28 @@ impl VNVideoProcessorCadence {
     }
 }
 
+/// A `VNVideoProcessorRequestProcessingOptions`: cadence interval and request limit held real as set. No request is processed.
+#[derive(Debug, Clone, Default, PartialEq, )]
+pub struct VNVideoProcessorRequestProcessingOptions {
+    cadence_interval: f64,
+    request_limit: usize,
+}
+
+impl VNVideoProcessorRequestProcessingOptions {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_cadence_interval(&mut self, value: f64) {
+        self.cadence_interval = value;
+    }
+    pub fn cadence_interval(&self) -> f64 { self.cadence_interval }
+    pub fn set_request_limit(&mut self, value: usize) {
+        self.request_limit = value;
+    }
+    pub fn request_limit(&self) -> usize { self.request_limit }
+    pub fn description(&self) -> String {
+        format!("<VNVideoProcessorRequestProcessingOptions: cadence_interval={}>", self.cadence_interval)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -594,5 +616,17 @@ mod tests {
         assert_eq!(cadence.enabled(), true);
         assert_eq!(cadence.frequency(), 2.0);
         assert!(cadence.description().contains("VNVideoProcessorCadence"));
+    }
+
+    #[test]
+    fn request_processing_options_hold_real_values() {
+        let mut options = VNVideoProcessorRequestProcessingOptions::new();
+        assert_eq!(options.cadence_interval(), 0.0);
+        assert_eq!(options.request_limit(), 0);
+        options.set_cadence_interval(0.25);
+        assert_eq!(options.cadence_interval(), 0.25);
+        options.set_request_limit(10);
+        assert_eq!(options.request_limit(), 10);
+        assert!(options.description().contains("VNVideoProcessorRequestProcessingOptions"));
     }
 }
