@@ -4,5 +4,5 @@ targets: [ arm64-ios ]
 install-name: '/System/Library/Frameworks/Vision.framework/Vision'
 exports:
   - targets: [ arm64-ios ]
-    symbols: [ _OBJC_CLASS_$_VNCircle, _OBJC_METACLASS_$_VNCircle, _OBJC_CLASS_$_VNContour, _OBJC_METACLASS_$_VNContour, _OBJC_CLASS_$_VNCoreMLModel, _OBJC_METACLASS_$_VNCoreMLModel, _OBJC_CLASS_$_VNFaceLandmarkRegion, _OBJC_METACLASS_$_VNFaceLandmarkRegion, _OBJC_CLASS_$_VNFaceLandmarks, _OBJC_METACLASS_$_VNFaceLandmarks ]
+    symbols: [ _OBJC_CLASS_$_VNCircle, _OBJC_METACLASS_$_VNCircle, _OBJC_CLASS_$_VNContour, _OBJC_METACLASS_$_VNContour, _OBJC_CLASS_$_VNCoreMLModel, _OBJC_METACLASS_$_VNCoreMLModel, _OBJC_CLASS_$_VNFaceLandmarkRegion, _OBJC_METACLASS_$_VNFaceLandmarkRegion, _OBJC_CLASS_$_VNFaceLandmarks, _OBJC_METACLASS_$_VNFaceLandmarks, _OBJC_CLASS_$_VNGeometryUtils, _OBJC_METACLASS_$_VNGeometryUtils, _OBJC_CLASS_$_VNImageRequestHandler, _OBJC_METACLASS_$_VNImageRequestHandler ]
 ...

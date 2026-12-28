@@ -159,3 +159,58 @@
         @"<VNFaceLandmarks: confidence=%f>", _confidence];
 }
 @end
+
+@implementation VNGeometryUtils
+// Width and height held real as set; area and perimeter
+// computed from them. No contour geometry is analysed.
+- (id)init {
+    self = [super init];
+    if (self) { _width = 0; _height = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)width { return _width; }
+- (void)setWidth:(double)width { _width = width; }
+- (double)height { return _height; }
+- (void)setHeight:(double)height { _height = height; }
+- (double)area { return _width * _height; }
+- (double)perimeter { return 2.0 * (_width + _height); }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNGeometryUtils: area=%f>", [self area]];
+}
+@end
+
+@implementation VNImageRequestHandler
+// Orientation and perform count held real; no image
+// request is performed and no analysis is faked, so
+// performRequests:error: honestly returns NO.
+- (id)init {
+    self = [super init];
+    if (self) { _orientation = 0; _performCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)orientation { return _orientation; }
+- (void)setOrientation:(NSInteger)orientation {
+    _orientation = orientation;
+}
+- (NSUInteger)performCount { return _performCount; }
+- (BOOL)performRequests:(id)requests error:(id *)error {
+    (void)requests;
+    (void)error;
+    _performCount++;
+    return NO;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNImageRequestHandler: orientation=%ld>",
+        (long)_orientation];
+}
+@end

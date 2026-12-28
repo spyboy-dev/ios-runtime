@@ -148,6 +148,68 @@ impl VNFaceLandmarks {
     }
 }
 
+
+/// A `VNGeometryUtils`: width and height held real as
+/// set; area and perimeter computed from them. No
+/// contour geometry is analysed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VNGeometryUtils {
+    width: f64,
+    height: f64,
+}
+
+impl VNGeometryUtils {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_width(&mut self, width: f64) {
+        self.width = width;
+    }
+    pub fn width(&self) -> f64 { self.width }
+    pub fn set_height(&mut self, height: f64) {
+        self.height = height;
+    }
+    pub fn height(&self) -> f64 { self.height }
+    pub fn area(&self) -> f64 { self.width * self.height }
+    pub fn perimeter(&self) -> f64 {
+        2.0 * (self.width + self.height)
+    }
+    pub fn description(&self) -> String {
+        format!(
+            "<VNGeometryUtils: area={}>",
+            self.area()
+        )
+    }
+}
+
+/// A `VNImageRequestHandler`: orientation and perform
+/// count held real as set/called; no image request is
+/// performed and no analysis is faked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VNImageRequestHandler {
+    orientation: i64,
+    perform_count: usize,
+}
+
+impl VNImageRequestHandler {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_orientation(&mut self, orientation: i64) {
+        self.orientation = orientation;
+    }
+    pub fn orientation(&self) -> i64 { self.orientation }
+    pub fn perform_count(&self) -> usize {
+        self.perform_count
+    }
+    pub fn perform_requests(&mut self) -> bool {
+        self.perform_count += 1;
+        false
+    }
+    pub fn description(&self) -> String {
+        format!(
+            "<VNImageRequestHandler: orientation={}>",
+            self.orientation
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,5 +271,29 @@ mod tests {
         assert!(landmarks
             .description()
             .contains("VNFaceLandmarks"));
+    }
+
+    #[test]
+    fn geometry_utils_and_image_request_handler_hold_real_values() {
+        let mut utils = VNGeometryUtils::new();
+        assert_eq!(utils.area(), 0.0);
+        utils.set_width(3.0);
+        utils.set_height(4.0);
+        assert_eq!(utils.width(), 3.0);
+        assert_eq!(utils.height(), 4.0);
+        assert_eq!(utils.area(), 12.0);
+        assert_eq!(utils.perimeter(), 14.0);
+        assert!(utils.description().contains("VNGeometryUtils"));
+
+        let mut handler = VNImageRequestHandler::new();
+        assert_eq!(handler.orientation(), 0);
+        assert_eq!(handler.perform_count(), 0);
+        handler.set_orientation(6);
+        assert_eq!(handler.orientation(), 6);
+        assert!(!handler.perform_requests());
+        assert_eq!(handler.perform_count(), 1);
+        assert!(handler
+            .description()
+            .contains("VNImageRequestHandler"));
     }
 }

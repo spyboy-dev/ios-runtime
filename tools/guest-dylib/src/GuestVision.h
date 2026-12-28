@@ -87,4 +87,34 @@
 - (NSString *)description;
 @end
 
+@interface VNGeometryUtils : NSObject {
+@public
+    double _width;
+    double _height;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)width;
+- (void)setWidth:(double)width;
+- (double)height;
+- (void)setHeight:(double)height;
+- (double)area;
+- (double)perimeter;
+- (NSString *)description;
+@end
+
+@interface VNImageRequestHandler : NSObject {
+@public
+    NSInteger _orientation;
+    NSUInteger _performCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)orientation;
+- (void)setOrientation:(NSInteger)orientation;
+- (NSUInteger)performCount;
+- (BOOL)performRequests:(id)requests error:(id *)error;
+- (NSString *)description;
+@end
+
 #endif

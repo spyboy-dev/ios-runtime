@@ -1407,6 +1407,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "VNCoreMLModel" => "NSObject",
         "VNFaceLandmarkRegion" => "NSObject",
         "VNFaceLandmarks" => "NSObject",
+        "VNGeometryUtils" => "NSObject",
+        "VNImageRequestHandler" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",
