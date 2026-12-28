@@ -905,3 +905,5 @@ build_one avaudioconnectionpoint GateAVAudioConnectionPointApp com.example.gate.
 build_one avaudioconverter GateAVAudioConverterApp com.example.gate.avaudioconverter arm64 "-framework AVFAudio"
 build_one avaudioenvironmentdistanceattenuationparameters GateAVAudioEnvironmentDistanceAttenuationParametersApp com.example.gate.avaudioenvironmentdistanceattenuationparameters arm64 "-framework AVFAudio"
 build_one avaudioenvironmentreverbparameters GateAVAudioEnvironmentReverbParametersApp com.example.gate.avaudioenvironmentreverbparameters arm64 "-framework AVFAudio"
+build_one avaudiofile GateAVAudioFileApp com.example.gate.avaudiofile arm64 "-framework AVFAudio"
+build_one avaudioformat GateAVAudioFormatApp com.example.gate.avaudioformat arm64 "-framework AVFAudio"

@@ -191,3 +191,63 @@
         @"<AVAudioEnvironmentReverbParameters: level=%f>", _level];
 }
 @end
+
+@implementation AVAudioFile
+// Values held real as set.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _url = nil;
+        _fileFormat = nil;
+        _length = 0;
+        _framePosition = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)url { return _url; }
+- (void)setUrl:(id)value { _url = value; }
+- (id)fileFormat { return _fileFormat; }
+- (void)setFileFormat:(id)value { _fileFormat = value; }
+- (long)length { return _length; }
+- (void)setLength:(long)value { _length = value; }
+- (long)framePosition { return _framePosition; }
+- (void)setFramePosition:(long)value { _framePosition = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<AVAudioFile: length=%ld>", _length];
+}
+@end
+
+@implementation AVAudioFormat
+// Values held real as set.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _sampleRate = 0;
+        _channelCount = 0;
+        _commonFormat = 0;
+        _interleaved = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)sampleRate { return _sampleRate; }
+- (void)setSampleRate:(double)value { _sampleRate = value; }
+- (long)channelCount { return _channelCount; }
+- (void)setChannelCount:(long)value { _channelCount = value; }
+- (long)commonFormat { return _commonFormat; }
+- (void)setCommonFormat:(long)value { _commonFormat = value; }
+- (BOOL)interleaved { return _interleaved; }
+- (void)setInterleaved:(BOOL)value { _interleaved = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<AVAudioFormat: commonFormat=%ld>", _commonFormat];
+}
+@end

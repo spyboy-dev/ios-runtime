@@ -154,6 +154,54 @@ impl AVAudioEnvironmentReverbParameters {
     }
 }
 
+/// An `AVAudioFile`: url/file-format handles, length and frame position held real as set. No audio file is opened.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioFile {
+    url: u64,
+    file_format: u64,
+    length: i64,
+    frame_position: i64,
+}
+
+impl AVAudioFile {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_url(&mut self, value: u64) { self.url = value; }
+    pub fn url(&self) -> u64 { self.url }
+    pub fn set_file_format(&mut self, value: u64) { self.file_format = value; }
+    pub fn file_format(&self) -> u64 { self.file_format }
+    pub fn set_length(&mut self, value: i64) { self.length = value; }
+    pub fn length(&self) -> i64 { self.length }
+    pub fn set_frame_position(&mut self, value: i64) { self.frame_position = value; }
+    pub fn frame_position(&self) -> i64 { self.frame_position }
+    pub fn description(&self) -> String {
+        format!("<AVAudioFile: length={}>", self.length)
+    }
+}
+
+/// An `AVAudioFormat`: sample rate, channel count, common format and interleaved flag held real as set. No format is applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioFormat {
+    sample_rate: f64,
+    channel_count: i64,
+    common_format: i64,
+    interleaved: bool,
+}
+
+impl AVAudioFormat {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_sample_rate(&mut self, value: f64) { self.sample_rate = value; }
+    pub fn sample_rate(&self) -> f64 { self.sample_rate }
+    pub fn set_channel_count(&mut self, value: i64) { self.channel_count = value; }
+    pub fn channel_count(&self) -> i64 { self.channel_count }
+    pub fn set_common_format(&mut self, value: i64) { self.common_format = value; }
+    pub fn common_format(&self) -> i64 { self.common_format }
+    pub fn set_interleaved(&mut self, value: bool) { self.interleaved = value; }
+    pub fn interleaved(&self) -> bool { self.interleaved }
+    pub fn description(&self) -> String {
+        format!("<AVAudioFormat: common_format={}>", self.common_format)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,6 +316,39 @@ mod tests {
         other.set_level(0.5);
         assert_eq!(other.level(), 0.5);
         assert!(other.description().contains("AVAudioEnvironmentReverbParameters"));
+    }
+
+    #[test]
+    fn audio_file_and_audio_format_hold_real_values() {
+        let mut subject = AVAudioFile::new();
+        assert_eq!(subject.url(), 0);
+        assert_eq!(subject.file_format(), 0);
+        assert_eq!(subject.length(), 0);
+        assert_eq!(subject.frame_position(), 0);
+        subject.set_url(11);
+        assert_eq!(subject.url(), 11);
+        subject.set_file_format(21);
+        assert_eq!(subject.file_format(), 21);
+        subject.set_length(7);
+        assert_eq!(subject.length(), 7);
+        subject.set_frame_position(7);
+        assert_eq!(subject.frame_position(), 7);
+        assert!(subject.description().contains("AVAudioFile"));
+
+        let mut other = AVAudioFormat::new();
+        assert_eq!(other.sample_rate(), 0.0);
+        assert_eq!(other.channel_count(), 0);
+        assert_eq!(other.common_format(), 0);
+        assert_eq!(other.interleaved(), false);
+        other.set_sample_rate(0.5);
+        assert_eq!(other.sample_rate(), 0.5);
+        other.set_channel_count(7);
+        assert_eq!(other.channel_count(), 7);
+        other.set_common_format(7);
+        assert_eq!(other.common_format(), 7);
+        other.set_interleaved(true);
+        assert_eq!(other.interleaved(), true);
+        assert!(other.description().contains("AVAudioFormat"));
     }
 
 }

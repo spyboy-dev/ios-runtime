@@ -1524,6 +1524,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVAudioConverter" => "NSObject",
         "AVAudioEnvironmentDistanceAttenuationParameters" => "NSObject",
         "AVAudioEnvironmentReverbParameters" => "NSObject",
+        "AVAudioFile" => "NSObject",
+        "AVAudioFormat" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

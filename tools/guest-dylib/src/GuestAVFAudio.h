@@ -122,4 +122,44 @@
 - (NSString *)description;
 @end
 
+@interface AVAudioFile : NSObject {
+@public
+    id _url;
+    id _fileFormat;
+    long _length;
+    long _framePosition;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)url;
+- (void)setUrl:(id)value;
+- (id)fileFormat;
+- (void)setFileFormat:(id)value;
+- (long)length;
+- (void)setLength:(long)value;
+- (long)framePosition;
+- (void)setFramePosition:(long)value;
+- (NSString *)description;
+@end
+
+@interface AVAudioFormat : NSObject {
+@public
+    double _sampleRate;
+    long _channelCount;
+    long _commonFormat;
+    BOOL _interleaved;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)sampleRate;
+- (void)setSampleRate:(double)value;
+- (long)channelCount;
+- (void)setChannelCount:(long)value;
+- (long)commonFormat;
+- (void)setCommonFormat:(long)value;
+- (BOOL)interleaved;
+- (void)setInterleaved:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif
