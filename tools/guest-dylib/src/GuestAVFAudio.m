@@ -134,3 +134,60 @@
         @"<AVAudioConverter: inputFormat=%p>", _inputFormat];
 }
 @end
+
+@implementation AVAudioEnvironmentDistanceAttenuationParameters
+// Values held real as set.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _distanceAttenuationModel = 0;
+        _maximumDistance = 0;
+        _referenceDistance = 0;
+        _rolloffFactor = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (long)distanceAttenuationModel { return _distanceAttenuationModel; }
+- (void)setDistanceAttenuationModel:(long)value { _distanceAttenuationModel = value; }
+- (double)maximumDistance { return _maximumDistance; }
+- (void)setMaximumDistance:(double)value { _maximumDistance = value; }
+- (double)referenceDistance { return _referenceDistance; }
+- (void)setReferenceDistance:(double)value { _referenceDistance = value; }
+- (double)rolloffFactor { return _rolloffFactor; }
+- (void)setRolloffFactor:(double)value { _rolloffFactor = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<AVAudioEnvironmentDistanceAttenuationParameters: distanceAttenuationModel=%ld>", _distanceAttenuationModel];
+}
+@end
+
+@implementation AVAudioEnvironmentReverbParameters
+// Values held real as set.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _enable = NO;
+        _filterParameters = nil;
+        _level = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)enable { return _enable; }
+- (void)setEnable:(BOOL)value { _enable = value; }
+- (id)filterParameters { return _filterParameters; }
+- (void)setFilterParameters:(id)value { _filterParameters = value; }
+- (double)level { return _level; }
+- (void)setLevel:(double)value { _level = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<AVAudioEnvironmentReverbParameters: level=%f>", _level];
+}
+@end

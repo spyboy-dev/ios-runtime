@@ -85,4 +85,41 @@
 - (NSString *)description;
 @end
 
+@interface AVAudioEnvironmentDistanceAttenuationParameters : NSObject {
+@public
+    long _distanceAttenuationModel;
+    double _maximumDistance;
+    double _referenceDistance;
+    double _rolloffFactor;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (long)distanceAttenuationModel;
+- (void)setDistanceAttenuationModel:(long)value;
+- (double)maximumDistance;
+- (void)setMaximumDistance:(double)value;
+- (double)referenceDistance;
+- (void)setReferenceDistance:(double)value;
+- (double)rolloffFactor;
+- (void)setRolloffFactor:(double)value;
+- (NSString *)description;
+@end
+
+@interface AVAudioEnvironmentReverbParameters : NSObject {
+@public
+    BOOL _enable;
+    id _filterParameters;
+    double _level;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)enable;
+- (void)setEnable:(BOOL)value;
+- (id)filterParameters;
+- (void)setFilterParameters:(id)value;
+- (double)level;
+- (void)setLevel:(double)value;
+- (NSString *)description;
+@end
+
 #endif

@@ -109,6 +109,51 @@ impl AVAudioConverter {
     }
 }
 
+/// An `AVAudioEnvironmentDistanceAttenuationParameters`: distance-attenuation model, maximum/reference distances and rolloff factor held real as set. No environment is rendered.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioEnvironmentDistanceAttenuationParameters {
+    distance_attenuation_model: i64,
+    maximum_distance: f64,
+    reference_distance: f64,
+    rolloff_factor: f64,
+}
+
+impl AVAudioEnvironmentDistanceAttenuationParameters {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_distance_attenuation_model(&mut self, value: i64) { self.distance_attenuation_model = value; }
+    pub fn distance_attenuation_model(&self) -> i64 { self.distance_attenuation_model }
+    pub fn set_maximum_distance(&mut self, value: f64) { self.maximum_distance = value; }
+    pub fn maximum_distance(&self) -> f64 { self.maximum_distance }
+    pub fn set_reference_distance(&mut self, value: f64) { self.reference_distance = value; }
+    pub fn reference_distance(&self) -> f64 { self.reference_distance }
+    pub fn set_rolloff_factor(&mut self, value: f64) { self.rolloff_factor = value; }
+    pub fn rolloff_factor(&self) -> f64 { self.rolloff_factor }
+    pub fn description(&self) -> String {
+        format!("<AVAudioEnvironmentDistanceAttenuationParameters: distance_attenuation_model={}>", self.distance_attenuation_model)
+    }
+}
+
+/// An `AVAudioEnvironmentReverbParameters`: enable flag, filter-parameters handle and level held real as set. No reverb is applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioEnvironmentReverbParameters {
+    enable: bool,
+    filter_parameters: u64,
+    level: f64,
+}
+
+impl AVAudioEnvironmentReverbParameters {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_enable(&mut self, value: bool) { self.enable = value; }
+    pub fn enable(&self) -> bool { self.enable }
+    pub fn set_filter_parameters(&mut self, value: u64) { self.filter_parameters = value; }
+    pub fn filter_parameters(&self) -> u64 { self.filter_parameters }
+    pub fn set_level(&mut self, value: f64) { self.level = value; }
+    pub fn level(&self) -> f64 { self.level }
+    pub fn description(&self) -> String {
+        format!("<AVAudioEnvironmentReverbParameters: level={}>", self.level)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,6 +238,36 @@ mod tests {
         other.set_prime_method(27);
         assert_eq!(other.prime_method(), 27);
         assert!(other.description().contains("AVAudioConverter"));
+    }
+
+    #[test]
+    fn audio_environment_distance_attenuation_parameters_and_audio_environment_reverb_parameters_hold_real_values() {
+        let mut subject = AVAudioEnvironmentDistanceAttenuationParameters::new();
+        assert_eq!(subject.distance_attenuation_model(), 0);
+        assert_eq!(subject.maximum_distance(), 0.0);
+        assert_eq!(subject.reference_distance(), 0.0);
+        assert_eq!(subject.rolloff_factor(), 0.0);
+        subject.set_distance_attenuation_model(7);
+        assert_eq!(subject.distance_attenuation_model(), 7);
+        subject.set_maximum_distance(0.5);
+        assert_eq!(subject.maximum_distance(), 0.5);
+        subject.set_reference_distance(0.5);
+        assert_eq!(subject.reference_distance(), 0.5);
+        subject.set_rolloff_factor(0.5);
+        assert_eq!(subject.rolloff_factor(), 0.5);
+        assert!(subject.description().contains("AVAudioEnvironmentDistanceAttenuationParameters"));
+
+        let mut other = AVAudioEnvironmentReverbParameters::new();
+        assert_eq!(other.enable(), false);
+        assert_eq!(other.filter_parameters(), 0);
+        assert_eq!(other.level(), 0.0);
+        other.set_enable(true);
+        assert_eq!(other.enable(), true);
+        other.set_filter_parameters(21);
+        assert_eq!(other.filter_parameters(), 21);
+        other.set_level(0.5);
+        assert_eq!(other.level(), 0.5);
+        assert!(other.description().contains("AVAudioEnvironmentReverbParameters"));
     }
 
 }
