@@ -8740,6 +8740,25 @@ enum Fd {
     /// fstat lstats. Reads and writes
     /// have no byte stream behind them.
     Symlink(PathBuf),
+    /// One openpty end (0 master, 1
+    /// slave) of a shared raw byte
+    /// channel. Shared so dup keeps
+    /// the same end; holders count
+    /// per end for EOF/EIO.
+    Pty(Rc<std::cell::RefCell<PtyChan>>, usize),
+}
+
+/// One openpty channel: queue[side]
+/// is what that side reads next,
+/// holders[side] how many
+/// descriptors hold that end. No
+/// line discipline: bytes cross
+/// verbatim, no echo, canonical
+/// editing or signal characters
+/// (stated limit).
+struct PtyChan {
+    queue: [std::collections::VecDeque<u8>; 2],
+    holders: [usize; 2],
 }
 
 /// One fmemopen stream: a fixed-size guest
@@ -8751,6 +8770,20 @@ enum Fd {
 /// contents unspecified until then; the last
 /// byte is reserved for the terminator those
 /// syncs write, so writes stop at size - 1.
+/// An open_memstream/open_wmemstream
+/// stream instead grows without a
+/// fixed cap: `grow` holds the
+/// caller's (bufp, sizep, wide)
+/// addresses, and each sync hands
+/// back a fresh guest-heap buffer
+/// (freeing the previous one) with
+/// *bufp/*sizep updated, exactly
+/// the fflush/fclose contract. The
+/// wide form stores the stream's
+/// UTF-8 bytes decoded to wchar_t
+/// units at sync; a byte that is
+/// not valid UTF-8 becomes its own
+/// unit (stated limit).
 struct MemFile {
     buf_addr: u64,
     owned: bool,
@@ -8760,6 +8793,7 @@ struct MemFile {
     readable: bool,
     writable: bool,
     append: bool,
+    grow: Option<(u64, u64, bool)>,
 }
 
 impl MemFile {
@@ -8782,6 +8816,27 @@ impl MemFile {
         }
         if self.append {
             self.pos = self.len;
+        }
+        if self.grow.is_some() {
+            // No fixed cap: extend the
+            // mirror to fit, zero-filling
+            // any seek gap.
+            let end = self.pos + bytes.len();
+            if end > self.data.len() {
+                self.data.resize(end, 0);
+            }
+            if self.pos > self.len {
+                for slot in &mut self.data[self.len..self.pos] {
+                    *slot = 0;
+                }
+            }
+            self.data[self.pos..end]
+                .copy_from_slice(bytes);
+            self.pos = end;
+            if self.pos > self.len {
+                self.len = self.pos;
+            }
+            return Ok(bytes.len());
         }
         // Reserve the final byte for the
         // terminator a sync writes.
@@ -8813,7 +8868,62 @@ impl MemFile {
     /// current position when it fits, as
     /// fflush/fclose terminate the string.
     /// Read-only streams never touch it.
-    fn sync(&self, core: &mut BridgeCore) {
+    fn sync(
+        &mut self,
+        core: &mut BridgeCore,
+        libsys: &mut LibSysState,
+    ) {
+        if let Some((bufp, sizep, wide)) = self.grow {
+            // Hand back a fresh heap
+            // buffer holding the logical
+            // contents plus terminator;
+            // the previous sync's buffer
+            // is freed, the final one is
+            // the caller's to free.
+            let units: Vec<u32> = if wide {
+                let text =
+                    String::from_utf8_lossy(
+                        &self.data[..self.len]);
+                text.chars()
+                    .map(|c| c as u32)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let count =
+                if wide { units.len() } else { self.len };
+            let bytes = if wide {
+                (count + 1) * 4
+            } else {
+                count + 1
+            };
+            let addr = libsys.heap_alloc(
+                core, bytes as u64, 16);
+            if addr == 0 {
+                return;
+            }
+            if wide {
+                let mut raw = Vec::with_capacity(bytes);
+                for unit in &units {
+                    raw.extend_from_slice(
+                        &unit.to_le_bytes());
+                }
+                raw.extend_from_slice(&[0; 4]);
+                put_bytes(core, addr, &raw);
+            } else {
+                put_bytes(
+                    core, addr, &self.data[..self.len]);
+                put_bytes(
+                    core, addr + self.len as u64, &[0]);
+            }
+            if self.buf_addr != 0 {
+                libsys.heap_free_block(self.buf_addr);
+            }
+            self.buf_addr = addr;
+            core.write_u64(bufp, addr);
+            core.write_u64(sizep, count as u64);
+            return;
+        }
         if !self.writable || self.buf_addr == 0 {
             return;
         }
@@ -12045,6 +12155,21 @@ impl LibSysState {
             }
             Some(Fd::File(file)) => file.write(bytes).map_err(|e| errno_of(&e)),
             Some(Fd::Mem(mem)) => mem.borrow_mut().write(bytes),
+            Some(Fd::Pty(chan, side)) => {
+                let (chan, side) = (Rc::clone(chan), *side);
+                let mut chan = chan.borrow_mut();
+                if chan.holders[1 - side] == 0
+                    && !bytes.is_empty()
+                {
+                    // Writing to a pty whose
+                    // other end is gone is
+                    // EIO, as on Darwin.
+                    return Err(EIO);
+                }
+                chan.queue[1 - side]
+                    .extend(bytes.iter().copied());
+                Ok(bytes.len())
+            }
             Some(Fd::PipeWrite(id)) => {
                 let id = *id;
                 match self.pipes.get_mut(&id) {
@@ -12084,6 +12209,33 @@ impl LibSysState {
             Some(Fd::Stdin) => Ok(0),
             Some(Fd::File(file)) => file.read(out).map_err(|e| errno_of(&e)),
             Some(Fd::Mem(mem)) => mem.borrow_mut().read(out),
+            Some(Fd::Pty(chan, side)) => {
+                let (chan, side) = (Rc::clone(chan), *side);
+                let nonblock =
+                    self.fd_flags.get(&fd).map(|f| f.nonblock).unwrap_or(false);
+                let mut chan = chan.borrow_mut();
+                if chan.queue[side].is_empty() && !out.is_empty() {
+                    if chan.holders[1 - side] == 0 {
+                        return Ok(0);
+                    }
+                    if nonblock {
+                        return Err(EAGAIN);
+                    }
+                    // A blocking read would
+                    // wait for the other end;
+                    // the bridge cannot park
+                    // the guest thread, so an
+                    // empty open pty reads as
+                    // EOF here, the same shape
+                    // an empty open pipe takes.
+                    return Ok(0);
+                }
+                let n = chan.queue[side].len().min(out.len());
+                for slot in out.iter_mut().take(n) {
+                    *slot = chan.queue[side].pop_front().unwrap();
+                }
+                Ok(n)
+            }
             Some(Fd::PipeRead(id)) => {
                 let id = *id;
                 let nonblock =
@@ -12140,6 +12292,9 @@ impl LibSysState {
             Some(Fd::Socket(sock)) => Some(Fd::Socket(Rc::clone(sock))),
             Some(Fd::Kqueue(kq)) => Some(Fd::Kqueue(Rc::clone(kq))),
             Some(Fd::Mem(mem)) => Some(Fd::Mem(Rc::clone(mem))),
+            Some(Fd::Pty(chan, side)) => {
+                Some(Fd::Pty(Rc::clone(chan), *side))
+            }
             Some(Fd::Symlink(path)) => Some(Fd::Symlink(path.clone())),
             None => None,
         }?;
@@ -12158,6 +12313,9 @@ impl LibSysState {
                 if let Some(pipe) = self.pipes.get_mut(id) {
                     pipe.writers += 1;
                 }
+            }
+            Fd::Pty(chan, side) => {
+                chan.borrow_mut().holders[*side] += 1;
             }
             _ => {}
         }
@@ -12179,6 +12337,13 @@ impl LibSysState {
                     if let Some(pipe) = self.pipes.get_mut(&id) {
                         pipe.writers = pipe.writers.saturating_sub(1);
                     }
+                }
+                Fd::Pty(chan, side) => {
+                    let (chan, side) =
+                        (Rc::clone(chan), *side);
+                    let mut chan = chan.borrow_mut();
+                    chan.holders[side] =
+                        chan.holders[side].saturating_sub(1);
                 }
                 _ => {}
             }
@@ -25804,6 +25969,11 @@ fn setattrlist_guest(
                 Some(Fd::Symlink(_)) => {
                     return Err(EINVAL)
                 }
+                // A pty end has no
+                // filesystem attributes.
+                Some(Fd::Pty(_, _)) => {
+                    return Err(EINVAL)
+                }
             }
         }
         libsys_fn::SETATTRLISTAT => {
@@ -28308,6 +28478,9 @@ pub fn call_libsys_fn(
                     let mode = match state.libsys.fds.get(&(x[0] as i32)) {
                         Some(Fd::Socket(_)) => Some(0o140777u16),
                         Some(Fd::Kqueue(_)) => Some(0o010777u16),
+                        // A pty end stats as a
+                        // character device.
+                        Some(Fd::Pty(_, _)) => Some(0o020666u16),
                         _ => None,
                     };
                     match mode {
@@ -39726,6 +39899,33 @@ fn file_seek_guest(
         .get(&file)
         .map(|v| v.len() as i64)
         .unwrap_or(0);
+    // A memory stream syncs before
+    // it moves; sync needs &mut
+    // libsys for a growing stream's
+    // heap buffer, so it runs ahead
+    // of the fds match below.
+    let mem = match state.libsys.fds.get(&fd) {
+        Some(Fd::Mem(mem)) => Some(Rc::clone(mem)),
+        _ => None,
+    };
+    if let Some(mem) = mem {
+        let mut mem = mem.borrow_mut();
+        mem.sync(core, &mut state.libsys);
+        let base = match whence {
+            0 => 0,
+            1 => mem.pos as i64 - pushback,
+            _ => mem.len as i64,
+        };
+        let next = base + offset;
+        if next < 0 {
+            return Err(EINVAL);
+        }
+        mem.pos = next as usize;
+        drop(mem);
+        state.libsys.file_pushback.remove(&file);
+        state.libsys.file_eof.remove(&file);
+        return Ok(());
+    }
     match state.libsys.fds.get_mut(&fd) {
         Some(Fd::File(file)) => {
             let pos = match whence {
@@ -39741,21 +39941,6 @@ fn file_seek_guest(
             file.seek(pos)
                 .map(|_| ())
                 .map_err(|e| errno_of(&e))?;
-        }
-        Some(Fd::Mem(mem)) => {
-            let mem = Rc::clone(mem);
-            let mut mem = mem.borrow_mut();
-            mem.sync(core);
-            let base = match whence {
-                0 => 0,
-                1 => mem.pos as i64 - pushback,
-                _ => mem.len as i64,
-            };
-            let next = base + offset;
-            if next < 0 {
-                return Err(EINVAL);
-            }
-            mem.pos = next as usize;
         }
         _ => return Err(ESPIPE),
     }
@@ -39945,7 +40130,8 @@ fn call_libsys_fn_rest(
                     None => Vec::new(),
                 };
             for mem in mems {
-                mem.borrow().sync(core);
+                mem.borrow_mut()
+                    .sync(core, &mut state.libsys);
             }
             let HleState { libsys, log_lines, .. } = &mut *state;
             libsys.flush_partials(log_lines);
@@ -39998,12 +40184,18 @@ fn call_libsys_fn_rest(
                         _ => None,
                     };
                     if let Some(mem) = mem {
-                        let mem = mem.borrow();
-                        mem.sync(core);
+                        let mut mem = mem.borrow_mut();
+                        mem.sync(core, &mut state.libsys);
+                        // A growing stream's
+                        // final buffer is the
+                        // caller's, never freed
+                        // here (owned is false).
                         if mem.owned {
+                            let buf = mem.buf_addr;
+                            drop(mem);
                             state
                                 .libsys
-                                .heap_free_block(mem.buf_addr);
+                                .heap_free_block(buf);
                         }
                     }
                     state.libsys.fds.remove(&fd);
@@ -40020,6 +40212,34 @@ fn call_libsys_fn_rest(
             };
             state.libsys.file_pushback.remove(&x[0]);
             state.libsys.file_eof.remove(&x[0]);
+            let mem = match state.libsys.fds.get(&fd) {
+                Some(Fd::Mem(mem)) => Some(Rc::clone(mem)),
+                _ => None,
+            };
+            if let Some(mem) = mem {
+                let mut mem = mem.borrow_mut();
+                // Seeking flushes a memory
+                // stream first, then moves;
+                // SEEK_END is the logical
+                // end, a negative result
+                // EINVAL.
+                mem.sync(core, &mut state.libsys);
+                let base = match x[2] as i32 {
+                    0 => 0,
+                    1 => mem.pos as i64,
+                    _ => mem.len as i64,
+                };
+                let next = base + x[1] as i64;
+                if next < 0 {
+                    drop(mem);
+                    state.libsys.set_errno(core, EINVAL);
+                    ret_i64(gate, -1);
+                } else {
+                    mem.pos = next as usize;
+                    ret(gate, 0);
+                }
+                return Ok(());
+            }
             match state.libsys.fds.get_mut(&fd) {
                 Some(Fd::File(file)) => {
                     let pos = match x[2] as i32 {
@@ -40030,29 +40250,6 @@ fn call_libsys_fn_rest(
                     match file.seek(pos) {
                         Ok(_) => ret(gate, 0),
                         Err(_) => ret_i64(gate, -1),
-                    }
-                }
-                Some(Fd::Mem(mem)) => {
-                    let mem = Rc::clone(mem);
-                    let mut mem = mem.borrow_mut();
-                    // Seeking flushes an
-                    // fmemopen stream first,
-                    // then moves; SEEK_END is
-                    // the logical end, a
-                    // negative result EINVAL.
-                    mem.sync(core);
-                    let base = match x[2] as i32 {
-                        0 => 0,
-                        1 => mem.pos as i64,
-                        _ => mem.len as i64,
-                    };
-                    let next = base + x[1] as i64;
-                    if next < 0 {
-                        state.libsys.set_errno(core, EINVAL);
-                        ret_i64(gate, -1);
-                    } else {
-                        mem.pos = next as usize;
-                        ret(gate, 0);
                     }
                 }
                 _ => ret(gate, 0),
@@ -41289,6 +41486,7 @@ fn call_libsys_fn_rest(
                 readable: first == Some('r') || plus,
                 writable: first != Some('r') || plus,
                 append: first == Some('a'),
+                grow: None,
             };
             let fd = state
                 .libsys
@@ -41689,7 +41887,8 @@ fn call_libsys_fn_rest(
                                 mem.pos = 0;
                             }
                         }
-                        mem.borrow().sync(core);
+                        mem.borrow_mut()
+                            .sync(core, &mut state.libsys);
                         state.libsys.file_pushback
                             .remove(&x[2]);
                         state.libsys.file_eof
@@ -41777,11 +41976,13 @@ fn call_libsys_fn_rest(
                 _ => None,
             };
             if let Some(mem) = mem {
-                let mem = mem.borrow();
-                mem.sync(core);
+                let mut mem = mem.borrow_mut();
+                mem.sync(core, &mut state.libsys);
                 if mem.owned {
+                    let buf = mem.buf_addr;
+                    drop(mem);
                     state.libsys
-                        .heap_free_block(mem.buf_addr);
+                        .heap_free_block(buf);
                 }
             }
             state.libsys.fds.remove(&old_fd);
@@ -54447,6 +54648,201 @@ fn call_libsys_fn_tail(
                 }
             }
             ret(gate, 0);
+        }
+        f::OPEN_MEMSTREAM | f::OPEN_WMEMSTREAM => {
+            // open_memstream(bufp, sizep)
+            // and open_wmemstream: a
+            // write-only growing memory
+            // stream (see MemFile::grow).
+            // *bufp/*sizep start NULL/0
+            // and update on fflush/
+            // fseek/fclose with a fresh
+            // heap buffer the caller
+            // frees; a NULL bufp or sizep
+            // is NULL/EINVAL. The wide
+            // form's size counts wchar_t
+            // units.
+            let wide = index == f::OPEN_WMEMSTREAM;
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 || x[1] == 0 {
+                state.libsys.set_errno(core, EINVAL);
+                ret(gate, 0);
+                return Ok(());
+            }
+            core.write_u64(x[0], 0);
+            core.write_u64(x[1], 0);
+            let mem = MemFile {
+                buf_addr: 0,
+                owned: false,
+                data: Vec::new(),
+                len: 0,
+                pos: 0,
+                readable: false,
+                writable: true,
+                append: false,
+                grow: Some((x[0], x[1], wide)),
+            };
+            let fd = state
+                .libsys
+                .alloc_fd(Fd::Mem(Rc::new(
+                    std::cell::RefCell::new(mem),
+                )));
+            let file = state.libsys.file_for_fd(core, fd);
+            ret(gate, file);
+        }
+        f::OPENAT_AUTHENTICATED_NP => {
+            // openat_authenticated_np(
+            // dirfd, path, flags, ...):
+            // openat for a file the
+            // kernel would authenticate
+            // against its code
+            // signature. The guest
+            // filesystem carries no
+            // signatures to check, so
+            // this is exactly openat and
+            // the authentication is a
+            // stated no-op, never a
+            // faked verification.
+            let path = read_cstr_lossy(core, x[1]);
+            let mut state = cell.borrow_mut();
+            let opened = at_guest_path(&state, x[0] as i32, &path)
+                .and_then(|guest| {
+                    open_guest_path(&mut state, &guest, x[2] as u32)
+                });
+            match opened {
+                Ok(fd) => {
+                    let flags = x[2] as i32;
+                    state.libsys.fd_flags.insert(
+                        fd,
+                        FdFlags {
+                            cloexec: flags & O_CLOEXEC != 0,
+                            clofork: flags & O_CLOFORK != 0,
+                            nonblock: flags & O_NONBLOCK != 0,
+                        },
+                    );
+                    ret_i64(gate, fd as i64);
+                }
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::OPENDEV => {
+            // opendev(path, oflags,
+            // dflags, realpath): open a
+            // device by name. A path
+            // with a slash opens as
+            // given; a bare name resolves
+            // under /dev, as BSD does.
+            // dflags (OPENDEV_PART and
+            // friends) have no partition
+            // namespace to consult here
+            // and are ignored, stated.
+            // A non-NULL realpath gets a
+            // heap copy of the resolved
+            // guest path, the caller's
+            // to free; failure is -1
+            // with open's errno and
+            // *realpath untouched.
+            let path = read_cstr_lossy(core, x[0]);
+            let guest = if path.contains('/') {
+                path.clone()
+            } else {
+                format!("/dev/{path}")
+            };
+            let mut state = cell.borrow_mut();
+            match open_guest_path(&mut state, &guest, x[1] as u32) {
+                Ok(fd) => {
+                    let flags = x[1] as i32;
+                    state.libsys.fd_flags.insert(
+                        fd,
+                        FdFlags {
+                            cloexec: flags & O_CLOEXEC != 0,
+                            clofork: flags & O_CLOFORK != 0,
+                            nonblock: flags & O_NONBLOCK != 0,
+                        },
+                    );
+                    if x[3] != 0 {
+                        let addr = state.libsys.heap_alloc(
+                            core, guest.len() as u64 + 1, 16);
+                        if addr != 0 {
+                            let mut bytes =
+                                guest.as_bytes().to_vec();
+                            bytes.push(0);
+                            put_bytes(core, addr, &bytes);
+                        }
+                        core.write_u64(x[3], addr);
+                    }
+                    ret_i64(gate, fd as i64);
+                }
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::OPENPTY => {
+            // openpty(amaster, aslave,
+            // name, termp, winp): a pty
+            // pair over one raw byte
+            // channel (see PtyChan). No
+            // line discipline runs: no
+            // echo, canonical editing or
+            // signal characters, and
+            // termp/winp are accepted
+            // and ignored, stated. name
+            // gets the synthetic slave
+            // path. A NULL amaster or
+            // aslave is -1/EFAULT.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 || x[1] == 0 {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            let chan = Rc::new(std::cell::RefCell::new(
+                PtyChan {
+                    queue: [
+                        std::collections::VecDeque::new(),
+                        std::collections::VecDeque::new(),
+                    ],
+                    holders: [1, 1],
+                },
+            ));
+            let master = state
+                .libsys
+                .alloc_fd(Fd::Pty(Rc::clone(&chan), 0));
+            let slave =
+                state.libsys.alloc_fd(Fd::Pty(chan, 1));
+            put_bytes(core, x[0], &master.to_le_bytes());
+            put_bytes(core, x[1], &slave.to_le_bytes());
+            if x[2] != 0 {
+                let name = format!("/dev/ttys{master:03}");
+                write_cstr(core, x[2], &name, 128);
+            }
+            ret(gate, 0);
+        }
+        f::OPENX_NP => {
+            // openx_np(path, flags,
+            // filesec): open with a file
+            // security object (ACL) to
+            // apply. The guest
+            // filesystem enforces no
+            // ACLs, so this is exactly
+            // open and the filesec is a
+            // stated no-op, never a
+            // faked ACL write.
+            let path = read_cstr_lossy(core, x[0]);
+            let mut state = cell.borrow_mut();
+            match open_guest_path(&mut state, &path, x[1] as u32) {
+                Ok(fd) => {
+                    let flags = x[1] as i32;
+                    state.libsys.fd_flags.insert(
+                        fd,
+                        FdFlags {
+                            cloexec: flags & O_CLOEXEC != 0,
+                            clofork: flags & O_CLOFORK != 0,
+                            nonblock: flags & O_NONBLOCK != 0,
+                        },
+                    );
+                    ret_i64(gate, fd as i64);
+                }
+                Err(e) => fail(core, &mut state, gate, e),
+            }
         }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
@@ -92384,7 +92780,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::OPENX_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -92682,7 +93078,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::OPENX_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -93094,7 +93490,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::OPENX_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -93631,7 +94027,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::OPENX_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94001,7 +94397,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::OPENX_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -98472,7 +98868,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::OPENX_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -100315,7 +100711,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::OPENX_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -100675,7 +101071,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::OPENX_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101090,7 +101486,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::OPENX_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101211,7 +101607,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::OPENX_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101309,7 +101705,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::OPENX_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101494,7 +101890,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::OPENX_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101618,7 +102014,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::OPENX_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101740,7 +102136,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::OPENX_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101873,7 +102269,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::OPENX_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102535,7 +102931,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::OPENX_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103093,7 +103489,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::OPENX_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103201,7 +103597,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::OPENX_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103297,7 +103693,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::OPENX_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103461,7 +103857,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::OPENX_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103770,7 +104166,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::OPENX_NP);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -103949,7 +104345,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::OPENX_NP);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -104109,7 +104505,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::OPENX_NP);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -104237,7 +104633,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::OPENX_NP);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -104348,7 +104744,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::OPENX_NP);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -104505,7 +104901,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::OPENX_NP);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -104636,6 +105032,215 @@ mod tests {
         assert_eq!(call(&mut core,
             f::OBJECT_GET_IVAR,
             [obj, slot, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+    #[test]
+    fn open_memstream_open_wmemstream_openat_authenticated_np_opendev_openpty_openx_np_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_open_memstream", f::OPEN_MEMSTREAM),
+            ("_open_wmemstream", f::OPEN_WMEMSTREAM),
+            ("_openat_authenticated_np",
+             f::OPENAT_AUTHENTICATED_NP),
+            ("_opendev", f::OPENDEV),
+            ("_openpty", f::OPENPTY),
+            ("_openx_np", f::OPENX_NP),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::OPENX_NP);
+        // Already wired between them,
+        // skipped here.
+        for symbol in ["_open", "_open_dprotected_np",
+                       "_openat", "_openat_dprotected_np",
+                       "_opendir", "_openlog"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // open_memstream: grows, fflush
+        // and fclose hand back the
+        // buffer and size, and the
+        // final buffer outlives fclose.
+        let bufp = core.data_alloc(8, 8);
+        let sizep = core.data_alloc(8, 8);
+        let stream = call(&mut core, f::OPEN_MEMSTREAM,
+            [bufp, sizep, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(stream, 0);
+        assert_eq!(core.read_u64(bufp).unwrap(), 0);
+        assert_eq!(core.read_u64(sizep).unwrap(), 0);
+        let hello = write_cstr(&mut core, "hello");
+        assert_eq!(call(&mut core, f::FWRITE,
+            [hello, 1, 5, stream, 0, 0, 0, 0, 0]), 5);
+        assert_eq!(call(&mut core, f::FFLUSH,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(sizep).unwrap(), 5);
+        let buf = core.read_u64(bufp).unwrap();
+        assert_ne!(buf, 0);
+        assert_eq!(guest_bytes(&core, buf, 6), b"hello\0");
+        let world = write_cstr(&mut core, " world");
+        assert_eq!(call(&mut core, f::FWRITE,
+            [world, 1, 6, stream, 0, 0, 0, 0, 0]), 6);
+        assert_eq!(call(&mut core, f::FCLOSE,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(sizep).unwrap(), 11);
+        let buf = core.read_u64(bufp).unwrap();
+        assert_eq!(guest_bytes(&core, buf, 12),
+                   b"hello world\0");
+        // NULL bufp or sizep is EINVAL.
+        assert_eq!(call(&mut core, f::OPEN_MEMSTREAM,
+            [0, sizep, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::OPEN_WMEMSTREAM,
+            [bufp, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        // open_wmemstream: size counts
+        // wchar_t units, terminator
+        // included in the buffer only.
+        let stream = call(&mut core, f::OPEN_WMEMSTREAM,
+            [bufp, sizep, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(stream, 0);
+        assert_eq!(call(&mut core, f::FPUTWC,
+            [0xe9, stream, 0, 0, 0, 0, 0, 0, 0]), 0xe9);
+        let ex = write_cstr(&mut core, "x");
+        assert_eq!(call(&mut core, f::FWRITE,
+            [ex, 1, 1, stream, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, f::FCLOSE,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(sizep).unwrap(), 2);
+        let buf = core.read_u64(bufp).unwrap();
+        let raw = guest_bytes(&core, buf, 12);
+        let units: Vec<u32> = raw.chunks_exact(4)
+            .map(|c| u32::from_le_bytes(
+                c.try_into().unwrap()))
+            .collect();
+        assert_eq!(units, vec![0xe9, b'x' as u32, 0]);
+        // A real guest file the three
+        // open spellings read back.
+        // O_RDWR|O_CREAT|O_TRUNC.
+        let path = write_cstr(
+            &mut core, "/tmp/openx-probe-2433.txt");
+        let fd = call(&mut core, f::OPEN,
+            [path, 2 | 0x200 | 0x400, 0o644,
+             0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 3, "fd {fd}");
+        let data = write_cstr(&mut core, "data");
+        assert_eq!(call(&mut core, f::WRITE,
+            [fd as u64, data, 4, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core, f::CLOSE,
+            [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let out = core.data_alloc(16, 8);
+        // openx_np: filesec ignored,
+        // plain open underneath.
+        let fd = call(&mut core, f::OPENX_NP,
+            [path, 0, 0xdead, 0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 3, "fd {fd}");
+        assert_eq!(call(&mut core, f::READ,
+            [fd as u64, out, 4, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(guest_bytes(&core, out, 4), b"data");
+        assert_eq!(call(&mut core, f::CLOSE,
+            [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // openat_authenticated_np at
+        // AT_FDCWD (-2): same bytes.
+        let fd = call(&mut core,
+            f::OPENAT_AUTHENTICATED_NP,
+            [(-2i64) as u64, path, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 3, "fd {fd}");
+        assert_eq!(call(&mut core, f::READ,
+            [fd as u64, out, 4, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(guest_bytes(&core, out, 4), b"data");
+        assert_eq!(call(&mut core, f::CLOSE,
+            [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // opendev with a slash opens as
+        // given and reports realpath.
+        let realp = core.data_alloc(8, 8);
+        core.write_u64(realp, 0);
+        let fd = call(&mut core, f::OPENDEV,
+            [path, 0, 0, realp, 0, 0, 0, 0, 0]);
+        assert!(fd >= 3, "fd {fd}");
+        let real = core.read_u64(realp).unwrap();
+        assert_ne!(real, 0);
+        assert_eq!(read_cstr_lossy(&core, real),
+                   "/tmp/openx-probe-2433.txt");
+        assert_eq!(call(&mut core, f::CLOSE,
+            [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // opendev bare name resolves
+        // under /dev: a missing device
+        // is ENOENT, realpath untouched.
+        core.write_u64(realp, 0x1234);
+        let missing = write_cstr(&mut core, "nope-2433");
+        assert_eq!(call(&mut core, f::OPENDEV,
+            [missing, 0, 0, realp, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOENT);
+        assert_eq!(core.read_u64(realp).unwrap(), 0x1234);
+        assert_eq!(call(&mut core, f::UNLINK,
+            [path, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // openpty: bytes cross both
+        // ways verbatim; after the
+        // slave closes a master write
+        // is EIO and a drained master
+        // read is EOF.
+        let masterp = core.data_alloc(8, 8);
+        let slavep = core.data_alloc(8, 8);
+        let namep = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::OPENPTY,
+            [masterp, slavep, namep, 0, 0, 0, 0, 0, 0]),
+            0);
+        let master = core.read_u64(masterp).unwrap() as i64;
+        let slave = core.read_u64(slavep).unwrap() as i64;
+        assert!(master >= 3 && slave >= 3
+                && master != slave,
+                "{master} {slave}");
+        assert!(read_cstr_lossy(&core, namep)
+                .starts_with("/dev/ttys"));
+        let ping = write_cstr(&mut core, "ping");
+        assert_eq!(call(&mut core, f::WRITE,
+            [master as u64, ping, 4, 0, 0, 0, 0, 0, 0]),
+            4);
+        assert_eq!(call(&mut core, f::READ,
+            [slave as u64, out, 4, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(guest_bytes(&core, out, 4), b"ping");
+        let pong = write_cstr(&mut core, "pong");
+        assert_eq!(call(&mut core, f::WRITE,
+            [slave as u64, pong, 4, 0, 0, 0, 0, 0, 0]),
+            4);
+        assert_eq!(call(&mut core, f::READ,
+            [master as u64, out, 4, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(guest_bytes(&core, out, 4), b"pong");
+        assert_eq!(call(&mut core, f::CLOSE,
+            [slave as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::WRITE,
+            [master as u64, ping, 4, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EIO);
+        assert_eq!(call(&mut core, f::READ,
+            [master as u64, out, 4, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::CLOSE,
+            [master as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // NULL amaster is EFAULT.
+        assert_eq!(call(&mut core, f::OPENPTY,
+            [0, slavep, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
     }
 
 }
