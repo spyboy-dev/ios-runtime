@@ -26101,3 +26101,72 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         @"<UIViewReservedRegion: active=%d>", _active];
 }
 @end
+
+@implementation UIViewReservedRegionIdentifier
+// Opaque identifier held by
+// identity; no reserved region
+// faked.
+- (id)init {
+    return [super init];
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)copy {
+    return [[UIViewReservedRegionIdentifier alloc] init];
+}
+- (NSString *)description {
+    return @"<UIViewReservedRegionIdentifier>";
+}
+@end
+
+@implementation UIViewReservedRegionKind
+// Division and occlusion kinds
+// held real; no reserved region
+// faked.
++ (id)divisionRegionKind {
+    UIViewReservedRegionKind *kind =
+        [[UIViewReservedRegionKind alloc] init];
+    kind->_kind = 1;
+    return kind;
+}
++ (id)occlusionRegionKind {
+    UIViewReservedRegionKind *kind =
+        [[UIViewReservedRegionKind alloc] init];
+    kind->_kind = 2;
+    return kind;
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _kind = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)copy {
+    UIViewReservedRegionKind *fresh =
+        [[UIViewReservedRegionKind alloc] init];
+    fresh->_kind = _kind;
+    return fresh;
+}
+- (BOOL)isEqual:(id)other {
+    if (other == self) return YES;
+    if (![other isKindOfClass:
+            [UIViewReservedRegionKind class]]) {
+        return NO;
+    }
+    return ((UIViewReservedRegionKind *)other)->_kind == _kind;
+}
+- (NSUInteger)hash {
+    return (NSUInteger)(_kind + 1);
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIViewReservedRegionKind: kind=%ld>", (long)_kind];
+}
+@end

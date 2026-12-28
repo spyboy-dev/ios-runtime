@@ -3935,6 +3935,8 @@ impl UIKitRuntime {
             ("UIViewConfigurationState", Some("NSObject")),
             ("UIViewLayoutRegion", Some("NSObject")),
             ("UIViewReservedRegion", Some("NSObject")),
+            ("UIViewReservedRegionIdentifier", Some("NSObject")),
+            ("UIViewReservedRegionKind", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19351,6 +19353,95 @@ mod tests {
     }
 
 
+
+
+    #[test]
+    fn view_reserved_region_identifier_and_kind_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let identifier = "UIViewReservedRegionIdentifier";
+        let kind = "UIViewReservedRegionKind";
+
+        let a = rt.alloc_aux(identifier);
+        rt.setup_aux_state(a, identifier);
+        send(&mut rt, identifier, "init", a, &[]);
+        match send(&mut rt, identifier, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIViewReservedRegionIdentifier"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let acopy = obj(send(&mut rt, identifier, "copy", a, &[]));
+        assert_ne!(acopy, a);
+        assert_eq!(send(&mut rt, identifier, "isEqual:", a,
+            &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, identifier, "isEqual:", a,
+            &[DispatchArg::Object(acopy)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, identifier, "isEqual:", a,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, identifier, "hash", a, &[]),
+            DispatchValue::Int(a));
+        send(&mut rt, identifier, "initWithCoder:", acopy,
+            &[DispatchArg::Object(0)]);
+        match send(&mut rt, identifier, "description", acopy, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIViewReservedRegionIdentifier"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+
+        let b = rt.alloc_aux(kind);
+        rt.setup_aux_state(b, kind);
+        send(&mut rt, kind, "init", b, &[]);
+        match send(&mut rt, kind, "description", b, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIViewReservedRegionKind")
+                && d.contains("kind=0"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let division = obj(rt.dispatch_class(kind,
+            "divisionRegionKind", &[]).unwrap());
+        let division2 = obj(rt.dispatch_class(kind,
+            "divisionRegionKind", &[]).unwrap());
+        let occlusion = obj(rt.dispatch_class(kind,
+            "occlusionRegionKind", &[]).unwrap());
+        assert_ne!(division, division2);
+        assert_ne!(division, occlusion);
+        match send(&mut rt, kind, "description", division, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("kind=1"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        match send(&mut rt, kind, "description", occlusion, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("kind=2"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert_eq!(send(&mut rt, kind, "isEqual:", division,
+            &[DispatchArg::Object(division2)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, kind, "isEqual:", division,
+            &[DispatchArg::Object(occlusion)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, kind, "isEqual:", division,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, kind, "hash", division, &[]),
+            send(&mut rt, kind, "hash", division2, &[]));
+        assert_ne!(send(&mut rt, kind, "hash", division, &[]),
+            send(&mut rt, kind, "hash", occlusion, &[]));
+        let bcopy = obj(send(&mut rt, kind, "copy", occlusion, &[]));
+        assert_ne!(bcopy, occlusion);
+        assert_eq!(send(&mut rt, kind, "isEqual:", bcopy,
+            &[DispatchArg::Object(occlusion)]), DispatchValue::Int(1));
+        send(&mut rt, kind, "initWithCoder:", bcopy,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, kind, "isEqual:", bcopy,
+            &[DispatchArg::Object(b)]), DispatchValue::Int(1));
+        assert!(rt.dispatch_value(identifier, "divisionRegionKind", a, &[]).is_err());
+        assert!(rt.dispatch_value(kind, "occlusionRegionKind", b, &[]).is_err());
+    }
 
     #[test]
     fn view_layout_region_and_reserved_region_hold_real_values() {

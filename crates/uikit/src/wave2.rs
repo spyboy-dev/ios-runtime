@@ -434,6 +434,8 @@ pub struct Wave2State {
     pub view_configuration_states: HashMap<u64, ViewConfigurationStateState>,
     pub view_layout_regions: HashMap<u64, ViewLayoutRegionState>,
     pub view_reserved_regions: HashMap<u64, ViewReservedRegionState>,
+    pub view_reserved_region_identifiers: HashMap<u64, ViewReservedRegionIdentifierState>,
+    pub view_reserved_region_kinds: HashMap<u64, ViewReservedRegionKindState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -5153,6 +5155,24 @@ pub struct ViewReservedRegionState {
     pub frame: CGRect,
     pub margins: (f64, f64, f64, f64),
     pub active: bool,
+}
+
+/// A UIViewReservedRegionIdentifier
+/// (gate widening 376).
+/// Opaque identifier held by
+/// identity; no reserved region
+/// faked.
+#[derive(Debug, Clone, Default)]
+pub struct ViewReservedRegionIdentifierState {}
+
+/// A UIViewReservedRegionKind
+/// (gate widening 377).
+/// Division and occlusion kinds
+/// held real; no reserved region
+/// faked.
+#[derive(Debug, Clone, Default)]
+pub struct ViewReservedRegionKindState {
+    pub kind: i64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -11007,6 +11027,10 @@ impl UIKitRuntime {
             Some("UIViewLayoutRegion")
         } else if w.view_reserved_regions.contains_key(&handle) {
             Some("UIViewReservedRegion")
+        } else if w.view_reserved_region_identifiers.contains_key(&handle) {
+            Some("UIViewReservedRegionIdentifier")
+        } else if w.view_reserved_region_kinds.contains_key(&handle) {
+            Some("UIViewReservedRegionKind")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

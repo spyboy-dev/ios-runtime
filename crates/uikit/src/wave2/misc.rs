@@ -18462,6 +18462,64 @@ fn view_reserved_region_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &
     Some(Ok(result))
 }
 
+fn view_reserved_region_identifier_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 376.
+    // Opaque identifier held by
+    // identity; no reserved region
+    // faked.
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.view_reserved_region_identifiers.insert(handle,
+                ViewReservedRegionIdentifierState::default());
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIViewReservedRegionIdentifier");
+            rt.wave2.view_reserved_region_identifiers.insert(fresh_handle,
+                ViewReservedRegionIdentifierState::default());
+            DispatchValue::Object(fresh_handle)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(
+            "<UIViewReservedRegionIdentifier>".to_string()),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn view_reserved_region_kind_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 377.
+    // Division and occlusion kinds
+    // held real; no reserved region
+    // faked.
+    let state = rt.wave2.view_reserved_region_kinds.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.view_reserved_region_kinds.insert(handle,
+                ViewReservedRegionKindState::default());
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIViewReservedRegionKind");
+            rt.wave2.view_reserved_region_kinds.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "isEqual:" => {
+            let other = object_arg(args, 0);
+            let equal = other == handle
+                || rt.wave2.view_reserved_region_kinds.get(&other)
+                    .is_some_and(|o| o.kind == state.kind);
+            dv_int(i64::from(equal))
+        }
+        "hash" => DispatchValue::Int((state.kind + 1) as u64),
+        "description" => DispatchValue::Text(format!(
+            "<UIViewReservedRegionKind: kind={}>", state.kind)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -21024,6 +21082,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(ViewReservedRegionState::default);
     }
+    if rt.class_inherits(class_name, "UIViewReservedRegionIdentifier") {
+        rt.wave2
+            .view_reserved_region_identifiers
+            .entry(handle)
+            .or_insert_with(ViewReservedRegionIdentifierState::default);
+    }
+    if rt.class_inherits(class_name, "UIViewReservedRegionKind") {
+        rt.wave2
+            .view_reserved_region_kinds
+            .entry(handle)
+            .or_insert_with(ViewReservedRegionKindState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -21416,6 +21486,18 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
                 ViewLayoutRegionState { kind: 4,
                     corner_adaptation: int_arg(args, 0),
                     ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        ("UIViewReservedRegionKind", "divisionRegionKind") => {
+            let handle = rt.alloc_aux("UIViewReservedRegionKind");
+            rt.wave2.view_reserved_region_kinds.insert(handle,
+                ViewReservedRegionKindState { kind: 1 });
+            DispatchValue::Object(handle)
+        }
+        ("UIViewReservedRegionKind", "occlusionRegionKind") => {
+            let handle = rt.alloc_aux("UIViewReservedRegionKind");
+            rt.wave2.view_reserved_region_kinds.insert(handle,
+                ViewReservedRegionKindState { kind: 2 });
             DispatchValue::Object(handle)
         }
         ("UIUpdateInfo", "currentFor:") => {
@@ -23462,6 +23544,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.view_reserved_region_identifiers.contains_key(&object) {
+        if let Some(result) = view_reserved_region_identifier_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.view_reserved_region_kinds.contains_key(&object) {
+        if let Some(result) = view_reserved_region_kind_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -24021,6 +24113,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.view_reserved_regions.contains_key(&object) {
         return view_reserved_region_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.view_reserved_region_identifiers.contains_key(&object) {
+        return view_reserved_region_identifier_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.view_reserved_region_kinds.contains_key(&object) {
+        return view_reserved_region_kind_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -28125,6 +28223,24 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("margins", "{UIEdgeInsets=dddd}@:"),
             ("active", "B@:"),
             ("isActive", "B@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIViewReservedRegionIdentifier" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIViewReservedRegionKind" => vec![
+            ("divisionRegionKind", "@@:"),
+            ("occlusionRegionKind", "@@:"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("copy", "@@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

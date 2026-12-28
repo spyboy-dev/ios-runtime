@@ -8360,6 +8360,27 @@ typedef struct {
 - (NSString *)description;
 @end
 
+@interface UIViewReservedRegionIdentifier : NSObject
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIViewReservedRegionKind : NSObject {
+@public
+    NSInteger _kind;
+}
++ (id)divisionRegionKind;
++ (id)occlusionRegionKind;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)copy;
+- (BOOL)isEqual:(id)other;
+- (NSUInteger)hash;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
