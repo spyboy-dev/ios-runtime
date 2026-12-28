@@ -6622,7 +6622,29 @@ pub mod libsys_fn {
     pub const PROCESSOR_SET_STACK_USAGE: u32 = 2490;
     pub const PROCESSOR_SET_STATISTICS: u32 = 2491;
     pub const PROCESSOR_SET_TASKS_WITH_FLAVOR: u32 = 2492;
-    pub const LAST: u32 = 2492;
+    // Next named family in registry
+    // order past
+    // processor_set_tasks_with_flavor,
+    // re-verified registry-only and
+    // unwired: processor_start, profil,
+    // property_copyAttributeList,
+    // property_copyAttributeValue,
+    // property_getAttributes,
+    // property_getName (the property_*
+    // four are not wired in
+    // objc-runtime either, checked;
+    // processor_set_threads and the
+    // protocol_*/psignal entries after
+    // them are already wired, skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const PROCESSOR_START: u32 = 2493;
+    pub const PROFIL: u32 = 2494;
+    pub const PROPERTY_COPY_ATTRIBUTE_LIST: u32 = 2495;
+    pub const PROPERTY_COPY_ATTRIBUTE_VALUE: u32 = 2496;
+    pub const PROPERTY_GET_ATTRIBUTES: u32 = 2497;
+    pub const PROPERTY_GET_NAME: u32 = 2498;
+    pub const LAST: u32 = 2498;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8472,6 +8494,15 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::PROCESSOR_SET_STATISTICS,
         "_processor_set_tasks_with_flavor" =>
             f::PROCESSOR_SET_TASKS_WITH_FLAVOR,
+        "_processor_start" => f::PROCESSOR_START,
+        "_profil" => f::PROFIL,
+        "_property_copyAttributeList" =>
+            f::PROPERTY_COPY_ATTRIBUTE_LIST,
+        "_property_copyAttributeValue" =>
+            f::PROPERTY_COPY_ATTRIBUTE_VALUE,
+        "_property_getAttributes" =>
+            f::PROPERTY_GET_ATTRIBUTES,
+        "_property_getName" => f::PROPERTY_GET_NAME,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
