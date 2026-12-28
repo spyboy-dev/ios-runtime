@@ -6191,7 +6191,25 @@ pub mod libsys_fn {
     pub const NOTIFY_REGISTER_CHECK: u32 = 2358;
     pub const NOTIFY_REGISTER_DISPATCH: u32 = 2359;
     pub const NOTIFY_REGISTER_FILE_DESCRIPTOR: u32 = 2360;
-    pub const LAST: u32 = 2360;
+        // Next named family in registry
+    // order past
+    // notify_register_file_descriptor,
+    // re-verified registry-only and
+    // unwired (nrand48/ntohl/ntohs
+    // already wired, skipped):
+    // notify_register_mach_port,
+    // notify_register_signal,
+    // notify_resume, notify_set_state,
+    // notify_suspend, ntp_adjtime.
+    // Handlers follow next; nothing
+    // faked.
+    pub const NOTIFY_REGISTER_MACH_PORT: u32 = 2361;
+    pub const NOTIFY_REGISTER_SIGNAL: u32 = 2362;
+    pub const NOTIFY_RESUME: u32 = 2363;
+    pub const NOTIFY_SET_STATE: u32 = 2364;
+    pub const NOTIFY_SUSPEND: u32 = 2365;
+    pub const NTP_ADJTIME: u32 = 2366;
+    pub const LAST: u32 = 2366;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7905,6 +7923,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_notify_register_check" => f::NOTIFY_REGISTER_CHECK,
         "_notify_register_dispatch" => f::NOTIFY_REGISTER_DISPATCH,
         "_notify_register_file_descriptor" => f::NOTIFY_REGISTER_FILE_DESCRIPTOR,
+        "_notify_register_mach_port" => f::NOTIFY_REGISTER_MACH_PORT,
+        "_notify_register_signal" => f::NOTIFY_REGISTER_SIGNAL,
+        "_notify_resume" => f::NOTIFY_RESUME,
+        "_notify_set_state" => f::NOTIFY_SET_STATE,
+        "_notify_suspend" => f::NOTIFY_SUSPEND,
+        "_ntp_adjtime" => f::NTP_ADJTIME,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
