@@ -788,3 +788,33 @@
         @"<ARVideoFormat: framesPerSecond=%ld>", _framesPerSecond];
 }
 @end
+
+@implementation ARWorldMap
+// Handles/vectors held real. No map captured.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _anchors = nil;
+        _center.x = 0; _center.y = 0; _center.z = 0;
+        _extent.x = 0; _extent.y = 0; _extent.z = 0;
+        _rawFeaturePoints = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)anchors { return _anchors; }
+- (void)setAnchors:(id)value { _anchors = value; }
+- (ARFloat3)center { return _center; }
+- (void)setCenter:(ARFloat3)value { _center = value; }
+- (ARFloat3)extent { return _extent; }
+- (void)setExtent:(ARFloat3)value { _extent = value; }
+- (id)rawFeaturePoints { return _rawFeaturePoints; }
+- (void)setRawFeaturePoints:(id)value { _rawFeaturePoints = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARWorldMap: anchors=%@>", _anchors];
+}
+@end

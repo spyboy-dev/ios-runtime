@@ -514,4 +514,24 @@ typedef struct ARSize {
 - (NSString *)description;
 @end
 
+@interface ARWorldMap : NSObject {
+@public
+    id _anchors;
+    ARFloat3 _center;
+    ARFloat3 _extent;
+    id _rawFeaturePoints;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)anchors;
+- (void)setAnchors:(id)value;
+- (ARFloat3)center;
+- (void)setCenter:(ARFloat3)value;
+- (ARFloat3)extent;
+- (void)setExtent:(ARFloat3)value;
+- (id)rawFeaturePoints;
+- (void)setRawFeaturePoints:(id)value;
+- (NSString *)description;
+@end
+
 #endif

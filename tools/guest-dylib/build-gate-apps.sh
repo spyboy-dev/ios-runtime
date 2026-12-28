@@ -27,6 +27,7 @@ mkdir -p "$WORK/stub-libs/GuestFoundation.framework" \
   "$WORK/stub-libs/iAd.framework" \
   "$WORK/stub-libs/os.framework" \
   "$WORK/stub-libs/ARKit.framework" \
+  "$WORK/stub-libs/AVFAudio.framework" \
   "$WORK/stub-libs/CoreFoundation.framework" \
   "$WORK/stub-libs/Foundation.framework"
 cp "$DIR/stub-libs/GuestFoundation.tbd" "$WORK/stub-libs/GuestFoundation.framework/GuestFoundation.tbd"
@@ -43,6 +44,7 @@ cp "$DIR/stub-libs/XCTest.tbd" "$WORK/stub-libs/XCTest.framework/XCTest.tbd"
 cp "$DIR/stub-libs/iAd.tbd" "$WORK/stub-libs/iAd.framework/iAd.tbd"
 cp "$DIR/stub-libs/os.tbd" "$WORK/stub-libs/os.framework/os.tbd"
 cp "$DIR/stub-libs/ARKit.tbd" "$WORK/stub-libs/ARKit.framework/ARKit.tbd"
+cp "$DIR/stub-libs/AVFAudio.tbd" "$WORK/stub-libs/AVFAudio.framework/AVFAudio.tbd"
 cp "$DIR/../build-calculator/stub-libs/CoreFoundation.tbd" "$WORK/stub-libs/CoreFoundation.framework/CoreFoundation.tbd"
 cp "$DIR/../build-calculator/stub-libs/Foundation.tbd" "$WORK/stub-libs/Foundation.framework/Foundation.tbd"
 if ! grep -q "OBJC_CLASS_\$_NSURLRequest," "$WORK/stub-libs/Foundation.framework/Foundation.tbd"; then
@@ -895,3 +897,5 @@ build_one arskeleton GateARSkeletonApp com.example.gate.arskeleton arm64 "-frame
 build_one arskeletondefinition GateARSkeletonDefinitionApp com.example.gate.arskeletondefinition arm64 "-framework ARKit"
 build_one artrackedraycast GateARTrackedRaycastApp com.example.gate.artrackedraycast arm64 "-framework ARKit"
 build_one arvideoformat GateARVideoFormatApp com.example.gate.arvideoformat arm64 "-framework ARKit"
+build_one arworldmap GateARWorldMapApp com.example.gate.arworldmap arm64 "-framework ARKit"
+build_one avaudioapplication GateAVAudioApplicationApp com.example.gate.avaudioapplication arm64 "-framework AVFAudio"

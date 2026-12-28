@@ -23,6 +23,7 @@ pub mod visionkit;
 pub mod xctest;
 pub mod iad_os;
 pub mod arkit;
+pub mod avfaudio;
 
 pub use adsupport::IdentifierManager;
 pub use localauth::{AuthContext, AuthPolicy};
@@ -92,7 +93,8 @@ pub use xctest::{
     XCTStorageMetric, XCTestRun,
 };
 pub use iad_os::{ADClient, OSLog, OSObject};
-pub use arkit::{ARAnchor, ARBody2D, ARCamera, ARCollaborationData, ARConfiguration, ARDepthData, ARFaceGeometry, ARFrame, ARGeoTrackingStatus, ARGeometryElement, ARGeometrySource, ARHitTestResult, ARLightEstimate, ARMatteGenerator, ARMeshGeometry, ARPlaneExtent, ARPlaneGeometry, ARPointCloud, ARQuickLookPreviewItem, ARRaycastQuery, ARRaycastResult, ARReferenceImage, ARReferenceObject, ARSession, ARSkeleton, ARSkeletonDefinition, ARTrackedRaycast, ARVideoFormat};
+pub use arkit::{ARAnchor, ARBody2D, ARCamera, ARCollaborationData, ARConfiguration, ARDepthData, ARFaceGeometry, ARFrame, ARGeoTrackingStatus, ARGeometryElement, ARGeometrySource, ARHitTestResult, ARLightEstimate, ARMatteGenerator, ARMeshGeometry, ARPlaneExtent, ARPlaneGeometry, ARPointCloud, ARQuickLookPreviewItem, ARRaycastQuery, ARRaycastResult, ARReferenceImage, ARReferenceObject, ARSession, ARSkeleton, ARSkeletonDefinition, ARTrackedRaycast, ARVideoFormat, ARWorldMap};
+pub use avfaudio::AVAudioApplication;
 pub use video_subscriber::{
     VSUserAccountManager,
     VSSubscriptionRegistrationCenter, VSUserAccount,

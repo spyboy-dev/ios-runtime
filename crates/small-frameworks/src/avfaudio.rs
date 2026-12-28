@@ -1,0 +1,66 @@
+//! AVFAudio: audio application state held real as set. No
+//! microphone permission is requested and no audio is recorded.
+
+/// An `AVAudioApplication`: record/microphone-injection
+/// permission values and input-muted flag held real as set.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioApplication {
+    record_permission: i64,
+    input_muted: bool,
+    microphone_injection_permission: i64,
+}
+
+impl AVAudioApplication {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_record_permission(&mut self, value: i64) { self.record_permission = value; }
+    pub fn record_permission(&self) -> i64 { self.record_permission }
+    pub fn set_input_muted(&mut self, value: bool) { self.input_muted = value; }
+    pub fn input_muted(&self) -> bool { self.input_muted }
+    pub fn is_input_muted(&self) -> bool { self.input_muted }
+    pub fn set_microphone_injection_permission(&mut self, value: i64) {
+        self.microphone_injection_permission = value;
+    }
+    pub fn microphone_injection_permission(&self) -> i64 {
+        self.microphone_injection_permission
+    }
+    pub fn description(&self) -> String {
+        format!("<AVAudioApplication: record_permission={}>", self.record_permission)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::arkit::ARWorldMap;
+
+    #[test]
+    fn world_map_and_audio_application_hold_real_values() {
+        let mut subject = ARWorldMap::new();
+        assert_eq!(subject.anchors(), 0);
+        assert_eq!(subject.center(), [0.0; 3]);
+        assert_eq!(subject.extent(), [0.0; 3]);
+        assert_eq!(subject.raw_feature_points(), 0);
+        subject.set_anchors(11);
+        assert_eq!(subject.anchors(), 11);
+        subject.set_center([1.0, 2.0, 3.0]);
+        assert_eq!(subject.center(), [1.0, 2.0, 3.0]);
+        subject.set_extent([1.0, 2.0, 3.0]);
+        assert_eq!(subject.extent(), [1.0, 2.0, 3.0]);
+        subject.set_raw_feature_points(21);
+        assert_eq!(subject.raw_feature_points(), 21);
+        assert!(subject.description().contains("ARWorldMap"));
+
+        let mut other = AVAudioApplication::new();
+        assert_eq!(other.record_permission(), 0);
+        assert!(!other.input_muted());
+        assert_eq!(other.microphone_injection_permission(), 0);
+        other.set_record_permission(7);
+        assert_eq!(other.record_permission(), 7);
+        other.set_input_muted(true);
+        assert!(other.input_muted());
+        assert!(other.is_input_muted());
+        other.set_microphone_injection_permission(7);
+        assert_eq!(other.microphone_injection_permission(), 7);
+        assert!(other.description().contains("AVAudioApplication"));
+    }
+}

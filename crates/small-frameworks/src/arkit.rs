@@ -761,6 +761,33 @@ impl ARVideoFormat {
     }
 }
 
+
+/// An `ARWorldMap`: anchors/raw-feature-points handles and
+/// center/extent vectors held real as set. No world map is
+/// captured, saved or relocalized.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ARWorldMap {
+    anchors: u64,
+    center: [f32; 3],
+    extent: [f32; 3],
+    raw_feature_points: u64,
+}
+
+impl ARWorldMap {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_anchors(&mut self, value: u64) { self.anchors = value; }
+    pub fn anchors(&self) -> u64 { self.anchors }
+    pub fn set_center(&mut self, value: [f32; 3]) { self.center = value; }
+    pub fn center(&self) -> [f32; 3] { self.center }
+    pub fn set_extent(&mut self, value: [f32; 3]) { self.extent = value; }
+    pub fn extent(&self) -> [f32; 3] { self.extent }
+    pub fn set_raw_feature_points(&mut self, value: u64) { self.raw_feature_points = value; }
+    pub fn raw_feature_points(&self) -> u64 { self.raw_feature_points }
+    pub fn description(&self) -> String {
+        format!("<ARWorldMap: anchors={}>", self.anchors)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
