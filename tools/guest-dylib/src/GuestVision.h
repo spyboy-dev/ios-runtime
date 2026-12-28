@@ -1,0 +1,120 @@
+// GuestVision: the guest Vision dylib.
+// VNCircle implemented in guest code (GuestVision.m),
+// shipping as a real arm64 Mach-O dylib in the guest
+// system image at
+// /System/Library/Frameworks/Vision.framework, so
+// guest apps bind their imports into guest code under
+// its true framework origin, never UIKit.
+//
+// Center and diameter held real; point containment
+// answered from that geometry. No image analysis is
+// performed.
+#ifndef GUEST_VISION_H
+#define GUEST_VISION_H
+
+#import "GuestFoundation.h"
+
+@interface VNCircle : NSObject {
+@public
+    double _centerX;
+    double _centerY;
+    double _diameter;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithCenterX:(double)x
+              centerY:(double)y
+             diameter:(double)diameter;
+- (double)centerX;
+- (double)centerY;
+- (double)diameter;
+- (BOOL)containsPointX:(double)x y:(double)y;
+- (NSString *)description;
+@end
+
+@interface VNContour : NSObject {
+@public
+    NSUInteger _pointCount;
+    NSUInteger _childContourCount;
+    double _aspectRatio;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)pointCount;
+- (void)setPointCount:(NSUInteger)count;
+- (NSUInteger)childContourCount;
+- (void)setChildContourCount:(NSUInteger)count;
+- (double)aspectRatio;
+- (void)setAspectRatio:(double)ratio;
+- (id)childContours;
+- (id)normalizedPoints;
+- (NSString *)description;
+@end
+
+@interface VNCoreMLModel : NSObject {
+@public
+    NSString *_inputImageFeatureName;
+    id _featureProvider;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)inputImageFeatureName;
+- (void)setInputImageFeatureName:(NSString *)name;
+- (id)featureProvider;
+- (void)setFeatureProvider:(id)provider;
+- (NSString *)description;
+@end
+
+@interface VNFaceLandmarkRegion : NSObject {
+@public
+    NSUInteger _pointCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)pointCount;
+- (void)setPointCount:(NSUInteger)count;
+- (NSString *)description;
+@end
+
+@interface VNFaceLandmarks : NSObject {
+@public
+    double _confidence;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)confidence;
+- (void)setConfidence:(double)confidence;
+- (NSString *)description;
+@end
+
+@interface VNGeometryUtils : NSObject {
+@public
+    double _width;
+    double _height;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)width;
+- (void)setWidth:(double)width;
+- (double)height;
+- (void)setHeight:(double)height;
+- (double)area;
+- (double)perimeter;
+- (NSString *)description;
+@end
+
+@interface VNImageRequestHandler : NSObject {
+@public
+    NSInteger _orientation;
+    NSUInteger _performCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)orientation;
+- (void)setOrientation:(NSInteger)orientation;
+- (NSUInteger)performCount;
+- (BOOL)performRequests:(id)requests error:(id *)error;
+- (NSString *)description;
+@end
+
+#endif

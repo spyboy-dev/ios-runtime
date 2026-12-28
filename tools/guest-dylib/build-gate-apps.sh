@@ -19,6 +19,8 @@ mkdir -p "$WORK/stub-libs/GuestFoundation.framework" \
   "$WORK/stub-libs/QuartzCore.framework" \
   "$WORK/stub-libs/UniformTypeIdentifiers.framework" \
   "$WORK/stub-libs/UserNotifications.framework" \
+  "$WORK/stub-libs/VideoSubscriberAccount.framework" \
+  "$WORK/stub-libs/Vision.framework" \
   "$WORK/stub-libs/CoreFoundation.framework" \
   "$WORK/stub-libs/Foundation.framework"
 cp "$DIR/stub-libs/GuestFoundation.tbd" "$WORK/stub-libs/GuestFoundation.framework/GuestFoundation.tbd"
@@ -27,6 +29,8 @@ cp "$DIR/stub-libs/WebKit.tbd" "$WORK/stub-libs/WebKit.framework/WebKit.tbd"
 cp "$DIR/stub-libs/QuartzCore.tbd" "$WORK/stub-libs/QuartzCore.framework/QuartzCore.tbd"
 cp "$DIR/stub-libs/UniformTypeIdentifiers.tbd" "$WORK/stub-libs/UniformTypeIdentifiers.framework/UniformTypeIdentifiers.tbd"
 cp "$DIR/stub-libs/UserNotifications.tbd" "$WORK/stub-libs/UserNotifications.framework/UserNotifications.tbd"
+cp "$DIR/stub-libs/VideoSubscriberAccount.tbd" "$WORK/stub-libs/VideoSubscriberAccount.framework/VideoSubscriberAccount.tbd"
+cp "$DIR/stub-libs/Vision.tbd" "$WORK/stub-libs/Vision.framework/Vision.tbd"
 cp "$DIR/../build-calculator/stub-libs/CoreFoundation.tbd" "$WORK/stub-libs/CoreFoundation.framework/CoreFoundation.tbd"
 cp "$DIR/../build-calculator/stub-libs/Foundation.tbd" "$WORK/stub-libs/Foundation.framework/Foundation.tbd"
 if ! grep -q "OBJC_CLASS_\$_NSURLRequest," "$WORK/stub-libs/Foundation.framework/Foundation.tbd"; then
@@ -754,3 +758,21 @@ build_one textinputnotificationaction GateTextInputNotificationActionApp com.exa
 build_one textinputnotificationresponse GateTextInputNotificationResponseApp com.example.gate.textinputnotificationresponse arm64 "-framework UserNotifications"
 build_one timeintervalnotificationtrigger GateTimeIntervalNotificationTriggerApp com.example.gate.timeintervalnotificationtrigger arm64 "-framework UserNotifications"
 build_one unusernotificationcenter GateUNUserNotificationCenterApp com.example.gate.unusernotificationcenter arm64 "-framework UserNotifications"
+build_one accountapplicationprovider GateAccountApplicationProviderApp com.example.gate.accountapplicationprovider arm64 "-framework VideoSubscriberAccount"
+build_one accountmanager GateAccountManagerApp com.example.gate.accountmanager arm64 "-framework VideoSubscriberAccount"
+build_one accountmanagerresult GateAccountManagerResultApp com.example.gate.accountmanagerresult arm64 "-framework VideoSubscriberAccount"
+build_one accountmetadata GateAccountMetadataApp com.example.gate.accountmetadata arm64 "-framework VideoSubscriberAccount"
+build_one accountmetadatarequest GateAccountMetadataRequestApp com.example.gate.accountmetadatarequest arm64 "-framework VideoSubscriberAccount"
+build_one accountproviderresponse GateAccountProviderResponseApp com.example.gate.accountproviderresponse arm64 "-framework VideoSubscriberAccount"
+build_one applesubscription GateAppleSubscriptionApp com.example.gate.applesubscription arm64 "-framework VideoSubscriberAccount"
+build_one vssubscription GateVSSubscriptionApp com.example.gate.vssubscription arm64 "-framework VideoSubscriberAccount"
+build_one subscriptionregistrationcenter GateSubscriptionRegistrationCenterApp com.example.gate.subscriptionregistrationcenter arm64 "-framework VideoSubscriberAccount"
+build_one vsuseraccount GateVSUserAccountApp com.example.gate.vsuseraccount arm64 "-framework VideoSubscriberAccount"
+build_one vsuseraccountmanager GateVSUserAccountManagerApp com.example.gate.vsuseraccountmanager arm64 "-framework VideoSubscriberAccount"
+build_one vncircle GateVNCircleApp com.example.gate.vncircle arm64 "-framework Vision"
+build_one vncontour GateVNContourApp com.example.gate.vncontour arm64 "-framework Vision"
+build_one vncoremlmodel GateVNCoreMLModelApp com.example.gate.vncoremlmodel arm64 "-framework Vision"
+build_one vnfacelandmarkregion GateVNFaceLandmarkRegionApp com.example.gate.vnfacelandmarkregion arm64 "-framework Vision"
+build_one vnfacelandmarks GateVNFaceLandmarksApp com.example.gate.vnfacelandmarks arm64 "-framework Vision"
+build_one vngeometryutils GateVNGeometryUtilsApp com.example.gate.vngeometryutils arm64 "-framework Vision"
+build_one vnimagerequesthandler GateVNImageRequestHandlerApp com.example.gate.vnimagerequesthandler arm64 "-framework Vision"
