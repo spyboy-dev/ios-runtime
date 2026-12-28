@@ -142,6 +142,50 @@ impl WKDownload {
     }
 }
 
+/// A `WKFindConfiguration`: case sensitivity and wrap flags held real as set. No find runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKFindConfiguration {
+    is_case_sensitive: bool,
+    wraps: bool,
+}
+
+impl WKFindConfiguration {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_is_case_sensitive(&mut self, value: bool) {
+        self.is_case_sensitive = value;
+    }
+    pub fn is_case_sensitive(&self) -> bool { self.is_case_sensitive }
+    pub fn set_wraps(&mut self, value: bool) {
+        self.wraps = value;
+    }
+    pub fn wraps(&self) -> bool { self.wraps }
+    pub fn description(&self) -> String {
+        format!("<WKFindConfiguration: is_case_sensitive={}>", self.is_case_sensitive)
+    }
+}
+
+/// A `WKFindResult`: match count and found flag held real as set. No search is performed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKFindResult {
+    match_count: usize,
+    is_found: bool,
+}
+
+impl WKFindResult {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_match_count(&mut self, value: usize) {
+        self.match_count = value;
+    }
+    pub fn match_count(&self) -> usize { self.match_count }
+    pub fn set_is_found(&mut self, value: bool) {
+        self.is_found = value;
+    }
+    pub fn is_found(&self) -> bool { self.is_found }
+    pub fn description(&self) -> String {
+        format!("<WKFindResult: match_count={}>", self.match_count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,5 +251,26 @@ mod tests {
         download.cancel();
         assert_eq!(download.cancel_count(), 1);
         assert!(download.description().contains("WKDownload"));
+    }
+
+    #[test]
+    fn find_configuration_and_result_hold_real_values() {
+        let mut config = WKFindConfiguration::new();
+        assert_eq!(config.is_case_sensitive(), false);
+        assert_eq!(config.wraps(), false);
+        config.set_is_case_sensitive(true);
+        assert_eq!(config.is_case_sensitive(), true);
+        config.set_wraps(true);
+        assert_eq!(config.wraps(), true);
+        assert!(config.description().contains("WKFindConfiguration"));
+
+        let mut result = WKFindResult::new();
+        assert_eq!(result.match_count(), 0);
+        assert_eq!(result.is_found(), false);
+        result.set_match_count(9);
+        assert_eq!(result.match_count(), 9);
+        result.set_is_found(true);
+        assert_eq!(result.is_found(), true);
+        assert!(result.description().contains("WKFindResult"));
     }
 }

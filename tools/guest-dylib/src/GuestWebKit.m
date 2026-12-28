@@ -807,3 +807,53 @@ static char gw_string_buffer[1024];
         @"<WKDownload: progress=%f>", _progress];
 }
 @end
+
+@implementation WKFindConfiguration
+// Case and wrap flags held real. No find runs.
+- (id)init {
+    self = [super init];
+    if (self) { _isCaseSensitive = NO; _wraps = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)isCaseSensitive { return _isCaseSensitive; }
+- (void)setIsCaseSensitive:(BOOL)value {
+    _isCaseSensitive = value;
+}
+- (BOOL)wraps { return _wraps; }
+- (void)setWraps:(BOOL)value {
+    _wraps = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKFindConfiguration: is_case_sensitive=%d>", (int)_isCaseSensitive];
+}
+@end
+
+@implementation WKFindResult
+// Match count and found held real. No search is performed.
+- (id)init {
+    self = [super init];
+    if (self) { _matchCount = 0; _isFound = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)matchCount { return _matchCount; }
+- (void)setMatchCount:(NSUInteger)value {
+    _matchCount = value;
+}
+- (BOOL)isFound { return _isFound; }
+- (void)setIsFound:(BOOL)value {
+    _isFound = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKFindResult: match_count=%lu>", (unsigned long)_matchCount];
+}
+@end

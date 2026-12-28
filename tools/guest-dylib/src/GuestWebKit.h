@@ -347,4 +347,32 @@ enum {
 - (NSString *)description;
 @end
 
+@interface WKFindConfiguration : NSObject {
+@public
+    BOOL _isCaseSensitive;
+    BOOL _wraps;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isCaseSensitive;
+- (void)setIsCaseSensitive:(BOOL)value;
+- (BOOL)wraps;
+- (void)setWraps:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WKFindResult : NSObject {
+@public
+    NSUInteger _matchCount;
+    BOOL _isFound;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)matchCount;
+- (void)setMatchCount:(NSUInteger)value;
+- (BOOL)isFound;
+- (void)setIsFound:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif

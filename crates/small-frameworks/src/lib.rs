@@ -57,6 +57,7 @@ pub use webkit::{
     WKContentRuleList, WKContentRuleListStore, WKContentWorld,
     WKContextMenuElementInfo,
     WKDOMNodeSnapshot, WKDownload,
+    WKFindConfiguration, WKFindResult,
 };
 pub use video_subscriber::{
     VSUserAccountManager,

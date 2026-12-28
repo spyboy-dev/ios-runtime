@@ -800,3 +800,5 @@ build_one wkcontentworld GateWKContentWorldApp com.example.gate.wkcontentworld a
 build_one wkcontextmenuelementinfo GateWKContextMenuElementInfoApp com.example.gate.wkcontextmenuelementinfo arm64 "-framework WebKit"
 build_one wkdomnodesnapshot GateWKDOMNodeSnapshotApp com.example.gate.wkdomnodesnapshot arm64 "-framework WebKit"
 build_one wkdownload GateWKDownloadApp com.example.gate.wkdownload arm64 "-framework WebKit"
+build_one wkfindconfiguration GateWKFindConfigurationApp com.example.gate.wkfindconfiguration arm64 "-framework WebKit"
+build_one wkfindresult GateWKFindResultApp com.example.gate.wkfindresult arm64 "-framework WebKit"
