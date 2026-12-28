@@ -5679,7 +5679,27 @@ pub mod libsys_fn {
     pub const ILOGB: u32 = 2184;
     pub const ILOGBF: u32 = 2185;
     pub const ILOGBL: u32 = 2186;
-    pub const LAST: u32 = 2186;
+    // Next named family in registry
+    // order past ilogbl, re-verified
+    // registry-only and unwired
+    // (imaxabs/imaxdiv/index/inet_*
+    // through inet_network and
+    // inet_ntoa/ntop/pton already
+    // wired; _int is a registry-only
+    // non-function name, skipped):
+    // imp_getBlock,
+    // imp_implementationWithBlock,
+    // imp_removeBlock, inet_nsap_addr,
+    // inet_nsap_ntoa, iruserok.
+    // Handlers follow next; nothing
+    // faked.
+    pub const IMP_GET_BLOCK: u32 = 2187;
+    pub const IMP_IMPLEMENTATION_WITH_BLOCK: u32 = 2188;
+    pub const IMP_REMOVE_BLOCK: u32 = 2189;
+    pub const INET_NSAP_ADDR: u32 = 2190;
+    pub const INET_NSAP_NTOA: u32 = 2191;
+    pub const IRUSEROK: u32 = 2192;
+    pub const LAST: u32 = 2192;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7150,6 +7170,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_ilogb" => f::ILOGB,
         "_ilogbf" => f::ILOGBF,
         "_ilogbl" => f::ILOGBL,
+        "_imp_getBlock" => f::IMP_GET_BLOCK,
+        "_imp_implementationWithBlock" =>
+            f::IMP_IMPLEMENTATION_WITH_BLOCK,
+        "_imp_removeBlock" => f::IMP_REMOVE_BLOCK,
+        "_inet_nsap_addr" => f::INET_NSAP_ADDR,
+        "_inet_nsap_ntoa" => f::INET_NSAP_NTOA,
+        "_iruserok" => f::IRUSEROK,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
