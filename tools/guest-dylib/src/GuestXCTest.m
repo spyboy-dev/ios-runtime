@@ -349,3 +349,53 @@
         @"<XCTSourceCodeFrame: frame_index=%ld>", (long)_frameIndex];
 }
 @end
+
+@implementation XCTSourceCodeLocation
+// Line number and file count held real. No source location is captured.
+- (id)init {
+    self = [super init];
+    if (self) { _lineNumber = 0; _fileCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)lineNumber { return _lineNumber; }
+- (void)setLineNumber:(NSInteger)value {
+    _lineNumber = value;
+}
+- (NSUInteger)fileCount { return _fileCount; }
+- (void)setFileCount:(NSUInteger)value {
+    _fileCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTSourceCodeLocation: line_number=%ld>", (long)_lineNumber];
+}
+@end
+
+@implementation XCTSourceCodeSymbolInfo
+// Symbol count and image count held real. No symbol is resolved.
+- (id)init {
+    self = [super init];
+    if (self) { _symbolCount = 0; _imageCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)symbolCount { return _symbolCount; }
+- (void)setSymbolCount:(NSUInteger)value {
+    _symbolCount = value;
+}
+- (NSUInteger)imageCount { return _imageCount; }
+- (void)setImageCount:(NSUInteger)value {
+    _imageCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTSourceCodeSymbolInfo: symbol_count=%lu>", (unsigned long)_symbolCount];
+}
+@end

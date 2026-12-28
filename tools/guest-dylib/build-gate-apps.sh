@@ -848,3 +848,5 @@ build_one xctperformancemeasurement GateXCTPerformanceMeasurementApp com.example
 build_one xctperformancemeasurementtimestamp GateXCTPerformanceMeasurementTimestampApp com.example.gate.xctperformancemeasurementtimestamp arm64 "-framework XCTest"
 build_one xctsourcecodecontext GateXCTSourceCodeContextApp com.example.gate.xctsourcecodecontext arm64 "-framework XCTest"
 build_one xctsourcecodeframe GateXCTSourceCodeFrameApp com.example.gate.xctsourcecodeframe arm64 "-framework XCTest"
+build_one xctsourcecodelocation GateXCTSourceCodeLocationApp com.example.gate.xctsourcecodelocation arm64 "-framework XCTest"
+build_one xctsourcecodesymbolinfo GateXCTSourceCodeSymbolInfoApp com.example.gate.xctsourcecodesymbolinfo arm64 "-framework XCTest"

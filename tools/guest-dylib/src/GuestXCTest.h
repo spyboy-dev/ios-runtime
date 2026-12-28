@@ -198,4 +198,32 @@
 - (NSString *)description;
 @end
 
+@interface XCTSourceCodeLocation : NSObject {
+@public
+    NSInteger _lineNumber;
+    NSUInteger _fileCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)lineNumber;
+- (void)setLineNumber:(NSInteger)value;
+- (NSUInteger)fileCount;
+- (void)setFileCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface XCTSourceCodeSymbolInfo : NSObject {
+@public
+    NSUInteger _symbolCount;
+    NSUInteger _imageCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)symbolCount;
+- (void)setSymbolCount:(NSUInteger)value;
+- (NSUInteger)imageCount;
+- (void)setImageCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
 #endif

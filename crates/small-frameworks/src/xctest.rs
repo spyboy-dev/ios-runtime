@@ -311,6 +311,50 @@ impl XCTSourceCodeFrame {
     }
 }
 
+/// A `XCTSourceCodeLocation`: line number and file count held real as set. No source location is captured.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct XCTSourceCodeLocation {
+    line_number: i64,
+    file_count: usize,
+}
+
+impl XCTSourceCodeLocation {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_line_number(&mut self, value: i64) {
+        self.line_number = value;
+    }
+    pub fn line_number(&self) -> i64 { self.line_number }
+    pub fn set_file_count(&mut self, value: usize) {
+        self.file_count = value;
+    }
+    pub fn file_count(&self) -> usize { self.file_count }
+    pub fn description(&self) -> String {
+        format!("<XCTSourceCodeLocation: line_number={}>", self.line_number)
+    }
+}
+
+/// A `XCTSourceCodeSymbolInfo`: symbol count and image count held real as set. No symbol is resolved.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct XCTSourceCodeSymbolInfo {
+    symbol_count: usize,
+    image_count: usize,
+}
+
+impl XCTSourceCodeSymbolInfo {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_symbol_count(&mut self, value: usize) {
+        self.symbol_count = value;
+    }
+    pub fn symbol_count(&self) -> usize { self.symbol_count }
+    pub fn set_image_count(&mut self, value: usize) {
+        self.image_count = value;
+    }
+    pub fn image_count(&self) -> usize { self.image_count }
+    pub fn description(&self) -> String {
+        format!("<XCTSourceCodeSymbolInfo: symbol_count={}>", self.symbol_count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -460,5 +504,26 @@ mod tests {
         frame.set_symbol_count(1);
         assert_eq!(frame.symbol_count(), 1);
         assert!(frame.description().contains("XCTSourceCodeFrame"));
+    }
+
+    #[test]
+    fn source_code_location_and_symbol_info_hold_real_values() {
+        let mut location = XCTSourceCodeLocation::new();
+        assert_eq!(location.line_number(), 0);
+        assert_eq!(location.file_count(), 0);
+        location.set_line_number(42);
+        assert_eq!(location.line_number(), 42);
+        location.set_file_count(1);
+        assert_eq!(location.file_count(), 1);
+        assert!(location.description().contains("XCTSourceCodeLocation"));
+
+        let mut symbol = XCTSourceCodeSymbolInfo::new();
+        assert_eq!(symbol.symbol_count(), 0);
+        assert_eq!(symbol.image_count(), 0);
+        symbol.set_symbol_count(3);
+        assert_eq!(symbol.symbol_count(), 3);
+        symbol.set_image_count(1);
+        assert_eq!(symbol.image_count(), 1);
+        assert!(symbol.description().contains("XCTSourceCodeSymbolInfo"));
     }
 }
