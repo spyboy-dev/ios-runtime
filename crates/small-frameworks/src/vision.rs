@@ -40,6 +40,71 @@ impl VNCircle {
     }
 }
 
+
+/// A `VNContour`: point count, child count and aspect
+/// ratio held real as set. No contour is detected.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VNContour {
+    point_count: usize,
+    child_contour_count: usize,
+    aspect_ratio: f64,
+}
+
+impl VNContour {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_point_count(&mut self, count: usize) {
+        self.point_count = count;
+    }
+    pub fn point_count(&self) -> usize { self.point_count }
+    pub fn set_child_contour_count(&mut self, count: usize) {
+        self.child_contour_count = count;
+    }
+    pub fn child_contour_count(&self) -> usize {
+        self.child_contour_count
+    }
+    pub fn set_aspect_ratio(&mut self, ratio: f64) {
+        self.aspect_ratio = ratio;
+    }
+    pub fn aspect_ratio(&self) -> f64 { self.aspect_ratio }
+    pub fn description(&self) -> String {
+        format!(
+            "<VNContour: points={} children={}>",
+            self.point_count, self.child_contour_count
+        )
+    }
+}
+
+/// A `VNCoreMLModel`: input feature name held real as
+/// set and feature-provider presence; no model is
+/// loaded or run.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VNCoreMLModel {
+    input_image_feature_name: String,
+    has_feature_provider: bool,
+}
+
+impl VNCoreMLModel {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_input_image_feature_name(&mut self, name: &str) {
+        self.input_image_feature_name = name.to_string();
+    }
+    pub fn input_image_feature_name(&self) -> &str {
+        &self.input_image_feature_name
+    }
+    pub fn set_has_feature_provider(&mut self, has: bool) {
+        self.has_feature_provider = has;
+    }
+    pub fn has_feature_provider(&self) -> bool {
+        self.has_feature_provider
+    }
+    pub fn description(&self) -> String {
+        format!(
+            "<VNCoreMLModel: input={}>",
+            self.input_image_feature_name
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -60,5 +125,27 @@ mod tests {
         assert!(circle.contains_point(0.69, 0.5));
         assert!(!circle.contains_point(0.9, 0.5));
         assert!(circle.description().contains("VNCircle"));
+    }
+
+    #[test]
+    fn contour_and_coreml_model_hold_real_values() {
+        let mut contour = VNContour::new();
+        assert_eq!(contour.point_count(), 0);
+        contour.set_point_count(12);
+        contour.set_child_contour_count(2);
+        contour.set_aspect_ratio(1.5);
+        assert_eq!(contour.point_count(), 12);
+        assert_eq!(contour.child_contour_count(), 2);
+        assert_eq!(contour.aspect_ratio(), 1.5);
+        assert!(contour.description().contains("VNContour"));
+
+        let mut model = VNCoreMLModel::new();
+        assert_eq!(model.input_image_feature_name(), "");
+        assert!(!model.has_feature_provider());
+        model.set_input_image_feature_name("image");
+        model.set_has_feature_provider(true);
+        assert_eq!(model.input_image_feature_name(), "image");
+        assert!(model.has_feature_provider());
+        assert!(model.description().contains("VNCoreMLModel"));
     }
 }

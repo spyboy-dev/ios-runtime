@@ -41,3 +41,76 @@
         @"<VNCircle: diameter=%f>", _diameter];
 }
 @end
+
+@implementation VNContour
+// Point count, child count and aspect ratio held real
+// as set. No contour is detected and no path or points
+// are invented: both stay nil.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _pointCount = 0;
+        _childContourCount = 0;
+        _aspectRatio = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)pointCount { return _pointCount; }
+- (void)setPointCount:(NSUInteger)count {
+    _pointCount = count;
+}
+- (NSUInteger)childContourCount {
+    return _childContourCount;
+}
+- (void)setChildContourCount:(NSUInteger)count {
+    _childContourCount = count;
+}
+- (double)aspectRatio { return _aspectRatio; }
+- (void)setAspectRatio:(double)ratio {
+    _aspectRatio = ratio;
+}
+- (id)childContours { return nil; }
+- (id)normalizedPoints { return nil; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNContour: points=%lu children=%lu>",
+        (unsigned long)_pointCount,
+        (unsigned long)_childContourCount];
+}
+@end
+
+@implementation VNCoreMLModel
+// Input feature name and feature provider held real as
+// set; no model is loaded or run here.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _inputImageFeatureName = @"";
+        _featureProvider = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)inputImageFeatureName {
+    return _inputImageFeatureName;
+}
+- (void)setInputImageFeatureName:(NSString *)name {
+    _inputImageFeatureName = name;
+}
+- (id)featureProvider { return _featureProvider; }
+- (void)setFeatureProvider:(id)provider {
+    _featureProvider = provider;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNCoreMLModel: input=%@>",
+        _inputImageFeatureName];
+}
+@end

@@ -770,3 +770,5 @@ build_one subscriptionregistrationcenter GateSubscriptionRegistrationCenterApp c
 build_one vsuseraccount GateVSUserAccountApp com.example.gate.vsuseraccount arm64 "-framework VideoSubscriberAccount"
 build_one vsuseraccountmanager GateVSUserAccountManagerApp com.example.gate.vsuseraccountmanager arm64 "-framework VideoSubscriberAccount"
 build_one vncircle GateVNCircleApp com.example.gate.vncircle arm64 "-framework Vision"
+build_one vncontour GateVNContourApp com.example.gate.vncontour arm64 "-framework Vision"
+build_one vncoremlmodel GateVNCoreMLModelApp com.example.gate.vncoremlmodel arm64 "-framework Vision"

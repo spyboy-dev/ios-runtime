@@ -32,4 +32,37 @@
 - (NSString *)description;
 @end
 
+@interface VNContour : NSObject {
+@public
+    NSUInteger _pointCount;
+    NSUInteger _childContourCount;
+    double _aspectRatio;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)pointCount;
+- (void)setPointCount:(NSUInteger)count;
+- (NSUInteger)childContourCount;
+- (void)setChildContourCount:(NSUInteger)count;
+- (double)aspectRatio;
+- (void)setAspectRatio:(double)ratio;
+- (id)childContours;
+- (id)normalizedPoints;
+- (NSString *)description;
+@end
+
+@interface VNCoreMLModel : NSObject {
+@public
+    NSString *_inputImageFeatureName;
+    id _featureProvider;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)inputImageFeatureName;
+- (void)setInputImageFeatureName:(NSString *)name;
+- (id)featureProvider;
+- (void)setFeatureProvider:(id)provider;
+- (NSString *)description;
+@end
+
 #endif
