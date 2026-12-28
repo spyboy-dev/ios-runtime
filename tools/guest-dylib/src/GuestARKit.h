@@ -84,4 +84,32 @@
 - (NSString *)description;
 @end
 
+@interface ARFaceGeometry : NSObject {
+@public
+    NSInteger _vertexCount;
+    NSInteger _triangleCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)vertexCount;
+- (void)setVertexCount:(NSInteger)value;
+- (NSInteger)triangleCount;
+- (void)setTriangleCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface ARFrame : NSObject {
+@public
+    double _timestamp;
+    NSInteger _worldMappingStatus;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)timestamp;
+- (void)setTimestamp:(double)value;
+- (NSInteger)worldMappingStatus;
+- (void)setWorldMappingStatus:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif

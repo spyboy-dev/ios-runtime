@@ -142,6 +142,55 @@ impl ARDepthData {
     }
 }
 
+/// An `ARFaceGeometry`: vertex and triangle counts held real
+/// as set. No face is tracked and no mesh is produced.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ARFaceGeometry {
+    vertex_count: i64,
+    triangle_count: i64,
+}
+
+impl ARFaceGeometry {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_vertex_count(&mut self, value: i64) {
+        self.vertex_count = value;
+    }
+    pub fn vertex_count(&self) -> i64 { self.vertex_count }
+    pub fn set_triangle_count(&mut self, value: i64) {
+        self.triangle_count = value;
+    }
+    pub fn triangle_count(&self) -> i64 { self.triangle_count }
+    pub fn description(&self) -> String {
+        format!("<ARFaceGeometry: vertex_count={}>",
+            self.vertex_count)
+    }
+}
+
+/// An `ARFrame`: timestamp and world-mapping status held real
+/// as set. No frame is captured and nothing is tracked.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ARFrame {
+    timestamp: f64,
+    world_mapping_status: i64,
+}
+
+impl ARFrame {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_timestamp(&mut self, value: f64) {
+        self.timestamp = value;
+    }
+    pub fn timestamp(&self) -> f64 { self.timestamp }
+    pub fn set_world_mapping_status(&mut self, value: i64) {
+        self.world_mapping_status = value;
+    }
+    pub fn world_mapping_status(&self) -> i64 {
+        self.world_mapping_status
+    }
+    pub fn description(&self) -> String {
+        format!("<ARFrame: timestamp={}>", self.timestamp)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,5 +253,26 @@ mod tests {
         depth.set_confidence_map(9);
         assert_eq!(depth.confidence_map(), 9);
         assert!(depth.description().contains("ARDepthData"));
+    }
+
+    #[test]
+    fn face_geometry_and_frame_hold_real_values() {
+        let mut geometry = ARFaceGeometry::new();
+        assert_eq!(geometry.vertex_count(), 0);
+        assert_eq!(geometry.triangle_count(), 0);
+        geometry.set_vertex_count(1220);
+        assert_eq!(geometry.vertex_count(), 1220);
+        geometry.set_triangle_count(2304);
+        assert_eq!(geometry.triangle_count(), 2304);
+        assert!(geometry.description().contains("ARFaceGeometry"));
+
+        let mut frame = ARFrame::new();
+        assert_eq!(frame.timestamp(), 0.0);
+        assert_eq!(frame.world_mapping_status(), 0);
+        frame.set_timestamp(12.5);
+        assert_eq!(frame.timestamp(), 12.5);
+        frame.set_world_mapping_status(2);
+        assert_eq!(frame.world_mapping_status(), 2);
+        assert!(frame.description().contains("ARFrame"));
     }
 }

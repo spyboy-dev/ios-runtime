@@ -143,3 +143,54 @@
         @"<ARDepthData: depthMap=%p>", _depthMap];
 }
 @end
+
+@implementation ARFaceGeometry
+// Vertex and triangle counts held real. No face tracked.
+- (id)init {
+    self = [super init];
+    if (self) { _vertexCount = 0; _triangleCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)vertexCount { return _vertexCount; }
+- (void)setVertexCount:(NSInteger)value {
+    _vertexCount = value;
+}
+- (NSInteger)triangleCount { return _triangleCount; }
+- (void)setTriangleCount:(NSInteger)value {
+    _triangleCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARFaceGeometry: vertexCount=%ld>",
+        (long)_vertexCount];
+}
+@end
+
+@implementation ARFrame
+// Timestamp and world-mapping status held real. No frame captured.
+- (id)init {
+    self = [super init];
+    if (self) { _timestamp = 0; _worldMappingStatus = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)timestamp { return _timestamp; }
+- (void)setTimestamp:(double)value {
+    _timestamp = value;
+}
+- (NSInteger)worldMappingStatus { return _worldMappingStatus; }
+- (void)setWorldMappingStatus:(NSInteger)value {
+    _worldMappingStatus = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<ARFrame: timestamp=%f>", _timestamp];
+}
+@end
