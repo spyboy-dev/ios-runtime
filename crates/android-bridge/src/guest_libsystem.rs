@@ -8505,17 +8505,29 @@ impl MemFile {
 /// file-descriptor registration is
 /// delivered through, and the
 /// (queue, handler) a dispatch
-/// registration recorded. Dispatch
-/// handlers are never invoked (no
-/// guest callback delivery from this
-/// bridge yet); a post only sets the
-/// pending flag, stated plainly.
+/// registration recorded, the Mach
+/// port a mach-port registration
+/// allocated/reused, the signal a
+/// signal registration named, and
+/// whether delivery is suspended.
+/// Dispatch handlers are never
+/// invoked, no Mach message is queued
+/// and no signal is raised (no guest
+/// callback/message/signal delivery
+/// from this bridge yet); a post only
+/// sets the pending flag, and a
+/// suspended token holds even that
+/// (and any pipe delivery) until
+/// notify_resume, stated plainly.
 #[allow(dead_code)]
 struct NotifyToken {
     name: String,
     pending: bool,
     pipe: Option<u64>,
     dispatch: Option<(u64, u64)>,
+    mach_port: Option<u32>,
+    signal: Option<i32>,
+    suspended: bool,
 }
 
 struct PipeBuf {
@@ -52293,8 +52305,16 @@ fn call_libsys_fn_tail(
                     .get_mut(&(x[0] as i32))
                 {
                     Some(entry) => {
-                        let value = entry.pending as i32;
-                        entry.pending = false;
+                        // Suspended: delivery is
+                        // held, check answers 0
+                        // and pending survives
+                        // until notify_resume.
+                        let value = (entry.pending
+                            && !entry.suspended)
+                            as i32;
+                        if !entry.suspended {
+                            entry.pending = false;
+                        }
                         let _ = core.write_bytes(
                             x[1],
                             &value.to_le_bytes());
@@ -52377,8 +52397,13 @@ fn call_libsys_fn_tail(
                 {
                     if entry.name == name {
                         entry.pending = true;
-                        if let Some(pipe) = entry.pipe {
-                            deliveries.push((*token, pipe));
+                        if !entry.suspended {
+                            if let Some(pipe) =
+                                entry.pipe
+                            {
+                                deliveries.push(
+                                    (*token, pipe));
+                            }
                         }
                     }
                 }
@@ -52423,6 +52448,9 @@ fn call_libsys_fn_tail(
                     token, NotifyToken {
                         name, pending: true,
                         pipe: None, dispatch: None,
+                        mach_port: None,
+                        signal: None,
+                        suspended: false,
                     });
                 let _ = core.write_bytes(x[1],
                     &token.to_le_bytes());
@@ -52465,6 +52493,9 @@ fn call_libsys_fn_tail(
                         name, pending: false,
                         pipe: None,
                         dispatch: Some((x[2], x[3])),
+                        mach_port: None,
+                        signal: None,
+                        suspended: false,
                     });
                 let _ = core.write_bytes(x[1],
                     &token.to_le_bytes());
@@ -52516,6 +52547,9 @@ fn call_libsys_fn_tail(
                                 name, pending: false,
                                 pipe: Some(pipe),
                                 dispatch: None,
+                                mach_port: None,
+                                signal: None,
+                                suspended: false,
                             });
                         let _ = core.write_bytes(
                             x[3],
@@ -52542,6 +52576,9 @@ fn call_libsys_fn_tail(
                         name, pending: false,
                         pipe: Some(pipe),
                         dispatch: None,
+                        mach_port: None,
+                        signal: None,
+                        suspended: false,
                     });
                 let _ = core.write_bytes(x[1],
                     &fd.to_le_bytes());
@@ -52550,6 +52587,273 @@ fn call_libsys_fn_tail(
                 0
             };
             ret_i64(gate, status);
+        }
+        f::NOTIFY_REGISTER_MACH_PORT => {
+            // notify_register_mach_port
+            // (name, &port, flags, &token):
+            // mint a token bound to a real
+            // Mach receive right allocated
+            // in the guest namespace.
+            // NOTIFY_REUSE (1) reuses the
+            // port already in *port (an
+            // unknown/zero port answers
+            // NOTIFY_STATUS_INVALID_PORT
+            // (3)); unknown flag bits answer
+            // NOTIFY_STATUS_INVALID_REQUEST
+            // (6); name/null outs as above.
+            // Stated limit: no Mach message
+            // is queued on post (no guest
+            // message delivery from this
+            // bridge yet); pending/check/
+            // cancel/get_state round-trip.
+            let name = if x[0] == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, x[0])
+            };
+            let flags = x[2] as i32;
+            let mut state = cell.borrow_mut();
+            let status = if name.is_empty() {
+                1
+            } else if x[1] == 0 || x[3] == 0 {
+                10
+            } else if flags & !1 != 0 {
+                6
+            } else if flags == 1 {
+                let reused = u32::from_le_bytes(
+                    core.read_bytes(x[1], 4)
+                        .unwrap_or_default()
+                        .try_into()
+                        .unwrap_or([0; 4]));
+                if reused != 0 && state.libsys
+                    .mach_ipc.rights()
+                    .port_names().contains(&reused)
+                {
+                    let token = state.libsys
+                        .next_notify_token;
+                    state.libsys
+                        .next_notify_token += 1;
+                    state.libsys.notify_tokens
+                        .insert(token, NotifyToken {
+                            name, pending: false,
+                            pipe: None,
+                            dispatch: None,
+                            mach_port: Some(reused),
+                            signal: None,
+                            suspended: false,
+                        });
+                    let _ = core.write_bytes(
+                        x[3],
+                        &token.to_le_bytes());
+                    0
+                } else {
+                    3
+                }
+            } else {
+                match state.libsys.mach_ipc
+                    .allocate(1)
+                {
+                    Ok(port) => {
+                        let token = state.libsys
+                            .next_notify_token;
+                        state.libsys
+                            .next_notify_token += 1;
+                        state.libsys.notify_tokens
+                            .insert(token,
+                                NotifyToken {
+                                    name,
+                                    pending: false,
+                                    pipe: None,
+                                    dispatch: None,
+                                    mach_port:
+                                        Some(port),
+                                    signal: None,
+                                    suspended: false,
+                                });
+                        let _ = core.write_bytes(
+                            x[1],
+                            &port.to_le_bytes());
+                        let _ = core.write_bytes(
+                            x[3],
+                            &token.to_le_bytes());
+                        0
+                    }
+                    Err(_) => 3,
+                }
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_REGISTER_SIGNAL => {
+            // notify_register_signal(name,
+            // sig, &token): mint a token
+            // recording the signal. A signal
+            // outside 1..=31 answers
+            // NOTIFY_STATUS_INVALID_SIGNAL
+            // (5); name/null out as above.
+            // Stated limit: no signal is
+            // raised on post (no guest
+            // signal delivery from this
+            // bridge yet); pending/check/
+            // cancel/get_state round-trip.
+            let name = if x[0] == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, x[0])
+            };
+            let sig = x[1] as i32;
+            let mut state = cell.borrow_mut();
+            let status = if name.is_empty() {
+                1
+            } else if x[2] == 0 {
+                10
+            } else if !(1..=31).contains(&sig) {
+                5
+            } else {
+                let token = state.libsys
+                    .next_notify_token;
+                state.libsys.next_notify_token += 1;
+                state.libsys.notify_tokens.insert(
+                    token, NotifyToken {
+                        name, pending: false,
+                        pipe: None, dispatch: None,
+                        mach_port: None,
+                        signal: Some(sig),
+                        suspended: false,
+                    });
+                let _ = core.write_bytes(x[2],
+                    &token.to_le_bytes());
+                0
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_RESUME => {
+            // notify_resume(token): clear the
+            // suspended gate; a post held
+            // while suspended is delivered
+            // now (pipe token int written,
+            // pending stays for check).
+            // Unknown token answers
+            // NOTIFY_STATUS_INVALID_TOKEN
+            // (2); resuming a live token is
+            // NOTIFY_STATUS_OK (0).
+            let mut state = cell.borrow_mut();
+            let delivery = match state.libsys
+                .notify_tokens
+                .get_mut(&(x[0] as i32))
+            {
+                Some(entry) => {
+                    let held = entry.suspended
+                        && entry.pending;
+                    entry.suspended = false;
+                    Some(if held {
+                        entry.pipe.map(|pipe| {
+                            (x[0] as i32, pipe)
+                        })
+                    } else {
+                        None
+                    })
+                }
+                None => None,
+            };
+            let status = match delivery {
+                Some(Some((token, pipe))) => {
+                    if let Some(buf) = state.libsys
+                        .pipes.get_mut(&pipe)
+                    {
+                        buf.buf.extend(
+                            token.to_le_bytes());
+                    }
+                    0
+                }
+                Some(None) => 0,
+                None => 2,
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_SET_STATE => {
+            // notify_set_state(token,
+            // state64): write the 64-bit
+            // state for the token's name, so
+            // notify_get_state on any token
+            // of that name reads it back.
+            // Unknown token answers
+            // NOTIFY_STATUS_INVALID_TOKEN
+            // (2) and writes nothing.
+            let mut state = cell.borrow_mut();
+            let status = match state.libsys
+                .notify_tokens
+                .get(&(x[0] as i32))
+            {
+                Some(entry) => {
+                    let name = entry.name.clone();
+                    state.libsys.notify_states
+                        .insert(name, x[1]);
+                    0
+                }
+                None => 2,
+            };
+            ret_i64(gate, status);
+        }
+        f::NOTIFY_SUSPEND => {
+            // notify_suspend(token): gate
+            // delivery until notify_resume:
+            // posts still set pending, but
+            // notify_check answers 0 without
+            // clearing it and pipe delivery
+            // is held. Unknown token answers
+            // NOTIFY_STATUS_INVALID_TOKEN
+            // (2); suspending a live token
+            // is NOTIFY_STATUS_OK (0).
+            let mut state = cell.borrow_mut();
+            let status = match state.libsys
+                .notify_tokens
+                .get_mut(&(x[0] as i32))
+            {
+                Some(entry) => {
+                    entry.suspended = true;
+                    0
+                }
+                None => 2,
+            };
+            ret_i64(gate, status);
+        }
+        f::NTP_ADJTIME => {
+            // ntp_adjtime(&timex): no NTP
+            // kernel clock discipline exists
+            // in this runtime, stated
+            // plainly. A read (modes == 0)
+            // zeroes the modelled timex
+            // fields and answers TIME_ERROR
+            // (5, clock not synchronized);
+            // a write (modes != 0) is refused
+            // -1/EPERM, never faked as
+            // applied; null answers
+            // -1/EFAULT.
+            let modes = if x[0] == 0 {
+                None
+            } else {
+                core.read_bytes(x[0], 4).ok()
+                    .and_then(|b| b.try_into().ok())
+                    .map(u32::from_le_bytes)
+            };
+            let mut state = cell.borrow_mut();
+            match modes {
+                None => {
+                    state.libsys
+                        .set_errno(core, EFAULT);
+                    ret_i64(gate, -1);
+                }
+                Some(0) => {
+                    let _ = core.write_bytes(
+                        x[0], &[0u8; 128]);
+                    ret_i64(gate, 5);
+                }
+                Some(_) => {
+                    state.libsys
+                        .set_errno(core, EPERM);
+                    ret_i64(gate, -1);
+                }
+            }
         }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
@@ -90487,7 +90791,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
+                   f::NTP_ADJTIME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -90785,7 +91089,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
+                   f::NTP_ADJTIME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -91197,7 +91501,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
+                   f::NTP_ADJTIME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -91734,7 +92038,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
+                   f::NTP_ADJTIME);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92104,7 +92408,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
+                   f::NTP_ADJTIME);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96575,7 +96879,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
+                   f::NTP_ADJTIME);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -98418,7 +98722,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
+                   f::NTP_ADJTIME);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -98778,7 +99082,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
+                   f::NTP_ADJTIME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99193,7 +99497,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
+                   f::NTP_ADJTIME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99314,7 +99618,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
+            f::NTP_ADJTIME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99412,7 +99716,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
+                   f::NTP_ADJTIME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99597,7 +99901,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
+                   f::NTP_ADJTIME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99721,7 +100025,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
+                   f::NTP_ADJTIME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99843,7 +100147,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
+                   f::NTP_ADJTIME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99976,7 +100280,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
+                   f::NTP_ADJTIME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100504,7 +100808,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
+        assert_eq!(f::LAST, f::NTP_ADJTIME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100638,7 +100942,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::NOTIFY_REGISTER_FILE_DESCRIPTOR);
+            f::NTP_ADJTIME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100810,5 +101114,212 @@ mod tests {
             [token_a as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
             2);
     }
+
+    #[test]
+    fn notify_register_mach_port_signal_resume_set_state_suspend_ntp_adjtime_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_notify_register_mach_port",
+             f::NOTIFY_REGISTER_MACH_PORT),
+            ("_notify_register_signal",
+             f::NOTIFY_REGISTER_SIGNAL),
+            ("_notify_resume", f::NOTIFY_RESUME),
+            ("_notify_set_state",
+             f::NOTIFY_SET_STATE),
+            ("_notify_suspend", f::NOTIFY_SUSPEND),
+            ("_ntp_adjtime", f::NTP_ADJTIME),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::NTP_ADJTIME);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let cstr = |core: &mut BridgeCore,
+                    text: &str| -> u64 {
+            let addr = core.data_alloc(
+                text.len() + 1, 1);
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(addr, &bytes).unwrap();
+            addr
+        };
+        let read_i32 = |core: &mut BridgeCore,
+                        addr: u64| -> i32 {
+            i32::from_le_bytes(core
+                .read_bytes(addr, 4).unwrap()
+                .try_into().unwrap())
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let name_a = cstr(&mut core, "com.example.a");
+        let name_b = cstr(&mut core, "com.example.b");
+        let slot = core.data_alloc(8, 8);
+        let check_slot = core.data_alloc(4, 4);
+        // register_mach_port allocates a
+        // real port + token; post/check
+        // round-trip, message delivery is
+        // the stated limit.
+        let port_slot = core.data_alloc(4, 4);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_MACH_PORT,
+            [name_a, port_slot, 0, slot,
+             0, 0, 0, 0, 0]), 0);
+        let port = read_i32(&mut core, port_slot);
+        let token_a = read_i32(&mut core, slot);
+        assert!(port > 0 && token_a > 0);
+        assert_eq!(call(&mut core, f::NOTIFY_POST,
+            [name_a, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [token_a as u64, check_slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_i32(&mut core, check_slot), 1);
+        // NOTIFY_REUSE reuses that port;
+        // zero/unknown port is invalid
+        // port 3, bad flags request 6.
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_MACH_PORT,
+            [name_b, port_slot, 1, slot,
+             0, 0, 0, 0, 0]), 0);
+        let token_b = read_i32(&mut core, slot);
+        assert!(token_b > 0 && token_b != token_a);
+        core.write_bytes(port_slot,
+            &0i32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_MACH_PORT,
+            [name_b, port_slot, 1, slot,
+             0, 0, 0, 0, 0]), 3);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_MACH_PORT,
+            [name_b, port_slot, 8, slot,
+             0, 0, 0, 0, 0]), 6);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_MACH_PORT,
+            [0, port_slot, 0, slot,
+             0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_MACH_PORT,
+            [name_b, 0, 0, slot,
+             0, 0, 0, 0, 0]), 10);
+        // register_signal records the
+        // signal; delivery is the stated
+        // limit, pending/check real.
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_SIGNAL,
+            [name_b, 10, slot, 0, 0, 0, 0, 0, 0]), 0);
+        let token_c = read_i32(&mut core, slot);
+        assert!(token_c > 0);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_SIGNAL,
+            [name_b, 0, slot, 0, 0, 0, 0, 0, 0]), 5);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_SIGNAL,
+            [name_b, 32, slot, 0, 0, 0, 0, 0, 0]), 5);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_SIGNAL,
+            [name_b, 10, 0, 0, 0, 0, 0, 0, 0]), 10);
+        // set_state writes per-name state;
+        // get_state on another token of
+        // the same name reads it back.
+        assert_eq!(call(&mut core,
+            f::NOTIFY_SET_STATE,
+            [token_b as u64, 0x1122334455667788,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_GET_STATE,
+            [token_c as u64, slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(u64::from_le_bytes(core
+            .read_bytes(slot, 8).unwrap()
+            .try_into().unwrap()),
+            0x1122334455667788);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_SET_STATE,
+            [9999, 1, 0, 0, 0, 0, 0, 0, 0]), 2);
+        // suspend gates delivery: post
+        // while suspended, check answers
+        // 0 and keeps pending; resume
+        // releases it to check.
+        assert_eq!(call(&mut core, f::NOTIFY_SUSPEND,
+            [token_c as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core, f::NOTIFY_POST,
+            [name_b, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [token_c as u64, check_slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_i32(&mut core, check_slot), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_RESUME,
+            [token_c as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core, f::NOTIFY_CHECK,
+            [token_c as u64, check_slot,
+             0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_i32(&mut core, check_slot), 1);
+        assert_eq!(call(&mut core, f::NOTIFY_SUSPEND,
+            [9999, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::NOTIFY_RESUME,
+            [9999, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+        // Suspended pipe delivery is held
+        // and written on resume for real.
+        let fd_slot = core.data_alloc(4, 4);
+        assert_eq!(call(&mut core,
+            f::NOTIFY_REGISTER_FILE_DESCRIPTOR,
+            [name_a, fd_slot, 0, slot,
+             0, 0, 0, 0, 0]), 0);
+        let fd = read_i32(&mut core, fd_slot);
+        let token_d = read_i32(&mut core, slot);
+        assert_eq!(call(&mut core, f::NOTIFY_SUSPEND,
+            [token_d as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core, f::NOTIFY_POST,
+            [name_a, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NOTIFY_RESUME,
+            [token_d as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        let buf = core.data_alloc(4, 4);
+        assert_eq!(call(&mut core, f::READ,
+            [fd as u64, buf, 4, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(read_i32(&mut core, buf), token_d);
+        // ntp_adjtime: read is modelled
+        // unsynchronized (TIME_ERROR 5,
+        // zeroed fields), write refused
+        // EPERM, null EFAULT.
+        let timex = core.data_alloc(128, 8);
+        core.write_bytes(timex, &[0xabu8; 128])
+            .unwrap();
+        core.write_bytes(timex,
+            &0u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, f::NTP_ADJTIME,
+            [timex, 0, 0, 0, 0, 0, 0, 0, 0]), 5);
+        assert!(core.read_bytes(timex, 128).unwrap()
+            .iter().all(|b| *b == 0));
+        core.write_bytes(timex,
+            &1u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, f::NTP_ADJTIME,
+            [timex, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EPERM);
+        assert_eq!(call(&mut core, f::NTP_ADJTIME,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+    }
+
 
 }
