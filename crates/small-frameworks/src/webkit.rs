@@ -587,6 +587,50 @@ impl WKWindowFeatures {
     }
 }
 
+/// A `WebArchive`: subresource count and main-resource length held real as set. No archive is loaded.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WebArchive {
+    subresource_count: usize,
+    main_resource_length: usize,
+}
+
+impl WebArchive {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_subresource_count(&mut self, value: usize) {
+        self.subresource_count = value;
+    }
+    pub fn subresource_count(&self) -> usize { self.subresource_count }
+    pub fn set_main_resource_length(&mut self, value: usize) {
+        self.main_resource_length = value;
+    }
+    pub fn main_resource_length(&self) -> usize { self.main_resource_length }
+    pub fn description(&self) -> String {
+        format!("<WebArchive: subresource_count={}>", self.subresource_count)
+    }
+}
+
+/// A `WebBackForwardList`: back and forward item counts held real as set. No navigation is performed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WebBackForwardList {
+    back_item_count: usize,
+    forward_item_count: usize,
+}
+
+impl WebBackForwardList {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_back_item_count(&mut self, value: usize) {
+        self.back_item_count = value;
+    }
+    pub fn back_item_count(&self) -> usize { self.back_item_count }
+    pub fn set_forward_item_count(&mut self, value: usize) {
+        self.forward_item_count = value;
+    }
+    pub fn forward_item_count(&self) -> usize { self.forward_item_count }
+    pub fn description(&self) -> String {
+        format!("<WebBackForwardList: back_item_count={}>", self.back_item_count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -865,5 +909,26 @@ mod tests {
         features.set_status_bar_visible(true);
         assert_eq!(features.status_bar_visible(), true);
         assert!(features.description().contains("WKWindowFeatures"));
+    }
+
+    #[test]
+    fn web_archive_and_back_forward_list_hold_real_values() {
+        let mut archive = WebArchive::new();
+        assert_eq!(archive.subresource_count(), 0);
+        assert_eq!(archive.main_resource_length(), 0);
+        archive.set_subresource_count(3);
+        assert_eq!(archive.subresource_count(), 3);
+        archive.set_main_resource_length(1024);
+        assert_eq!(archive.main_resource_length(), 1024);
+        assert!(archive.description().contains("WebArchive"));
+
+        let mut list = WebBackForwardList::new();
+        assert_eq!(list.back_item_count(), 0);
+        assert_eq!(list.forward_item_count(), 0);
+        list.set_back_item_count(2);
+        assert_eq!(list.back_item_count(), 2);
+        list.set_forward_item_count(1);
+        assert_eq!(list.forward_item_count(), 1);
+        assert!(list.description().contains("WebBackForwardList"));
     }
 }

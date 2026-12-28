@@ -630,4 +630,32 @@ enum {
 - (NSString *)description;
 @end
 
+@interface WebArchive : NSObject {
+@public
+    NSUInteger _subresourceCount;
+    NSUInteger _mainResourceLength;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)subresourceCount;
+- (void)setSubresourceCount:(NSUInteger)value;
+- (NSUInteger)mainResourceLength;
+- (void)setMainResourceLength:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WebBackForwardList : NSObject {
+@public
+    NSUInteger _backItemCount;
+    NSUInteger _forwardItemCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)backItemCount;
+- (void)setBackItemCount:(NSUInteger)value;
+- (NSUInteger)forwardItemCount;
+- (void)setForwardItemCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
 #endif

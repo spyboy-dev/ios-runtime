@@ -822,3 +822,5 @@ build_one wkwebextensioncontext GateWKWebExtensionContextApp com.example.gate.wk
 build_one wkwebextensioncontroller GateWKWebExtensionControllerApp com.example.gate.wkwebextensioncontroller arm64 "-framework WebKit"
 build_one wkwebsitedatarecord GateWKWebsiteDataRecordApp com.example.gate.wkwebsitedatarecord arm64 "-framework WebKit"
 build_one wkwindowfeatures GateWKWindowFeaturesApp com.example.gate.wkwindowfeatures arm64 "-framework WebKit"
+build_one webarchive GateWebArchiveApp com.example.gate.webarchive arm64 "-framework WebKit"
+build_one webbackforwardlist GateWebBackForwardListApp com.example.gate.webbackforwardlist arm64 "-framework WebKit"

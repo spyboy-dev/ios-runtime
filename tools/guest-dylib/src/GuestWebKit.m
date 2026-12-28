@@ -1311,3 +1311,53 @@ static char gw_string_buffer[1024];
         @"<WKWindowFeatures: allows_resizing=%d>", (int)_allowsResizing];
 }
 @end
+
+@implementation WebArchive
+// Subresource count and main-resource length held real. No archive is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _subresourceCount = 0; _mainResourceLength = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)subresourceCount { return _subresourceCount; }
+- (void)setSubresourceCount:(NSUInteger)value {
+    _subresourceCount = value;
+}
+- (NSUInteger)mainResourceLength { return _mainResourceLength; }
+- (void)setMainResourceLength:(NSUInteger)value {
+    _mainResourceLength = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebArchive: subresource_count=%lu>", (unsigned long)_subresourceCount];
+}
+@end
+
+@implementation WebBackForwardList
+// Back and forward item counts held real. No navigation is performed.
+- (id)init {
+    self = [super init];
+    if (self) { _backItemCount = 0; _forwardItemCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)backItemCount { return _backItemCount; }
+- (void)setBackItemCount:(NSUInteger)value {
+    _backItemCount = value;
+}
+- (NSUInteger)forwardItemCount { return _forwardItemCount; }
+- (void)setForwardItemCount:(NSUInteger)value {
+    _forwardItemCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebBackForwardList: back_item_count=%lu>", (unsigned long)_backItemCount];
+}
+@end
