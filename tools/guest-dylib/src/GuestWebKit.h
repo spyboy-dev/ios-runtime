@@ -431,4 +431,35 @@ enum {
 - (NSString *)description;
 @end
 
+@interface WKJSHandle : NSObject {
+@public
+    NSUInteger _sourceFrameLength;
+    BOOL _isRetained;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)sourceFrameLength;
+- (void)setSourceFrameLength:(NSUInteger)value;
+- (BOOL)isRetained;
+- (void)setIsRetained:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WKNavigationAction : NSObject {
+@public
+    NSInteger _navigationType;
+    NSInteger _buttonNumber;
+    BOOL _shouldPerformDownload;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)navigationType;
+- (void)setNavigationType:(NSInteger)value;
+- (NSInteger)buttonNumber;
+- (void)setButtonNumber:(NSInteger)value;
+- (BOOL)shouldPerformDownload;
+- (void)setShouldPerformDownload:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif

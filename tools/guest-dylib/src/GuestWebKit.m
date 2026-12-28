@@ -957,3 +957,57 @@ static char gw_string_buffer[1024];
         @"<WKImmersiveEnvironment: is_active=%d>", (int)_isActive];
 }
 @end
+
+@implementation WKJSHandle
+// Source frame length and retained flag held real. No script object is held.
+- (id)init {
+    self = [super init];
+    if (self) { _sourceFrameLength = 0; _isRetained = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)sourceFrameLength { return _sourceFrameLength; }
+- (void)setSourceFrameLength:(NSUInteger)value {
+    _sourceFrameLength = value;
+}
+- (BOOL)isRetained { return _isRetained; }
+- (void)setIsRetained:(BOOL)value {
+    _isRetained = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKJSHandle: source_frame_length=%lu>", (unsigned long)_sourceFrameLength];
+}
+@end
+
+@implementation WKNavigationAction
+// Navigation type, button number and download flag held real. No navigation is performed.
+- (id)init {
+    self = [super init];
+    if (self) { _navigationType = 0; _buttonNumber = 0; _shouldPerformDownload = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)navigationType { return _navigationType; }
+- (void)setNavigationType:(NSInteger)value {
+    _navigationType = value;
+}
+- (NSInteger)buttonNumber { return _buttonNumber; }
+- (void)setButtonNumber:(NSInteger)value {
+    _buttonNumber = value;
+}
+- (BOOL)shouldPerformDownload { return _shouldPerformDownload; }
+- (void)setShouldPerformDownload:(BOOL)value {
+    _shouldPerformDownload = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKNavigationAction: navigation_type=%ld>", (long)_navigationType];
+}
+@end

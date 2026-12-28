@@ -61,6 +61,7 @@ pub use webkit::{
     WKFindConfiguration, WKFindResult,
     WKFormInfo, WKFrameInfo,
     WKHTTPCookieStore, WKImmersiveEnvironment,
+    WKJSHandle, WKNavigationAction,
 };
 pub use video_subscriber::{
     VSUserAccountManager,

@@ -1437,6 +1437,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "WKFrameInfo" => "NSObject",
         "WKHTTPCookieStore" => "NSObject",
         "WKImmersiveEnvironment" => "NSObject",
+        "WKJSHandle" => "NSObject",
+        "WKNavigationAction" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

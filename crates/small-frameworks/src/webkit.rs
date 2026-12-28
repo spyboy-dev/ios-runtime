@@ -274,6 +274,55 @@ impl WKImmersiveEnvironment {
     }
 }
 
+/// A `WKJSHandle`: source frame length and retained flag held real as set. No script object is held.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKJSHandle {
+    source_frame_length: usize,
+    is_retained: bool,
+}
+
+impl WKJSHandle {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_source_frame_length(&mut self, value: usize) {
+        self.source_frame_length = value;
+    }
+    pub fn source_frame_length(&self) -> usize { self.source_frame_length }
+    pub fn set_is_retained(&mut self, value: bool) {
+        self.is_retained = value;
+    }
+    pub fn is_retained(&self) -> bool { self.is_retained }
+    pub fn description(&self) -> String {
+        format!("<WKJSHandle: source_frame_length={}>", self.source_frame_length)
+    }
+}
+
+/// A `WKNavigationAction`: navigation type, button number and download flag held real as set. No navigation is performed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WKNavigationAction {
+    navigation_type: i64,
+    button_number: i64,
+    should_perform_download: bool,
+}
+
+impl WKNavigationAction {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_navigation_type(&mut self, value: i64) {
+        self.navigation_type = value;
+    }
+    pub fn navigation_type(&self) -> i64 { self.navigation_type }
+    pub fn set_button_number(&mut self, value: i64) {
+        self.button_number = value;
+    }
+    pub fn button_number(&self) -> i64 { self.button_number }
+    pub fn set_should_perform_download(&mut self, value: bool) {
+        self.should_perform_download = value;
+    }
+    pub fn should_perform_download(&self) -> bool { self.should_perform_download }
+    pub fn description(&self) -> String {
+        format!("<WKNavigationAction: navigation_type={}>", self.navigation_type)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,5 +451,29 @@ mod tests {
         environment.set_source_frame_length(18);
         assert_eq!(environment.source_frame_length(), 18);
         assert!(environment.description().contains("WKImmersiveEnvironment"));
+    }
+
+    #[test]
+    fn js_handle_and_navigation_action_hold_real_values() {
+        let mut handle = WKJSHandle::new();
+        assert_eq!(handle.source_frame_length(), 0);
+        assert_eq!(handle.is_retained(), false);
+        handle.set_source_frame_length(18);
+        assert_eq!(handle.source_frame_length(), 18);
+        handle.set_is_retained(true);
+        assert_eq!(handle.is_retained(), true);
+        assert!(handle.description().contains("WKJSHandle"));
+
+        let mut action = WKNavigationAction::new();
+        assert_eq!(action.navigation_type(), 0);
+        assert_eq!(action.button_number(), 0);
+        assert_eq!(action.should_perform_download(), false);
+        action.set_navigation_type(0);
+        assert_eq!(action.navigation_type(), 0);
+        action.set_button_number(1);
+        assert_eq!(action.button_number(), 1);
+        action.set_should_perform_download(true);
+        assert_eq!(action.should_perform_download(), true);
+        assert!(action.description().contains("WKNavigationAction"));
     }
 }
