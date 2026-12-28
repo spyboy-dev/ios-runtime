@@ -686,4 +686,32 @@ enum {
 - (NSString *)description;
 @end
 
+@interface WebHistory : NSObject {
+@public
+    NSUInteger _itemCount;
+    NSUInteger _visitedCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)itemCount;
+- (void)setItemCount:(NSUInteger)value;
+- (NSUInteger)visitedCount;
+- (void)setVisitedCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WebHistoryItem : NSObject {
+@public
+    NSUInteger _visitCount;
+    NSInteger _lastVisitDay;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)visitCount;
+- (void)setVisitCount:(NSUInteger)value;
+- (NSInteger)lastVisitDay;
+- (void)setLastVisitDay:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif

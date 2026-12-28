@@ -1411,3 +1411,53 @@ static char gw_string_buffer[1024];
         @"<WebFrame: child_frame_count=%lu>", (unsigned long)_childFrameCount];
 }
 @end
+
+@implementation WebHistory
+// Item and visited counts held real. No history is read or written.
+- (id)init {
+    self = [super init];
+    if (self) { _itemCount = 0; _visitedCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)itemCount { return _itemCount; }
+- (void)setItemCount:(NSUInteger)value {
+    _itemCount = value;
+}
+- (NSUInteger)visitedCount { return _visitedCount; }
+- (void)setVisitedCount:(NSUInteger)value {
+    _visitedCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebHistory: item_count=%lu>", (unsigned long)_itemCount];
+}
+@end
+
+@implementation WebHistoryItem
+// Visit count and last-visit day held real. No history is read or written.
+- (id)init {
+    self = [super init];
+    if (self) { _visitCount = 0; _lastVisitDay = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)visitCount { return _visitCount; }
+- (void)setVisitCount:(NSUInteger)value {
+    _visitCount = value;
+}
+- (NSInteger)lastVisitDay { return _lastVisitDay; }
+- (void)setLastVisitDay:(NSInteger)value {
+    _lastVisitDay = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebHistoryItem: visit_count=%lu>", (unsigned long)_visitCount];
+}
+@end

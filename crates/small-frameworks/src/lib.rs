@@ -70,6 +70,7 @@ pub use webkit::{
     WKWebsiteDataRecord, WKWindowFeatures,
     WebArchive, WebBackForwardList,
     WebDataSource, WebFrame,
+    WebHistory, WebHistoryItem,
 };
 pub use video_subscriber::{
     VSUserAccountManager,

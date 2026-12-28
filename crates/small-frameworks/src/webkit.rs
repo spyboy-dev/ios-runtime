@@ -675,6 +675,50 @@ impl WebFrame {
     }
 }
 
+/// A `WebHistory`: item and visited counts held real as set. No history is read or written.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WebHistory {
+    item_count: usize,
+    visited_count: usize,
+}
+
+impl WebHistory {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_item_count(&mut self, value: usize) {
+        self.item_count = value;
+    }
+    pub fn item_count(&self) -> usize { self.item_count }
+    pub fn set_visited_count(&mut self, value: usize) {
+        self.visited_count = value;
+    }
+    pub fn visited_count(&self) -> usize { self.visited_count }
+    pub fn description(&self) -> String {
+        format!("<WebHistory: item_count={}>", self.item_count)
+    }
+}
+
+/// A `WebHistoryItem`: visit count and last-visit day held real as set. No history is read or written.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WebHistoryItem {
+    visit_count: usize,
+    last_visit_day: i64,
+}
+
+impl WebHistoryItem {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_visit_count(&mut self, value: usize) {
+        self.visit_count = value;
+    }
+    pub fn visit_count(&self) -> usize { self.visit_count }
+    pub fn set_last_visit_day(&mut self, value: i64) {
+        self.last_visit_day = value;
+    }
+    pub fn last_visit_day(&self) -> i64 { self.last_visit_day }
+    pub fn description(&self) -> String {
+        format!("<WebHistoryItem: visit_count={}>", self.visit_count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -995,5 +1039,26 @@ mod tests {
         frame.set_load_count(1);
         assert_eq!(frame.load_count(), 1);
         assert!(frame.description().contains("WebFrame"));
+    }
+
+    #[test]
+    fn web_history_and_history_item_hold_real_values() {
+        let mut history = WebHistory::new();
+        assert_eq!(history.item_count(), 0);
+        assert_eq!(history.visited_count(), 0);
+        history.set_item_count(7);
+        assert_eq!(history.item_count(), 7);
+        history.set_visited_count(5);
+        assert_eq!(history.visited_count(), 5);
+        assert!(history.description().contains("WebHistory"));
+
+        let mut item = WebHistoryItem::new();
+        assert_eq!(item.visit_count(), 0);
+        assert_eq!(item.last_visit_day(), 0);
+        item.set_visit_count(3);
+        assert_eq!(item.visit_count(), 3);
+        item.set_last_visit_day(28);
+        assert_eq!(item.last_visit_day(), 28);
+        assert!(item.description().contains("WebHistoryItem"));
     }
 }

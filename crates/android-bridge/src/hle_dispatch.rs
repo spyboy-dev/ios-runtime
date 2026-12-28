@@ -1455,6 +1455,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "WebBackForwardList" => "NSObject",
         "WebDataSource" => "NSObject",
         "WebFrame" => "NSObject",
+        "WebHistory" => "NSObject",
+        "WebHistoryItem" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

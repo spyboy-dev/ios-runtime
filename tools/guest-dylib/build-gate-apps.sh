@@ -826,3 +826,5 @@ build_one webarchive GateWebArchiveApp com.example.gate.webarchive arm64 "-frame
 build_one webbackforwardlist GateWebBackForwardListApp com.example.gate.webbackforwardlist arm64 "-framework WebKit"
 build_one webdatasource GateWebDataSourceApp com.example.gate.webdatasource arm64 "-framework WebKit"
 build_one webframe GateWebFrameApp com.example.gate.webframe arm64 "-framework WebKit"
+build_one webhistory GateWebHistoryApp com.example.gate.webhistory arm64 "-framework WebKit"
+build_one webhistoryitem GateWebHistoryItemApp com.example.gate.webhistoryitem arm64 "-framework WebKit"
