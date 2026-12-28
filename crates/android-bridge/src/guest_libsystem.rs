@@ -49987,6 +49987,73 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::MACH_VOUCHER_DEBUG_INFO
+        | f::MACH_VOUCHER_EXTRACT_ALL_ATTR_RECIPES
+        | f::MACH_VOUCHER_EXTRACT_ATTR_CONTENT
+        | f::MACH_VOUCHER_EXTRACT_ATTR_RECIPE
+        | f::MACH_VOUCHER_EXTRACT_ATTR_RECIPE_TRAP => {
+            // Voucher attribute extraction:
+            // debug_info(task, voucher,
+            // &recipes, &cnt);
+            // extract_all_attr_recipes(
+            // voucher, recipes, &cnt);
+            // extract_attr_content/recipe[
+            // _trap](voucher, key, buf,
+            // &cnt). No attribute managers
+            // or recipe store exist, so a
+            // live voucher is honestly
+            // KERN_NOT_SUPPORTED and no
+            // recipe/content bytes are
+            // faked. Null buffer/count
+            // judged, unknown voucher
+            // KERN_INVALID_NAME, stranger
+            // task on debug_info judged.
+            let debug = index == f::MACH_VOUCHER_DEBUG_INFO;
+            let (voucher, buf, cntp) = if debug {
+                (x[1] as u32, x[2], x[3])
+            } else if index
+                == f::MACH_VOUCHER_EXTRACT_ALL_ATTR_RECIPES
+            {
+                (x[0] as u32, x[1], x[2])
+            } else {
+                (x[0] as u32, x[2], x[3])
+            };
+            let kr: u32 = if buf == 0 || cntp == 0 {
+                4
+            } else if debug && x[0] as u32
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16
+            } else if cell.borrow().libsys.mach_ipc
+                .port_type(voucher).is_err()
+            {
+                15
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_ZONE_INFO => {
+            // mach_zone_info(host, &names,
+            // &namesCnt, &info, &infoCnt):
+            // no zone accounting exists, so
+            // valid calls are honestly
+            // KERN_NOT_SUPPORTED and the
+            // arrays are never faked empty.
+            // Stranger host is
+            // KERN_INVALID_HOST.
+            let host = x[0] as u32;
+            let kr: u32 = if x[1..5].contains(&0) {
+                4
+            } else if host
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -86462,7 +86529,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86824,7 +86891,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -87211,7 +87278,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -87568,7 +87635,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -87715,7 +87782,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87923,7 +87990,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_VOUCHER_ATTR_COMMAND);
+                   f::MACH_ZONE_INFO);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88221,7 +88288,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_VOUCHER_ATTR_COMMAND);
+                   f::MACH_ZONE_INFO);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88633,7 +88700,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_VOUCHER_ATTR_COMMAND);
+                   f::MACH_ZONE_INFO);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -88926,7 +88993,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -89170,7 +89237,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_VOUCHER_ATTR_COMMAND);
+                   f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89319,7 +89386,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89540,7 +89607,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_VOUCHER_ATTR_COMMAND);
+                   f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89810,7 +89877,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90083,7 +90150,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90360,7 +90427,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90648,7 +90715,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90999,7 +91066,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91437,7 +91504,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91755,7 +91822,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92029,7 +92096,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92331,7 +92398,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92695,7 +92762,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92987,7 +93054,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93267,7 +93334,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93507,7 +93574,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -93789,7 +93856,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94011,7 +94078,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_VOUCHER_ATTR_COMMAND);
+                   f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94240,7 +94307,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94450,7 +94517,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94683,7 +94750,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94882,7 +94949,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94988,7 +95055,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95068,7 +95135,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95166,7 +95233,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95308,7 +95375,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95487,7 +95554,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95592,7 +95659,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95695,7 +95762,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -95854,7 +95921,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_VOUCHER_ATTR_COMMAND);
+                   f::MACH_ZONE_INFO);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96054,7 +96121,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96214,7 +96281,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::MACH_VOUCHER_ATTR_COMMAND);
+                   f::MACH_ZONE_INFO);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96330,7 +96397,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::MACH_VOUCHER_ATTR_COMMAND);
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96435,5 +96502,95 @@ mod tests {
         assert_eq!(call(&mut core,
             f::MACH_VOUCHER_ATTR_COMMAND,
             [task, port, 1, 0, a, 0, a + 64, 0, 0]), 4);
+    }
+    #[test]
+    fn mach_voucher_debug_info_mach_voucher_extract_all_attr_recipes_mach_voucher_extract_attr_content_mach_voucher_extract_attr_recipe_mach_voucher_extract_attr_recipe_trap_mach_zone_info_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_mach_voucher_debug_info",
+             f::MACH_VOUCHER_DEBUG_INFO),
+            ("_mach_voucher_extract_all_attr_recipes",
+             f::MACH_VOUCHER_EXTRACT_ALL_ATTR_RECIPES),
+            ("_mach_voucher_extract_attr_content",
+             f::MACH_VOUCHER_EXTRACT_ATTR_CONTENT),
+            ("_mach_voucher_extract_attr_recipe",
+             f::MACH_VOUCHER_EXTRACT_ATTR_RECIPE),
+            ("_mach_voucher_extract_attr_recipe_trap",
+             f::MACH_VOUCHER_EXTRACT_ATTR_RECIPE_TRAP),
+            ("_mach_zone_info", f::MACH_ZONE_INFO),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::MACH_ZONE_INFO);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let task = u64::from(
+            darwin_kernel::mach_ipc::TASK_SELF_PORT);
+        let host = u64::from(
+            darwin_kernel::mach_ipc::HOST_SELF_PORT);
+        let out = core.data_alloc(1024, 8);
+        let read32 = |core: &BridgeCore, at: u64| -> u32 {
+            u32::from_le_bytes(core.read_bytes(at, 4)
+                .unwrap().try_into().unwrap())
+        };
+        assert_eq!(call(&mut core, f::MACH_PORT_ALLOCATE,
+            [task, 1, out, 0, 0, 0, 0, 0, 0]), 0);
+        let voucher = u64::from(read32(&core, out));
+        assert!(voucher != 0);
+        let (buf, cntp) = (out + 256, out + 512);
+        // Live voucher: honest
+        // NOT_SUPPORTED on every
+        // extraction spelling.
+        assert_eq!(call(&mut core,
+            f::MACH_VOUCHER_DEBUG_INFO,
+            [task, voucher, buf, cntp, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(call(&mut core,
+            f::MACH_VOUCHER_DEBUG_INFO,
+            [9999, voucher, buf, cntp, 0, 0, 0, 0, 0]), 16);
+        assert_eq!(call(&mut core,
+            f::MACH_VOUCHER_EXTRACT_ALL_ATTR_RECIPES,
+            [voucher, buf, cntp, 0, 0, 0, 0, 0, 0]), 46);
+        for index in [f::MACH_VOUCHER_EXTRACT_ATTR_CONTENT,
+                      f::MACH_VOUCHER_EXTRACT_ATTR_RECIPE,
+                      f::MACH_VOUCHER_EXTRACT_ATTR_RECIPE_TRAP]
+        {
+            assert_eq!(call(&mut core, index,
+                [voucher, 1, buf, cntp, 0, 0, 0, 0, 0]), 46);
+            assert_eq!(call(&mut core, index,
+                [9999, 1, buf, cntp, 0, 0, 0, 0, 0]), 15);
+            assert_eq!(call(&mut core, index,
+                [voucher, 1, 0, cntp, 0, 0, 0, 0, 0]), 4);
+            assert_eq!(call(&mut core, index,
+                [voucher, 1, buf, 0, 0, 0, 0, 0, 0]), 4);
+        }
+        assert_eq!(call(&mut core,
+            f::MACH_VOUCHER_EXTRACT_ALL_ATTR_RECIPES,
+            [9999, buf, cntp, 0, 0, 0, 0, 0, 0]), 15);
+        // Zone info: valid honest 46,
+        // stranger host 22, null judged.
+        assert_eq!(call(&mut core, f::MACH_ZONE_INFO,
+            [host, buf, cntp, buf + 64, cntp + 8,
+             0, 0, 0, 0]), 46);
+        assert_eq!(call(&mut core, f::MACH_ZONE_INFO,
+            [9999, buf, cntp, buf, cntp, 0, 0, 0, 0]), 22);
+        assert_eq!(call(&mut core, f::MACH_ZONE_INFO,
+            [host, 0, cntp, buf, cntp, 0, 0, 0, 0]), 4);
     }
 }
