@@ -6042,7 +6042,32 @@ pub mod libsys_fn {
     pub const MEMMOVE_SSE_NP: u32 = 2304;
     pub const MEMSET_PATTERN16_SSE_NP: u32 = 2305;
     pub const MEMSET_PATTERN4_SSE_NP: u32 = 2306;
-    pub const LAST: u32 = 2306;
+    // Next named family in registry
+    // order past memset_pattern4_sse_np,
+    // re-verified registry-only and
+    // unwired (memset_pattern8/memset_s/
+    // mergesort* already wired;
+    // method_exchangeImplementations,
+    // method_getImplementation,
+    // method_getName,
+    // method_getTypeEncoding and
+    // method_setImplementation already
+    // wired in objc-runtime direct):
+    // memset_pattern8_sse_np,
+    // memset_sse_np,
+    // method_copyArgumentType,
+    // method_copyReturnType,
+    // method_getArgumentType,
+    // method_getDescription.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MEMSET_PATTERN8_SSE_NP: u32 = 2307;
+    pub const MEMSET_SSE_NP: u32 = 2308;
+    pub const METHOD_COPY_ARGUMENT_TYPE: u32 = 2309;
+    pub const METHOD_COPY_RETURN_TYPE: u32 = 2310;
+    pub const METHOD_GET_ARGUMENT_TYPE: u32 = 2311;
+    pub const METHOD_GET_DESCRIPTION: u32 = 2312;
+    pub const LAST: u32 = 2312;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7693,6 +7718,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::MEMSET_PATTERN16_SSE_NP,
         "_memset_pattern4_sse_np" =>
             f::MEMSET_PATTERN4_SSE_NP,
+        "_memset_pattern8_sse_np" =>
+            f::MEMSET_PATTERN8_SSE_NP,
+        "_memset_sse_np" => f::MEMSET_SSE_NP,
+        "_method_copyArgumentType" =>
+            f::METHOD_COPY_ARGUMENT_TYPE,
+        "_method_copyReturnType" =>
+            f::METHOD_COPY_RETURN_TYPE,
+        "_method_getArgumentType" =>
+            f::METHOD_GET_ARGUMENT_TYPE,
+        "_method_getDescription" =>
+            f::METHOD_GET_DESCRIPTION,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
