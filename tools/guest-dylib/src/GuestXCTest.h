@@ -226,4 +226,32 @@
 - (NSString *)description;
 @end
 
+@interface XCTWaiter : NSObject {
+@public
+    NSUInteger _fulfilledCount;
+    NSInteger _timeoutSeconds;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)fulfilledCount;
+- (void)setFulfilledCount:(NSUInteger)value;
+- (NSInteger)timeoutSeconds;
+- (void)setTimeoutSeconds:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface XCTest : NSObject {
+@public
+    NSUInteger _testCaseCount;
+    NSUInteger _runCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)testCaseCount;
+- (void)setTestCaseCount:(NSUInteger)value;
+- (NSUInteger)runCount;
+- (void)setRunCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
 #endif

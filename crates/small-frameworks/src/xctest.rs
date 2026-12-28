@@ -355,6 +355,50 @@ impl XCTSourceCodeSymbolInfo {
     }
 }
 
+/// A `XCTWaiter`: fulfilled count and timeout seconds held real as set. No expectation is waited on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct XCTWaiter {
+    fulfilled_count: usize,
+    timeout_seconds: i64,
+}
+
+impl XCTWaiter {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_fulfilled_count(&mut self, value: usize) {
+        self.fulfilled_count = value;
+    }
+    pub fn fulfilled_count(&self) -> usize { self.fulfilled_count }
+    pub fn set_timeout_seconds(&mut self, value: i64) {
+        self.timeout_seconds = value;
+    }
+    pub fn timeout_seconds(&self) -> i64 { self.timeout_seconds }
+    pub fn description(&self) -> String {
+        format!("<XCTWaiter: fulfilled_count={}>", self.fulfilled_count)
+    }
+}
+
+/// A `XCTest`: test case count and run count held real as set. No test is run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct XCTest {
+    test_case_count: usize,
+    run_count: usize,
+}
+
+impl XCTest {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_test_case_count(&mut self, value: usize) {
+        self.test_case_count = value;
+    }
+    pub fn test_case_count(&self) -> usize { self.test_case_count }
+    pub fn set_run_count(&mut self, value: usize) {
+        self.run_count = value;
+    }
+    pub fn run_count(&self) -> usize { self.run_count }
+    pub fn description(&self) -> String {
+        format!("<XCTest: test_case_count={}>", self.test_case_count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -525,5 +569,26 @@ mod tests {
         symbol.set_image_count(1);
         assert_eq!(symbol.image_count(), 1);
         assert!(symbol.description().contains("XCTSourceCodeSymbolInfo"));
+    }
+
+    #[test]
+    fn waiter_and_test_hold_real_values() {
+        let mut waiter = XCTWaiter::new();
+        assert_eq!(waiter.fulfilled_count(), 0);
+        assert_eq!(waiter.timeout_seconds(), 0);
+        waiter.set_fulfilled_count(2);
+        assert_eq!(waiter.fulfilled_count(), 2);
+        waiter.set_timeout_seconds(5);
+        assert_eq!(waiter.timeout_seconds(), 5);
+        assert!(waiter.description().contains("XCTWaiter"));
+
+        let mut test = XCTest::new();
+        assert_eq!(test.test_case_count(), 0);
+        assert_eq!(test.run_count(), 0);
+        test.set_test_case_count(7);
+        assert_eq!(test.test_case_count(), 7);
+        test.set_run_count(1);
+        assert_eq!(test.run_count(), 1);
+        assert!(test.description().contains("XCTest"));
     }
 }

@@ -399,3 +399,53 @@
         @"<XCTSourceCodeSymbolInfo: symbol_count=%lu>", (unsigned long)_symbolCount];
 }
 @end
+
+@implementation XCTWaiter
+// Fulfilled count and timeout seconds held real. No expectation is waited on.
+- (id)init {
+    self = [super init];
+    if (self) { _fulfilledCount = 0; _timeoutSeconds = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)fulfilledCount { return _fulfilledCount; }
+- (void)setFulfilledCount:(NSUInteger)value {
+    _fulfilledCount = value;
+}
+- (NSInteger)timeoutSeconds { return _timeoutSeconds; }
+- (void)setTimeoutSeconds:(NSInteger)value {
+    _timeoutSeconds = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTWaiter: fulfilled_count=%lu>", (unsigned long)_fulfilledCount];
+}
+@end
+
+@implementation XCTest
+// Test case count and run count held real. No test is run.
+- (id)init {
+    self = [super init];
+    if (self) { _testCaseCount = 0; _runCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)testCaseCount { return _testCaseCount; }
+- (void)setTestCaseCount:(NSUInteger)value {
+    _testCaseCount = value;
+}
+- (NSUInteger)runCount { return _runCount; }
+- (void)setRunCount:(NSUInteger)value {
+    _runCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTest: test_case_count=%lu>", (unsigned long)_testCaseCount];
+}
+@end
