@@ -227,4 +227,38 @@
 - (NSString *)description;
 @end
 
+@interface AVAudioSequencer : NSObject {
+@public
+    double _rate;
+    double _currentPositionInBeats;
+    BOOL _playing;
+    id _userInfo;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)rate;
+- (void)setRate:(double)value;
+- (double)currentPositionInBeats;
+- (void)setCurrentPositionInBeats:(double)value;
+- (BOOL)isPlaying;
+- (void)setPlaying:(BOOL)value;
+- (id)userInfo;
+- (void)setUserInfo:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAudioSessionCapability : NSObject {
+@public
+    BOOL _enabled;
+    BOOL _supported;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isEnabled;
+- (void)setEnabled:(BOOL)value;
+- (BOOL)isSupported;
+- (void)setSupported:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif

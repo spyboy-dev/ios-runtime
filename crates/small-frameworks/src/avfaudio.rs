@@ -284,6 +284,52 @@ impl AVAudioRoutingArbiter {
     }
 }
 
+
+/// An `AVAudioSequencer`: rate, current position in beats, playing flag and user-info handle held real as set. No sequence is played.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioSequencer {
+    rate: f64,
+    current_position_in_beats: f64,
+    playing: bool,
+    user_info: u64,
+}
+
+impl AVAudioSequencer {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_rate(&mut self, value: f64) { self.rate = value; }
+    pub fn rate(&self) -> f64 { self.rate }
+    pub fn set_current_position_in_beats(&mut self, value: f64) { self.current_position_in_beats = value; }
+    pub fn current_position_in_beats(&self) -> f64 { self.current_position_in_beats }
+    pub fn set_playing(&mut self, value: bool) { self.playing = value; }
+    pub fn playing(&self) -> bool { self.playing }
+    pub fn is_playing(&self) -> bool { self.playing }
+    pub fn set_user_info(&mut self, value: u64) { self.user_info = value; }
+    pub fn user_info(&self) -> u64 { self.user_info }
+    pub fn description(&self) -> String {
+        format!("<AVAudioSequencer: rate={}>", self.rate)
+    }
+}
+
+/// An `AVAudioSessionCapability`: enabled and supported flags held real as set. No capability is queried from hardware.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioSessionCapability {
+    enabled: bool,
+    supported: bool,
+}
+
+impl AVAudioSessionCapability {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_enabled(&mut self, value: bool) { self.enabled = value; }
+    pub fn enabled(&self) -> bool { self.enabled }
+    pub fn is_enabled(&self) -> bool { self.enabled }
+    pub fn set_supported(&mut self, value: bool) { self.supported = value; }
+    pub fn supported(&self) -> bool { self.supported }
+    pub fn is_supported(&self) -> bool { self.supported }
+    pub fn description(&self) -> String {
+        format!("<AVAudioSessionCapability: enabled={}>", self.enabled)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,6 +529,37 @@ mod tests {
         other.set_category(7);
         assert_eq!(other.category(), 7);
         assert!(other.description().contains("AVAudioRoutingArbiter"));
+    }
+
+
+    #[test]
+    fn audio_sequencer_and_audio_session_capability_hold_real_values() {
+        let mut subject = AVAudioSequencer::new();
+        assert_eq!(subject.rate(), 0.0);
+        assert_eq!(subject.current_position_in_beats(), 0.0);
+        assert_eq!(subject.playing(), false);
+        assert_eq!(subject.user_info(), 0);
+        subject.set_rate(1.5);
+        assert_eq!(subject.rate(), 1.5);
+        subject.set_current_position_in_beats(8.0);
+        assert_eq!(subject.current_position_in_beats(), 8.0);
+        subject.set_playing(true);
+        assert_eq!(subject.playing(), true);
+        assert_eq!(subject.is_playing(), true);
+        subject.set_user_info(41);
+        assert_eq!(subject.user_info(), 41);
+        assert!(subject.description().contains("AVAudioSequencer"));
+
+        let mut other = AVAudioSessionCapability::new();
+        assert_eq!(other.enabled(), false);
+        assert_eq!(other.supported(), false);
+        other.set_enabled(true);
+        assert_eq!(other.enabled(), true);
+        assert_eq!(other.is_enabled(), true);
+        other.set_supported(true);
+        assert_eq!(other.supported(), true);
+        assert_eq!(other.is_supported(), true);
+        assert!(other.description().contains("AVAudioSessionCapability"));
     }
 
 }

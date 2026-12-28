@@ -356,3 +356,57 @@
         @"<AVAudioRoutingArbiter: category=%ld>", _category];
 }
 @end
+
+@implementation AVAudioSequencer
+// Values held real as set. No sequence is played.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _rate = 0;
+        _currentPositionInBeats = 0;
+        _playing = NO;
+        _userInfo = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)rate { return _rate; }
+- (void)setRate:(double)value { _rate = value; }
+- (double)currentPositionInBeats { return _currentPositionInBeats; }
+- (void)setCurrentPositionInBeats:(double)value { _currentPositionInBeats = value; }
+- (BOOL)isPlaying { return _playing; }
+- (void)setPlaying:(BOOL)value { _playing = value; }
+- (id)userInfo { return _userInfo; }
+- (void)setUserInfo:(id)value { _userInfo = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<AVAudioSequencer: rate=%f>", _rate];
+}
+@end
+
+@implementation AVAudioSessionCapability
+// Values held real as set. No capability is queried from hardware.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _enabled = NO;
+        _supported = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)isEnabled { return _enabled; }
+- (void)setEnabled:(BOOL)value { _enabled = value; }
+- (BOOL)isSupported { return _supported; }
+- (void)setSupported:(BOOL)value { _supported = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<AVAudioSessionCapability: enabled=%d>", _enabled];
+}
+@end
