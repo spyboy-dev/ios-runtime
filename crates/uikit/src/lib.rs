@@ -3941,6 +3941,8 @@ impl UIKitRuntime {
             ("UIWindowSceneActivationAction", Some("UIAction")),
             ("UIWindowSceneActivationConfiguration", Some("NSObject")),
             ("UIWindowSceneActivationInteraction", Some("NSObject")),
+            ("UIWindowSceneActivationRequestOptions", Some("UISceneActivationRequestOptions")),
+            ("UIWindowSceneDestructionRequestOptions", Some("UISceneDestructionRequestOptions")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19358,6 +19360,79 @@ mod tests {
 
 
 
+
+    #[test]
+    fn window_scene_activation_and_destruction_request_options_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let act = "UIWindowSceneActivationRequestOptions";
+        let des = "UIWindowSceneDestructionRequestOptions";
+
+        let a = rt.alloc_aux(act);
+        rt.setup_aux_state(a, act);
+        send(&mut rt, act, "init", a, &[]);
+        assert_eq!(send(&mut rt, act, "preferredPresentationStyle", a, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, act, "setPreferredPresentationStyle:", a,
+            &[DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, act, "preferredPresentationStyle", a, &[]),
+            DispatchValue::Int(1));
+        // Inherited superclass values still work.
+        send(&mut rt, act, "setRequestingScene:", a,
+            &[DispatchArg::Object(11)]);
+        assert_eq!(send(&mut rt, act, "requestingScene", a, &[]),
+            DispatchValue::Object(11));
+        send(&mut rt, act, "setCollectionJoinBehavior:", a,
+            &[DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, act, "collectionJoinBehavior", a, &[]),
+            DispatchValue::Int(2));
+        let copy = match send(&mut rt, act, "copy", a, &[]) {
+            DispatchValue::Object(o) => o,
+            other => panic!("copy {other:?}"),
+        };
+        assert_ne!(copy, a);
+        assert_eq!(send(&mut rt, act, "preferredPresentationStyle", copy, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, act, "requestingScene", copy, &[]),
+            DispatchValue::Object(11));
+        match send(&mut rt, act, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIWindowSceneActivationRequestOptions"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+
+        let b = rt.alloc_aux(des);
+        rt.setup_aux_state(b, des);
+        send(&mut rt, des, "init", b, &[]);
+        assert_eq!(send(&mut rt, des, "windowDismissalAnimation", b, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, des, "setWindowDismissalAnimation:", b,
+            &[DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, des, "windowDismissalAnimation", b, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, des, "setConditions:", b,
+            &[DispatchArg::Object(22)]);
+        assert_eq!(send(&mut rt, des, "conditions", b, &[]),
+            DispatchValue::Object(22));
+        let copy = match send(&mut rt, des, "copy", b, &[]) {
+            DispatchValue::Object(o) => o,
+            other => panic!("copy {other:?}"),
+        };
+        assert_ne!(copy, b);
+        assert_eq!(send(&mut rt, des, "windowDismissalAnimation", copy, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, des, "conditions", copy, &[]),
+            DispatchValue::Object(22));
+        match send(&mut rt, des, "description", b, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIWindowSceneDestructionRequestOptions"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert!(rt.dispatch_value(act, "windowDismissalAnimation", a, &[]).is_err());
+        assert!(rt.dispatch_value(des, "preferredPresentationStyle", b, &[]).is_err());
+    }
 
     #[test]
     fn window_scene_activation_configuration_and_interaction_hold_real_values() {

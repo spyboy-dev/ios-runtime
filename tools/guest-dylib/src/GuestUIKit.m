@@ -26423,3 +26423,72 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
     return @"<UIWindowSceneActivationInteraction>";
 }
 @end
+
+@implementation UIWindowSceneActivationRequestOptions
+// Style held real; no scene
+// activation faked.
+- (id)init {
+    self = [super init];
+    if (self) _preferredPresentationStyle = 0;
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)preferredPresentationStyle {
+    return _preferredPresentationStyle;
+}
+- (void)setPreferredPresentationStyle:(NSInteger)style {
+    _preferredPresentationStyle = style;
+}
+- (id)copyWithZone:(void *)zone {
+    (void)zone;
+    UIWindowSceneActivationRequestOptions *copy =
+        [[UIWindowSceneActivationRequestOptions alloc] init];
+    copy->_preferredPresentationStyle = _preferredPresentationStyle;
+    copy->_requestingScene = _requestingScene;
+    copy->_collectionJoinBehavior = _collectionJoinBehavior;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIWindowSceneActivationRequestOptions: preferredPresentationStyle=%ld>",
+        (long)_preferredPresentationStyle];
+}
+@end
+
+@implementation UIWindowSceneDestructionRequestOptions
+// Animation held real; no scene
+// destruction faked.
+- (id)init {
+    self = [super init];
+    if (self) _windowDismissalAnimation = 0;
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)windowDismissalAnimation {
+    return _windowDismissalAnimation;
+}
+- (void)setWindowDismissalAnimation:(NSInteger)animation {
+    _windowDismissalAnimation = animation;
+}
+- (id)copyWithZone:(void *)zone {
+    (void)zone;
+    UIWindowSceneDestructionRequestOptions *copy =
+        [[UIWindowSceneDestructionRequestOptions alloc] init];
+    copy->_windowDismissalAnimation = _windowDismissalAnimation;
+    copy->_conditions = _conditions;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIWindowSceneDestructionRequestOptions: windowDismissalAnimation=%ld>",
+        (long)_windowDismissalAnimation];
+}
+@end

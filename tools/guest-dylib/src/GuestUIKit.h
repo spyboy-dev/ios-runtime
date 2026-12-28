@@ -8745,4 +8745,30 @@ typedef struct {
 - (NSString *)description;
 @end
 
+@interface UIWindowSceneActivationRequestOptions : UISceneActivationRequestOptions {
+@public
+    NSInteger _preferredPresentationStyle;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)preferredPresentationStyle;
+- (void)setPreferredPresentationStyle:(NSInteger)style;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIWindowSceneDestructionRequestOptions : UISceneDestructionRequestOptions {
+@public
+    NSInteger _windowDismissalAnimation;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)windowDismissalAnimation;
+- (void)setWindowDismissalAnimation:(NSInteger)animation;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif

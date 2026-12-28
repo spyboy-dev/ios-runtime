@@ -440,6 +440,8 @@ pub struct Wave2State {
     pub window_scene_activation_actions: HashMap<u64, WindowSceneActivationActionState>,
     pub window_scene_activation_configurations: HashMap<u64, WindowSceneActivationConfigurationState>,
     pub window_scene_activation_interactions: HashMap<u64, WindowSceneActivationInteractionState>,
+    pub window_scene_activation_request_options: HashMap<u64, WindowSceneActivationRequestOptionsState>,
+    pub window_scene_destruction_request_options: HashMap<u64, WindowSceneDestructionRequestOptionsState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -5261,6 +5263,29 @@ pub struct WindowSceneActivationConfigurationState {
 pub struct WindowSceneActivationInteractionState {
     pub configuration_provider_block: u64,
     pub error_handler_block: u64,
+}
+
+/// A UIWindowSceneActivationRequestOptions
+/// (gate widening 382). Preferred
+/// presentation style held real
+/// on top of the inherited
+/// requesting scene and join
+/// behavior; no scene activation
+/// faked.
+#[derive(Debug, Clone, Default)]
+pub struct WindowSceneActivationRequestOptionsState {
+    pub preferred_presentation_style: i64,
+}
+
+/// A UIWindowSceneDestructionRequestOptions
+/// (gate widening 383). Window
+/// dismissal animation held real
+/// on top of the inherited
+/// conditions; no scene
+/// destruction faked.
+#[derive(Debug, Clone, Default)]
+pub struct WindowSceneDestructionRequestOptionsState {
+    pub window_dismissal_animation: i64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10943,6 +10968,10 @@ impl UIKitRuntime {
             Some("UISceneAccessory")
         } else if w.scene_accessory_registrations.contains_key(&handle) {
             Some("UISceneAccessoryRegistration")
+        } else if w.window_scene_activation_request_options.contains_key(&handle) {
+            Some("UIWindowSceneActivationRequestOptions")
+        } else if w.window_scene_destruction_request_options.contains_key(&handle) {
+            Some("UIWindowSceneDestructionRequestOptions")
         } else if w.scene_activation_request_options.contains_key(&handle) {
             Some("UISceneActivationRequestOptions")
         } else if w.scene_closure_confirmations.contains_key(&handle) {

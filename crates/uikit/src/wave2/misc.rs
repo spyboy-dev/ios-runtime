@@ -18806,6 +18806,82 @@ fn window_scene_activation_interaction_dispatch(rt: &mut UIKitRuntime, handle: u
     Some(Ok(result))
 }
 
+fn window_scene_activation_request_options_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 382. Preferred
+    // presentation style held real;
+    // inherited selectors fall
+    // through to the superclass
+    // dispatch. No scene activation
+    // faked.
+    let state = rt.wave2.window_scene_activation_request_options.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.window_scene_activation_request_options.insert(handle, WindowSceneActivationRequestOptionsState::default());
+            rt.wave2.scene_activation_request_options.insert(handle, SceneActivationRequestOptionsState::default());
+            DispatchValue::Object(handle)
+        }
+        "preferredPresentationStyle" => {
+            DispatchValue::Int(state.preferred_presentation_style as u64)
+        }
+        "setPreferredPresentationStyle:" => {
+            if let Some(s) = rt.wave2.window_scene_activation_request_options.get_mut(&handle) {
+                s.preferred_presentation_style = int_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIWindowSceneActivationRequestOptions");
+            rt.wave2.window_scene_activation_request_options.insert(copy, state.clone());
+            let parent = rt.wave2.scene_activation_request_options.get(&handle).cloned().unwrap_or_default();
+            rt.wave2.scene_activation_request_options.insert(copy, parent);
+            DispatchValue::Object(copy)
+        }
+        "description" => DispatchValue::Text(format!(
+            "<UIWindowSceneActivationRequestOptions: preferredPresentationStyle={}>",
+            state.preferred_presentation_style)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn window_scene_destruction_request_options_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 383. Window
+    // dismissal animation held
+    // real; inherited selectors
+    // fall through to the
+    // superclass dispatch. No scene
+    // destruction faked.
+    let state = rt.wave2.window_scene_destruction_request_options.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.window_scene_destruction_request_options.insert(handle, WindowSceneDestructionRequestOptionsState::default());
+            rt.wave2.scene_destruction_request_options.insert(handle, SceneDestructionRequestOptionsState::default());
+            DispatchValue::Object(handle)
+        }
+        "windowDismissalAnimation" => {
+            DispatchValue::Int(state.window_dismissal_animation as u64)
+        }
+        "setWindowDismissalAnimation:" => {
+            if let Some(s) = rt.wave2.window_scene_destruction_request_options.get_mut(&handle) {
+                s.window_dismissal_animation = int_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIWindowSceneDestructionRequestOptions");
+            rt.wave2.window_scene_destruction_request_options.insert(copy, state.clone());
+            let parent = rt.wave2.scene_destruction_request_options.get(&handle).cloned().unwrap_or_default();
+            rt.wave2.scene_destruction_request_options.insert(copy, parent);
+            DispatchValue::Object(copy)
+        }
+        "description" => DispatchValue::Text(format!(
+            "<UIWindowSceneDestructionRequestOptions: windowDismissalAnimation={}>",
+            state.window_dismissal_animation)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -21410,6 +21486,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(WindowSceneActivationInteractionState::default);
     }
+    if rt.class_inherits(class_name, "UIWindowSceneActivationRequestOptions") {
+        rt.wave2
+            .window_scene_activation_request_options
+            .entry(handle)
+            .or_insert_with(WindowSceneActivationRequestOptionsState::default);
+    }
+    if rt.class_inherits(class_name, "UIWindowSceneDestructionRequestOptions") {
+        rt.wave2
+            .window_scene_destruction_request_options
+            .entry(handle)
+            .or_insert_with(WindowSceneDestructionRequestOptionsState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -23464,6 +23552,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.window_scene_activation_request_options.contains_key(&object) {
+        if let Some(result) = window_scene_activation_request_options_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_destruction_request_options.contains_key(&object) {
+        if let Some(result) = window_scene_destruction_request_options_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     if rt.wave2.scene_activation_request_options.contains_key(&object) {
         if let Some(result) = scene_activation_options_dispatch(rt, object, selector, args) {
             return Some(result);
@@ -24239,6 +24337,16 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.scene_accessory_registrations.contains_key(&object) {
         return scene_accessory_registration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.window_scene_activation_request_options.contains_key(&object) {
+        if let Some(result) = window_scene_activation_request_options_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_destruction_request_options.contains_key(&object) {
+        if let Some(result) = window_scene_destruction_request_options_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
     }
     if rt.wave2.scene_activation_request_options.contains_key(&object) {
         return scene_activation_options_dispatch(rt, object, selector, args);
@@ -28715,6 +28823,24 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setConfigurationProvider:", "v@:@?"),
             ("errorHandler", "@@:@?"),
             ("setErrorHandler:", "v@:@?"),
+            ("description", "@@:"),
+        ],
+        "UIWindowSceneActivationRequestOptions" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("preferredPresentationStyle", "q@:"),
+            ("setPreferredPresentationStyle:", "v@:q"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("description", "@@:"),
+        ],
+        "UIWindowSceneDestructionRequestOptions" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("windowDismissalAnimation", "q@:"),
+            ("setWindowDismissalAnimation:", "v@:q"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
             ("description", "@@:"),
         ],
         "UIEvent" => vec![
