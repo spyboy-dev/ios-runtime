@@ -12387,6 +12387,7 @@ impl LibSysState {
 }
 
 const ENOENT: i32 = 2;
+const EINTR: i32 = 4;
 const EFAULT: i32 = 14;
 const ENOTSUP: i32 = 45;
 const ENAMETOOLONG: i32 = 63;
@@ -54865,6 +54866,126 @@ fn call_libsys_fn_tail(
                 Err(e) => fail(core, &mut state, gate, e),
             }
         }
+        f::PANIC => {
+            // panic(fmt, ...): the kernel
+            // panic entry libSystem
+            // re-exports. It never
+            // returns; with no guest
+            // unwind across the bridge it
+            // ends the session, exactly
+            // as objc_exception_throw
+            // does, carrying the format
+            // string when one was given.
+            let msg = read_cstr_lossy(core, x[0]);
+            return Err(BridgeError::InvalidState(
+                if msg.is_empty() {
+                    "panic".into()
+                } else {
+                    format!("panic: {msg}")
+                }));
+        }
+        f::PANIC_INIT => {
+            // panic_init(): kernel panic
+            // subsystem setup. There is
+            // no panic subsystem to
+            // initialise in the guest,
+            // so the void call is a
+            // stated no-op.
+            ret(gate, 0);
+        }
+        f::PAUSE => {
+            // pause(): suspend until a
+            // signal handler runs, then
+            // answer -1/EINTR. No signal
+            // delivery reaches guest
+            // handlers in this bridge,
+            // so suspending would park
+            // the guest forever; it
+            // answers -1/EINTR at once,
+            // stated, rather than hang.
+            let mut state = cell.borrow_mut();
+            fail(core, &mut state, gate, EINTR);
+        }
+        f::PCLOSE => {
+            // pclose(stream): close a
+            // popen stream and answer
+            // the child's exit status.
+            // popen itself is unwired
+            // (no child processes), so
+            // no stream here has a child
+            // behind it: a known FILE is
+            // really closed, exactly as
+            // fclose closes it, and the
+            // status answer is -1/ECHILD,
+            // stated, never a faked exit
+            // code. An unknown FILE is
+            // -1/EBADF and closes
+            // nothing.
+            let mut state = cell.borrow_mut();
+            match state.libsys.files.remove(&x[0]) {
+                Some(fd) => {
+                    state.libsys.file_lock_counts.remove(&x[0]);
+                    state.libsys.file_orientation
+                        .remove(&x[0]);
+                    if let Some((buf, _)) =
+                        state.libsys.fgetln_buffers.remove(&x[0])
+                    {
+                        state.libsys.heap_free_block(buf);
+                    }
+                    let mem = match state.libsys.fds.get(&fd) {
+                        Some(Fd::Mem(mem)) => Some(Rc::clone(mem)),
+                        _ => None,
+                    };
+                    if let Some(mem) = mem {
+                        let mut mem = mem.borrow_mut();
+                        mem.sync(core, &mut state.libsys);
+                        if mem.owned {
+                            let buf = mem.buf_addr;
+                            drop(mem);
+                            state
+                                .libsys
+                                .heap_free_block(buf);
+                        }
+                    }
+                    state.libsys.release_fd(fd);
+                    state.libsys.fds.remove(&fd);
+                    fail(core, &mut state, gate, ECHILD);
+                }
+                None => fail(core, &mut state, gate, EBADF),
+            }
+        }
+        f::PERROR => {
+            // perror(s): "s: strerror(
+            // errno)\n" on stderr, or
+            // just the message for a
+            // NULL/empty s. errno is
+            // preserved across the call.
+            let label = read_cstr_lossy(core, x[0]);
+            let mut state = cell.borrow_mut();
+            let saved = state.libsys.errno_value(core);
+            let line = if label.is_empty() {
+                format!("{}\n", strerror_text(saved))
+            } else {
+                format!("{label}: {}\n",
+                        strerror_text(saved))
+            };
+            state.libsys.ensure_files(core);
+            let stderr = state.libsys.stderr_file;
+            write_file_bytes(&mut state, stderr,
+                             line.as_bytes());
+            state.libsys.set_errno(core, saved);
+            ret(gate, 0);
+        }
+        f::PFCTLINPUT => {
+            // pfctlinput(cmd, sa): the
+            // kernel packet-filter input
+            // hook libSystem re-exports.
+            // No pf firewall runs in the
+            // guest, so the void call is
+            // a stated no-op, never a
+            // faked filter action.
+            ret(gate, 0);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -92801,7 +92922,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OPENX_NP);
+                   f::PFCTLINPUT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -93099,7 +93220,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OPENX_NP);
+                   f::PFCTLINPUT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -93511,7 +93632,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OPENX_NP);
+                   f::PFCTLINPUT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -94048,7 +94169,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OPENX_NP);
+                   f::PFCTLINPUT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94418,7 +94539,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OPENX_NP);
+                   f::PFCTLINPUT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -98889,7 +99010,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OPENX_NP);
+                   f::PFCTLINPUT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -100732,7 +100853,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OPENX_NP);
+                   f::PFCTLINPUT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -101092,7 +101213,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OPENX_NP);
+                   f::PFCTLINPUT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101507,7 +101628,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OPENX_NP);
+                   f::PFCTLINPUT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101628,7 +101749,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OPENX_NP);
+            f::PFCTLINPUT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101726,7 +101847,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OPENX_NP);
+                   f::PFCTLINPUT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101911,7 +102032,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OPENX_NP);
+                   f::PFCTLINPUT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102035,7 +102156,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OPENX_NP);
+                   f::PFCTLINPUT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102157,7 +102278,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OPENX_NP);
+                   f::PFCTLINPUT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102290,7 +102411,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OPENX_NP);
+                   f::PFCTLINPUT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102952,7 +103073,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OPENX_NP);
+            f::PFCTLINPUT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103510,7 +103631,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OPENX_NP);
+            f::PFCTLINPUT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103618,7 +103739,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OPENX_NP);
+            f::PFCTLINPUT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103714,7 +103835,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OPENX_NP);
+            f::PFCTLINPUT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103878,7 +103999,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OPENX_NP);
+            f::PFCTLINPUT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104187,7 +104308,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OPENX_NP);
+            f::PFCTLINPUT);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -104366,7 +104487,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OPENX_NP);
+            f::PFCTLINPUT);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -104526,7 +104647,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OPENX_NP);
+            f::PFCTLINPUT);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -104654,7 +104775,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OPENX_NP);
+            f::PFCTLINPUT);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -104765,7 +104886,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OPENX_NP);
+            f::PFCTLINPUT);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -104922,7 +105043,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OPENX_NP);
+            f::PFCTLINPUT);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -105262,6 +105383,121 @@ mod tests {
         assert_eq!(call(&mut core, f::OPENPTY,
             [0, slavep, 0, 0, 0, 0, 0, 0, 0]), -1);
         assert_eq!(errno(&mut core), EFAULT);
+    }
+    #[test]
+    fn panic_panic_init_pause_pclose_perror_pfctlinput_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_panic", f::PANIC),
+            ("_panic_init", f::PANIC_INIT),
+            ("_pause", f::PAUSE),
+            ("_pclose", f::PCLOSE),
+            ("_perror", f::PERROR),
+            ("_pfctlinput", f::PFCTLINPUT),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::PFCTLINPUT);
+        // pathconf between them is
+        // already wired, skipped here.
+        assert!(libsys_fn_for_symbol("_pathconf").is_some());
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // panic_init and pfctlinput are
+        // stated void no-ops.
+        assert_eq!(call(&mut core, f::PANIC_INIT,
+            [0; 9]), 0);
+        assert_eq!(call(&mut core, f::PFCTLINPUT,
+            [1, 0xdead, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // pause answers -1/EINTR at
+        // once instead of parking.
+        assert_eq!(call(&mut core, f::PAUSE, [0; 9]), -1);
+        assert_eq!(errno(&mut core), EINTR);
+        // perror writes label plus the
+        // strerror of the saved errno
+        // to stderr and preserves it;
+        // NULL label is the message
+        // alone.
+        cell.borrow_mut()
+            .libsys.set_errno(&mut core, ENOENT);
+        let label = write_cstr(&mut core, "probe-2439");
+        assert_eq!(call(&mut core, f::PERROR,
+            [label, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), ENOENT);
+        assert_eq!(call(&mut core, f::PERROR,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), ENOENT);
+        {
+            let state = cell.borrow();
+            assert!(state.log_lines.iter().any(|line|
+                line == "probe-2439: No such file or directory"),
+                "{:?}", state.log_lines);
+            assert!(state.log_lines.iter().any(|line|
+                line == "No such file or directory"),
+                "{:?}", state.log_lines);
+        }
+        // pclose on a real stream closes
+        // it for real and answers
+        // -1/ECHILD, no child behind
+        // it; the stream is gone after.
+        let bufp = core.data_alloc(8, 8);
+        let sizep = core.data_alloc(8, 8);
+        let stream = call(&mut core, f::OPEN_MEMSTREAM,
+            [bufp, sizep, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(stream, 0);
+        let hi = write_cstr(&mut core, "hi");
+        assert_eq!(call(&mut core, f::FWRITE,
+            [hi, 1, 2, stream, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::PCLOSE,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ECHILD);
+        // The close still synced the
+        // memstream buffer back.
+        assert_eq!(core.read_u64(sizep).unwrap(), 2);
+        let buf = core.read_u64(bufp).unwrap();
+        assert_eq!(guest_bytes(&core, buf, 3), b"hi\0");
+        assert_eq!(call(&mut core, f::FCLOSE,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        // pclose on an unknown FILE is
+        // -1/EBADF.
+        assert_eq!(call(&mut core, f::PCLOSE,
+            [0xdead, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        // panic never returns: the call
+        // itself errors, carrying the
+        // format string.
+        let fmt = write_cstr(&mut core, "probe panic");
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::PANIC as u64,
+            x: [fmt, 0, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: 0, lr: 0,
+        };
+        let err = call_libsys_fn(
+            &cell, &mut core, f::PANIC, &mut gate)
+            .unwrap_err();
+        assert!(format!("{err:?}").contains("probe panic"),
+                "{err:?}");
     }
 
 }
