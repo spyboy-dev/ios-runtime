@@ -9929,6 +9929,12 @@ pub struct LibSysState {
     notify_tokens: HashMap<i32, NotifyToken>,
     next_notify_token: i32,
     notify_states: HashMap<String, u64>,
+    /// objc_addExceptionHandler (fn,
+    /// context) pairs in registration
+    /// order; recorded only, never
+    /// invoked (no uncaught-exception
+    /// delivery from this bridge yet).
+    objc_exception_handlers: Vec<(u64, u64)>,
     /// regcomp(3) compiled patterns by guest
     /// regex_t address; regfree drops the entry.
     regex_compiled: HashMap<u64, CompiledRegex>,
@@ -10427,6 +10433,7 @@ impl LibSysState {
             notify_tokens: HashMap::new(),
             next_notify_token: 1,
             notify_states: HashMap::new(),
+            objc_exception_handlers: Vec::new(),
             regex_compiled: HashMap::new(),
             sched_policy: 1,
             sched_priority: 31,
@@ -52881,6 +52888,138 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+        f::NTP_GETTIME => {
+            // ntp_gettime(&ntptimeval): the
+            // time field is the real guest
+            // wall clock; no NTP discipline
+            // exists here, so maxerror/
+            // esterror/tai read 0, time_state
+            // and the return are TIME_ERROR
+            // (5, not synchronized), stated
+            // plainly like ntp_adjtime.
+            // Layout: timeval (i64 sec, i32
+            // usec, pad), i64 maxerror, i64
+            // esterror, i64 tai, i32
+            // time_state, pad (48 bytes).
+            // Null answers -1/EFAULT.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 {
+                state.libsys
+                    .set_errno(core, EFAULT);
+                ret_i64(gate, -1);
+            } else {
+                let (sec, nsec) =
+                    guest_wall_now(&state.libsys);
+                let mut b = [0u8; 48];
+                b[0..8].copy_from_slice(
+                    &sec.to_le_bytes());
+                b[8..12].copy_from_slice(
+                    &((nsec / 1000) as i32)
+                        .to_le_bytes());
+                b[40..44].copy_from_slice(
+                    &5i32.to_le_bytes());
+                let _ = core.write_bytes(x[0], &b);
+                ret_i64(gate, 5);
+            }
+        }
+        f::NVIS => {
+            // nvis(dst, c, flag, nextc,
+            // length): the bounded vis(3)
+            // form, same encoding as VIS.
+            // When the encoding plus its NUL
+            // fits in length, writes both
+            // and answers a pointer to the
+            // NUL; when it does not fit (or
+            // dst is null / length is 0)
+            // writes nothing and answers
+            // NULL, never a truncated
+            // encoding passed off as whole.
+            let enc = vis_encode(
+                x[1] as u8, x[2] as i32,
+                x[3] as u8);
+            if x[0] == 0
+                || enc.len() + 1 > x[4] as usize
+            {
+                ret(gate, 0);
+            } else {
+                put_bytes(core, x[0], &enc);
+                put_bytes(
+                    core,
+                    x[0] + enc.len() as u64,
+                    &[0]);
+                ret(gate, x[0] + enc.len() as u64);
+            }
+        }
+        f::OBJC_ADD_EXCEPTION_HANDLER => {
+            // objc_addExceptionHandler(fn,
+            // context): record the pair in
+            // registration order. Stated
+            // limit: handlers are never
+            // invoked, this bridge has no
+            // uncaught-exception delivery
+            // path yet; a null fn records
+            // nothing. Void return.
+            let mut state = cell.borrow_mut();
+            if x[0] != 0 {
+                state.libsys
+                    .objc_exception_handlers
+                    .push((x[0], x[1]));
+            }
+            ret(gate, 0);
+        }
+        f::OBJC_ALLOCATE_OBJECT => {
+            // objc_allocate_object(cls,
+            // extraBytes): zeroed storage
+            // with isa = cls in the first
+            // word, extraBytes past a
+            // 16-byte header. Stated limit:
+            // the class instance size is
+            // not modelled on this bridge
+            // (the objc-runtime direct path
+            // owns class layout), so only
+            // isa + extraBytes are sized
+            // here. Null cls answers nil.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 {
+                ret(gate, 0);
+            } else {
+                let size = 16u64
+                    .saturating_add(x[1]);
+                let addr = state.libsys
+                    .heap_alloc(core, size, 16);
+                let _ = core.write_bytes(
+                    addr, &x[0].to_le_bytes());
+                ret(gate, addr);
+            }
+        }
+        f::OBJC_ASSERT_REGISTERED_THREAD_WITH_COLLECTOR => {
+            // objc_assertRegisteredThread-
+            // WithCollector(): a GC-era
+            // assertion; no collector runs
+            // in this runtime, so there is
+            // no registration to assert and
+            // the void call is a stated
+            // no-op, never a faked GC.
+            ret(gate, 0);
+        }
+        f::OBJC_ASSIGN_GLOBAL => {
+            // objc_assign_global(value,
+            // dest): the GC write barrier
+            // reduced to its real store:
+            // *dest = value, answering
+            // value. No collector scans the
+            // global (stated limit, as
+            // above). A null dest stores
+            // nothing and answers nil
+            // instead of faulting the host.
+            if x[1] == 0 {
+                ret(gate, 0);
+            } else {
+                let _ = core.write_bytes(
+                    x[1], &x[0].to_le_bytes());
+                ret(gate, x[0]);
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -90817,7 +90956,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NTP_ADJTIME);
+                   f::OBJC_ASSIGN_GLOBAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -91115,7 +91254,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NTP_ADJTIME);
+                   f::OBJC_ASSIGN_GLOBAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -91527,7 +91666,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NTP_ADJTIME);
+                   f::OBJC_ASSIGN_GLOBAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -92064,7 +92203,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NTP_ADJTIME);
+                   f::OBJC_ASSIGN_GLOBAL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92434,7 +92573,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NTP_ADJTIME);
+                   f::OBJC_ASSIGN_GLOBAL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96905,7 +97044,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NTP_ADJTIME);
+                   f::OBJC_ASSIGN_GLOBAL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -98748,7 +98887,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NTP_ADJTIME);
+                   f::OBJC_ASSIGN_GLOBAL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99108,7 +99247,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NTP_ADJTIME);
+                   f::OBJC_ASSIGN_GLOBAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99523,7 +99662,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NTP_ADJTIME);
+                   f::OBJC_ASSIGN_GLOBAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99644,7 +99783,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::NTP_ADJTIME);
+            f::OBJC_ASSIGN_GLOBAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99742,7 +99881,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NTP_ADJTIME);
+                   f::OBJC_ASSIGN_GLOBAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99927,7 +100066,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NTP_ADJTIME);
+                   f::OBJC_ASSIGN_GLOBAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100051,7 +100190,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NTP_ADJTIME);
+                   f::OBJC_ASSIGN_GLOBAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100173,7 +100312,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NTP_ADJTIME);
+                   f::OBJC_ASSIGN_GLOBAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100306,7 +100445,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::NTP_ADJTIME);
+                   f::OBJC_ASSIGN_GLOBAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100834,7 +100973,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::NTP_ADJTIME);
+        assert_eq!(f::LAST, f::OBJC_ASSIGN_GLOBAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100968,7 +101107,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::NTP_ADJTIME);
+            f::OBJC_ASSIGN_GLOBAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101161,7 +101300,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::NTP_ADJTIME);
+        assert_eq!(f::LAST, f::OBJC_ASSIGN_GLOBAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101347,5 +101486,158 @@ mod tests {
         assert_eq!(errno(&mut core), EFAULT);
     }
 
+
+    #[test]
+    fn ntp_gettime_nvis_objc_add_exception_handler_allocate_object_assert_registered_assign_global_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_ntp_gettime", f::NTP_GETTIME),
+            ("_nvis", f::NVIS),
+            ("_objc_addExceptionHandler",
+             f::OBJC_ADD_EXCEPTION_HANDLER),
+            ("_objc_allocate_object",
+             f::OBJC_ALLOCATE_OBJECT),
+            ("_objc_assertRegisteredThreadWithCollector",
+             f::OBJC_ASSERT_REGISTERED_THREAD_WITH_COLLECTOR),
+            ("_objc_assign_global",
+             f::OBJC_ASSIGN_GLOBAL),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::OBJC_ASSIGN_GLOBAL);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // ntp_gettime: real wall time,
+        // TIME_ERROR unsynchronized,
+        // error fields zero, null EFAULT.
+        let out = core.data_alloc(48, 8);
+        core.write_bytes(out, &[0xabu8; 48])
+            .unwrap();
+        let before = std::time::SystemTime::now()
+            .duration_since(
+                std::time::UNIX_EPOCH)
+            .unwrap().as_secs() as i64;
+        assert_eq!(call(&mut core, f::NTP_GETTIME,
+            [out, 0, 0, 0, 0, 0, 0, 0, 0]), 5);
+        let raw = core.read_bytes(out, 48).unwrap();
+        let sec = i64::from_le_bytes(
+            raw[0..8].try_into().unwrap());
+        let usec = i32::from_le_bytes(
+            raw[8..12].try_into().unwrap());
+        assert!((before - 5..=before + 5)
+            .contains(&sec));
+        assert!((0..1_000_000).contains(&usec));
+        assert!(raw[16..40].iter().all(|b| *b == 0));
+        assert_eq!(i32::from_le_bytes(
+            raw[40..44].try_into().unwrap()), 5);
+        assert_eq!(call(&mut core, f::NTP_GETTIME,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // nvis: exact fit writes encoding
+        // plus NUL and answers the NUL
+        // pointer; too small answers NULL
+        // and writes nothing.
+        let dst = core.data_alloc(16, 8);
+        core.write_bytes(dst, &[0xabu8; 16])
+            .unwrap();
+        assert_eq!(call(&mut core, f::NVIS,
+            [dst, b'a' as u64, 0, 0, 16,
+             0, 0, 0, 0]), (dst + 1) as i64);
+        assert_eq!(&core.read_bytes(dst, 2)
+            .unwrap(), b"a\0");
+        core.write_bytes(dst, &[0xabu8; 16])
+            .unwrap();
+        // 1 with VIS_OCTAL encodes as
+        // four bytes, needs length 5.
+        assert_eq!(call(&mut core, f::NVIS,
+            [dst, 1, 1, 0, 4, 0, 0, 0, 0]), 0);
+        assert!(core.read_bytes(dst, 16).unwrap()
+            .iter().all(|b| *b == 0xab));
+        assert_eq!(call(&mut core, f::NVIS,
+            [dst, 1, 1, 0, 5, 0, 0, 0, 0]),
+            (dst + 4) as i64);
+        assert_eq!(&core.read_bytes(dst, 5)
+            .unwrap(), b"\\001\0");
+        assert_eq!(call(&mut core, f::NVIS,
+            [0, b'a' as u64, 0, 0, 16,
+             0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::NVIS,
+            [dst, b'a' as u64, 0, 0, 0,
+             0, 0, 0, 0]), 0);
+        // addExceptionHandler records the
+        // pair (never invoked, stated
+        // limit); null fn records nothing.
+        assert_eq!(call(&mut core,
+            f::OBJC_ADD_EXCEPTION_HANDLER,
+            [0x1234, 0x5678, 0, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core,
+            f::OBJC_ADD_EXCEPTION_HANDLER,
+            [0, 0x5678, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .objc_exception_handlers,
+            vec![(0x1234, 0x5678)]);
+        // allocate_object: isa word plus
+        // zeroed extra bytes, distinct
+        // allocations, null class is nil.
+        let cls = 0xfeed_0000u64;
+        let obj = call(&mut core,
+            f::OBJC_ALLOCATE_OBJECT,
+            [cls, 24, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(obj != 0);
+        let raw = core.read_bytes(obj, 40).unwrap();
+        assert_eq!(u64::from_le_bytes(
+            raw[0..8].try_into().unwrap()), cls);
+        assert!(raw[8..40].iter().all(|b| *b == 0));
+        let obj2 = call(&mut core,
+            f::OBJC_ALLOCATE_OBJECT,
+            [cls, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(obj2 != 0 && obj2 != obj);
+        assert_eq!(call(&mut core,
+            f::OBJC_ALLOCATE_OBJECT,
+            [0, 24, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // assertRegisteredThreadWith-
+        // Collector: stated GC no-op.
+        assert_eq!(call(&mut core,
+            f::OBJC_ASSERT_REGISTERED_THREAD_WITH_COLLECTOR,
+            [0; 9]), 0);
+        // assign_global: real store plus
+        // value return; null dest is nil.
+        let slot = core.data_alloc(8, 8);
+        core.write_bytes(slot, &[0xabu8; 8])
+            .unwrap();
+        assert_eq!(call(&mut core,
+            f::OBJC_ASSIGN_GLOBAL,
+            [0x1122334455667788, slot,
+             0, 0, 0, 0, 0, 0, 0]),
+            0x1122334455667788u64 as i64);
+        assert_eq!(u64::from_le_bytes(core
+            .read_bytes(slot, 8).unwrap()
+            .try_into().unwrap()),
+            0x1122334455667788);
+        assert_eq!(call(&mut core,
+            f::OBJC_ASSIGN_GLOBAL,
+            [0x99, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
 
 }
