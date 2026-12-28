@@ -442,6 +442,8 @@ pub struct Wave2State {
     pub window_scene_activation_interactions: HashMap<u64, WindowSceneActivationInteractionState>,
     pub window_scene_activation_request_options: HashMap<u64, WindowSceneActivationRequestOptionsState>,
     pub window_scene_destruction_request_options: HashMap<u64, WindowSceneDestructionRequestOptionsState>,
+    pub window_scene_drag_interactions: HashMap<u64, WindowSceneDragInteractionState>,
+    pub window_scene_geometries: HashMap<u64, WindowSceneGeometryState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -5286,6 +5288,37 @@ pub struct WindowSceneActivationRequestOptionsState {
 #[derive(Debug, Clone, Default)]
 pub struct WindowSceneDestructionRequestOptionsState {
     pub window_dismissal_animation: i64,
+}
+
+/// A UIWindowSceneDragInteraction
+/// (gate widening 384). Gesture
+/// for failure relationships held
+/// real; no drag interaction
+/// faked.
+#[derive(Debug, Clone, Default)]
+pub struct WindowSceneDragInteractionState {
+    pub gesture_for_failure_relationships: u64,
+}
+
+/// A UIWindowSceneGeometry
+/// (gate widening 385). Interface
+/// orientation and system frame
+/// at immutable defaults (0,
+/// zero rect); no scene geometry
+/// faked.
+#[derive(Debug, Clone)]
+pub struct WindowSceneGeometryState {
+    pub interface_orientation: i64,
+    pub system_frame: CGRect,
+}
+
+impl Default for WindowSceneGeometryState {
+    fn default() -> Self {
+        Self {
+            interface_orientation: 0,
+            system_frame: CGRect::new(0.0, 0.0, 0.0, 0.0),
+        }
+    }
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10972,6 +11005,10 @@ impl UIKitRuntime {
             Some("UIWindowSceneActivationRequestOptions")
         } else if w.window_scene_destruction_request_options.contains_key(&handle) {
             Some("UIWindowSceneDestructionRequestOptions")
+        } else if w.window_scene_drag_interactions.contains_key(&handle) {
+            Some("UIWindowSceneDragInteraction")
+        } else if w.window_scene_geometries.contains_key(&handle) {
+            Some("UIWindowSceneGeometry")
         } else if w.scene_activation_request_options.contains_key(&handle) {
             Some("UISceneActivationRequestOptions")
         } else if w.scene_closure_confirmations.contains_key(&handle) {

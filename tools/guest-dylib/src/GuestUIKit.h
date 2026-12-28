@@ -8771,4 +8771,27 @@ typedef struct {
 - (NSString *)description;
 @end
 
+@interface UIWindowSceneDragInteraction : NSObject {
+@public
+    id _gestureForFailureRelationships;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)gestureForFailureRelationships;
+- (void)setGestureForFailureRelationships:(id)gesture;
+- (NSString *)description;
+@end
+
+@interface UIWindowSceneGeometry : NSObject {
+@public
+    NSInteger _interfaceOrientation;
+    CGRect _systemFrame;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)interfaceOrientation;
+- (CGRect)systemFrame;
+- (NSString *)description;
+@end
+
 #endif

@@ -26492,3 +26492,52 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         (long)_windowDismissalAnimation];
 }
 @end
+
+@implementation UIWindowSceneDragInteraction
+// Gesture held real; no drag
+// interaction faked.
+- (id)init {
+    return [super init];
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)gestureForFailureRelationships {
+    return _gestureForFailureRelationships;
+}
+- (void)setGestureForFailureRelationships:(id)gesture {
+    _gestureForFailureRelationships = gesture;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIWindowSceneDragInteraction: gestureForFailureRelationships=%@>",
+        _gestureForFailureRelationships];
+}
+@end
+
+@implementation UIWindowSceneGeometry
+// Immutable defaults held real;
+// no scene geometry faked.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _interfaceOrientation = 0;
+        _systemFrame = CGRectMake(0, 0, 0, 0);
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)interfaceOrientation {
+    return _interfaceOrientation;
+}
+- (CGRect)systemFrame { return _systemFrame; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIWindowSceneGeometry: interfaceOrientation=%ld>",
+        (long)_interfaceOrientation];
+}
+@end

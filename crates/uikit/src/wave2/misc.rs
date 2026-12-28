@@ -18882,6 +18882,56 @@ fn window_scene_destruction_request_options_dispatch(rt: &mut UIKitRuntime, hand
     Some(Ok(result))
 }
 
+fn window_scene_drag_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 384. Gesture
+    // held real; no drag
+    // interaction faked.
+    let state = rt.wave2.window_scene_drag_interactions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.window_scene_drag_interactions.insert(handle, WindowSceneDragInteractionState::default());
+            DispatchValue::Object(handle)
+        }
+        "gestureForFailureRelationships" => {
+            DispatchValue::Object(state.gesture_for_failure_relationships)
+        }
+        "setGestureForFailureRelationships:" => {
+            if let Some(s) = rt.wave2.window_scene_drag_interactions.get_mut(&handle) {
+                s.gesture_for_failure_relationships = object_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "description" => DispatchValue::Text(format!(
+            "<UIWindowSceneDragInteraction: gestureForFailureRelationships={}>",
+            state.gesture_for_failure_relationships)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn window_scene_geometry_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 385. Immutable
+    // defaults held real; no scene
+    // geometry faked.
+    let _ = args;
+    let state = rt.wave2.window_scene_geometries.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.window_scene_geometries.insert(handle, WindowSceneGeometryState::default());
+            DispatchValue::Object(handle)
+        }
+        "interfaceOrientation" => {
+            DispatchValue::Int(state.interface_orientation as u64)
+        }
+        "systemFrame" => DispatchValue::Rect(state.system_frame),
+        "description" => DispatchValue::Text(format!(
+            "<UIWindowSceneGeometry: interfaceOrientation={}>",
+            state.interface_orientation)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -21498,6 +21548,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(WindowSceneDestructionRequestOptionsState::default);
     }
+    if rt.class_inherits(class_name, "UIWindowSceneDragInteraction") {
+        rt.wave2
+            .window_scene_drag_interactions
+            .entry(handle)
+            .or_insert_with(WindowSceneDragInteractionState::default);
+    }
+    if rt.class_inherits(class_name, "UIWindowSceneGeometry") {
+        rt.wave2
+            .window_scene_geometries
+            .entry(handle)
+            .or_insert_with(WindowSceneGeometryState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -23562,6 +23624,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.window_scene_drag_interactions.contains_key(&object) {
+        if let Some(result) = window_scene_drag_interaction_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.window_scene_geometries.contains_key(&object) {
+        if let Some(result) = window_scene_geometry_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     if rt.wave2.scene_activation_request_options.contains_key(&object) {
         if let Some(result) = scene_activation_options_dispatch(rt, object, selector, args) {
             return Some(result);
@@ -24347,6 +24419,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
         if let Some(result) = window_scene_destruction_request_options_dispatch(rt, object, selector, args) {
             return Some(result);
         }
+    }
+    if rt.wave2.window_scene_drag_interactions.contains_key(&object) {
+        return window_scene_drag_interaction_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.window_scene_geometries.contains_key(&object) {
+        return window_scene_geometry_dispatch(rt, object, selector, args);
     }
     if rt.wave2.scene_activation_request_options.contains_key(&object) {
         return scene_activation_options_dispatch(rt, object, selector, args);
@@ -28841,6 +28919,20 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setWindowDismissalAnimation:", "v@:q"),
             ("copyWithZone:", "@@:^v"),
             ("copy", "@@:"),
+            ("description", "@@:"),
+        ],
+        "UIWindowSceneDragInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("gestureForFailureRelationships", "@@:"),
+            ("setGestureForFailureRelationships:", "v@:@"),
+            ("description", "@@:"),
+        ],
+        "UIWindowSceneGeometry" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("interfaceOrientation", "q@:"),
+            ("systemFrame", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
             ("description", "@@:"),
         ],
         "UIEvent" => vec![

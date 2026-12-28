@@ -3943,6 +3943,8 @@ impl UIKitRuntime {
             ("UIWindowSceneActivationInteraction", Some("NSObject")),
             ("UIWindowSceneActivationRequestOptions", Some("UISceneActivationRequestOptions")),
             ("UIWindowSceneDestructionRequestOptions", Some("UISceneDestructionRequestOptions")),
+            ("UIWindowSceneDragInteraction", Some("NSObject")),
+            ("UIWindowSceneGeometry", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19360,6 +19362,57 @@ mod tests {
 
 
 
+
+    #[test]
+    fn window_scene_drag_interaction_and_geometry_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let drag = "UIWindowSceneDragInteraction";
+        let geo = "UIWindowSceneGeometry";
+
+        let a = rt.alloc_aux(drag);
+        rt.setup_aux_state(a, drag);
+        send(&mut rt, drag, "init", a, &[]);
+        assert_eq!(send(&mut rt, drag, "gestureForFailureRelationships", a, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, drag, "setGestureForFailureRelationships:", a,
+            &[DispatchArg::Object(11)]);
+        assert_eq!(send(&mut rt, drag, "gestureForFailureRelationships", a, &[]),
+            DispatchValue::Object(11));
+        send(&mut rt, drag, "setGestureForFailureRelationships:", a,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, drag, "gestureForFailureRelationships", a, &[]),
+            DispatchValue::Object(0));
+        match send(&mut rt, drag, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIWindowSceneDragInteraction"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+
+        let b = rt.alloc_aux(geo);
+        rt.setup_aux_state(b, geo);
+        send(&mut rt, geo, "init", b, &[]);
+        assert_eq!(send(&mut rt, geo, "interfaceOrientation", b, &[]),
+            DispatchValue::Int(0));
+        match send(&mut rt, geo, "systemFrame", b, &[]) {
+            DispatchValue::Rect(r) => {
+                assert_eq!(r.origin.x, 0.0);
+                assert_eq!(r.origin.y, 0.0);
+                assert_eq!(r.size.width, 0.0);
+                assert_eq!(r.size.height, 0.0);
+            }
+            other => panic!("systemFrame {other:?}"),
+        }
+        match send(&mut rt, geo, "description", b, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIWindowSceneGeometry"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert!(rt.dispatch_value(drag, "interfaceOrientation", a, &[]).is_err());
+        assert!(rt.dispatch_value(geo, "gestureForFailureRelationships", b, &[]).is_err());
+    }
 
     #[test]
     fn window_scene_activation_and_destruction_request_options_hold_real_values() {
