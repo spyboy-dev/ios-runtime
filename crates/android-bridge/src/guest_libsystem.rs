@@ -54311,6 +54311,117 @@ fn call_libsys_fn_tail(
             }
             ret(gate, slot);
         }
+        f::OBJECT_GET_IVAR => {
+            // object_getIvar(obj, ivar):
+            // the pointer-sized value at
+            // the ivar offset in obj. Nil
+            // obj or a null ivar answers
+            // nil.
+            let value = if x[0] == 0 || x[1] == 0 {
+                0
+            } else {
+                core.read_u64(
+                    x[0] + core.ivar_offset(x[1]))
+                    .unwrap_or(0)
+            };
+            ret(gate, value);
+        }
+        f::OBJECT_IS_CLASS => {
+            // object_isClass(obj): YES
+            // when obj's isa is a
+            // metaclass, i.e. obj itself
+            // is a class. Nil answers NO.
+            let is_class = x[0] != 0 && {
+                let isa = core.read_ptr(x[0])
+                    .unwrap_or(0);
+                isa != 0 && core.is_metaclass(isa)
+            };
+            ret(gate, u64::from(is_class));
+        }
+        f::OBJECT_SET_INSTANCE_VARIABLE
+        | f::OBJECT_SET_INSTANCE_VARIABLE_WITH_STRONG_DEFAULT => {
+            // object_setInstanceVariable(
+            // obj, name, value) and the
+            // WithStrongDefault spelling:
+            // write value at the named
+            // ivar's offset and answer the
+            // Ivar. Nil obj, empty name or
+            // an unknown ivar answers null
+            // and writes nothing. The plain
+            // spelling is a raw write; the
+            // strong-default spelling also
+            // retains the new value and
+            // releases the old one, since
+            // ivar ownership metadata is
+            // not tracked here and strong
+            // is its stated default. A
+            // release that reaches zero
+            // drops refcount state only;
+            // no dealloc runs from this
+            // bridge (stated limit).
+            let name = read_cstr_lossy(core, x[1]);
+            let slot = if x[0] == 0
+                || name.is_empty()
+            {
+                0
+            } else {
+                let isa = core.read_ptr(x[0])
+                    .unwrap_or(0);
+                core.get_instance_variable(
+                    isa, &name)
+            };
+            if slot != 0 {
+                let at = x[0]
+                    + core.ivar_offset(slot);
+                if index
+                    == f::OBJECT_SET_INSTANCE_VARIABLE_WITH_STRONG_DEFAULT
+                {
+                    let old = core.read_u64(at)
+                        .unwrap_or(0);
+                    core.retain(x[2]);
+                    core.write_u64(at, x[2]);
+                    core.release(old);
+                } else {
+                    core.write_u64(at, x[2]);
+                }
+            }
+            ret(gate, slot);
+        }
+        f::OBJECT_SET_IVAR
+        | f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT => {
+            // object_setIvar(obj, ivar,
+            // value) and the
+            // WithStrongDefault spelling:
+            // write value at the ivar
+            // offset in obj. Nil obj or a
+            // null ivar writes nothing.
+            // Plain is a raw write (ivar
+            // ownership is not tracked in
+            // the slot, stated limit, so
+            // no weak/strong adjustment);
+            // strong-default retains the
+            // new value and releases the
+            // old, with the same stated
+            // no-dealloc limit as
+            // setInstanceVariable above.
+            // Void return.
+            if x[0] != 0 && x[1] != 0 {
+                let at = x[0]
+                    + core.ivar_offset(x[1]);
+                if index
+                    == f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT
+                {
+                    let old = core.read_u64(at)
+                        .unwrap_or(0);
+                    core.retain(x[2]);
+                    core.write_u64(at, x[2]);
+                    core.release(old);
+                } else {
+                    core.write_u64(at, x[2]);
+                }
+            }
+            ret(gate, 0);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -92247,7 +92358,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_GET_INSTANCE_VARIABLE);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -92545,7 +92656,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_GET_INSTANCE_VARIABLE);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -92957,7 +93068,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_GET_INSTANCE_VARIABLE);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -93494,7 +93605,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_GET_INSTANCE_VARIABLE);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -93864,7 +93975,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_GET_INSTANCE_VARIABLE);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -98335,7 +98446,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_GET_INSTANCE_VARIABLE);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -100178,7 +100289,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_GET_INSTANCE_VARIABLE);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -100538,7 +100649,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_GET_INSTANCE_VARIABLE);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100953,7 +101064,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_GET_INSTANCE_VARIABLE);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101074,7 +101185,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_GET_INSTANCE_VARIABLE);
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101172,7 +101283,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_GET_INSTANCE_VARIABLE);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101357,7 +101468,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_GET_INSTANCE_VARIABLE);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101481,7 +101592,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_GET_INSTANCE_VARIABLE);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101603,7 +101714,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_GET_INSTANCE_VARIABLE);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101736,7 +101847,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_GET_INSTANCE_VARIABLE);
+                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102264,7 +102375,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_GET_INSTANCE_VARIABLE);
+        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102398,7 +102509,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_GET_INSTANCE_VARIABLE);
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102591,7 +102702,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_GET_INSTANCE_VARIABLE);
+        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102799,7 +102910,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_GET_INSTANCE_VARIABLE);
+        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102956,7 +103067,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_GET_INSTANCE_VARIABLE);
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103064,7 +103175,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_GET_INSTANCE_VARIABLE);
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103160,7 +103271,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_GET_INSTANCE_VARIABLE);
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103324,7 +103435,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_GET_INSTANCE_VARIABLE);
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103633,7 +103744,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_GET_INSTANCE_VARIABLE);
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -103812,7 +103923,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_GET_INSTANCE_VARIABLE);
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -103972,7 +104083,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_GET_INSTANCE_VARIABLE);
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -104100,7 +104211,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_GET_INSTANCE_VARIABLE);
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -104211,7 +104322,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_GET_INSTANCE_VARIABLE);
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -104345,6 +104456,160 @@ mod tests {
         assert_eq!(call(&mut core,
             f::OBJECT_GET_INSTANCE_VARIABLE,
             [0, name, out, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
+    #[test]
+    fn object_get_ivar_is_class_set_instance_variable_set_instance_variable_with_strong_default_set_ivar_set_ivar_with_strong_default_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_object_getIvar", f::OBJECT_GET_IVAR),
+            ("_object_isClass", f::OBJECT_IS_CLASS),
+            ("_object_setInstanceVariable",
+             f::OBJECT_SET_INSTANCE_VARIABLE),
+            ("_object_setInstanceVariableWithStrongDefault",
+             f::OBJECT_SET_INSTANCE_VARIABLE_WITH_STRONG_DEFAULT),
+            ("_object_setIvar", f::OBJECT_SET_IVAR),
+            ("_object_setIvarWithStrongDefault",
+             f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        // object_setClass between them
+        // is already wired in
+        // objc-runtime, skipped here.
+        assert_eq!(
+            objc_runtime::direct::stub_for_symbol(
+                "_object_setClass")
+                .map(|(kind, _)| kind),
+            Some(objc_runtime::direct::kind::RUNTIME_FN));
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let nsobject = core
+            .class_object("NSObject").unwrap();
+        let cls = core.allocate_class_pair(
+            nsobject, "IvarProbe2427", 0);
+        assert_ne!(cls, 0);
+        assert!(core.class_add_ivar(
+            cls, "_value", 8, 3, "@"));
+        let obj = core
+            .alloc_guest_object("IvarProbe2427")
+            .unwrap();
+        let slot = core
+            .get_instance_variable(cls, "_value");
+        assert_ne!(slot, 0);
+        let offset = core.ivar_offset(slot);
+        let name = core.data_alloc(8, 1);
+        core.write_bytes(name, b"_value\0").ok();
+        // setInstanceVariable: real Ivar
+        // back, value lands at offset;
+        // unknown name and nil obj
+        // answer null.
+        let got = call(&mut core,
+            f::OBJECT_SET_INSTANCE_VARIABLE,
+            [obj, name, 0x1111, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert_ne!(got, 0);
+        assert_eq!(core.ivar_offset(got), offset);
+        assert_eq!(
+            core.read_u64(obj + offset).unwrap(),
+            0x1111);
+        let missing = core.data_alloc(8, 1);
+        core.write_bytes(missing, b"_nope\0").ok();
+        assert_eq!(call(&mut core,
+            f::OBJECT_SET_INSTANCE_VARIABLE,
+            [obj, missing, 0x2222,
+             0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(
+            core.read_u64(obj + offset).unwrap(),
+            0x1111);
+        assert_eq!(call(&mut core,
+            f::OBJECT_SET_INSTANCE_VARIABLE,
+            [0, name, 0x2222, 0, 0, 0, 0, 0, 0]),
+            0);
+        // getIvar reads it back; nil obj
+        // or null ivar answers nil.
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_IVAR,
+            [obj, slot, 0, 0, 0, 0, 0, 0, 0]),
+            0x1111);
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_IVAR,
+            [0, slot, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_IVAR,
+            [obj, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // isClass: a class object YES, an
+        // instance and nil NO.
+        assert_eq!(call(&mut core,
+            f::OBJECT_IS_CLASS,
+            [cls, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core,
+            f::OBJECT_IS_CLASS,
+            [nsobject, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core,
+            f::OBJECT_IS_CLASS,
+            [obj, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::OBJECT_IS_CLASS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // setIvar raw write, then the
+        // strong-default spellings move
+        // real object values in and out
+        // without dropping the slot.
+        assert_eq!(call(&mut core,
+            f::OBJECT_SET_IVAR,
+            [obj, slot, 0x3333, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_IVAR,
+            [obj, slot, 0, 0, 0, 0, 0, 0, 0]),
+            0x3333);
+        assert_eq!(call(&mut core,
+            f::OBJECT_SET_IVAR,
+            [0, slot, 0x4444, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core,
+            f::OBJECT_SET_IVAR,
+            [obj, 0, 0x4444, 0, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_IVAR,
+            [obj, slot, 0, 0, 0, 0, 0, 0, 0]),
+            0x3333);
+        let strong = call(&mut core,
+            f::OBJECT_SET_INSTANCE_VARIABLE_WITH_STRONG_DEFAULT,
+            [obj, name, nsobject,
+             0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(strong, 0);
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_IVAR,
+            [obj, slot, 0, 0, 0, 0, 0, 0, 0])
+            as u64, nsobject);
+        assert_eq!(call(&mut core,
+            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT,
+            [obj, slot, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::OBJECT_GET_IVAR,
+            [obj, slot, 0, 0, 0, 0, 0, 0, 0]), 0);
     }
 
 }
