@@ -463,6 +463,10 @@ impl GuestSocket {
         self.listening
     }
 
+    pub fn is_connected(&self) -> bool {
+        self.connected
+    }
+
     fn check_family(&self, addr: &GuestAddr) -> Result<(), i32> {
         let want = addr.family();
         if want != AF_UNSPEC && want != self.family {
