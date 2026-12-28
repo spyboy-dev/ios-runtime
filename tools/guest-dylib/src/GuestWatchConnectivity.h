@@ -34,4 +34,33 @@
 - (NSString *)description;
 @end
 
+@interface WCSessionFileTransfer : NSObject {
+@public
+    double _progress;
+    NSUInteger _cancelCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)progress;
+- (void)setProgress:(double)value;
+- (NSUInteger)cancelCount;
+- (void)setCancelCount:(NSUInteger)value;
+- (void)cancel;
+- (NSString *)description;
+@end
+
+@interface WCSessionUserInfoTransfer : NSObject {
+@public
+    NSUInteger _userInfoCount;
+    BOOL _isTransferring;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)userInfoCount;
+- (void)setUserInfoCount:(NSUInteger)value;
+- (BOOL)isTransferring;
+- (void)setIsTransferring:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif

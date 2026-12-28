@@ -792,3 +792,5 @@ build_one vnvideoprocessorrequestprocessingoptions GateVNVideoProcessorRequestPr
 build_one vndocumentcamerascan GateVNDocumentCameraScanApp com.example.gate.vndocumentcamerascan arm64 "-framework VisionKit"
 build_one wcsession GateWCSessionApp com.example.gate.wcsession arm64 "-framework WatchConnectivity"
 build_one wcsessionfile GateWCSessionFileApp com.example.gate.wcsessionfile arm64 "-framework WatchConnectivity"
+build_one wcsessionfiletransfer GateWCSessionFileTransferApp com.example.gate.wcsessionfiletransfer arm64 "-framework WatchConnectivity"
+build_one wcsessionuserinfotransfer GateWCSessionUserInfoTransferApp com.example.gate.wcsessionuserinfotransfer arm64 "-framework WatchConnectivity"

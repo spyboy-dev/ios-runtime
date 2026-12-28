@@ -57,3 +57,56 @@
         @"<WCSessionFile: file_size=%ld>", (long)_fileSize];
 }
 @end
+
+@implementation WCSessionFileTransfer
+// Progress and cancel count held real. No file is transferred.
+- (id)init {
+    self = [super init];
+    if (self) { _progress = 0; _cancelCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)progress { return _progress; }
+- (void)setProgress:(double)value {
+    _progress = value;
+}
+- (NSUInteger)cancelCount { return _cancelCount; }
+- (void)setCancelCount:(NSUInteger)value {
+    _cancelCount = value;
+}
+- (void)cancel {
+    _cancelCount++;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WCSessionFileTransfer: progress=%f>", _progress];
+}
+@end
+
+@implementation WCSessionUserInfoTransfer
+// User info count and transferring held real. Nothing is sent.
+- (id)init {
+    self = [super init];
+    if (self) { _userInfoCount = 0; _isTransferring = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)userInfoCount { return _userInfoCount; }
+- (void)setUserInfoCount:(NSUInteger)value {
+    _userInfoCount = value;
+}
+- (BOOL)isTransferring { return _isTransferring; }
+- (void)setIsTransferring:(BOOL)value {
+    _isTransferring = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WCSessionUserInfoTransfer: user_info_count=%lu>", (unsigned long)_userInfoCount];
+}
+@end

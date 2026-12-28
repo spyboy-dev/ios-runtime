@@ -1421,6 +1421,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "VNDocumentCameraScan" => "NSObject",
         "WCSession" => "NSObject",
         "WCSessionFile" => "NSObject",
+        "WCSessionFileTransfer" => "NSObject",
+        "WCSessionUserInfoTransfer" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

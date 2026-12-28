@@ -56,6 +56,53 @@ impl WCSessionFile {
     }
 }
 
+/// A `WCSessionFileTransfer`: progress fraction and cancel count held real as set/called. No file is transferred.
+#[derive(Debug, Clone, Default, PartialEq, )]
+pub struct WCSessionFileTransfer {
+    progress: f64,
+    cancel_count: usize,
+}
+
+impl WCSessionFileTransfer {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_progress(&mut self, value: f64) {
+        self.progress = value;
+    }
+    pub fn progress(&self) -> f64 { self.progress }
+    pub fn set_cancel_count(&mut self, value: usize) {
+        self.cancel_count = value;
+    }
+    pub fn cancel_count(&self) -> usize { self.cancel_count }
+    pub fn cancel(&mut self) {
+        self.cancel_count += 1;
+    }
+    pub fn description(&self) -> String {
+        format!("<WCSessionFileTransfer: progress={}>", self.progress)
+    }
+}
+
+/// A `WCSessionUserInfoTransfer`: user info count and transferring flag held real as set. No user info is sent.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct WCSessionUserInfoTransfer {
+    user_info_count: usize,
+    is_transferring: bool,
+}
+
+impl WCSessionUserInfoTransfer {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_user_info_count(&mut self, value: usize) {
+        self.user_info_count = value;
+    }
+    pub fn user_info_count(&self) -> usize { self.user_info_count }
+    pub fn set_is_transferring(&mut self, value: bool) {
+        self.is_transferring = value;
+    }
+    pub fn is_transferring(&self) -> bool { self.is_transferring }
+    pub fn description(&self) -> String {
+        format!("<WCSessionUserInfoTransfer: user_info_count={}>", self.user_info_count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,5 +129,26 @@ mod tests {
         file.set_metadata_count(3);
         assert_eq!(file.metadata_count(), 3);
         assert!(file.description().contains("WCSessionFile"));
+    }
+
+    #[test]
+    fn file_transfer_and_user_info_transfer_hold_real_values() {
+        let mut transfer = WCSessionFileTransfer::new();
+        assert_eq!(transfer.progress(), 0.0);
+        assert_eq!(transfer.cancel_count(), 0);
+        transfer.set_progress(0.5);
+        assert_eq!(transfer.progress(), 0.5);
+        transfer.cancel();
+        assert_eq!(transfer.cancel_count(), 1);
+        assert!(transfer.description().contains("WCSessionFileTransfer"));
+
+        let mut info = WCSessionUserInfoTransfer::new();
+        assert_eq!(info.user_info_count(), 0);
+        assert_eq!(info.is_transferring(), false);
+        info.set_user_info_count(5);
+        assert_eq!(info.user_info_count(), 5);
+        info.set_is_transferring(true);
+        assert_eq!(info.is_transferring(), true);
+        assert!(info.description().contains("WCSessionUserInfoTransfer"));
     }
 }

@@ -48,7 +48,10 @@ pub use vision::{
     VNPoint, VNRecognizedText, VNRequest, VNSequenceRequestHandler, VNVector, VNVideoProcessor, VNVideoProcessorCadence,
 };
 pub use visionkit::{VNDocumentCameraScan};
-pub use watch_connectivity::{WCSession, WCSessionFile};
+pub use watch_connectivity::{
+    WCSession, WCSessionFile, WCSessionFileTransfer,
+    WCSessionUserInfoTransfer,
+};
 pub use video_subscriber::{
     VSUserAccountManager,
     VSSubscriptionRegistrationCenter, VSUserAccount,

@@ -4,5 +4,5 @@ targets: [ arm64-ios ]
 install-name: '/System/Library/Frameworks/WatchConnectivity.framework/WatchConnectivity'
 exports:
   - targets: [ arm64-ios ]
-    symbols: [ _OBJC_CLASS_$_WCSession, _OBJC_METACLASS_$_WCSession, _OBJC_CLASS_$_WCSessionFile, _OBJC_METACLASS_$_WCSessionFile ]
+    symbols: [ _OBJC_CLASS_$_WCSession, _OBJC_METACLASS_$_WCSession, _OBJC_CLASS_$_WCSessionFile, _OBJC_METACLASS_$_WCSessionFile, _OBJC_CLASS_$_WCSessionFileTransfer, _OBJC_METACLASS_$_WCSessionFileTransfer, _OBJC_CLASS_$_WCSessionUserInfoTransfer, _OBJC_METACLASS_$_WCSessionUserInfoTransfer ]
 ...
