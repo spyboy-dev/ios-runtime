@@ -6336,7 +6336,29 @@ pub mod libsys_fn {
     pub const OBJC_LOAD_WEAK: u32 = 2400;
     pub const OBJC_MEMMOVE_COLLECTABLE: u32 = 2401;
     pub const OBJC_MSGSEND_FP2RET: u32 = 2402;
-    pub const LAST: u32 = 2402;
+        // Next named family in registry
+    // order past objc_msgSend_fp2ret,
+    // re-verified registry-only and
+    // unwired: objc_msgSend_fpret,
+    // objc_read_weak,
+    // objc_registerThreadWithCollector,
+    // objc_removeAssociatedObjects,
+    // objc_removeExceptionHandler,
+    // objc_retainedObject
+    // (objc_msgSend_stret,
+    // objc_registerClassPair and
+    // objc_registerProtocol between
+    // them are already wired,
+    // skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const OBJC_MSGSEND_FPRET: u32 = 2403;
+    pub const OBJC_READ_WEAK: u32 = 2404;
+    pub const OBJC_REGISTER_THREAD_WITH_COLLECTOR: u32 = 2405;
+    pub const OBJC_REMOVE_ASSOCIATED_OBJECTS: u32 = 2406;
+    pub const OBJC_REMOVE_EXCEPTION_HANDLER: u32 = 2407;
+    pub const OBJC_RETAINED_OBJECT: u32 = 2408;
+    pub const LAST: u32 = 2408;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8092,6 +8114,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_objc_loadWeak" => f::OBJC_LOAD_WEAK,
         "_objc_memmove_collectable" => f::OBJC_MEMMOVE_COLLECTABLE,
         "_objc_msgSend_fp2ret" => f::OBJC_MSGSEND_FP2RET,
+        "_objc_msgSend_fpret" => f::OBJC_MSGSEND_FPRET,
+        "_objc_read_weak" => f::OBJC_READ_WEAK,
+        "_objc_registerThreadWithCollector" => f::OBJC_REGISTER_THREAD_WITH_COLLECTOR,
+        "_objc_removeAssociatedObjects" => f::OBJC_REMOVE_ASSOCIATED_OBJECTS,
+        "_objc_removeExceptionHandler" => f::OBJC_REMOVE_EXCEPTION_HANDLER,
+        "_objc_retainedObject" => f::OBJC_RETAINED_OBJECT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
