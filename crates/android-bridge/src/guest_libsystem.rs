@@ -5925,7 +5925,25 @@ pub mod libsys_fn {
     pub const MACH_VOUCHER_EXTRACT_ATTR_RECIPE: u32 = 2268;
     pub const MACH_VOUCHER_EXTRACT_ATTR_RECIPE_TRAP: u32 = 2269;
     pub const MACH_ZONE_INFO: u32 = 2270;
-    pub const LAST: u32 = 2270;
+    // Next named family in registry
+    // order past mach_zone_info,
+    // re-verified registry-only and
+    // unwired (mach_wait_until and
+    // madvise/major/makedev already
+    // wired): mach_zone_info_for_zone,
+    // macx_backing_store_recovery,
+    // macx_backing_store_suspend,
+    // macx_swapoff, macx_swapon,
+    // macx_triggers.
+    // Handlers follow next; nothing
+    // faked.
+    pub const MACH_ZONE_INFO_FOR_ZONE: u32 = 2271;
+    pub const MACX_BACKING_STORE_RECOVERY: u32 = 2272;
+    pub const MACX_BACKING_STORE_SUSPEND: u32 = 2273;
+    pub const MACX_SWAPOFF: u32 = 2274;
+    pub const MACX_SWAPON: u32 = 2275;
+    pub const MACX_TRIGGERS: u32 = 2276;
+    pub const LAST: u32 = 2276;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7511,6 +7529,15 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mach_voucher_extract_attr_recipe_trap" =>
             f::MACH_VOUCHER_EXTRACT_ATTR_RECIPE_TRAP,
         "_mach_zone_info" => f::MACH_ZONE_INFO,
+        "_mach_zone_info_for_zone" =>
+            f::MACH_ZONE_INFO_FOR_ZONE,
+        "_macx_backing_store_recovery" =>
+            f::MACX_BACKING_STORE_RECOVERY,
+        "_macx_backing_store_suspend" =>
+            f::MACX_BACKING_STORE_SUSPEND,
+        "_macx_swapoff" => f::MACX_SWAPOFF,
+        "_macx_swapon" => f::MACX_SWAPON,
+        "_macx_triggers" => f::MACX_TRIGGERS,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
