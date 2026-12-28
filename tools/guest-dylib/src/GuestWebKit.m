@@ -650,3 +650,914 @@ static char gw_string_buffer[1024];
 }
 
 @end
+
+@implementation WKContentRuleList
+// Rule count and enabled held real. No rules are compiled or applied.
+- (id)init {
+    self = [super init];
+    if (self) { _ruleCount = 0; _isEnabled = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)ruleCount { return _ruleCount; }
+- (void)setRuleCount:(NSUInteger)value {
+    _ruleCount = value;
+}
+- (BOOL)isEnabled { return _isEnabled; }
+- (void)setIsEnabled:(BOOL)value {
+    _isEnabled = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKContentRuleList: rule_count=%lu>", (unsigned long)_ruleCount];
+}
+@end
+
+@implementation WKContentRuleListStore
+// Stored count and lookup count held real; lookup returns NO, nothing is stored.
+- (id)init {
+    self = [super init];
+    if (self) { _storedCount = 0; _lookupCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)storedCount { return _storedCount; }
+- (void)setStoredCount:(NSUInteger)value {
+    _storedCount = value;
+}
+- (NSUInteger)lookupCount { return _lookupCount; }
+- (void)setLookupCount:(NSUInteger)value {
+    _lookupCount = value;
+}
+- (BOOL)lookup {
+    _lookupCount++;
+    return NO;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKContentRuleListStore: stored_count=%lu>", (unsigned long)_storedCount];
+}
+@end
+
+@implementation WKContentWorld
+// Script count and isolated held real. No script world is run.
+- (id)init {
+    self = [super init];
+    if (self) { _scriptCount = 0; _isIsolated = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)scriptCount { return _scriptCount; }
+- (void)setScriptCount:(NSUInteger)value {
+    _scriptCount = value;
+}
+- (BOOL)isIsolated { return _isIsolated; }
+- (void)setIsIsolated:(BOOL)value {
+    _isIsolated = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKContentWorld: script_count=%lu>", (unsigned long)_scriptCount];
+}
+@end
+
+@implementation WKContextMenuElementInfo
+// Link length and image flag held real. No menu is presented.
+- (id)init {
+    self = [super init];
+    if (self) { _linkLength = 0; _hasImage = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)linkLength { return _linkLength; }
+- (void)setLinkLength:(NSUInteger)value {
+    _linkLength = value;
+}
+- (BOOL)hasImage { return _hasImage; }
+- (void)setHasImage:(BOOL)value {
+    _hasImage = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKContextMenuElementInfo: link_length=%lu>", (unsigned long)_linkLength];
+}
+@end
+
+@implementation WKDOMNodeSnapshot
+// Node count and text length held real. No DOM is snapshotted.
+- (id)init {
+    self = [super init];
+    if (self) { _nodeCount = 0; _textLength = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)nodeCount { return _nodeCount; }
+- (void)setNodeCount:(NSUInteger)value {
+    _nodeCount = value;
+}
+- (NSUInteger)textLength { return _textLength; }
+- (void)setTextLength:(NSUInteger)value {
+    _textLength = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKDOMNodeSnapshot: node_count=%lu>", (unsigned long)_nodeCount];
+}
+@end
+
+@implementation WKDownload
+// Progress and cancel count held real. No download runs.
+- (id)init {
+    self = [super init];
+    if (self) { _progress = 0; _cancelCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)progress { return _progress; }
+- (void)setProgress:(double)value {
+    _progress = value;
+}
+- (NSUInteger)cancelCount { return _cancelCount; }
+- (void)setCancelCount:(NSUInteger)value {
+    _cancelCount = value;
+}
+- (void)cancel {
+    _cancelCount++;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKDownload: progress=%f>", _progress];
+}
+@end
+
+@implementation WKFindConfiguration
+// Case and wrap flags held real. No find runs.
+- (id)init {
+    self = [super init];
+    if (self) { _isCaseSensitive = NO; _wraps = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)isCaseSensitive { return _isCaseSensitive; }
+- (void)setIsCaseSensitive:(BOOL)value {
+    _isCaseSensitive = value;
+}
+- (BOOL)wraps { return _wraps; }
+- (void)setWraps:(BOOL)value {
+    _wraps = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKFindConfiguration: is_case_sensitive=%d>", (int)_isCaseSensitive];
+}
+@end
+
+@implementation WKFindResult
+// Match count and found held real. No search is performed.
+- (id)init {
+    self = [super init];
+    if (self) { _matchCount = 0; _isFound = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)matchCount { return _matchCount; }
+- (void)setMatchCount:(NSUInteger)value {
+    _matchCount = value;
+}
+- (BOOL)isFound { return _isFound; }
+- (void)setIsFound:(BOOL)value {
+    _isFound = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKFindResult: match_count=%lu>", (unsigned long)_matchCount];
+}
+@end
+
+@implementation WKFormInfo
+// Form value count and POST flag held real. No form is submitted.
+- (id)init {
+    self = [super init];
+    if (self) { _formValueCount = 0; _isPost = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)formValueCount { return _formValueCount; }
+- (void)setFormValueCount:(NSUInteger)value {
+    _formValueCount = value;
+}
+- (BOOL)isPost { return _isPost; }
+- (void)setIsPost:(BOOL)value {
+    _isPost = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKFormInfo: form_value_count=%lu>", (unsigned long)_formValueCount];
+}
+@end
+
+@implementation WKFrameInfo
+// Main-frame flag and request length held real. No frame is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _isMainFrame = NO; _requestLength = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)isMainFrame { return _isMainFrame; }
+- (void)setIsMainFrame:(BOOL)value {
+    _isMainFrame = value;
+}
+- (NSUInteger)requestLength { return _requestLength; }
+- (void)setRequestLength:(NSUInteger)value {
+    _requestLength = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKFrameInfo: is_main_frame=%d>", (int)_isMainFrame];
+}
+@end
+
+@implementation WKHTTPCookieStore
+// Cookie and observer counts held real. No cookie is stored or fetched.
+- (id)init {
+    self = [super init];
+    if (self) { _cookieCount = 0; _observerCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)cookieCount { return _cookieCount; }
+- (void)setCookieCount:(NSUInteger)value {
+    _cookieCount = value;
+}
+- (NSUInteger)observerCount { return _observerCount; }
+- (void)setObserverCount:(NSUInteger)value {
+    _observerCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKHTTPCookieStore: cookie_count=%lu>", (unsigned long)_cookieCount];
+}
+@end
+
+@implementation WKImmersiveEnvironment
+// Active flag and source frame length held real. No environment is presented.
+- (id)init {
+    self = [super init];
+    if (self) { _isActive = NO; _sourceFrameLength = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)isActive { return _isActive; }
+- (void)setIsActive:(BOOL)value {
+    _isActive = value;
+}
+- (NSUInteger)sourceFrameLength { return _sourceFrameLength; }
+- (void)setSourceFrameLength:(NSUInteger)value {
+    _sourceFrameLength = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKImmersiveEnvironment: is_active=%d>", (int)_isActive];
+}
+@end
+
+@implementation WKJSHandle
+// Source frame length and retained flag held real. No script object is held.
+- (id)init {
+    self = [super init];
+    if (self) { _sourceFrameLength = 0; _isRetained = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)sourceFrameLength { return _sourceFrameLength; }
+- (void)setSourceFrameLength:(NSUInteger)value {
+    _sourceFrameLength = value;
+}
+- (BOOL)isRetained { return _isRetained; }
+- (void)setIsRetained:(BOOL)value {
+    _isRetained = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKJSHandle: source_frame_length=%lu>", (unsigned long)_sourceFrameLength];
+}
+@end
+
+@implementation WKNavigationAction
+// Navigation type, button number and download flag held real. No navigation is performed.
+- (id)init {
+    self = [super init];
+    if (self) { _navigationType = 0; _buttonNumber = 0; _shouldPerformDownload = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)navigationType { return _navigationType; }
+- (void)setNavigationType:(NSInteger)value {
+    _navigationType = value;
+}
+- (NSInteger)buttonNumber { return _buttonNumber; }
+- (void)setButtonNumber:(NSInteger)value {
+    _buttonNumber = value;
+}
+- (BOOL)shouldPerformDownload { return _shouldPerformDownload; }
+- (void)setShouldPerformDownload:(BOOL)value {
+    _shouldPerformDownload = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKNavigationAction: navigation_type=%ld>", (long)_navigationType];
+}
+@end
+
+@implementation WKNavigationResponse
+// Main-frame and can-show-MIME flags held real. No response is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _isForMainFrame = NO; _canShowMimeType = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)isForMainFrame { return _isForMainFrame; }
+- (void)setIsForMainFrame:(BOOL)value {
+    _isForMainFrame = value;
+}
+- (BOOL)canShowMimeType { return _canShowMimeType; }
+- (void)setCanShowMimeType:(BOOL)value {
+    _canShowMimeType = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKNavigationResponse: is_for_main_frame=%d>", (int)_isForMainFrame];
+}
+@end
+
+@implementation WKOpenPanelParameters
+// Multiple-selection and directories flags held real. No panel is opened.
+- (id)init {
+    self = [super init];
+    if (self) { _allowsMultipleSelection = NO; _allowsDirectories = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)allowsMultipleSelection { return _allowsMultipleSelection; }
+- (void)setAllowsMultipleSelection:(BOOL)value {
+    _allowsMultipleSelection = value;
+}
+- (BOOL)allowsDirectories { return _allowsDirectories; }
+- (void)setAllowsDirectories:(BOOL)value {
+    _allowsDirectories = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKOpenPanelParameters: allows_multiple_selection=%d>", (int)_allowsMultipleSelection];
+}
+@end
+
+@implementation WKPDFConfiguration
+// Transparent-background flag and rect width held real. No PDF is created.
+- (id)init {
+    self = [super init];
+    if (self) { _allowTransparentBackground = NO; _rectWidth = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)allowTransparentBackground { return _allowTransparentBackground; }
+- (void)setAllowTransparentBackground:(BOOL)value {
+    _allowTransparentBackground = value;
+}
+- (double)rectWidth { return _rectWidth; }
+- (void)setRectWidth:(double)value {
+    _rectWidth = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKPDFConfiguration: allow_transparent_background=%d>", (int)_allowTransparentBackground];
+}
+@end
+
+@implementation WKPreviewElementInfo
+// Link length and has-image flag held real. No preview is shown.
+- (id)init {
+    self = [super init];
+    if (self) { _linkLength = 0; _hasImage = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)linkLength { return _linkLength; }
+- (void)setLinkLength:(NSUInteger)value {
+    _linkLength = value;
+}
+- (BOOL)hasImage { return _hasImage; }
+- (void)setHasImage:(BOOL)value {
+    _hasImage = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKPreviewElementInfo: link_length=%lu>", (unsigned long)_linkLength];
+}
+@end
+
+@implementation WKScriptMessage
+// Name and body lengths held real. No message is delivered.
+- (id)init {
+    self = [super init];
+    if (self) { _nameLength = 0; _bodyLength = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)nameLength { return _nameLength; }
+- (void)setNameLength:(NSUInteger)value {
+    _nameLength = value;
+}
+- (NSUInteger)bodyLength { return _bodyLength; }
+- (void)setBodyLength:(NSUInteger)value {
+    _bodyLength = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKScriptMessage: name_length=%lu>", (unsigned long)_nameLength];
+}
+@end
+
+@implementation WKSecurityOrigin
+// Host length and port held real. No origin is resolved.
+- (id)init {
+    self = [super init];
+    if (self) { _hostLength = 0; _port = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)hostLength { return _hostLength; }
+- (void)setHostLength:(NSUInteger)value {
+    _hostLength = value;
+}
+- (NSInteger)port { return _port; }
+- (void)setPort:(NSInteger)value {
+    _port = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKSecurityOrigin: host_length=%lu>", (unsigned long)_hostLength];
+}
+@end
+
+@implementation WKSnapshotConfiguration
+// After-screen-updates flag and snapshot width held real. No snapshot is taken.
+- (id)init {
+    self = [super init];
+    if (self) { _afterScreenUpdates = NO; _snapshotWidth = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)afterScreenUpdates { return _afterScreenUpdates; }
+- (void)setAfterScreenUpdates:(BOOL)value {
+    _afterScreenUpdates = value;
+}
+- (double)snapshotWidth { return _snapshotWidth; }
+- (void)setSnapshotWidth:(double)value {
+    _snapshotWidth = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKSnapshotConfiguration: after_screen_updates=%d>", (int)_afterScreenUpdates];
+}
+@end
+
+@implementation WKWebExtension
+// Permission and content-script counts held real. No extension is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _permissionCount = 0; _contentScriptCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)permissionCount { return _permissionCount; }
+- (void)setPermissionCount:(NSUInteger)value {
+    _permissionCount = value;
+}
+- (NSUInteger)contentScriptCount { return _contentScriptCount; }
+- (void)setContentScriptCount:(NSUInteger)value {
+    _contentScriptCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKWebExtension: permission_count=%lu>", (unsigned long)_permissionCount];
+}
+@end
+
+@implementation WKWebExtensionContext
+// Tab and window counts held real. No extension context is created.
+- (id)init {
+    self = [super init];
+    if (self) { _tabCount = 0; _windowCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)tabCount { return _tabCount; }
+- (void)setTabCount:(NSUInteger)value {
+    _tabCount = value;
+}
+- (NSUInteger)windowCount { return _windowCount; }
+- (void)setWindowCount:(NSUInteger)value {
+    _windowCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKWebExtensionContext: tab_count=%lu>", (unsigned long)_tabCount];
+}
+@end
+
+@implementation WKWebExtensionController
+// Context count and loaded flag held real. No extension controller is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _contextCount = 0; _loaded = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)contextCount { return _contextCount; }
+- (void)setContextCount:(NSUInteger)value {
+    _contextCount = value;
+}
+- (BOOL)loaded { return _loaded; }
+- (void)setLoaded:(BOOL)value {
+    _loaded = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKWebExtensionController: context_count=%lu>", (unsigned long)_contextCount];
+}
+@end
+
+@implementation WKWebsiteDataRecord
+// Data-type count and display-name length held real. No data record is read.
+- (id)init {
+    self = [super init];
+    if (self) { _dataTypeCount = 0; _displayNameLength = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)dataTypeCount { return _dataTypeCount; }
+- (void)setDataTypeCount:(NSUInteger)value {
+    _dataTypeCount = value;
+}
+- (NSUInteger)displayNameLength { return _displayNameLength; }
+- (void)setDisplayNameLength:(NSUInteger)value {
+    _displayNameLength = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKWebsiteDataRecord: data_type_count=%lu>", (unsigned long)_dataTypeCount];
+}
+@end
+
+@implementation WKWindowFeatures
+// Allows-resizing and status-bar-visible flags held real. No window is opened.
+- (id)init {
+    self = [super init];
+    if (self) { _allowsResizing = NO; _statusBarVisible = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)allowsResizing { return _allowsResizing; }
+- (void)setAllowsResizing:(BOOL)value {
+    _allowsResizing = value;
+}
+- (BOOL)statusBarVisible { return _statusBarVisible; }
+- (void)setStatusBarVisible:(BOOL)value {
+    _statusBarVisible = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WKWindowFeatures: allows_resizing=%d>", (int)_allowsResizing];
+}
+@end
+
+@implementation WebArchive
+// Subresource count and main-resource length held real. No archive is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _subresourceCount = 0; _mainResourceLength = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)subresourceCount { return _subresourceCount; }
+- (void)setSubresourceCount:(NSUInteger)value {
+    _subresourceCount = value;
+}
+- (NSUInteger)mainResourceLength { return _mainResourceLength; }
+- (void)setMainResourceLength:(NSUInteger)value {
+    _mainResourceLength = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebArchive: subresource_count=%lu>", (unsigned long)_subresourceCount];
+}
+@end
+
+@implementation WebBackForwardList
+// Back and forward item counts held real. No navigation is performed.
+- (id)init {
+    self = [super init];
+    if (self) { _backItemCount = 0; _forwardItemCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)backItemCount { return _backItemCount; }
+- (void)setBackItemCount:(NSUInteger)value {
+    _backItemCount = value;
+}
+- (NSUInteger)forwardItemCount { return _forwardItemCount; }
+- (void)setForwardItemCount:(NSUInteger)value {
+    _forwardItemCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebBackForwardList: back_item_count=%lu>", (unsigned long)_backItemCount];
+}
+@end
+
+@implementation WebDataSource
+// Resource count and loading flag held real. No data is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _resourceCount = 0; _loading = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)resourceCount { return _resourceCount; }
+- (void)setResourceCount:(NSUInteger)value {
+    _resourceCount = value;
+}
+- (BOOL)loading { return _loading; }
+- (void)setLoading:(BOOL)value {
+    _loading = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebDataSource: resource_count=%lu>", (unsigned long)_resourceCount];
+}
+@end
+
+@implementation WebFrame
+// Child-frame and load counts held real. No frame is rendered.
+- (id)init {
+    self = [super init];
+    if (self) { _childFrameCount = 0; _loadCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)childFrameCount { return _childFrameCount; }
+- (void)setChildFrameCount:(NSUInteger)value {
+    _childFrameCount = value;
+}
+- (NSUInteger)loadCount { return _loadCount; }
+- (void)setLoadCount:(NSUInteger)value {
+    _loadCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebFrame: child_frame_count=%lu>", (unsigned long)_childFrameCount];
+}
+@end
+
+@implementation WebHistory
+// Item and visited counts held real. No history is read or written.
+- (id)init {
+    self = [super init];
+    if (self) { _itemCount = 0; _visitedCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)itemCount { return _itemCount; }
+- (void)setItemCount:(NSUInteger)value {
+    _itemCount = value;
+}
+- (NSUInteger)visitedCount { return _visitedCount; }
+- (void)setVisitedCount:(NSUInteger)value {
+    _visitedCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebHistory: item_count=%lu>", (unsigned long)_itemCount];
+}
+@end
+
+@implementation WebHistoryItem
+// Visit count and last-visit day held real. No history is read or written.
+- (id)init {
+    self = [super init];
+    if (self) { _visitCount = 0; _lastVisitDay = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)visitCount { return _visitCount; }
+- (void)setVisitCount:(NSUInteger)value {
+    _visitCount = value;
+}
+- (NSInteger)lastVisitDay { return _lastVisitDay; }
+- (void)setLastVisitDay:(NSInteger)value {
+    _lastVisitDay = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebHistoryItem: visit_count=%lu>", (unsigned long)_visitCount];
+}
+@end
+
+@implementation WebPreferences
+// Minimum font size and loads-images flag held real. No preferences are applied.
+- (id)init {
+    self = [super init];
+    if (self) { _minimumFontSize = 0; _loadsImagesAutomatically = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)minimumFontSize { return _minimumFontSize; }
+- (void)setMinimumFontSize:(double)value {
+    _minimumFontSize = value;
+}
+- (BOOL)loadsImagesAutomatically { return _loadsImagesAutomatically; }
+- (void)setLoadsImagesAutomatically:(BOOL)value {
+    _loadsImagesAutomatically = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebPreferences: minimum_font_size=%f>", (double)_minimumFontSize];
+}
+@end
+
+@implementation WebResource
+// Data and frame-name lengths held real. No resource is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _dataLength = 0; _frameNameLength = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)dataLength { return _dataLength; }
+- (void)setDataLength:(NSUInteger)value {
+    _dataLength = value;
+}
+- (NSUInteger)frameNameLength { return _frameNameLength; }
+- (void)setFrameNameLength:(NSUInteger)value {
+    _frameNameLength = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebResource: data_length=%lu>", (unsigned long)_dataLength];
+}
+@end
+
+@implementation WebScriptObject
+// Key and exception counts held real. No script is evaluated.
+- (id)init {
+    self = [super init];
+    if (self) { _keyCount = 0; _exceptionCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)keyCount { return _keyCount; }
+- (void)setKeyCount:(NSUInteger)value {
+    _keyCount = value;
+}
+- (NSUInteger)exceptionCount { return _exceptionCount; }
+- (void)setExceptionCount:(NSUInteger)value {
+    _exceptionCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebScriptObject: key_count=%lu>", (unsigned long)_keyCount];
+}
+@end
+
+@implementation WebUndefined
+// Undefined flag and placeholder count held real. No script is evaluated.
+- (id)init {
+    self = [super init];
+    if (self) { _isUndefined = NO; _placeholderCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (BOOL)isUndefined { return _isUndefined; }
+- (void)setIsUndefined:(BOOL)value {
+    _isUndefined = value;
+}
+- (NSUInteger)placeholderCount { return _placeholderCount; }
+- (void)setPlaceholderCount:(NSUInteger)value {
+    _placeholderCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<WebUndefined: is_undefined=%d>", (int)_isUndefined];
+}
+@end

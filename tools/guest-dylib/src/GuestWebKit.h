@@ -261,4 +261,513 @@ enum {
 - (WKBackForwardList *)backForwardList;
 @end
 
+@interface WKContentRuleList : NSObject {
+@public
+    NSUInteger _ruleCount;
+    BOOL _isEnabled;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)ruleCount;
+- (void)setRuleCount:(NSUInteger)value;
+- (BOOL)isEnabled;
+- (void)setIsEnabled:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WKContentRuleListStore : NSObject {
+@public
+    NSUInteger _storedCount;
+    NSUInteger _lookupCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)storedCount;
+- (void)setStoredCount:(NSUInteger)value;
+- (NSUInteger)lookupCount;
+- (void)setLookupCount:(NSUInteger)value;
+- (BOOL)lookup;
+- (NSString *)description;
+@end
+
+@interface WKContentWorld : NSObject {
+@public
+    NSUInteger _scriptCount;
+    BOOL _isIsolated;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)scriptCount;
+- (void)setScriptCount:(NSUInteger)value;
+- (BOOL)isIsolated;
+- (void)setIsIsolated:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WKContextMenuElementInfo : NSObject {
+@public
+    NSUInteger _linkLength;
+    BOOL _hasImage;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)linkLength;
+- (void)setLinkLength:(NSUInteger)value;
+- (BOOL)hasImage;
+- (void)setHasImage:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WKDOMNodeSnapshot : NSObject {
+@public
+    NSUInteger _nodeCount;
+    NSUInteger _textLength;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)nodeCount;
+- (void)setNodeCount:(NSUInteger)value;
+- (NSUInteger)textLength;
+- (void)setTextLength:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WKDownload : NSObject {
+@public
+    double _progress;
+    NSUInteger _cancelCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)progress;
+- (void)setProgress:(double)value;
+- (NSUInteger)cancelCount;
+- (void)setCancelCount:(NSUInteger)value;
+- (void)cancel;
+- (NSString *)description;
+@end
+
+@interface WKFindConfiguration : NSObject {
+@public
+    BOOL _isCaseSensitive;
+    BOOL _wraps;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isCaseSensitive;
+- (void)setIsCaseSensitive:(BOOL)value;
+- (BOOL)wraps;
+- (void)setWraps:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WKFindResult : NSObject {
+@public
+    NSUInteger _matchCount;
+    BOOL _isFound;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)matchCount;
+- (void)setMatchCount:(NSUInteger)value;
+- (BOOL)isFound;
+- (void)setIsFound:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WKFormInfo : NSObject {
+@public
+    NSUInteger _formValueCount;
+    BOOL _isPost;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)formValueCount;
+- (void)setFormValueCount:(NSUInteger)value;
+- (BOOL)isPost;
+- (void)setIsPost:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WKFrameInfo : NSObject {
+@public
+    BOOL _isMainFrame;
+    NSUInteger _requestLength;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isMainFrame;
+- (void)setIsMainFrame:(BOOL)value;
+- (NSUInteger)requestLength;
+- (void)setRequestLength:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WKHTTPCookieStore : NSObject {
+@public
+    NSUInteger _cookieCount;
+    NSUInteger _observerCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)cookieCount;
+- (void)setCookieCount:(NSUInteger)value;
+- (NSUInteger)observerCount;
+- (void)setObserverCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WKImmersiveEnvironment : NSObject {
+@public
+    BOOL _isActive;
+    NSUInteger _sourceFrameLength;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isActive;
+- (void)setIsActive:(BOOL)value;
+- (NSUInteger)sourceFrameLength;
+- (void)setSourceFrameLength:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WKJSHandle : NSObject {
+@public
+    NSUInteger _sourceFrameLength;
+    BOOL _isRetained;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)sourceFrameLength;
+- (void)setSourceFrameLength:(NSUInteger)value;
+- (BOOL)isRetained;
+- (void)setIsRetained:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WKNavigationAction : NSObject {
+@public
+    NSInteger _navigationType;
+    NSInteger _buttonNumber;
+    BOOL _shouldPerformDownload;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)navigationType;
+- (void)setNavigationType:(NSInteger)value;
+- (NSInteger)buttonNumber;
+- (void)setButtonNumber:(NSInteger)value;
+- (BOOL)shouldPerformDownload;
+- (void)setShouldPerformDownload:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WKNavigationResponse : NSObject {
+@public
+    BOOL _isForMainFrame;
+    BOOL _canShowMimeType;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isForMainFrame;
+- (void)setIsForMainFrame:(BOOL)value;
+- (BOOL)canShowMimeType;
+- (void)setCanShowMimeType:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WKOpenPanelParameters : NSObject {
+@public
+    BOOL _allowsMultipleSelection;
+    BOOL _allowsDirectories;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)allowsMultipleSelection;
+- (void)setAllowsMultipleSelection:(BOOL)value;
+- (BOOL)allowsDirectories;
+- (void)setAllowsDirectories:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WKPDFConfiguration : NSObject {
+@public
+    BOOL _allowTransparentBackground;
+    double _rectWidth;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)allowTransparentBackground;
+- (void)setAllowTransparentBackground:(BOOL)value;
+- (double)rectWidth;
+- (void)setRectWidth:(double)value;
+- (NSString *)description;
+@end
+
+@interface WKPreviewElementInfo : NSObject {
+@public
+    NSUInteger _linkLength;
+    BOOL _hasImage;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)linkLength;
+- (void)setLinkLength:(NSUInteger)value;
+- (BOOL)hasImage;
+- (void)setHasImage:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WKScriptMessage : NSObject {
+@public
+    NSUInteger _nameLength;
+    NSUInteger _bodyLength;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)nameLength;
+- (void)setNameLength:(NSUInteger)value;
+- (NSUInteger)bodyLength;
+- (void)setBodyLength:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WKSecurityOrigin : NSObject {
+@public
+    NSUInteger _hostLength;
+    NSInteger _port;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)hostLength;
+- (void)setHostLength:(NSUInteger)value;
+- (NSInteger)port;
+- (void)setPort:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface WKSnapshotConfiguration : NSObject {
+@public
+    BOOL _afterScreenUpdates;
+    double _snapshotWidth;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)afterScreenUpdates;
+- (void)setAfterScreenUpdates:(BOOL)value;
+- (double)snapshotWidth;
+- (void)setSnapshotWidth:(double)value;
+- (NSString *)description;
+@end
+
+@interface WKWebExtension : NSObject {
+@public
+    NSUInteger _permissionCount;
+    NSUInteger _contentScriptCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)permissionCount;
+- (void)setPermissionCount:(NSUInteger)value;
+- (NSUInteger)contentScriptCount;
+- (void)setContentScriptCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WKWebExtensionContext : NSObject {
+@public
+    NSUInteger _tabCount;
+    NSUInteger _windowCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)tabCount;
+- (void)setTabCount:(NSUInteger)value;
+- (NSUInteger)windowCount;
+- (void)setWindowCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WKWebExtensionController : NSObject {
+@public
+    NSUInteger _contextCount;
+    BOOL _loaded;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)contextCount;
+- (void)setContextCount:(NSUInteger)value;
+- (BOOL)loaded;
+- (void)setLoaded:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WKWebsiteDataRecord : NSObject {
+@public
+    NSUInteger _dataTypeCount;
+    NSUInteger _displayNameLength;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)dataTypeCount;
+- (void)setDataTypeCount:(NSUInteger)value;
+- (NSUInteger)displayNameLength;
+- (void)setDisplayNameLength:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WKWindowFeatures : NSObject {
+@public
+    BOOL _allowsResizing;
+    BOOL _statusBarVisible;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)allowsResizing;
+- (void)setAllowsResizing:(BOOL)value;
+- (BOOL)statusBarVisible;
+- (void)setStatusBarVisible:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WebArchive : NSObject {
+@public
+    NSUInteger _subresourceCount;
+    NSUInteger _mainResourceLength;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)subresourceCount;
+- (void)setSubresourceCount:(NSUInteger)value;
+- (NSUInteger)mainResourceLength;
+- (void)setMainResourceLength:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WebBackForwardList : NSObject {
+@public
+    NSUInteger _backItemCount;
+    NSUInteger _forwardItemCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)backItemCount;
+- (void)setBackItemCount:(NSUInteger)value;
+- (NSUInteger)forwardItemCount;
+- (void)setForwardItemCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WebDataSource : NSObject {
+@public
+    NSUInteger _resourceCount;
+    BOOL _loading;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)resourceCount;
+- (void)setResourceCount:(NSUInteger)value;
+- (BOOL)loading;
+- (void)setLoading:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WebFrame : NSObject {
+@public
+    NSUInteger _childFrameCount;
+    NSUInteger _loadCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)childFrameCount;
+- (void)setChildFrameCount:(NSUInteger)value;
+- (NSUInteger)loadCount;
+- (void)setLoadCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WebHistory : NSObject {
+@public
+    NSUInteger _itemCount;
+    NSUInteger _visitedCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)itemCount;
+- (void)setItemCount:(NSUInteger)value;
+- (NSUInteger)visitedCount;
+- (void)setVisitedCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WebHistoryItem : NSObject {
+@public
+    NSUInteger _visitCount;
+    NSInteger _lastVisitDay;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)visitCount;
+- (void)setVisitCount:(NSUInteger)value;
+- (NSInteger)lastVisitDay;
+- (void)setLastVisitDay:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface WebPreferences : NSObject {
+@public
+    double _minimumFontSize;
+    BOOL _loadsImagesAutomatically;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)minimumFontSize;
+- (void)setMinimumFontSize:(double)value;
+- (BOOL)loadsImagesAutomatically;
+- (void)setLoadsImagesAutomatically:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface WebResource : NSObject {
+@public
+    NSUInteger _dataLength;
+    NSUInteger _frameNameLength;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)dataLength;
+- (void)setDataLength:(NSUInteger)value;
+- (NSUInteger)frameNameLength;
+- (void)setFrameNameLength:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WebScriptObject : NSObject {
+@public
+    NSUInteger _keyCount;
+    NSUInteger _exceptionCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)keyCount;
+- (void)setKeyCount:(NSUInteger)value;
+- (NSUInteger)exceptionCount;
+- (void)setExceptionCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
+@interface WebUndefined : NSObject {
+@public
+    BOOL _isUndefined;
+    NSUInteger _placeholderCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isUndefined;
+- (void)setIsUndefined:(BOOL)value;
+- (NSUInteger)placeholderCount;
+- (void)setPlaceholderCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
 #endif

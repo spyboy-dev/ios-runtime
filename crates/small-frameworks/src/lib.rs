@@ -17,6 +17,9 @@ pub mod tracking;
 pub mod uniform_type;
 pub mod video_subscriber;
 pub mod vision;
+pub mod webkit;
+pub mod watch_connectivity;
+pub mod visionkit;
 
 pub use adsupport::IdentifierManager;
 pub use localauth::{AuthContext, AuthPolicy};
@@ -42,7 +45,34 @@ pub use tracking::{TrackingManager, TrackingStatus};
 pub use uniform_type::UTType;
 pub use vision::{
     VNCircle, VNContour, VNCoreMLModel, VNFaceLandmarkRegion, VNFaceLandmarks,
-    VNGeometryUtils, VNImageRequestHandler,
+    VNGeometryUtils, VNImageRequestHandler, VNObservation,
+    VNPoint, VNRecognizedText, VNRequest, VNSequenceRequestHandler, VNVector, VNVideoProcessor, VNVideoProcessorCadence,
+    VNPoint3D, VNRecognizedPoint3D,
+};
+pub use visionkit::{VNDocumentCameraScan};
+pub use watch_connectivity::{
+    WCSession, WCSessionFile, WCSessionFileTransfer,
+    WCSessionUserInfoTransfer,
+};
+pub use webkit::{
+    WKContentRuleList, WKContentRuleListStore, WKContentWorld,
+    WKContextMenuElementInfo,
+    WKDOMNodeSnapshot, WKDownload,
+    WKFindConfiguration, WKFindResult,
+    WKFormInfo, WKFrameInfo,
+    WKHTTPCookieStore, WKImmersiveEnvironment,
+    WKJSHandle, WKNavigationAction,
+    WKNavigationResponse, WKOpenPanelParameters,
+    WKPDFConfiguration, WKPreviewElementInfo,
+    WKScriptMessage, WKSecurityOrigin,
+    WKSnapshotConfiguration, WKWebExtension,
+    WKWebExtensionContext, WKWebExtensionController,
+    WKWebsiteDataRecord, WKWindowFeatures,
+    WebArchive, WebBackForwardList,
+    WebDataSource, WebFrame,
+    WebHistory, WebHistoryItem,
+    WebPreferences, WebResource,
+    WebScriptObject, WebUndefined,
 };
 pub use video_subscriber::{
     VSUserAccountManager,

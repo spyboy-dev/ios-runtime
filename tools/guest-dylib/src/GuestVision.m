@@ -214,3 +214,291 @@
         (long)_orientation];
 }
 @end
+
+@implementation VNObservation
+// Confidence and revision held real as set; no
+// observation is produced or faked.
+- (id)init {
+    self = [super init];
+    if (self) { _confidence = 0; _revision = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)confidence { return _confidence; }
+- (void)setConfidence:(double)confidence {
+    _confidence = confidence;
+}
+- (NSInteger)revision { return _revision; }
+- (void)setRevision:(NSInteger)revision {
+    _revision = revision;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNObservation: confidence=%f>", _confidence];
+}
+@end
+
+@implementation VNPoint
+// X and y held real as set; squared magnitude
+// computed from them. No point is detected.
+- (id)init {
+    self = [super init];
+    if (self) { _x = 0; _y = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)x { return _x; }
+- (void)setX:(double)x { _x = x; }
+- (double)y { return _y; }
+- (void)setY:(double)y { _y = y; }
+- (double)magnitudeSquared { return _x * _x + _y * _y; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNPoint: x=%f y=%f>", _x, _y];
+}
+@end
+
+@implementation VNRecognizedText
+// Confidence and candidate count held real as set;
+// no text is recognized or faked.
+- (id)init {
+    self = [super init];
+    if (self) { _confidence = 0; _candidateCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)confidence { return _confidence; }
+- (void)setConfidence:(double)confidence {
+    _confidence = confidence;
+}
+- (NSUInteger)candidateCount { return _candidateCount; }
+- (void)setCandidateCount:(NSUInteger)count {
+    _candidateCount = count;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNRecognizedText: confidence=%f>", _confidence];
+}
+@end
+
+@implementation VNRequest
+// Revision and cancel count held real as set/called;
+// no request is performed or faked.
+- (id)init {
+    self = [super init];
+    if (self) { _revision = 0; _cancelCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)revision { return _revision; }
+- (void)setRevision:(NSInteger)revision {
+    _revision = revision;
+}
+- (NSUInteger)cancelCount { return _cancelCount; }
+- (void)cancel { _cancelCount++; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNRequest: revision=%ld>", (long)_revision];
+}
+@end
+
+@implementation VNSequenceRequestHandler
+// Frame index and perform count held real; no
+// sequence request is performed, so
+// performRequests:error: honestly returns NO.
+- (id)init {
+    self = [super init];
+    if (self) { _frameIndex = 0; _performCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSInteger)frameIndex { return _frameIndex; }
+- (void)setFrameIndex:(NSInteger)index {
+    _frameIndex = index;
+}
+- (NSUInteger)performCount { return _performCount; }
+- (BOOL)performRequests:(id)requests error:(id *)error {
+    (void)requests;
+    (void)error;
+    _performCount++;
+    return NO;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNSequenceRequestHandler: frame=%ld>",
+        (long)_frameIndex];
+}
+@end
+
+@implementation VNVector
+// X and y held real as set; squared magnitude
+// computed from them. Nothing is tracked.
+- (id)init {
+    self = [super init];
+    if (self) { _x = 0; _y = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)x { return _x; }
+- (void)setX:(double)x { _x = x; }
+- (double)y { return _y; }
+- (void)setY:(double)y { _y = y; }
+- (double)magnitudeSquared { return _x * _x + _y * _y; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNVector: x=%f y=%f>", _x, _y];
+}
+@end
+
+@implementation VNVideoProcessor
+// Request and analyze counts held real; no video is analyzed, so analyze honestly returns NO.
+- (id)init {
+    self = [super init];
+    if (self) { _requestCount = 0; _analyzeCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)requestCount { return _requestCount; }
+- (void)setRequestCount:(NSUInteger)value {
+    _requestCount = value;
+}
+- (NSUInteger)analyzeCount { return _analyzeCount; }
+- (void)setAnalyzeCount:(NSUInteger)value {
+    _analyzeCount = value;
+}
+- (BOOL)analyze {
+    _analyzeCount++;
+    return NO;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNVideoProcessor: request_count=%lu>", (unsigned long)_requestCount];
+}
+@end
+
+@implementation VNVideoProcessorCadence
+// Interval and enabled held real; frequency is the reciprocal. No frames are scheduled.
+- (id)init {
+    self = [super init];
+    if (self) { _interval = 0; _enabled = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)interval { return _interval; }
+- (void)setInterval:(double)value {
+    _interval = value;
+}
+- (BOOL)enabled { return _enabled; }
+- (void)setEnabled:(BOOL)value {
+    _enabled = value;
+}
+- (double)frequency { return _interval == 0 ? 0 : 1.0 / _interval; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNVideoProcessorCadence: interval=%f>", _interval];
+}
+@end
+
+@implementation VNVideoProcessorRequestProcessingOptions
+// Cadence interval and request limit held real. No request is processed.
+- (id)init {
+    self = [super init];
+    if (self) { _cadenceInterval = 0; _requestLimit = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)cadenceInterval { return _cadenceInterval; }
+- (void)setCadenceInterval:(double)value {
+    _cadenceInterval = value;
+}
+- (NSUInteger)requestLimit { return _requestLimit; }
+- (void)setRequestLimit:(NSUInteger)value {
+    _requestLimit = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNVideoProcessorRequestProcessingOptions: cadence_interval=%f>", _cadenceInterval];
+}
+@end
+
+@implementation VNPoint3D
+// X, y and z held real; squared magnitude computed. No point is detected.
+- (id)init {
+    self = [super init];
+    if (self) { _x = 0; _y = 0; _z = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)x { return _x; }
+- (void)setX:(double)value {
+    _x = value;
+}
+- (double)y { return _y; }
+- (void)setY:(double)value {
+    _y = value;
+}
+- (double)z { return _z; }
+- (void)setZ:(double)value {
+    _z = value;
+}
+- (double)magnitudeSquared { return _x * _x + _y * _y + _z * _z; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNPoint3D: x=%f>", _x];
+}
+@end
+
+@implementation VNRecognizedPoint3D
+// Confidence and identifier length held real. No point is recognized.
+- (id)init {
+    self = [super init];
+    if (self) { _confidence = 0; _identifierLength = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (double)confidence { return _confidence; }
+- (void)setConfidence:(double)value {
+    _confidence = value;
+}
+- (NSUInteger)identifierLength { return _identifierLength; }
+- (void)setIdentifierLength:(NSUInteger)value {
+    _identifierLength = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<VNRecognizedPoint3D: confidence=%f>", _confidence];
+}
+@end
