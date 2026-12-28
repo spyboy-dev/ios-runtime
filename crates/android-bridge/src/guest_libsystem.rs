@@ -5782,7 +5782,25 @@ pub mod libsys_fn {
     pub const LLRINT: u32 = 2220;
     pub const LLRINTF: u32 = 2221;
     pub const LLRINTL: u32 = 2222;
-    pub const LAST: u32 = 2222;
+    // Next named family in registry
+    // order past llrintl, re-verified
+    // registry-only and unwired
+    // (localeconv/localeconv_l/
+    // localtime/localtime_r/
+    // lock_set_create/destroy/lockf
+    // and log/log10/log10f/log1p/
+    // log1pf/log2/log2f already
+    // wired): llround, llroundf,
+    // llroundl, log10l, log1pl, log2l.
+    // Handlers follow next; nothing
+    // faked.
+    pub const LLROUND: u32 = 2223;
+    pub const LLROUNDF: u32 = 2224;
+    pub const LLROUNDL: u32 = 2225;
+    pub const LOG10L: u32 = 2226;
+    pub const LOG1PL: u32 = 2227;
+    pub const LOG2L: u32 = 2228;
+    pub const LAST: u32 = 2228;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -7292,6 +7310,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_llrint" => f::LLRINT,
         "_llrintf" => f::LLRINTF,
         "_llrintl" => f::LLRINTL,
+        "_llround" => f::LLROUND,
+        "_llroundf" => f::LLROUNDF,
+        "_llroundl" => f::LLROUNDL,
+        "_log10l" => f::LOG10L,
+        "_log1pl" => f::LOG1PL,
+        "_log2l" => f::LOG2L,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
