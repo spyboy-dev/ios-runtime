@@ -9149,6 +9149,12 @@ pub struct LibSysState {
     /// host_set_special_port; unset ids
     /// read back MACH_PORT_NULL.
     special_ports: HashMap<u32, u32>,
+    /// Block IMPs minted by
+    /// imp_implementationWithBlock:
+    /// trampoline address -> block
+    /// address, read by imp_getBlock
+    /// and dropped by imp_removeBlock.
+    imp_blocks: HashMap<u64, u64>,
     /// ATM diagnostic flag word, 0 until set.
     atm_diagnostic_flag: u32,
     /// Mach lock sets by namespace name: held
@@ -9576,6 +9582,7 @@ impl LibSysState {
             io_main_port: 0,
             multiuser_config_flags: 0,
             special_ports: HashMap::new(),
+            imp_blocks: HashMap::new(),
             atm_diagnostic_flag: 0,
             lock_sets: HashMap::new(),
             exception_ports: [Vec::new(), Vec::new(), Vec::new()],
@@ -48138,6 +48145,210 @@ fn call_libsys_fn_tail(
             };
             ret(gate, result as i64 as u64);
         }
+        f::IMP_IMPLEMENTATION_WITH_BLOCK => {
+            // imp_implementationWithBlock(
+            // block): mint an IMP whose
+            // trampoline drops _cmd and
+            // tail-branches to the block
+            // invoke as invoke(block, self,
+            // args...); register and stack
+            // arguments keep their slots.
+            // The trampoline words are the
+            // real shift sequence, but they
+            // live in the RW data region:
+            // no executable trampoline pool
+            // exists yet, so a direct guest
+            // call into the IMP is not
+            // backed. imp_getBlock and
+            // imp_removeBlock round-trip
+            // the minted identity for real.
+            // A null block or null invoke
+            // word mints nothing (NULL).
+            let block = x[0];
+            let invoke = if block == 0 {
+                0
+            } else {
+                core.read_u64(block + 16).unwrap_or(0)
+            };
+            if invoke == 0 {
+                ret(gate, 0);
+            } else {
+                let imp = core.data_alloc(32, 8);
+                // ldr x9, [pc, #24]; ldr x16,
+                // [x9, #16]; mov x1, x0;
+                // mov x0, x9; br x16; nop;
+                // then the block literal.
+                let words: [u32; 6] = [
+                    0x5800_00c9, 0xf940_0930,
+                    0xaa00_03e1, 0xaa09_03e0,
+                    0xd61f_0200, 0xd503_201f,
+                ];
+                for (i, w) in words.iter().enumerate() {
+                    put_bytes(
+                        core, imp + i as u64 * 4,
+                        &w.to_le_bytes(),
+                    );
+                }
+                put_bytes(
+                    core, imp + 24, &block.to_le_bytes(),
+                );
+                cell.borrow_mut()
+                    .libsys.imp_blocks.insert(imp, block);
+                ret(gate, imp);
+            }
+        }
+        f::IMP_GET_BLOCK => {
+            // imp_getBlock(imp): the block
+            // a minted IMP was made from,
+            // NULL for any other IMP.
+            let block = cell.borrow()
+                .libsys.imp_blocks
+                .get(&x[0]).copied().unwrap_or(0);
+            ret(gate, block);
+        }
+        f::IMP_REMOVE_BLOCK => {
+            // imp_removeBlock(imp): YES
+            // only when a minted block IMP
+            // was actually dropped.
+            let removed = cell.borrow_mut()
+                .libsys.imp_blocks.remove(&x[0])
+                .is_some();
+            ret(gate, u64::from(removed));
+        }
+        f::INET_NSAP_ADDR => {
+            // inet_nsap_addr(cp, buf,
+            // buflen): dotted hex NSAP text
+            // to binary, byte count or -1.
+            // Dots separate hex groups and
+            // carry no nibble; the nibble
+            // count must be even, the
+            // result 1..=20 bytes and fit
+            // buflen. Malformed is EINVAL,
+            // overlong EMSGSIZE.
+            let mut state = cell.borrow_mut();
+            let parsed: Option<Vec<u8>> =
+                if x[0] == 0 {
+                    None
+                } else {
+                    core.read_cstr(x[0]).ok()
+                        .and_then(|t| {
+                            if t.is_empty()
+                                || t.starts_with('.')
+                                || t.ends_with('.')
+                                || t.contains("..")
+                                || !t.bytes().all(|c| {
+                                    c == b'.'
+                                        || c.is_ascii_hexdigit()
+                                })
+                            {
+                                return None;
+                            }
+                            let hex: String = t.chars()
+                                .filter(|c| *c != '.')
+                                .collect();
+                            if hex.len() % 2 != 0 {
+                                return None;
+                            }
+                            (0..hex.len()).step_by(2)
+                                .map(|i| u8::from_str_radix(
+                                    &hex[i..i + 2], 16,
+                                ).ok())
+                                .collect()
+                        })
+                };
+            match parsed {
+                Some(bytes)
+                    if !bytes.is_empty()
+                        && bytes.len() <= 20 =>
+                {
+                    if x[1] == 0 {
+                        state.libsys.set_errno(core, EFAULT);
+                        ret_i64(gate, -1);
+                    } else if bytes.len()
+                        > x[2] as i32 as usize
+                        || (x[2] as i32) <= 0
+                    {
+                        state.libsys.set_errno(
+                            core,
+                            crate::guest_sockets::EMSGSIZE,
+                        );
+                        ret_i64(gate, -1);
+                    } else {
+                        put_bytes(core, x[1], &bytes);
+                        ret_i64(gate, bytes.len() as i64);
+                    }
+                }
+                Some(_) => {
+                    state.libsys.set_errno(
+                        core, crate::guest_sockets::EMSGSIZE,
+                    );
+                    ret_i64(gate, -1);
+                }
+                None => {
+                    state.libsys.set_errno(core, EINVAL);
+                    ret_i64(gate, -1);
+                }
+            }
+        }
+        f::INET_NSAP_NTOA => {
+            // inet_nsap_ntoa(binlen, bin,
+            // buf): binary NSAP to dotted
+            // hex text in buf, buf or
+            // NULL. Grouping is the BIND
+            // shape 1/2/1/3 then pairs;
+            // binlen outside 1..=20 or a
+            // null pointer is NULL/EINVAL.
+            let mut state = cell.borrow_mut();
+            let binlen = x[0] as i32;
+            if !(1..=20).contains(&binlen)
+                || x[1] == 0 || x[2] == 0
+            {
+                state.libsys.set_errno(core, EINVAL);
+                ret(gate, 0);
+            } else {
+                let bytes = guest_bytes(
+                    core, x[1], binlen as usize,
+                );
+                let mut text = String::new();
+                for (i, b) in bytes.iter().enumerate() {
+                    if matches!(
+                        i, 1 | 3 | 4 | 7 | 9 | 11
+                        | 13 | 15 | 17 | 19
+                    ) {
+                        text.push('.');
+                    }
+                    text.push_str(&format!("{b:02x}"));
+                }
+                write_cstr(
+                    core, x[2], &text, text.len() + 1,
+                );
+                ret(gate, x[2]);
+            }
+        }
+        f::IRUSEROK => {
+            // iruserok(raddr, superuser,
+            // ruser, luser): rsh trust
+            // check. No hosts.equiv or
+            // .rhosts trust is modelled
+            // for the guest, so no remote
+            // user is ever trusted: -1,
+            // EINVAL for null/empty names,
+            // EACCES otherwise. Nothing is
+            // granted on the superuser
+            // flag alone.
+            let mut state = cell.borrow_mut();
+            let names_ok = [x[2], x[3]].iter().all(|&p| {
+                p != 0
+                    && core.read_cstr(p)
+                        .map(|t| !t.is_empty())
+                        .unwrap_or(false)
+            });
+            state.libsys.set_errno(
+                core,
+                if names_ok { EACCES } else { EINVAL },
+            );
+            ret_i64(gate, -1);
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -84613,7 +84824,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -84975,7 +85186,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -85362,7 +85573,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -85719,7 +85930,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -85866,7 +86077,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86074,7 +86285,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::ILOGBL);
+                   f::IRUSEROK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86372,7 +86583,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::ILOGBL);
+                   f::IRUSEROK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -86784,7 +86995,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::ILOGBL);
+                   f::IRUSEROK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87077,7 +87288,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -87321,7 +87532,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::ILOGBL);
+                   f::IRUSEROK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87470,7 +87681,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87691,7 +87902,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::ILOGBL);
+                   f::IRUSEROK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -87961,7 +88172,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88234,7 +88445,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88511,7 +88722,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -88799,7 +89010,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89150,7 +89361,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89588,7 +89799,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -89906,7 +90117,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90180,7 +90391,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90482,7 +90693,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -90846,7 +91057,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91138,7 +91349,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91418,7 +91629,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -91658,7 +91869,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -91940,7 +92151,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92162,7 +92373,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::ILOGBL);
+                   f::IRUSEROK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92391,7 +92602,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92601,7 +92812,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::ILOGBL);
+        assert_eq!(f::LAST, f::IRUSEROK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -92807,5 +93018,212 @@ mod tests {
                 value.to_bits() as u128), want,
                 "ilogbf({value})");
         }
+    }
+
+    #[test]
+    fn imp_get_block_imp_implementation_with_block_imp_remove_block_inet_nsap_addr_inet_nsap_ntoa_iruserok_guest_round_trip() {
+        // Block IMPs mint/get/remove for
+        // real, NSAP text and binary
+        // round-trip, and rsh trust is
+        // never granted.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_imp_getBlock", f::IMP_GET_BLOCK),
+            ("_imp_implementationWithBlock",
+             f::IMP_IMPLEMENTATION_WITH_BLOCK),
+            ("_imp_removeBlock",
+             f::IMP_REMOVE_BLOCK),
+            ("_inet_nsap_addr",
+             f::INET_NSAP_ADDR),
+            ("_inet_nsap_ntoa",
+             f::INET_NSAP_NTOA),
+            ("_iruserok", f::IRUSEROK),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::IRUSEROK);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let out = core.data_alloc(512, 8);
+        // Block with a nonzero invoke
+        // word mints an IMP; getBlock
+        // returns the block, a second
+        // mint is a distinct IMP, and
+        // removeBlock drops exactly one.
+        let block = out;
+        core.write_u64(block + 16, 0x1000);
+        let imp = call(
+            &mut core,
+            f::IMP_IMPLEMENTATION_WITH_BLOCK,
+            [block, 0, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert!(imp != 0);
+        assert_eq!(
+            core.read_u64(imp + 24).unwrap(),
+            block);
+        assert_eq!(call(
+            &mut core, f::IMP_GET_BLOCK,
+            [imp, 0, 0, 0, 0, 0, 0, 0, 0]),
+            block as i64);
+        let imp2 = call(
+            &mut core,
+            f::IMP_IMPLEMENTATION_WITH_BLOCK,
+            [block, 0, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert!(imp2 != 0 && imp2 != imp);
+        assert_eq!(call(
+            &mut core, f::IMP_REMOVE_BLOCK,
+            [imp, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(
+            &mut core, f::IMP_GET_BLOCK,
+            [imp, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::IMP_REMOVE_BLOCK,
+            [imp, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::IMP_GET_BLOCK,
+            [imp2, 0, 0, 0, 0, 0, 0, 0, 0]),
+            block as i64);
+        // Null block / null invoke mint
+        // nothing; stranger IMPs get
+        // NULL / NO.
+        assert_eq!(call(
+            &mut core,
+            f::IMP_IMPLEMENTATION_WITH_BLOCK,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        core.write_u64(block + 16, 0);
+        assert_eq!(call(
+            &mut core,
+            f::IMP_IMPLEMENTATION_WITH_BLOCK,
+            [block, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::IMP_GET_BLOCK,
+            [0xdead, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::IMP_REMOVE_BLOCK,
+            [0xdead, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // NSAP: dotted hex to binary and
+        // back with BIND grouping.
+        let text_at = out + 64;
+        let bin_at = out + 192;
+        let back_at = out + 256;
+        core.write_bytes(
+            text_at,
+            b"47.0005.80.005a00.0000.0001.e183.0000.0001.00\0",
+        ).unwrap();
+        assert_eq!(call(
+            &mut core, f::INET_NSAP_ADDR,
+            [text_at, bin_at, 20, 0, 0, 0, 0, 0, 0]),
+            18);
+        assert_eq!(
+            core.read_bytes(bin_at, 8).unwrap(),
+            vec![0x47, 0x00, 0x05, 0x80,
+                 0x00, 0x5a, 0x00, 0x00]);
+        assert_eq!(call(
+            &mut core, f::INET_NSAP_NTOA,
+            [18, bin_at, back_at, 0, 0, 0, 0, 0, 0]),
+            back_at as i64);
+        assert_eq!(
+            core.read_cstr(back_at).unwrap(),
+            "47.0005.80.005a00.0000.0001.e183.0000.0001.00");
+        // Short buflen EMSGSIZE,
+        // malformed EINVAL, null buf
+        // EFAULT; ntoa judged lengths.
+        assert_eq!(call(
+            &mut core, f::INET_NSAP_ADDR,
+            [text_at, bin_at, 4, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(
+            errno(&mut core),
+            crate::guest_sockets::EMSGSIZE);
+        core.write_bytes(text_at, b"47.zz\0")
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::INET_NSAP_ADDR,
+            [text_at, bin_at, 20, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        core.write_bytes(text_at, b"470\0")
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::INET_NSAP_ADDR,
+            [text_at, bin_at, 20, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        core.write_bytes(text_at, b"47.00\0")
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::INET_NSAP_ADDR,
+            [text_at, 0, 20, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        for bad in [0i64, 21, -1] {
+            assert_eq!(call(
+                &mut core, f::INET_NSAP_NTOA,
+                [bad as u64, bin_at, back_at,
+                 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(errno(&mut core), EINVAL);
+        }
+        assert_eq!(call(
+            &mut core, f::INET_NSAP_NTOA,
+            [1, bin_at, back_at, 0, 0, 0, 0, 0, 0]),
+            back_at as i64);
+        assert_eq!(
+            core.read_cstr(back_at).unwrap(),
+            "47");
+        // iruserok: never trusted, names
+        // judged.
+        let ruser = out + 384;
+        let luser = out + 416;
+        core.write_bytes(ruser, b"root\0")
+            .unwrap();
+        core.write_bytes(luser, b"mobile\0")
+            .unwrap();
+        assert_eq!(call(
+            &mut core, f::IRUSEROK,
+            [0x7f00_0001, 1, ruser, luser,
+             0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EACCES);
+        assert_eq!(call(
+            &mut core, f::IRUSEROK,
+            [0x7f00_0001, 0, 0, luser,
+             0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        core.write_bytes(ruser, b"\0").unwrap();
+        assert_eq!(call(
+            &mut core, f::IRUSEROK,
+            [0x7f00_0001, 0, ruser, luser,
+             0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
     }
 }
