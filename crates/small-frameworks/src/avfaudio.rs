@@ -70,6 +70,45 @@ impl AVAudioChannelLayout {
     }
 }
 
+/// An `AVAudioConnectionPoint`: node, bus held real as set.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioConnectionPoint {
+    node: i64,
+    bus: i64,
+}
+
+impl AVAudioConnectionPoint {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_node(&mut self, value: i64) { self.node = value; }
+    pub fn node(&self) -> i64 { self.node }
+    pub fn set_bus(&mut self, value: i64) { self.bus = value; }
+    pub fn bus(&self) -> i64 { self.bus }
+    pub fn description(&self) -> String {
+        format!("<AVAudioConnectionPoint: node={}>", self.node)
+    }
+}
+
+/// An `AVAudioConverter`: inputFormat, outputFormat, primeMethod held real as set.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioConverter {
+    input_format: i64,
+    output_format: i64,
+    prime_method: i64,
+}
+
+impl AVAudioConverter {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_input_format(&mut self, value: i64) { self.input_format = value; }
+    pub fn input_format(&self) -> i64 { self.input_format }
+    pub fn set_output_format(&mut self, value: i64) { self.output_format = value; }
+    pub fn output_format(&self) -> i64 { self.output_format }
+    pub fn set_prime_method(&mut self, value: i64) { self.prime_method = value; }
+    pub fn prime_method(&self) -> i64 { self.prime_method }
+    pub fn description(&self) -> String {
+        format!("<AVAudioConverter: input_format={}>", self.input_format)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,6 +169,30 @@ mod tests {
         other.set_layout(31);
         assert_eq!(other.layout(), 31);
         assert!(other.description().contains("AVAudioChannelLayout"));
+    }
+
+    #[test]
+    fn audio_connection_point_and_audio_converter_hold_real_values() {
+        let mut subject = AVAudioConnectionPoint::new();
+        assert_eq!(subject.node(), 0);
+        assert_eq!(subject.bus(), 0);
+        subject.set_node(11);
+        assert_eq!(subject.node(), 11);
+        subject.set_bus(17);
+        assert_eq!(subject.bus(), 17);
+        assert!(subject.description().contains("AVAudioConnectionPoint"));
+
+        let mut other = AVAudioConverter::new();
+        assert_eq!(other.input_format(), 0);
+        assert_eq!(other.output_format(), 0);
+        assert_eq!(other.prime_method(), 0);
+        other.set_input_format(11);
+        assert_eq!(other.input_format(), 11);
+        other.set_output_format(21);
+        assert_eq!(other.output_format(), 21);
+        other.set_prime_method(27);
+        assert_eq!(other.prime_method(), 27);
+        assert!(other.description().contains("AVAudioConverter"));
     }
 
 }

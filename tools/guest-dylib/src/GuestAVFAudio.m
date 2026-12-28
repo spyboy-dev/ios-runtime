@@ -83,3 +83,54 @@
         @"<AVAudioChannelLayout: layoutTag=%lu>", _layoutTag];
 }
 @end
+
+@implementation AVAudioConnectionPoint
+// Values held real as set.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _node = nil;
+        _bus = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)node { return _node; }
+- (void)setNode:(id)value { _node = value; }
+- (long)bus { return _bus; }
+- (void)setBus:(long)value { _bus = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<AVAudioConnectionPoint: node=%p>", _node];
+}
+@end
+
+@implementation AVAudioConverter
+// Values held real as set.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _inputFormat = nil;
+        _outputFormat = nil;
+        _primeMethod = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)inputFormat { return _inputFormat; }
+- (void)setInputFormat:(id)value { _inputFormat = value; }
+- (id)outputFormat { return _outputFormat; }
+- (void)setOutputFormat:(id)value { _outputFormat = value; }
+- (long)primeMethod { return _primeMethod; }
+- (void)setPrimeMethod:(long)value { _primeMethod = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<AVAudioConverter: inputFormat=%p>", _inputFormat];
+}
+@end

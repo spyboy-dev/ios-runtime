@@ -54,4 +54,35 @@
 - (NSString *)description;
 @end
 
+@interface AVAudioConnectionPoint : NSObject {
+@public
+    id _node;
+    long _bus;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)node;
+- (void)setNode:(id)value;
+- (long)bus;
+- (void)setBus:(long)value;
+- (NSString *)description;
+@end
+
+@interface AVAudioConverter : NSObject {
+@public
+    id _inputFormat;
+    id _outputFormat;
+    long _primeMethod;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)inputFormat;
+- (void)setInputFormat:(id)value;
+- (id)outputFormat;
+- (void)setOutputFormat:(id)value;
+- (long)primeMethod;
+- (void)setPrimeMethod:(long)value;
+- (NSString *)description;
+@end
+
 #endif

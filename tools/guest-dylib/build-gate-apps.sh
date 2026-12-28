@@ -901,3 +901,5 @@ build_one arworldmap GateARWorldMapApp com.example.gate.arworldmap arm64 "-frame
 build_one avaudioapplication GateAVAudioApplicationApp com.example.gate.avaudioapplication arm64 "-framework AVFAudio"
 build_one avaudiobuffer GateAVAudioBufferApp com.example.gate.avaudiobuffer arm64 "-framework AVFAudio"
 build_one avaudiochannellayout GateAVAudioChannelLayoutApp com.example.gate.avaudiochannellayout arm64 "-framework AVFAudio"
+build_one avaudioconnectionpoint GateAVAudioConnectionPointApp com.example.gate.avaudioconnectionpoint arm64 "-framework AVFAudio"
+build_one avaudioconverter GateAVAudioConverterApp com.example.gate.avaudioconverter arm64 "-framework AVFAudio"
