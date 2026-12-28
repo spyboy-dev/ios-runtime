@@ -69117,10 +69117,12 @@ mod tests {
         }
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::MACH_PORT_SET_SEQNO));
-        // Kernel-object/space-info layouts unverified
-        // locally: stay unwired.
-        assert_eq!(libsys_fn_for_symbol("_mach_port_kernel_object"), None);
-        assert_eq!(libsys_fn_for_symbol("_mach_port_space_info"), None);
+        // Kernel-object/space-info wired later at
+        // 2261/2262 (kernel stream); assert the wiring.
+        assert_eq!(libsys_fn_for_symbol("_mach_port_kernel_object"),
+                   Some(libsys_fn::MACH_PORT_KERNEL_OBJECT));
+        assert_eq!(libsys_fn_for_symbol("_mach_port_space_info"),
+                   Some(libsys_fn::MACH_PORT_SPACE_INFO));
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
