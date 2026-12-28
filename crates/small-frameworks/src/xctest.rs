@@ -47,6 +47,50 @@ impl XCTAttachment {
     }
 }
 
+/// A `XCTCPUMetric`: sample count and signpost flag held real as set. No CPU is sampled or measured.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct XCTCPUMetric {
+    sample_count: usize,
+    is_signpost: bool,
+}
+
+impl XCTCPUMetric {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_sample_count(&mut self, value: usize) {
+        self.sample_count = value;
+    }
+    pub fn sample_count(&self) -> usize { self.sample_count }
+    pub fn set_is_signpost(&mut self, value: bool) {
+        self.is_signpost = value;
+    }
+    pub fn is_signpost(&self) -> bool { self.is_signpost }
+    pub fn description(&self) -> String {
+        format!("<XCTCPUMetric: sample_count={}>", self.sample_count)
+    }
+}
+
+/// A `XCTContext`: activity count and attachment count held real as set. No test activity is run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, )]
+pub struct XCTContext {
+    activity_count: usize,
+    attachment_count: usize,
+}
+
+impl XCTContext {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_activity_count(&mut self, value: usize) {
+        self.activity_count = value;
+    }
+    pub fn activity_count(&self) -> usize { self.activity_count }
+    pub fn set_attachment_count(&mut self, value: usize) {
+        self.attachment_count = value;
+    }
+    pub fn attachment_count(&self) -> usize { self.attachment_count }
+    pub fn description(&self) -> String {
+        format!("<XCTContext: activity_count={}>", self.activity_count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -70,5 +114,26 @@ mod tests {
         attachment.set_payload_size(4096);
         assert_eq!(attachment.payload_size(), 4096);
         assert!(attachment.description().contains("XCTAttachment"));
+    }
+
+    #[test]
+    fn cpu_metric_and_context_hold_real_values() {
+        let mut metric = XCTCPUMetric::new();
+        assert_eq!(metric.sample_count(), 0);
+        assert_eq!(metric.is_signpost(), false);
+        metric.set_sample_count(8);
+        assert_eq!(metric.sample_count(), 8);
+        metric.set_is_signpost(true);
+        assert_eq!(metric.is_signpost(), true);
+        assert!(metric.description().contains("XCTCPUMetric"));
+
+        let mut context = XCTContext::new();
+        assert_eq!(context.activity_count(), 0);
+        assert_eq!(context.attachment_count(), 0);
+        context.set_activity_count(3);
+        assert_eq!(context.activity_count(), 3);
+        context.set_attachment_count(2);
+        assert_eq!(context.attachment_count(), 2);
+        assert!(context.description().contains("XCTContext"));
     }
 }

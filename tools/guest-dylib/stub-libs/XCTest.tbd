@@ -4,5 +4,5 @@ targets: [ arm64-ios ]
 install-name: '/System/Library/Frameworks/XCTest.framework/XCTest'
 exports:
   - targets: [ arm64-ios ]
-    symbols: [ _OBJC_CLASS_$_XCTApplicationLaunchMetric, _OBJC_METACLASS_$_XCTApplicationLaunchMetric, _OBJC_CLASS_$_XCTAttachment, _OBJC_METACLASS_$_XCTAttachment ]
+    symbols: [ _OBJC_CLASS_$_XCTApplicationLaunchMetric, _OBJC_METACLASS_$_XCTApplicationLaunchMetric, _OBJC_CLASS_$_XCTAttachment, _OBJC_METACLASS_$_XCTAttachment, _OBJC_CLASS_$_XCTCPUMetric, _OBJC_METACLASS_$_XCTCPUMetric, _OBJC_CLASS_$_XCTContext, _OBJC_METACLASS_$_XCTContext ]
 ...

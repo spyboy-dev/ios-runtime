@@ -1463,6 +1463,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "WebUndefined" => "NSObject",
         "XCTApplicationLaunchMetric" => "NSObject",
         "XCTAttachment" => "NSObject",
+        "XCTCPUMetric" => "NSObject",
+        "XCTContext" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

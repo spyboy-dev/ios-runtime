@@ -836,3 +836,5 @@ build_one webscriptobject GateWebScriptObjectApp com.example.gate.webscriptobjec
 build_one webundefined GateWebUndefinedApp com.example.gate.webundefined arm64 "-framework WebKit"
 build_one xctapplicationlaunchmetric GateXCTApplicationLaunchMetricApp com.example.gate.xctapplicationlaunchmetric arm64 "-framework XCTest"
 build_one xctattachment GateXCTAttachmentApp com.example.gate.xctattachment arm64 "-framework XCTest"
+build_one xctcpumetric GateXCTCPUMetricApp com.example.gate.xctcpumetric arm64 "-framework XCTest"
+build_one xctcontext GateXCTContextApp com.example.gate.xctcontext arm64 "-framework XCTest"

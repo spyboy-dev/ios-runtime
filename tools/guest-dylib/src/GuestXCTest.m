@@ -49,3 +49,53 @@
         @"<XCTAttachment: lifetime=%ld>", (long)_lifetime];
 }
 @end
+
+@implementation XCTCPUMetric
+// Sample count and signpost flag held real. No CPU is sampled or measured.
+- (id)init {
+    self = [super init];
+    if (self) { _sampleCount = 0; _isSignpost = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)sampleCount { return _sampleCount; }
+- (void)setSampleCount:(NSUInteger)value {
+    _sampleCount = value;
+}
+- (BOOL)isSignpost { return _isSignpost; }
+- (void)setIsSignpost:(BOOL)value {
+    _isSignpost = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTCPUMetric: sample_count=%lu>", (unsigned long)_sampleCount];
+}
+@end
+
+@implementation XCTContext
+// Activity count and attachment count held real. No test activity is run.
+- (id)init {
+    self = [super init];
+    if (self) { _activityCount = 0; _attachmentCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSUInteger)activityCount { return _activityCount; }
+- (void)setActivityCount:(NSUInteger)value {
+    _activityCount = value;
+}
+- (NSUInteger)attachmentCount { return _attachmentCount; }
+- (void)setAttachmentCount:(NSUInteger)value {
+    _attachmentCount = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<XCTContext: activity_count=%lu>", (unsigned long)_activityCount];
+}
+@end

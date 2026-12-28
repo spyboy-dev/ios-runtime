@@ -30,4 +30,32 @@
 - (NSString *)description;
 @end
 
+@interface XCTCPUMetric : NSObject {
+@public
+    NSUInteger _sampleCount;
+    BOOL _isSignpost;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)sampleCount;
+- (void)setSampleCount:(NSUInteger)value;
+- (BOOL)isSignpost;
+- (void)setIsSignpost:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface XCTContext : NSObject {
+@public
+    NSUInteger _activityCount;
+    NSUInteger _attachmentCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSUInteger)activityCount;
+- (void)setActivityCount:(NSUInteger)value;
+- (NSUInteger)attachmentCount;
+- (void)setAttachmentCount:(NSUInteger)value;
+- (NSString *)description;
+@end
+
 #endif
