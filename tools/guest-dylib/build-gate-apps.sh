@@ -955,3 +955,5 @@ build_one avassettracksegment GateAVAssetTrackSegmentApp com.example.gate.avasse
 build_one avassetvariant GateAVAssetVariantApp com.example.gate.avassetvariant arm64 "-framework AVFoundation"
 build_one avassetvariantaudioattributes GateAVAssetVariantAudioAttributesApp com.example.gate.avassetvariantaudioattributes arm64 "-framework AVFoundation"
 build_one avassetvariantaudiorenditionspecificattributes GateAVAssetVariantAudioRenditionSpecificAttributesApp com.example.gate.avassetvariantaudiorenditionspecificattributes arm64 "-framework AVFoundation"
+build_one avassetvariantqualifier GateAVAssetVariantQualifierApp com.example.gate.avassetvariantqualifier arm64 "-framework AVFoundation"
+build_one avassetvariantvideoattributes GateAVAssetVariantVideoAttributesApp com.example.gate.avassetvariantvideoattributes arm64 "-framework AVFoundation"

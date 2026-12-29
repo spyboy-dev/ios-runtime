@@ -686,4 +686,40 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVAssetVariantQualifier : NSObject {
+@public
+    id _predicate;
+    id _variant;
+    id _keyPath;
+}
+- (id)init;
+- (id)initWithPredicate:(id)predicate;
++ (id)assetVariantQualifierWithPredicate:(id)predicate;
+- (id)predicate;
+- (id)variant;
+- (void)setVariant:(id)value;
+- (id)keyPath;
+- (void)setKeyPath:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetVariantVideoAttributes : NSObject {
+@public
+    id _codecTypes;
+    id _presentationSize;
+    id _videoRange;
+    double _nominalFrameRate;
+}
+- (id)init;
+- (id)codecTypes;
+- (void)setCodecTypes:(id)value;
+- (id)presentationSize;
+- (void)setPresentationSize:(id)value;
+- (id)videoRange;
+- (void)setVideoRange:(id)value;
+- (double)nominalFrameRate;
+- (void)setNominalFrameRate:(double)value;
+- (NSString *)description;
+@end
+
 #endif

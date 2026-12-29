@@ -1136,3 +1136,46 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAssetVariantAudioRenditionSpecificAttributes: channelCount=%ld>", (long)_channelCount];
 }
 @end
+
+@implementation AVAssetVariantQualifier
+// predicate, variant and key path handles held real as set. No variant is qualified.
+- (id)init {
+    self = [super init];
+    if (self) { _predicate = nil; _variant = nil; _keyPath = nil; }
+    return self;
+}
+- (id)initWithPredicate:(id)predicate {
+    self = [self init];
+    if (self) { _predicate = predicate; }
+    return self;
+}
++ (id)assetVariantQualifierWithPredicate:(id)predicate { return [[AVAssetVariantQualifier alloc] initWithPredicate:predicate]; }
+- (id)predicate { return _predicate; }
+- (id)variant { return _variant; }
+- (void)setVariant:(id)value { _variant = value; }
+- (id)keyPath { return _keyPath; }
+- (void)setKeyPath:(id)value { _keyPath = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetVariantQualifier: predicate=%p variant=%p keyPath=%p>", _predicate, _variant, _keyPath];
+}
+@end
+
+@implementation AVAssetVariantVideoAttributes
+// codec types, presentation size and video range handles and nominal frame rate held real as set. No variant is read.
+- (id)init {
+    self = [super init];
+    if (self) { _codecTypes = nil; _presentationSize = nil; _videoRange = nil; _nominalFrameRate = 0; }
+    return self;
+}
+- (id)codecTypes { return _codecTypes; }
+- (void)setCodecTypes:(id)value { _codecTypes = value; }
+- (id)presentationSize { return _presentationSize; }
+- (void)setPresentationSize:(id)value { _presentationSize = value; }
+- (id)videoRange { return _videoRange; }
+- (void)setVideoRange:(id)value { _videoRange = value; }
+- (double)nominalFrameRate { return _nominalFrameRate; }
+- (void)setNominalFrameRate:(double)value { _nominalFrameRate = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetVariantVideoAttributes: codecTypes=%p presentationSize=%p videoRange=%p nominalFrameRate=%f>", _codecTypes, _presentationSize, _videoRange, _nominalFrameRate];
+}
+@end

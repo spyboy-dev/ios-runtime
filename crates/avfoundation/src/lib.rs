@@ -1220,6 +1220,52 @@ impl AVAssetVariantAudioRenditionSpecificAttributes {
     }
 }
 
+/// `AVAssetVariantQualifier`: predicate, variant and key path handles held real as set. No variant is qualified.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetVariantQualifier {
+    predicate: u64,
+    variant: u64,
+    key_path: u64,
+}
+
+impl AVAssetVariantQualifier {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_with_predicate(predicate: u64) -> Self { Self { predicate, ..Self::default() } }
+    pub fn asset_variant_qualifier_with_predicate(predicate: u64) -> Self { Self::new_with_predicate(predicate) }
+    pub fn predicate(&self) -> u64 { self.predicate }
+    pub fn set_variant(&mut self, value: u64) { self.variant = value; }
+    pub fn variant(&self) -> u64 { self.variant }
+    pub fn set_key_path(&mut self, value: u64) { self.key_path = value; }
+    pub fn key_path(&self) -> u64 { self.key_path }
+    pub fn description(&self) -> String {
+        format!("<AVAssetVariantQualifier: predicate={} variant={} keyPath={}>", self.predicate, self.variant, self.key_path)
+    }
+}
+
+/// `AVAssetVariantVideoAttributes`: codec types, presentation size and video range handles and nominal frame rate held real as set. No variant is read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetVariantVideoAttributes {
+    codec_types: u64,
+    presentation_size: u64,
+    video_range: u64,
+    nominal_frame_rate: f64,
+}
+
+impl AVAssetVariantVideoAttributes {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_codec_types(&mut self, value: u64) { self.codec_types = value; }
+    pub fn codec_types(&self) -> u64 { self.codec_types }
+    pub fn set_presentation_size(&mut self, value: u64) { self.presentation_size = value; }
+    pub fn presentation_size(&self) -> u64 { self.presentation_size }
+    pub fn set_video_range(&mut self, value: u64) { self.video_range = value; }
+    pub fn video_range(&self) -> u64 { self.video_range }
+    pub fn set_nominal_frame_rate(&mut self, value: f64) { self.nominal_frame_rate = value; }
+    pub fn nominal_frame_rate(&self) -> f64 { self.nominal_frame_rate }
+    pub fn description(&self) -> String {
+        format!("<AVAssetVariantVideoAttributes: codecTypes={} presentationSize={} videoRange={} nominalFrameRate={}>", self.codec_types, self.presentation_size, self.video_range, self.nominal_frame_rate)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -2487,5 +2533,46 @@ mod integration {
         other.set_channel_count(0);
         assert_eq!(other.channel_count(), 0);
         assert!(other.description().contains("AVAssetVariantAudioRenditionSpecificAttributes"));
+    }
+
+    #[test]
+    fn asset_variant_qualifier_and_asset_variant_video_attributes_hold_real_values() {
+        let mut subject = AVAssetVariantQualifier::new_with_predicate(11);
+        assert_eq!(subject.predicate(), 11);
+        assert_eq!(subject.variant(), 0);
+        assert_eq!(subject.key_path(), 0);
+        subject.set_variant(21);
+        assert_eq!(subject.variant(), 21);
+        subject.set_key_path(31);
+        assert_eq!(subject.key_path(), 31);
+        let made0 = AVAssetVariantQualifier::asset_variant_qualifier_with_predicate(61);
+        assert_eq!(made0.predicate(), 61);
+        subject.set_variant(0);
+        assert_eq!(subject.variant(), 0);
+        subject.set_key_path(0);
+        assert_eq!(subject.key_path(), 0);
+        assert!(subject.description().contains("AVAssetVariantQualifier"));
+        let mut other = AVAssetVariantVideoAttributes::new();
+        assert_eq!(other.codec_types(), 0);
+        assert_eq!(other.presentation_size(), 0);
+        assert_eq!(other.video_range(), 0);
+        assert_eq!(other.nominal_frame_rate(), 0.0);
+        other.set_codec_types(11);
+        assert_eq!(other.codec_types(), 11);
+        other.set_presentation_size(21);
+        assert_eq!(other.presentation_size(), 21);
+        other.set_video_range(31);
+        assert_eq!(other.video_range(), 31);
+        other.set_nominal_frame_rate(41.0);
+        assert_eq!(other.nominal_frame_rate(), 41.0);
+        other.set_codec_types(0);
+        assert_eq!(other.codec_types(), 0);
+        other.set_presentation_size(0);
+        assert_eq!(other.presentation_size(), 0);
+        other.set_video_range(0);
+        assert_eq!(other.video_range(), 0);
+        other.set_nominal_frame_rate(0.0);
+        assert_eq!(other.nominal_frame_rate(), 0.0);
+        assert!(other.description().contains("AVAssetVariantVideoAttributes"));
     }
 }
