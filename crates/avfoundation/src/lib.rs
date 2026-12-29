@@ -1835,6 +1835,51 @@ impl AVCaptureAudioChannel {
     }
 }
 
+/// `AVCaptureBracketedStillImageSettings`: bracketed still image count, enabled flag and lens position held real as set. No still image is captured.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureBracketedStillImageSettings {
+    bracketed_image_count: i64,
+    enabled: bool,
+    lens_position: f64,
+}
+
+impl AVCaptureBracketedStillImageSettings {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_bracketed_image_count(&mut self, value: i64) { self.bracketed_image_count = value; }
+    pub fn bracketed_image_count(&self) -> i64 { self.bracketed_image_count }
+    pub fn set_enabled(&mut self, value: bool) { self.enabled = value; }
+    pub fn enabled(&self) -> bool { self.enabled }
+    pub fn set_lens_position(&mut self, value: f64) { self.lens_position = value; }
+    pub fn lens_position(&self) -> f64 { self.lens_position }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureBracketedStillImageSettings: bracketedImageCount={} enabled={} lensPosition={}>", self.bracketed_image_count, self.enabled, self.lens_position)
+    }
+}
+
+/// `AVCaptureConnection`: enabled and active flags, video orientation and automatically adjusts video mirroring flag held real as set. No capture connection is made.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureConnection {
+    enabled: bool,
+    active: bool,
+    video_orientation: i64,
+    automatically_adjusts_video_mirroring: bool,
+}
+
+impl AVCaptureConnection {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_enabled(&mut self, value: bool) { self.enabled = value; }
+    pub fn enabled(&self) -> bool { self.enabled }
+    pub fn set_active(&mut self, value: bool) { self.active = value; }
+    pub fn active(&self) -> bool { self.active }
+    pub fn set_video_orientation(&mut self, value: i64) { self.video_orientation = value; }
+    pub fn video_orientation(&self) -> i64 { self.video_orientation }
+    pub fn set_automatically_adjusts_video_mirroring(&mut self, value: bool) { self.automatically_adjusts_video_mirroring = value; }
+    pub fn automatically_adjusts_video_mirroring(&self) -> bool { self.automatically_adjusts_video_mirroring }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureConnection: enabled={} active={} videoOrientation={} automaticallyAdjustsVideoMirroring={}>", self.enabled, self.active, self.video_orientation, self.automatically_adjusts_video_mirroring)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -3668,5 +3713,48 @@ mod integration {
         other.set_peak_hold_level(0.0);
         assert_eq!(other.peak_hold_level(), 0.0);
         assert!(other.description().contains("AVCaptureAudioChannel"));
+    }
+
+    #[test]
+    fn capture_bracketed_still_image_settings_and_capture_connection_hold_real_values() {
+        let mut subject = AVCaptureBracketedStillImageSettings::new();
+        assert_eq!(subject.bracketed_image_count(), 0);
+        assert!(!subject.enabled());
+        assert_eq!(subject.lens_position(), 0.0);
+        subject.set_bracketed_image_count(3);
+        assert_eq!(subject.bracketed_image_count(), 3);
+        subject.set_enabled(true);
+        assert!(subject.enabled());
+        subject.set_lens_position(21.0);
+        assert_eq!(subject.lens_position(), 21.0);
+        subject.set_bracketed_image_count(0);
+        assert_eq!(subject.bracketed_image_count(), 0);
+        subject.set_enabled(false);
+        assert!(!subject.enabled());
+        subject.set_lens_position(0.0);
+        assert_eq!(subject.lens_position(), 0.0);
+        assert!(subject.description().contains("AVCaptureBracketedStillImageSettings"));
+        let mut other = AVCaptureConnection::new();
+        assert!(!other.enabled());
+        assert!(!other.active());
+        assert_eq!(other.video_orientation(), 0);
+        assert!(!other.automatically_adjusts_video_mirroring());
+        other.set_enabled(true);
+        assert!(other.enabled());
+        other.set_active(true);
+        assert!(other.active());
+        other.set_video_orientation(2);
+        assert_eq!(other.video_orientation(), 2);
+        other.set_automatically_adjusts_video_mirroring(true);
+        assert!(other.automatically_adjusts_video_mirroring());
+        other.set_enabled(false);
+        assert!(!other.enabled());
+        other.set_active(false);
+        assert!(!other.active());
+        other.set_video_orientation(0);
+        assert_eq!(other.video_orientation(), 0);
+        other.set_automatically_adjusts_video_mirroring(false);
+        assert!(!other.automatically_adjusts_video_mirroring());
+        assert!(other.description().contains("AVCaptureConnection"));
     }
 }

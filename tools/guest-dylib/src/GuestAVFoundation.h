@@ -1171,4 +1171,39 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCaptureBracketedStillImageSettings : NSObject {
+@public
+    NSInteger _bracketedImageCount;
+    BOOL _enabled;
+    double _lensPosition;
+}
+- (id)init;
+- (NSInteger)bracketedImageCount;
+- (void)setBracketedImageCount:(NSInteger)value;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (double)lensPosition;
+- (void)setLensPosition:(double)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureConnection : NSObject {
+@public
+    BOOL _enabled;
+    BOOL _active;
+    NSInteger _videoOrientation;
+    BOOL _automaticallyAdjustsVideoMirroring;
+}
+- (id)init;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (BOOL)active;
+- (void)setActive:(BOOL)value;
+- (NSInteger)videoOrientation;
+- (void)setVideoOrientation:(NSInteger)value;
+- (BOOL)automaticallyAdjustsVideoMirroring;
+- (void)setAutomaticallyAdjustsVideoMirroring:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif

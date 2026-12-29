@@ -1695,3 +1695,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVCaptureAudioChannel: enabled=%d volume=%f averagePowerLevel=%f peakHoldLevel=%f>", (int)_enabled, _volume, _averagePowerLevel, _peakHoldLevel];
 }
 @end
+
+@implementation AVCaptureBracketedStillImageSettings
+// bracketed still image count, enabled flag and lens position held real as set. No still image is captured.
+- (id)init {
+    self = [super init];
+    if (self) { _bracketedImageCount = 0; _enabled = NO; _lensPosition = 0; }
+    return self;
+}
+- (NSInteger)bracketedImageCount { return _bracketedImageCount; }
+- (void)setBracketedImageCount:(NSInteger)value { _bracketedImageCount = value; }
+- (BOOL)enabled { return _enabled; }
+- (void)setEnabled:(BOOL)value { _enabled = value; }
+- (double)lensPosition { return _lensPosition; }
+- (void)setLensPosition:(double)value { _lensPosition = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureBracketedStillImageSettings: bracketedImageCount=%ld enabled=%d lensPosition=%f>", (long)_bracketedImageCount, (int)_enabled, _lensPosition];
+}
+@end
+
+@implementation AVCaptureConnection
+// enabled and active flags, video orientation and automatically adjusts video mirroring flag held real as set. No capture connection is made.
+- (id)init {
+    self = [super init];
+    if (self) { _enabled = NO; _active = NO; _videoOrientation = 0; _automaticallyAdjustsVideoMirroring = NO; }
+    return self;
+}
+- (BOOL)enabled { return _enabled; }
+- (void)setEnabled:(BOOL)value { _enabled = value; }
+- (BOOL)active { return _active; }
+- (void)setActive:(BOOL)value { _active = value; }
+- (NSInteger)videoOrientation { return _videoOrientation; }
+- (void)setVideoOrientation:(NSInteger)value { _videoOrientation = value; }
+- (BOOL)automaticallyAdjustsVideoMirroring { return _automaticallyAdjustsVideoMirroring; }
+- (void)setAutomaticallyAdjustsVideoMirroring:(BOOL)value { _automaticallyAdjustsVideoMirroring = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureConnection: enabled=%d active=%d videoOrientation=%ld automaticallyAdjustsVideoMirroring=%d>", (int)_enabled, (int)_active, (long)_videoOrientation, (int)_automaticallyAdjustsVideoMirroring];
+}
+@end
