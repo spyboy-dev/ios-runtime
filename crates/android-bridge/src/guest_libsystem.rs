@@ -57215,6 +57215,96 @@ fn call_libsys_fn_tail(
                 ret_i64(gate, ready);
             }
         }
+        f::PTHREAD_ATTR_GETDETACHSTATE
+        | f::PTHREAD_ATTR_GETGUARDSIZE
+        | f::PTHREAD_ATTR_GETINHERITSCHED
+        | f::PTHREAD_ATTR_GETSCHEDPARAM
+        | f::PTHREAD_ATTR_GETSCHEDPOLICY
+        | f::PTHREAD_ATTR_GETSCOPE => {
+            // pthread_attr_get*(attr, out):
+            // the attr is the 64-byte opaque
+            // pthread_attr_t our init zeroes
+            // (PTHREAD_ATTR), so a zero field
+            // is the Darwin default: joinable
+            // (1), one guest page of guard
+            // (16384), inherit sched (1),
+            // SCHED_OTHER (1) at priority 31,
+            // scope system (1). A nonzero
+            // field at its opaque offset
+            // (detach 8, inherit 12, policy
+            // 16, scope 20, priority 24,
+            // guardsize 32) is read back as
+            // stored, so setters that record
+            // there round-trip. NULL attr or
+            // NULL out is EINVAL with out
+            // untouched, as Darwin; no value
+            // is invented past the defaults
+            // the zeroed attr means. An
+            // explicit guardsize of 0 is
+            // indistinguishable from unset in
+            // this representation and reads
+            // as the default page.
+            if x[0] == 0 || x[1] == 0 {
+                ret_i64(gate, i64::from(EINVAL));
+            } else {
+                let field32 = |off: u64| -> i32 {
+                    i32::from_le_bytes(
+                        guest_bytes(core, x[0] + off, 4)
+                            .try_into()
+                            .unwrap_or([0; 4]))
+                };
+                let or_default =
+                    |value: i32, default: i32| -> i32 {
+                        if value == 0 { default }
+                        else { value }
+                    };
+                match index {
+                    f::PTHREAD_ATTR_GETDETACHSTATE => {
+                        let v = or_default(field32(8), 1);
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                    }
+                    f::PTHREAD_ATTR_GETGUARDSIZE => {
+                        let stored = u64::from_le_bytes(
+                            guest_bytes(core, x[0] + 32, 8)
+                                .try_into()
+                                .unwrap_or([0; 8]));
+                        let v = if stored == 0 {
+                            16384
+                        } else {
+                            stored
+                        };
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                    }
+                    f::PTHREAD_ATTR_GETINHERITSCHED => {
+                        let v = or_default(field32(12), 1);
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                    }
+                    f::PTHREAD_ATTR_GETSCHEDPARAM => {
+                        // struct sched_param:
+                        // int priority + reserved.
+                        let v = or_default(field32(24), 31);
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                        put_bytes(core, x[1] + 4,
+                                  &[0u8; 4]);
+                    }
+                    f::PTHREAD_ATTR_GETSCHEDPOLICY => {
+                        let v = or_default(field32(16), 1);
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                    }
+                    _ => {
+                        let v = or_default(field32(20), 1);
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                    }
+                }
+                ret(gate, 0);
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -95164,7 +95254,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PSORT_R);
+                   f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -95462,7 +95552,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PSORT_R);
+                   f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -95874,7 +95964,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PSORT_R);
+                   f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96411,7 +96501,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PSORT_R);
+                   f::PTHREAD_ATTR_GETSCOPE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96781,7 +96871,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PSORT_R);
+                   f::PTHREAD_ATTR_GETSCOPE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -101252,7 +101342,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PSORT_R);
+                   f::PTHREAD_ATTR_GETSCOPE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103095,7 +103185,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PSORT_R);
+                   f::PTHREAD_ATTR_GETSCOPE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103455,7 +103545,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PSORT_R);
+                   f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103870,7 +103960,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PSORT_R);
+                   f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103991,7 +104081,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PSORT_R);
+            f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104089,7 +104179,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PSORT_R);
+                   f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104274,7 +104364,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PSORT_R);
+                   f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104398,7 +104488,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PSORT_R);
+                   f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104520,7 +104610,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PSORT_R);
+                   f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104653,7 +104743,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PSORT_R);
+                   f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105315,7 +105405,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PSORT_R);
+            f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105873,7 +105963,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PSORT_R);
+            f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105981,7 +106071,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PSORT_R);
+            f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106077,7 +106167,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PSORT_R);
+            f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106241,7 +106331,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PSORT_R);
+            f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106550,7 +106640,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PSORT_R);
+            f::PTHREAD_ATTR_GETSCOPE);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -106729,7 +106819,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PSORT_R);
+            f::PTHREAD_ATTR_GETSCOPE);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -106889,7 +106979,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PSORT_R);
+            f::PTHREAD_ATTR_GETSCOPE);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -107017,7 +107107,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PSORT_R);
+            f::PTHREAD_ATTR_GETSCOPE);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -107128,7 +107218,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PSORT_R);
+            f::PTHREAD_ATTR_GETSCOPE);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -107285,7 +107375,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PSORT_R);
+            f::PTHREAD_ATTR_GETSCOPE);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -107643,7 +107733,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PSORT_R);
+        assert_eq!(f::LAST, f::PTHREAD_ATTR_GETSCOPE);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -107759,7 +107849,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PSORT_R);
+        assert_eq!(f::LAST, f::PTHREAD_ATTR_GETSCOPE);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -107911,7 +108001,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PSORT_R);
+                   f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108020,7 +108110,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PSORT_R);
+        assert_eq!(f::LAST, f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108157,7 +108247,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PSORT_R);
+        assert_eq!(f::LAST, f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108250,7 +108340,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PSORT_R);
+                   f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108370,7 +108460,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PSORT_R);
+        assert_eq!(f::LAST, f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108506,7 +108596,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PSORT_R);
+        assert_eq!(f::LAST, f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108640,7 +108730,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PSORT_R);
+                   f::PTHREAD_ATTR_GETSCOPE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108778,7 +108868,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PSORT_R);
+        assert_eq!(f::LAST, f::PTHREAD_ATTR_GETSCOPE);
         // property_* were not already wired in
         // objc-runtime either.
         for symbol in ["_property_copyAttributeList",
@@ -108959,7 +109049,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PSORT_R);
+                   f::PTHREAD_ATTR_GETSCOPE);
         // Skipped between them: already wired in
         // objc-runtime.
         for symbol in [
@@ -109228,7 +109318,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::PSORT_R);
+        assert_eq!(f::LAST, f::PTHREAD_ATTR_GETSCOPE);
         // Skipped between them: already wired.
         assert!(objc_runtime::direct::stub_for_symbol(
             "_protocol_getName").is_some());
@@ -109431,6 +109521,137 @@ mod tests {
                   0, 0, 0, 0]);
             assert_eq!(sorted(&core),
                        vec![10, 20, 30]);
+        }
+    }
+
+    #[test]
+    fn pthread_attr_getdetachstate_getguardsize_getinheritsched_getschedparam_getschedpolicy_getscope_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_pthread_attr_getdetachstate",
+             f::PTHREAD_ATTR_GETDETACHSTATE),
+            ("_pthread_attr_getguardsize",
+             f::PTHREAD_ATTR_GETGUARDSIZE),
+            ("_pthread_attr_getinheritsched",
+             f::PTHREAD_ATTR_GETINHERITSCHED),
+            ("_pthread_attr_getschedparam",
+             f::PTHREAD_ATTR_GETSCHEDPARAM),
+            ("_pthread_attr_getschedpolicy",
+             f::PTHREAD_ATTR_GETSCHEDPOLICY),
+            ("_pthread_attr_getscope",
+             f::PTHREAD_ATTR_GETSCOPE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST,
+                   f::PTHREAD_ATTR_GETSCOPE);
+        // Skipped before them: already wired.
+        assert_eq!(
+            libsys_fn_for_symbol("_pthread_attr_destroy"),
+            Some(f::PTHREAD_ATTR));
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        // Init the way guest code does, then
+        // every getter answers its Darwin
+        // default.
+        let attr = core.data_alloc(64, 8);
+        core.write_u64(attr, 0xdead_beef);
+        assert_eq!(call(&mut core, f::PTHREAD_ATTR,
+            [attr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let out = core.data_alloc(16, 8);
+        let get32 = |core: &mut BridgeCore,
+                     index: u32| -> i32 {
+            core.write_u64(out, 0xaaaa);
+            assert_eq!(call(core, index,
+                [attr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+            i32::from_le_bytes(
+                guest_bytes(core, out, 4)
+                    .try_into().unwrap())
+        };
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETDETACHSTATE), 1);
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETINHERITSCHED), 1);
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETSCHEDPOLICY), 1);
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETSCOPE), 1);
+        core.write_u64(out, 0xaaaa);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETGUARDSIZE,
+            [attr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(out).unwrap(), 16384);
+        core.write_u64(out, 0xaaaa);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETSCHEDPARAM,
+            [attr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&core, out, 4)
+                .try_into().unwrap()), 31);
+        assert_eq!(core.read_u64(out).unwrap() >> 32, 0);
+        // Stored fields round-trip: detached
+        // (2), explicit sched (2), SCHED_RR
+        // (2), scope process (2), priority
+        // 40, guardsize 32768.
+        for (off, v) in [(8u64, 2i32), (12, 2),
+                         (16, 2), (20, 2), (24, 40)]
+        {
+            put_bytes(&mut core, attr + off,
+                      &v.to_le_bytes());
+        }
+        core.write_u64(attr + 32, 32768);
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETDETACHSTATE), 2);
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETINHERITSCHED), 2);
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETSCHEDPOLICY), 2);
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETSCOPE), 2);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETGUARDSIZE,
+            [attr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(out).unwrap(), 32768);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETSCHEDPARAM,
+            [attr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&core, out, 4)
+                .try_into().unwrap()), 40);
+        // NULL attr or NULL out is EINVAL,
+        // out untouched.
+        for index in [
+            f::PTHREAD_ATTR_GETDETACHSTATE,
+            f::PTHREAD_ATTR_GETGUARDSIZE,
+            f::PTHREAD_ATTR_GETINHERITSCHED,
+            f::PTHREAD_ATTR_GETSCHEDPARAM,
+            f::PTHREAD_ATTR_GETSCHEDPOLICY,
+            f::PTHREAD_ATTR_GETSCOPE,
+        ] {
+            core.write_u64(out, 0xbbbb);
+            assert_eq!(call(&mut core, index,
+                [0, out, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+            assert_eq!(core.read_u64(out).unwrap(),
+                       0xbbbb);
+            assert_eq!(call(&mut core, index,
+                [attr, 0, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
         }
     }
 
