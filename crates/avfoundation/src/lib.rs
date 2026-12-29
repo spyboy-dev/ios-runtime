@@ -864,6 +864,47 @@ impl AVAssetReaderOutput {
     }
 }
 
+/// `AVAssetReaderOutputCaptionAdaptor`: asset reader track output and validation delegate handles and caption group count held real as set. No caption group is read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetReaderOutputCaptionAdaptor {
+    asset_reader_track_output: u64,
+    validation_delegate: u64,
+    caption_group_count: i64,
+}
+
+impl AVAssetReaderOutputCaptionAdaptor {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_with_asset_reader_track_output(asset_reader_track_output: u64) -> Self { Self { asset_reader_track_output, ..Self::default() } }
+    pub fn asset_reader_output_caption_adaptor_with_asset_reader_track_output(asset_reader_track_output: u64) -> Self { Self::new_with_asset_reader_track_output(asset_reader_track_output) }
+    pub fn asset_reader_track_output(&self) -> u64 { self.asset_reader_track_output }
+    pub fn set_validation_delegate(&mut self, value: u64) { self.validation_delegate = value; }
+    pub fn validation_delegate(&self) -> u64 { self.validation_delegate }
+    pub fn set_caption_group_count(&mut self, value: i64) { self.caption_group_count = value; }
+    pub fn caption_group_count(&self) -> i64 { self.caption_group_count }
+    pub fn description(&self) -> String {
+        format!("<AVAssetReaderOutputCaptionAdaptor: assetReaderTrackOutput={} validationDelegate={} captionGroupCount={}>", self.asset_reader_track_output, self.validation_delegate, self.caption_group_count)
+    }
+}
+
+/// `AVAssetReaderOutputMetadataAdaptor`: asset reader track output handle and timed metadata group count held real as set. No metadata group is read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetReaderOutputMetadataAdaptor {
+    asset_reader_track_output: u64,
+    timed_metadata_group_count: i64,
+}
+
+impl AVAssetReaderOutputMetadataAdaptor {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_with_asset_reader_track_output(asset_reader_track_output: u64) -> Self { Self { asset_reader_track_output, ..Self::default() } }
+    pub fn asset_reader_output_metadata_adaptor_with_asset_reader_track_output(asset_reader_track_output: u64) -> Self { Self::new_with_asset_reader_track_output(asset_reader_track_output) }
+    pub fn asset_reader_track_output(&self) -> u64 { self.asset_reader_track_output }
+    pub fn set_timed_metadata_group_count(&mut self, value: i64) { self.timed_metadata_group_count = value; }
+    pub fn timed_metadata_group_count(&self) -> i64 { self.timed_metadata_group_count }
+    pub fn description(&self) -> String {
+        format!("<AVAssetReaderOutputMetadataAdaptor: assetReaderTrackOutput={} timedMetadataGroupCount={}>", self.asset_reader_track_output, self.timed_metadata_group_count)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -1801,5 +1842,34 @@ mod integration {
         other.set_sample_buffer_count(0);
         assert_eq!(other.sample_buffer_count(), 0);
         assert!(other.description().contains("AVAssetReaderOutput"));
+    }
+
+    #[test]
+    fn asset_reader_output_caption_adaptor_and_asset_reader_output_metadata_adaptor_hold_real_values() {
+        let mut subject = AVAssetReaderOutputCaptionAdaptor::new_with_asset_reader_track_output(11);
+        assert_eq!(subject.asset_reader_track_output(), 11);
+        assert_eq!(subject.validation_delegate(), 0);
+        assert_eq!(subject.caption_group_count(), 0);
+        subject.set_validation_delegate(21);
+        assert_eq!(subject.validation_delegate(), 21);
+        subject.set_caption_group_count(4);
+        assert_eq!(subject.caption_group_count(), 4);
+        let made0 = AVAssetReaderOutputCaptionAdaptor::asset_reader_output_caption_adaptor_with_asset_reader_track_output(61);
+        assert_eq!(made0.asset_reader_track_output(), 61);
+        subject.set_validation_delegate(0);
+        assert_eq!(subject.validation_delegate(), 0);
+        subject.set_caption_group_count(0);
+        assert_eq!(subject.caption_group_count(), 0);
+        assert!(subject.description().contains("AVAssetReaderOutputCaptionAdaptor"));
+        let mut other = AVAssetReaderOutputMetadataAdaptor::new_with_asset_reader_track_output(11);
+        assert_eq!(other.asset_reader_track_output(), 11);
+        assert_eq!(other.timed_metadata_group_count(), 0);
+        other.set_timed_metadata_group_count(3);
+        assert_eq!(other.timed_metadata_group_count(), 3);
+        let made1 = AVAssetReaderOutputMetadataAdaptor::asset_reader_output_metadata_adaptor_with_asset_reader_track_output(61);
+        assert_eq!(made1.asset_reader_track_output(), 61);
+        other.set_timed_metadata_group_count(0);
+        assert_eq!(other.timed_metadata_group_count(), 0);
+        assert!(other.description().contains("AVAssetReaderOutputMetadataAdaptor"));
     }
 }

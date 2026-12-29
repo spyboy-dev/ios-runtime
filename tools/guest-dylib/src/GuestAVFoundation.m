@@ -826,3 +826,47 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAssetReaderOutput: mediaType=%p alwaysCopiesSampleData=%d supportsRandomAccess=%d configurationFinal=%d sampleBufferCount=%ld>", _mediaType, (int)_alwaysCopiesSampleData, (int)_supportsRandomAccess, (int)_configurationFinal, (long)_sampleBufferCount];
 }
 @end
+
+@implementation AVAssetReaderOutputCaptionAdaptor
+// asset reader track output and validation delegate handles and caption group count held real as set. No caption group is read.
+- (id)init {
+    self = [super init];
+    if (self) { _assetReaderTrackOutput = nil; _validationDelegate = nil; _captionGroupCount = 0; }
+    return self;
+}
+- (id)initWithAssetReaderTrackOutput:(id)assetReaderTrackOutput {
+    self = [self init];
+    if (self) { _assetReaderTrackOutput = assetReaderTrackOutput; }
+    return self;
+}
++ (id)assetReaderOutputCaptionAdaptorWithAssetReaderTrackOutput:(id)assetReaderTrackOutput { return [[AVAssetReaderOutputCaptionAdaptor alloc] initWithAssetReaderTrackOutput:assetReaderTrackOutput]; }
+- (id)assetReaderTrackOutput { return _assetReaderTrackOutput; }
+- (id)validationDelegate { return _validationDelegate; }
+- (void)setValidationDelegate:(id)value { _validationDelegate = value; }
+- (NSInteger)captionGroupCount { return _captionGroupCount; }
+- (void)setCaptionGroupCount:(NSInteger)value { _captionGroupCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetReaderOutputCaptionAdaptor: assetReaderTrackOutput=%p validationDelegate=%p captionGroupCount=%ld>", _assetReaderTrackOutput, _validationDelegate, (long)_captionGroupCount];
+}
+@end
+
+@implementation AVAssetReaderOutputMetadataAdaptor
+// asset reader track output handle and timed metadata group count held real as set. No metadata group is read.
+- (id)init {
+    self = [super init];
+    if (self) { _assetReaderTrackOutput = nil; _timedMetadataGroupCount = 0; }
+    return self;
+}
+- (id)initWithAssetReaderTrackOutput:(id)assetReaderTrackOutput {
+    self = [self init];
+    if (self) { _assetReaderTrackOutput = assetReaderTrackOutput; }
+    return self;
+}
++ (id)assetReaderOutputMetadataAdaptorWithAssetReaderTrackOutput:(id)assetReaderTrackOutput { return [[AVAssetReaderOutputMetadataAdaptor alloc] initWithAssetReaderTrackOutput:assetReaderTrackOutput]; }
+- (id)assetReaderTrackOutput { return _assetReaderTrackOutput; }
+- (NSInteger)timedMetadataGroupCount { return _timedMetadataGroupCount; }
+- (void)setTimedMetadataGroupCount:(NSInteger)value { _timedMetadataGroupCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetReaderOutputMetadataAdaptor: assetReaderTrackOutput=%p timedMetadataGroupCount=%ld>", _assetReaderTrackOutput, (long)_timedMetadataGroupCount];
+}
+@end

@@ -410,4 +410,35 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVAssetReaderOutputCaptionAdaptor : NSObject {
+@public
+    id _assetReaderTrackOutput;
+    id _validationDelegate;
+    NSInteger _captionGroupCount;
+}
+- (id)init;
+- (id)initWithAssetReaderTrackOutput:(id)assetReaderTrackOutput;
++ (id)assetReaderOutputCaptionAdaptorWithAssetReaderTrackOutput:(id)assetReaderTrackOutput;
+- (id)assetReaderTrackOutput;
+- (id)validationDelegate;
+- (void)setValidationDelegate:(id)value;
+- (NSInteger)captionGroupCount;
+- (void)setCaptionGroupCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetReaderOutputMetadataAdaptor : NSObject {
+@public
+    id _assetReaderTrackOutput;
+    NSInteger _timedMetadataGroupCount;
+}
+- (id)init;
+- (id)initWithAssetReaderTrackOutput:(id)assetReaderTrackOutput;
++ (id)assetReaderOutputMetadataAdaptorWithAssetReaderTrackOutput:(id)assetReaderTrackOutput;
+- (id)assetReaderTrackOutput;
+- (NSInteger)timedMetadataGroupCount;
+- (void)setTimedMetadataGroupCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif

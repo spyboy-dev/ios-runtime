@@ -939,3 +939,5 @@ build_one avassetexportsessionresumptionstate GateAVAssetExportSessionResumption
 build_one avassetimagegenerator GateAVAssetImageGeneratorApp com.example.gate.avassetimagegenerator arm64 "-framework AVFoundation"
 build_one avassetplaybackassistant GateAVAssetPlaybackAssistantApp com.example.gate.avassetplaybackassistant arm64 "-framework AVFoundation"
 build_one avassetreaderoutput GateAVAssetReaderOutputApp com.example.gate.avassetreaderoutput arm64 "-framework AVFoundation"
+build_one avassetreaderoutputcaptionadaptor GateAVAssetReaderOutputCaptionAdaptorApp com.example.gate.avassetreaderoutputcaptionadaptor arm64 "-framework AVFoundation"
+build_one avassetreaderoutputmetadataadaptor GateAVAssetReaderOutputMetadataAdaptorApp com.example.gate.avassetreaderoutputmetadataadaptor arm64 "-framework AVFoundation"
