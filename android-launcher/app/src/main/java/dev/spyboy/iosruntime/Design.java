@@ -140,8 +140,10 @@ final class Design {
         GlassDrawable(float radiusPx, boolean dark) {
             this.radiusPx = radiusPx;
             if (dark) {
-                fillTop = 0xA63A3A3E;
-                fillBottom = 0x94242428;
+                // Near-opaque: white toast/chip text stays readable
+                // over light guest content (Calculator white page).
+                fillTop = 0xE62C2C30;
+                fillBottom = 0xE61A1A1E;
                 edgeColor = 0x40FFFFFF;
                 strokeColor = 0x26FFFFFF;
             } else {
