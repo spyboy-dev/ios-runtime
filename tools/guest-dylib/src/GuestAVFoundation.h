@@ -1558,4 +1558,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCaptureSynchronizedData : NSObject {
+@public
+    NSInteger _timestamp;
+    id _captureOutput;
+    BOOL _dropped;
+}
+- (id)init;
+- (NSInteger)timestamp;
+- (void)setTimestamp:(NSInteger)value;
+- (id)captureOutput;
+- (void)setCaptureOutput:(id)value;
+- (BOOL)dropped;
+- (void)setDropped:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureSynchronizedDataCollection : NSObject {
+@public
+    NSInteger _count;
+    id _items;
+    id _synchronizedData;
+}
+- (id)init;
+- (NSInteger)count;
+- (void)setCount:(NSInteger)value;
+- (id)items;
+- (void)setItems:(id)value;
+- (id)synchronizedData;
+- (void)setSynchronizedData:(id)value;
+- (NSString *)description;
+@end
+
 #endif

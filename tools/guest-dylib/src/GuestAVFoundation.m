@@ -2133,3 +2133,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
 }
 @end
 
+
+@implementation AVCaptureSynchronizedData
+// timestamp, capture output handle and dropped flag held real as set. No synchronized data is delivered.
+- (id)init {
+    self = [super init];
+    if (self) { _timestamp = 0; _captureOutput = nil; _dropped = NO; }
+    return self;
+}
+- (NSInteger)timestamp { return _timestamp; }
+- (void)setTimestamp:(NSInteger)value { _timestamp = value; }
+- (id)captureOutput { return _captureOutput; }
+- (void)setCaptureOutput:(id)value { _captureOutput = value; }
+- (BOOL)dropped { return _dropped; }
+- (void)setDropped:(BOOL)value { _dropped = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureSynchronizedData: timestamp=%ld captureOutput=%p dropped=%d>", (long)_timestamp, _captureOutput, (int)_dropped];
+}
+@end
+
+
+@implementation AVCaptureSynchronizedDataCollection
+// count, items handle and synchronized data handle held real as set. No synchronized data collection is built.
+- (id)init {
+    self = [super init];
+    if (self) { _count = 0; _items = nil; _synchronizedData = nil; }
+    return self;
+}
+- (NSInteger)count { return _count; }
+- (void)setCount:(NSInteger)value { _count = value; }
+- (id)items { return _items; }
+- (void)setItems:(id)value { _items = value; }
+- (id)synchronizedData { return _synchronizedData; }
+- (void)setSynchronizedData:(id)value { _synchronizedData = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureSynchronizedDataCollection: count=%ld items=%p synchronizedData=%p>", (long)_count, _items, _synchronizedData];
+}
+@end
+

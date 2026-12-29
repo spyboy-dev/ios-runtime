@@ -2324,6 +2324,50 @@ impl AVCaptureSpatialAudioMetadataSampleGenerator {
 }
 
 
+/// `AVCaptureSynchronizedData`: timestamp, capture output handle and dropped flag held real as set. No synchronized data is delivered.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureSynchronizedData {
+    timestamp: i64,
+    capture_output: u64,
+    dropped: bool,
+}
+
+impl AVCaptureSynchronizedData {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_timestamp(&mut self, value: i64) { self.timestamp = value; }
+    pub fn timestamp(&self) -> i64 { self.timestamp }
+    pub fn set_capture_output(&mut self, value: u64) { self.capture_output = value; }
+    pub fn capture_output(&self) -> u64 { self.capture_output }
+    pub fn set_dropped(&mut self, value: bool) { self.dropped = value; }
+    pub fn dropped(&self) -> bool { self.dropped }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureSynchronizedData: timestamp={} captureOutput={} dropped={}>", self.timestamp, self.capture_output, self.dropped)
+    }
+}
+
+
+/// `AVCaptureSynchronizedDataCollection`: count, items handle and synchronized data handle held real as set. No synchronized data collection is built.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureSynchronizedDataCollection {
+    count: i64,
+    items: u64,
+    synchronized_data: u64,
+}
+
+impl AVCaptureSynchronizedDataCollection {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_count(&mut self, value: i64) { self.count = value; }
+    pub fn count(&self) -> i64 { self.count }
+    pub fn set_items(&mut self, value: u64) { self.items = value; }
+    pub fn items(&self) -> u64 { self.items }
+    pub fn set_synchronized_data(&mut self, value: u64) { self.synchronized_data = value; }
+    pub fn synchronized_data(&self) -> u64 { self.synchronized_data }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureSynchronizedDataCollection: count={} items={} synchronizedData={}>", self.count, self.items, self.synchronized_data)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -4631,5 +4675,42 @@ mod integration {
         other.set_reset_count(0);
         assert_eq!(other.reset_count(), 0);
         assert!(other.description().contains("AVCaptureSpatialAudioMetadataSampleGenerator"));
+    }
+    #[test]
+    fn capture_synchronized_data_and_capture_synchronized_data_collection_hold_real_values() {
+        let mut subject = AVCaptureSynchronizedData::new();
+        assert_eq!(subject.timestamp(), 0);
+        assert_eq!(subject.capture_output(), 0);
+        assert!(!subject.dropped());
+        subject.set_timestamp(11);
+        assert_eq!(subject.timestamp(), 11);
+        subject.set_capture_output(21);
+        assert_eq!(subject.capture_output(), 21);
+        subject.set_dropped(true);
+        assert!(subject.dropped());
+        subject.set_timestamp(0);
+        assert_eq!(subject.timestamp(), 0);
+        subject.set_capture_output(0);
+        assert_eq!(subject.capture_output(), 0);
+        subject.set_dropped(false);
+        assert!(!subject.dropped());
+        assert!(subject.description().contains("AVCaptureSynchronizedData"));
+        let mut other = AVCaptureSynchronizedDataCollection::new();
+        assert_eq!(other.count(), 0);
+        assert_eq!(other.items(), 0);
+        assert_eq!(other.synchronized_data(), 0);
+        other.set_count(31);
+        assert_eq!(other.count(), 31);
+        other.set_items(41);
+        assert_eq!(other.items(), 41);
+        other.set_synchronized_data(51);
+        assert_eq!(other.synchronized_data(), 51);
+        other.set_count(0);
+        assert_eq!(other.count(), 0);
+        other.set_items(0);
+        assert_eq!(other.items(), 0);
+        other.set_synchronized_data(0);
+        assert_eq!(other.synchronized_data(), 0);
+        assert!(other.description().contains("AVCaptureSynchronizedDataCollection"));
     }
 }
