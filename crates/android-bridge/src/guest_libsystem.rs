@@ -7262,7 +7262,28 @@ pub mod libsys_fn {
     pub const SINHL: u32 = 2640;
     pub const SINL: u32 = 2641;
     pub const SL_ADD: u32 = 2642;
-    pub const LAST: u32 = 2642;
+    // Next in registry order past
+    // sl_add, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // sl_find,
+    // sl_free,
+    // sl_init,
+    // slot_name,
+    // snvis,
+    // sockatmark.
+    // Skipped already wired between
+    // them: sleep, snprintf.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SL_FIND: u32 = 2643;
+    pub const SL_FREE: u32 = 2644;
+    pub const SL_INIT: u32 = 2645;
+    pub const SLOT_NAME: u32 = 2646;
+    pub const SNVIS: u32 = 2647;
+    pub const SOCKATMARK: u32 = 2648;
+    pub const LAST: u32 = 2648;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9319,6 +9340,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_sinhl" => f::SINHL,
         "_sinl" => f::SINL,
         "_sl_add" => f::SL_ADD,
+        "_sl_find" => f::SL_FIND,
+        "_sl_free" => f::SL_FREE,
+        "_sl_init" => f::SL_INIT,
+        "_slot_name" => f::SLOT_NAME,
+        "_snvis" => f::SNVIS,
+        "_sockatmark" => f::SOCKATMARK,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
