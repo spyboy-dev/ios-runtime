@@ -62084,6 +62084,233 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+        f::SL_FIND | f::SL_FREE | f::SL_INIT
+        | f::SLOT_NAME | f::SNVIS
+        | f::SOCKATMARK => {
+            // sl_find/sl_free/sl_init complete
+            // the StringList family sl_add
+            // started: sl_init hands out a
+            // guest struct with room for 16,
+            // sl_find is a linear strcmp over
+            // the stored pointers, sl_free
+            // marks the list released (guest
+            // blocks are not reclaimed, reuse
+            // answers EINVAL/NULL instead of
+            // use-after-free). slot_name has
+            // no model here (no controlling
+            // terminal, ttyslot answers 0),
+            // so NULL/ENOSYS. snvis encodes
+            // one character bounded, with
+            // the extra set backslash-escaped
+            // and the SP/TAB/NL range flags
+            // inert, as the s-forms specify.
+            // sockatmark: no out-of-band mark
+            // is ever delivered on guest
+            // sockets, so a real socket is
+            // never at the mark.
+            match index {
+                f::SL_FIND => {
+                    let mut state = cell.borrow_mut();
+                    if x[0] == 0
+                        || x[1] == 0
+                        || core.read_bytes(x[0], 16)
+                            .is_err()
+                        || core.read_bytes(x[1], 1)
+                            .is_err()
+                    {
+                        state
+                            .libsys
+                            .set_errno(core, EFAULT);
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                    if state
+                        .libsys
+                        .sl_freed
+                        .contains(&x[0])
+                    {
+                        state
+                            .libsys
+                            .set_errno(core, EINVAL);
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                    let sl_str = core
+                        .read_u64(x[0])
+                        .unwrap_or(0);
+                    let sl_cur = i32::from_le_bytes(
+                        guest_bytes(core, x[0] + 12, 4)
+                            .try_into()
+                            .unwrap(),
+                    );
+                    let wanted =
+                        read_cstr_bytes(core, x[1], 1 << 20);
+                    let mut found = 0u64;
+                    if sl_str != 0 && sl_cur > 0 {
+                        for i in 0..sl_cur {
+                            let p = core
+                                .read_u64(
+                                    sl_str
+                                        + u64::from(
+                                            i as u32,
+                                        ) * 8,
+                                )
+                                .unwrap_or(0);
+                            if p != 0
+                                && read_cstr_bytes(
+                                    core,
+                                    p,
+                                    1 << 20,
+                                ) == wanted
+                            {
+                                found = p;
+                                break;
+                            }
+                        }
+                    }
+                    ret(gate, found);
+                }
+                f::SL_FREE => {
+                    let mut state = cell.borrow_mut();
+                    if x[0] == 0
+                        || core.read_bytes(x[0], 16)
+                            .is_err()
+                    {
+                        state
+                            .libsys
+                            .set_errno(core, EFAULT);
+                    } else {
+                        state.libsys.sl_freed.insert(x[0]);
+                        core.write_u64(x[0], 0);
+                        put_bytes(
+                            core,
+                            x[0] + 8,
+                            &0i32.to_le_bytes(),
+                        );
+                        put_bytes(
+                            core,
+                            x[0] + 12,
+                            &0i32.to_le_bytes(),
+                        );
+                    }
+                    ret(gate, 0);
+                }
+                f::SL_INIT => {
+                    let mut state = cell.borrow_mut();
+                    let arr = state
+                        .libsys
+                        .heap_alloc(core, 16 * 8, 8);
+                    let sl = state
+                        .libsys
+                        .heap_alloc(core, 16, 8);
+                    state.libsys.sl_freed.remove(&sl);
+                    core.write_u64(sl, arr);
+                    put_bytes(
+                        core,
+                        sl + 8,
+                        &16i32.to_le_bytes(),
+                    );
+                    put_bytes(
+                        core,
+                        sl + 12,
+                        &0i32.to_le_bytes(),
+                    );
+                    ret(gate, sl);
+                }
+                f::SLOT_NAME => {
+                    let mut state = cell.borrow_mut();
+                    state.libsys.set_errno(core, ENOSYS);
+                    ret(gate, 0);
+                }
+                f::SNVIS => {
+                    let mut state = cell.borrow_mut();
+                    let (dst, dlen, c, flag, nextc) = (
+                        x[0],
+                        x[1] as usize,
+                        x[2] as u8,
+                        x[3] as i32,
+                        x[4] as u8,
+                    );
+                    if dst == 0 {
+                        state
+                            .libsys
+                            .set_errno(core, EFAULT);
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                    let extra = if x[5] == 0 {
+                        Vec::new()
+                    } else {
+                        read_cstr_bytes(
+                            core,
+                            x[5],
+                            1 << 20,
+                        )
+                    };
+                    let enc = if extra.contains(&c)
+                        && (0x20..=0x7e).contains(&c)
+                    {
+                        vec![b'\\', c]
+                    } else {
+                        vis_encode(
+                            c,
+                            flag & !(4 | 8 | 16),
+                            nextc,
+                        )
+                    };
+                    if enc.len() + 1 > dlen {
+                        if dlen > 0 {
+                            put_bytes(
+                                core,
+                                dst,
+                                &enc[..dlen - 1],
+                            );
+                            put_bytes(
+                                core,
+                                dst + (dlen - 1) as u64,
+                                &[0],
+                            );
+                        }
+                        state
+                            .libsys
+                            .set_errno(core, ENOSPC);
+                        ret(gate, 0);
+                    } else {
+                        put_bytes(core, dst, &enc);
+                        put_bytes(
+                            core,
+                            dst + enc.len() as u64,
+                            &[0],
+                        );
+                        ret(gate, dst + enc.len() as u64);
+                    }
+                }
+                _ => {
+                    let mut state = cell.borrow_mut();
+                    match state
+                        .libsys
+                        .fds
+                        .get(&(x[0] as i32))
+                    {
+                        None => fail(
+                            core,
+                            &mut state,
+                            gate,
+                            EBADF,
+                        ),
+                        Some(Fd::Socket(_)) => {
+                            ret_i64(gate, 0)
+                        }
+                        Some(_) => fail(
+                            core,
+                            &mut state,
+                            gate,
+                            crate::guest_sockets::ENOTSOCK,
+                        ),
+                    }
+                }
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -100034,7 +100261,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100332,7 +100559,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100744,7 +100971,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101281,7 +101508,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -101651,7 +101878,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -106122,7 +106349,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -107965,7 +108192,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -108325,7 +108552,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -108740,7 +108967,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -108861,7 +109088,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SL_ADD);
+            f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -108959,7 +109186,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -109144,7 +109371,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -109268,7 +109495,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -109390,7 +109617,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -109523,7 +109750,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -110185,7 +110412,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SL_ADD);
+            f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -110743,7 +110970,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SL_ADD);
+            f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -110851,7 +111078,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SL_ADD);
+            f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -110947,7 +111174,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SL_ADD);
+            f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -111111,7 +111338,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SL_ADD);
+            f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -111420,7 +111647,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SL_ADD);
+            f::SOCKATMARK);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -111599,7 +111826,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SL_ADD);
+            f::SOCKATMARK);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -111759,7 +111986,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SL_ADD);
+            f::SOCKATMARK);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -111887,7 +112114,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SL_ADD);
+            f::SOCKATMARK);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -111998,7 +112225,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SL_ADD);
+            f::SOCKATMARK);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -112155,7 +112382,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SL_ADD);
+            f::SOCKATMARK);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -112513,7 +112740,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -112629,7 +112856,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -112781,7 +113008,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -112890,7 +113117,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -113027,7 +113254,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -113120,7 +113347,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -113240,7 +113467,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -113376,7 +113603,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -113510,7 +113737,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -113648,7 +113875,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         // property_* were not already wired in
         // objc-runtime either.
         for symbol in ["_property_copyAttributeList",
@@ -113829,7 +114056,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         // Skipped between them: already wired in
         // objc-runtime.
         for symbol in [
@@ -114098,7 +114325,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         // Skipped between them: already wired.
         assert!(objc_runtime::direct::stub_for_symbol(
             "_protocol_getName").is_some());
@@ -114328,7 +114555,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         // Skipped before them: already wired.
         assert_eq!(
             libsys_fn_for_symbol("_pthread_attr_destroy"),
@@ -114460,7 +114687,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         // Skipped between them: already wired.
         for symbol in ["_pthread_attr_init",
                        "_pthread_attr_setdetachstate",
@@ -114662,7 +114889,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_attr_setstacksize"),
@@ -114896,7 +115123,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_create", f::PTHREAD_CREATE),
@@ -115059,7 +115286,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_join", f::PTHREAD_JOIN),
@@ -115275,7 +115502,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_mutexattr_init"),
@@ -115429,7 +115656,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::SL_ADD);
+                   f::SOCKATMARK);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_mutexattr_settype", f::PTHREAD_ATTR),
@@ -115640,7 +115867,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         // Skipped between them: already wired.
         for symbol in ["_pthread_setconcurrency",
                        "_pthread_setname_np",
@@ -115803,7 +116030,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         // Skipped between them: already wired.
         for symbol in ["_qsort", "_qsort_b", "_qsort_r",
                        "_querylocale", "_quotactl",
@@ -116024,7 +116251,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         for symbol in ["_read", "_readdir", "_readlink",
                        "_readlinkat", "_readv", "_realloc",
                        "_reallocf", "_realpath"] {
@@ -116236,7 +116463,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         for symbol in ["_recv", "_recvfrom", "_recvmsg",
                        "_regerror", "_regexec", "_regfree"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -116373,7 +116600,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         for symbol in ["_remainder", "_remove",
                        "_removexattr", "_remque",
                        "_remquo", "_rename", "_rewind",
@@ -116539,7 +116766,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         for symbol in ["_rmdir", "_round", "_roundf",
                        "_rpmatch", "_sbrk"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -116643,7 +116870,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         // Skipped between them: already wired.
         assert!(libsys_fn_for_symbol("_sbrk").is_some());
         let mut core = BridgeCore::new().unwrap();
@@ -116786,7 +117013,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         // Skipped between them: already wired
         // in the bridge or objc-runtime.
         for symbol in ["_scalbn", "_scalbnf", "_scandir",
@@ -116959,7 +117186,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         // Skipped between them: already wired.
         for symbol in ["_sem_open", "_sem_post",
                        "_sem_trywait", "_sem_unlink",
@@ -117122,7 +117349,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         // Skipped between them: already wired.
         for symbol in ["_send", "_sendmsg", "_sendto",
                        "_setattrlist", "_setdomainname",
@@ -117279,7 +117506,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         for symbol in ["_setgroups", "_sethostent",
                        "_sethostid", "_sethostname",
                        "_setitimer"] {
@@ -117398,7 +117625,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         for symbol in ["_setlocale", "_setlogin",
                        "_setnetent", "_setpgid",
                        "_setpriority", "_setprotoent",
@@ -117524,7 +117751,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         for symbol in ["_setxattr", "_shm_open",
                        "_shm_unlink"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -117642,7 +117869,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         for symbol in ["_shutdown", "_sigaction",
                        "_sigaddset", "_sigblock",
                        "_sigemptyset", "_sighold",
@@ -117774,7 +118001,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SL_ADD);
+        assert_eq!(f::LAST, f::SOCKATMARK);
         for symbol in ["_sigsetmask", "_sin", "_sinf",
                        "_sinh", "_sinhf"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -117896,5 +118123,134 @@ mod tests {
         assert_eq!(call(&mut core, f::SL_ADD,
             [sl, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
         assert_eq!(errno(&mut core), EFAULT);
+    }
+
+    #[test]
+    fn sl_find_sl_free_sl_init_slot_name_snvis_sockatmark_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_sl_find", f::SL_FIND),
+            ("_sl_free", f::SL_FREE),
+            ("_sl_init", f::SL_INIT),
+            ("_slot_name", f::SLOT_NAME),
+            ("_snvis", f::SNVIS),
+            ("_sockatmark", f::SOCKATMARK),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::SOCKATMARK);
+        for symbol in ["_sleep", "_snprintf", "_socket"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // sl_init/add/find/free round trip.
+        let sl = call(&mut core, f::SL_INIT, [0; 9]) as u64;
+        assert_ne!(sl, 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&core, sl + 8, 4)
+                .try_into().unwrap()), 16);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&core, sl + 12, 4)
+                .try_into().unwrap()), 0);
+        let alpha = write_cstr(&mut core, "alpha");
+        let beta = write_cstr(&mut core, "beta");
+        assert_eq!(call(&mut core, f::SL_ADD,
+            [sl, alpha, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SL_ADD,
+            [sl, beta, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let want = write_cstr(&mut core, "beta");
+        assert_eq!(call(&mut core, f::SL_FIND,
+            [sl, want, 0, 0, 0, 0, 0, 0, 0]),
+            beta as i64);
+        let missing = write_cstr(&mut core, "gamma");
+        assert_eq!(call(&mut core, f::SL_FIND,
+            [sl, missing, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SL_FIND,
+            [0, want, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EFAULT);
+        call(&mut core, f::SL_FREE,
+             [sl, 1, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, f::SL_FIND,
+            [sl, want, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::SL_ADD,
+            [sl, alpha, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // slot_name NULL/ENOSYS, nothing invented.
+        assert_eq!(call(&mut core, f::SLOT_NAME,
+            [1, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), ENOSYS);
+        // snvis extra set escaped, plain char
+        // literal, newline literal in s-form,
+        // bounded NULL/ENOSPC.
+        let dst = core.data_alloc(64, 8);
+        let extra = write_cstr(&mut core, "*");
+        let end = call(&mut core, f::SNVIS,
+            [dst, 64, b'*' as u64, 0, 0, extra,
+             0, 0, 0]);
+        assert_eq!(end, dst as i64 + 2);
+        assert_eq!(core.read_bytes(dst, 2).unwrap(),
+                   b"\\*".to_vec());
+        let end = call(&mut core, f::SNVIS,
+            [dst, 64, b'b' as u64, 0, 0, extra,
+             0, 0, 0]);
+        assert_eq!(end, dst as i64 + 1);
+        assert_eq!(guest_byte(&core, dst), b'b');
+        let end = call(&mut core, f::SNVIS,
+            [dst, 64, b'\n' as u64, 16, 0, extra,
+             0, 0, 0]);
+        assert_eq!(end, dst as i64 + 1);
+        assert_eq!(guest_byte(&core, dst), b'\n');
+        assert_eq!(call(&mut core, f::SNVIS,
+            [dst, 2, b'*' as u64, 0, 0, extra,
+             0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), ENOSPC);
+        assert_eq!(call(&mut core, f::SNVIS,
+            [0, 64, b'b' as u64, 0, 0, extra,
+             0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EFAULT);
+        // sockatmark: bad fd, non-socket, socket.
+        assert_eq!(call(&mut core, f::SOCKATMARK,
+            [9999, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        let path = std::env::temp_dir().join(format!(
+            "iosrt-sockatmark-{}",
+            std::process::id()
+        ));
+        std::fs::write(&path, b"x").unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        cell.borrow_mut().libsys.fds.insert(
+            4244, Fd::File(file));
+        assert_eq!(call(&mut core, f::SOCKATMARK,
+            [4244, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core),
+                   crate::guest_sockets::ENOTSOCK);
+        let _ = std::fs::remove_file(&path);
+        let sock = call(&mut core, f::SOCKET,
+            [2, 2, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(sock > 2, "{sock}");
+        assert_eq!(call(&mut core, f::SOCKATMARK,
+            [sock as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
     }
 }
