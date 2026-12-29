@@ -951,8 +951,9 @@ pub mod libsys_fn {
     // moves: wait/waitpid/wait3/wait4 had no
     // symbol alias and answered ENOSYS. The guest
     // is one process and nothing on this bridge
-    // creates a child (no fork, vfork,
-    // posix_spawn, system, or popen is wired), so
+    // creates a child (fork, vfork and
+    // system stay unmapped and posix_spawn
+    // and popen answer ENOSYS), so
     // the honest answer is the kernel's own for a
     // childless process: -1 with ECHILD, status
     // and rusage untouched, WNOHANG included (0
@@ -2102,8 +2103,9 @@ pub mod libsys_fn {
     // len 0 answers 0 untouched, a wrapping
     // range EINVAL, an unwritable vec EFAULT,
     // over 2^22 pages (64 GiB) EINVAL bridge
-    // cap. posix_madvise stays unwired: its
-    // POSIX_MADV_* values are not in this repo.
+    // cap. posix_madvise (2449) rides the
+    // same validation, returning the error
+    // number itself.
     pub const MADVISE: u32 = 1465;
     pub const MINCORE: u32 = 1466;
     // Directory-stream position past madvise/mincore
@@ -3688,8 +3690,9 @@ pub mod libsys_fn {
     // exits, the child setsids, chdirs to / unless
     // nochdir, and redirects 0/1/2 to /dev/null
     // unless noclose. The guest is one process
-    // with no fork (fork/vfork/posix_spawn stay
-    // unmapped ENOSYS, wait answers ECHILD), so
+    // with no fork (fork/vfork stay unmapped
+    // and posix_spawn answers ENOSYS, wait
+    // answers ECHILD), so
     // there is no parent to exit and no child to
     // detach. Returning 0 in place would fake a
     // daemon the caller then trusts (pid files,
@@ -6446,7 +6449,358 @@ pub mod libsys_fn {
     pub const OBJECT_SET_INSTANCE_VARIABLE_WITH_STRONG_DEFAULT: u32 = 2430;
     pub const OBJECT_SET_IVAR: u32 = 2431;
     pub const OBJECT_SET_IVAR_WITH_STRONG_DEFAULT: u32 = 2432;
-    pub const LAST: u32 = 2432;
+    // Next named family in registry
+    // order past
+    // object_setIvarWithStrongDefault,
+    // re-verified registry-only and
+    // unwired: open_memstream,
+    // open_wmemstream,
+    // openat_authenticated_np,
+    // opendev, openpty, openx_np
+    // (open, open_dprotected_np,
+    // openat, openat_dprotected_np,
+    // opendir and openlog between
+    // them are already wired,
+    // skipped). Handlers follow
+    // next; nothing faked.
+    pub const OPEN_MEMSTREAM: u32 = 2433;
+    pub const OPEN_WMEMSTREAM: u32 = 2434;
+    pub const OPENAT_AUTHENTICATED_NP: u32 = 2435;
+    pub const OPENDEV: u32 = 2436;
+    pub const OPENPTY: u32 = 2437;
+    pub const OPENX_NP: u32 = 2438;
+    // Next named family in registry
+    // order past openx_np,
+    // re-verified registry-only and
+    // unwired: panic, panic_init,
+    // pause, pclose, perror,
+    // pfctlinput (pathconf between
+    // them is already wired,
+    // skipped). Handlers follow
+    // next; nothing faked.
+    pub const PANIC: u32 = 2439;
+    pub const PANIC_INIT: u32 = 2440;
+    pub const PAUSE: u32 = 2441;
+    pub const PCLOSE: u32 = 2442;
+    pub const PERROR: u32 = 2443;
+    pub const PFCTLINPUT: u32 = 2444;
+    // Next named family in registry
+    // order past pfctlinput,
+    // re-verified registry-only and
+    // unwired: pidlock, popen,
+    // port_obj_init, posix2time,
+    // posix_madvise, posix_openpt
+    // (pid_for_task, pipe, poll and
+    // posix_memalign between them
+    // are already wired, skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const PIDLOCK: u32 = 2445;
+    pub const POPEN: u32 = 2446;
+    pub const PORT_OBJ_INIT: u32 = 2447;
+    pub const POSIX2TIME: u32 = 2448;
+    pub const POSIX_MADVISE: u32 = 2449;
+    pub const POSIX_OPENPT: u32 = 2450;
+    // Next named family in registry
+    // order past posix_openpt,
+    // re-verified registry-only and
+    // unwired: posix_spawn and the
+    // first five file-actions add*
+    // calls. Handlers follow next;
+    // nothing faked.
+    pub const POSIX_SPAWN: u32 = 2451;
+    pub const POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR_NP: u32 = 2452;
+    pub const POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE: u32 = 2453;
+    pub const POSIX_SPAWN_FILE_ACTIONS_ADDDUP2: u32 = 2454;
+    pub const POSIX_SPAWN_FILE_ACTIONS_ADDFCHDIR_NP: u32 = 2455;
+    pub const POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP: u32 = 2456;
+    // Next named family in registry
+    // order past file-actions
+    // addinherit_np, re-verified
+    // registry-only and unwired:
+    // addopen, file-actions
+    // destroy/init, spawnattr
+    // destroy/getarchpref_np/
+    // getbinpref_np. Handlers
+    // follow next; nothing faked.
+    pub const POSIX_SPAWN_FILE_ACTIONS_ADDOPEN: u32 = 2457;
+    pub const POSIX_SPAWN_FILE_ACTIONS_DESTROY: u32 = 2458;
+    pub const POSIX_SPAWN_FILE_ACTIONS_INIT: u32 = 2459;
+    pub const POSIX_SPAWNATTR_DESTROY: u32 = 2460;
+    pub const POSIX_SPAWNATTR_GETARCHPREF_NP: u32 = 2461;
+    pub const POSIX_SPAWNATTR_GETBINPREF_NP: u32 = 2462;
+    // Next named family in registry
+    // order past spawnattr
+    // getbinpref_np, re-verified
+    // registry-only and unwired:
+    // getflags, getpgroup,
+    // getschedparam,
+    // getschedpolicy,
+    // getsigdefault, getsigmask.
+    // Handlers follow next;
+    // nothing faked.
+    pub const POSIX_SPAWNATTR_GETFLAGS: u32 = 2463;
+    pub const POSIX_SPAWNATTR_GETPGROUP: u32 = 2464;
+    pub const POSIX_SPAWNATTR_GETSCHEDPARAM: u32 = 2465;
+    pub const POSIX_SPAWNATTR_GETSCHEDPOLICY: u32 = 2466;
+    pub const POSIX_SPAWNATTR_GETSIGDEFAULT: u32 = 2467;
+    pub const POSIX_SPAWNATTR_GETSIGMASK: u32 = 2468;
+    // Next named family in registry
+    // order past spawnattr
+    // getsigmask, re-verified
+    // registry-only and unwired:
+    // init, set_csm_np,
+    // setarchpref_np,
+    // setauditsessionport_np,
+    // setbinpref_np,
+    // setexceptionports_np.
+    // Handlers follow next;
+    // nothing faked.
+    pub const POSIX_SPAWNATTR_INIT: u32 = 2469;
+    pub const POSIX_SPAWNATTR_SET_CSM_NP: u32 = 2470;
+    pub const POSIX_SPAWNATTR_SETARCHPREF_NP: u32 = 2471;
+    pub const POSIX_SPAWNATTR_SETAUDITSESSIONPORT_NP: u32 = 2472;
+    pub const POSIX_SPAWNATTR_SETBINPREF_NP: u32 = 2473;
+    pub const POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP: u32 = 2474;
+    // Next named family in registry
+    // order past spawnattr
+    // setexceptionports_np,
+    // re-verified registry-only
+    // and unwired: setflags,
+    // setnosmt_np, setpgroup,
+    // setschedparam,
+    // setschedpolicy,
+    // setsigdefault. Handlers
+    // follow next; nothing faked.
+    pub const POSIX_SPAWNATTR_SETFLAGS: u32 = 2475;
+    pub const POSIX_SPAWNATTR_SETNOSMT_NP: u32 = 2476;
+    pub const POSIX_SPAWNATTR_SETPGROUP: u32 = 2477;
+    pub const POSIX_SPAWNATTR_SETSCHEDPARAM: u32 = 2478;
+    pub const POSIX_SPAWNATTR_SETSCHEDPOLICY: u32 = 2479;
+    pub const POSIX_SPAWNATTR_SETSIGDEFAULT: u32 = 2480;
+    // Next named family in registry
+    // order past spawnattr
+    // setsigdefault, re-verified
+    // registry-only and unwired:
+    // setsigmask,
+    // setspecialport_np, spawnp,
+    // powl, processor_control,
+    // processor_exit (pow/powf/
+    // pread/preadv/printf/
+    // processor_assign already
+    // wired, skipped). Handlers
+    // follow next; nothing faked.
+    pub const POSIX_SPAWNATTR_SETSIGMASK: u32 = 2481;
+    pub const POSIX_SPAWNATTR_SETSPECIALPORT_NP: u32 = 2482;
+    pub const POSIX_SPAWNP: u32 = 2483;
+    pub const POWL: u32 = 2484;
+    pub const PROCESSOR_CONTROL: u32 = 2485;
+    pub const PROCESSOR_EXIT: u32 = 2486;
+    // Next named family in registry
+    // order past processor_exit,
+    // re-verified registry-only and
+    // unwired: processor_set_create,
+    // processor_set_destroy,
+    // processor_set_policy_control,
+    // processor_set_stack_usage,
+    // processor_set_statistics,
+    // processor_set_tasks_with_flavor
+    // (processor_get_assignment/
+    // processor_info/
+    // processor_set_default/
+    // processor_set_info/
+    // processor_set_max_priority/
+    // processor_set_policy_disable/
+    // processor_set_policy_enable/
+    // processor_set_tasks/
+    // processor_set_threads already
+    // wired, skipped). Handlers
+    // follow next; nothing faked.
+    pub const PROCESSOR_SET_CREATE: u32 = 2487;
+    pub const PROCESSOR_SET_DESTROY: u32 = 2488;
+    pub const PROCESSOR_SET_POLICY_CONTROL: u32 = 2489;
+    pub const PROCESSOR_SET_STACK_USAGE: u32 = 2490;
+    pub const PROCESSOR_SET_STATISTICS: u32 = 2491;
+    pub const PROCESSOR_SET_TASKS_WITH_FLAVOR: u32 = 2492;
+    // Next named family in registry
+    // order past
+    // processor_set_tasks_with_flavor,
+    // re-verified registry-only and
+    // unwired: processor_start, profil,
+    // property_copyAttributeList,
+    // property_copyAttributeValue,
+    // property_getAttributes,
+    // property_getName (the property_*
+    // four are not wired in
+    // objc-runtime either, checked;
+    // processor_set_threads and the
+    // protocol_*/psignal entries after
+    // them are already wired, skipped).
+    // Handlers follow next; nothing
+    // faked.
+    pub const PROCESSOR_START: u32 = 2493;
+    pub const PROFIL: u32 = 2494;
+    pub const PROPERTY_COPY_ATTRIBUTE_LIST: u32 = 2495;
+    pub const PROPERTY_COPY_ATTRIBUTE_VALUE: u32 = 2496;
+    pub const PROPERTY_GET_ATTRIBUTES: u32 = 2497;
+    pub const PROPERTY_GET_NAME: u32 = 2498;
+    // Next in registry order past
+    // property_getName, re-verified
+    // registry-only and unwired
+    // (not in guest_libsystem, not in
+    // objc-runtime direct):
+    // protocol_addProperty,
+    // protocol_copyMethodDescriptionList,
+    // protocol_copyPropertyList,
+    // protocol_copyPropertyList2,
+    // protocol_copyProtocolList,
+    // protocol_getMethodDescription.
+    // Skipped already wired in
+    // objc-runtime between them:
+    // protocol_addMethodDescription,
+    // protocol_addProtocol,
+    // protocol_conformsToProtocol
+    // (protocol_getName,
+    // protocol_getProperty,
+    // protocol_isEqual, pselect,
+    // psignal, psort* follow).
+    // Handlers follow next; nothing
+    // faked.
+    pub const PROTOCOL_ADD_PROPERTY: u32 = 2499;
+    pub const PROTOCOL_COPY_METHOD_DESCRIPTION_LIST: u32 = 2500;
+    pub const PROTOCOL_COPY_PROPERTY_LIST: u32 = 2501;
+    pub const PROTOCOL_COPY_PROPERTY_LIST2: u32 = 2502;
+    pub const PROTOCOL_COPY_PROTOCOL_LIST: u32 = 2503;
+    pub const PROTOCOL_GET_METHOD_DESCRIPTION: u32 = 2504;
+    // Next in registry order past
+    // protocol_getMethodDescription,
+    // re-verified registry-only and
+    // unwired (not in guest_libsystem,
+    // not in objc-runtime direct):
+    // protocol_getProperty,
+    // protocol_isEqual, pselect,
+    // psort, psort_b, psort_r.
+    // Skipped already wired between
+    // them: protocol_getName
+    // (objc-runtime direct), psignal
+    // (guest_libsystem).
+    // Handlers follow next; nothing
+    // faked.
+    pub const PROTOCOL_GET_PROPERTY: u32 = 2505;
+    pub const PROTOCOL_IS_EQUAL: u32 = 2506;
+    pub const PSELECT: u32 = 2507;
+    pub const PSORT: u32 = 2508;
+    pub const PSORT_B: u32 = 2509;
+    pub const PSORT_R: u32 = 2510;
+    // Next in registry order past
+    // psort_r, re-verified
+    // registry-only and unwired
+    // (not in guest_libsystem, not
+    // in objc-runtime direct):
+    // pthread_attr_getdetachstate,
+    // pthread_attr_getguardsize,
+    // pthread_attr_getinheritsched,
+    // pthread_attr_getschedparam,
+    // pthread_attr_getschedpolicy,
+    // pthread_attr_getscope.
+    // Skipped already wired before
+    // them: pthread_attr_destroy
+    // (guest_libsystem PTHREAD_ATTR).
+    // Handlers follow next; nothing
+    // faked.
+    pub const PTHREAD_ATTR_GETDETACHSTATE: u32 = 2511;
+    pub const PTHREAD_ATTR_GETGUARDSIZE: u32 = 2512;
+    pub const PTHREAD_ATTR_GETINHERITSCHED: u32 = 2513;
+    pub const PTHREAD_ATTR_GETSCHEDPARAM: u32 = 2514;
+    pub const PTHREAD_ATTR_GETSCHEDPOLICY: u32 = 2515;
+    pub const PTHREAD_ATTR_GETSCOPE: u32 = 2516;
+    // Next in registry order past
+    // pthread_attr_getscope,
+    // re-verified registry-only and
+    // unwired (not in
+    // guest_libsystem, not in
+    // objc-runtime direct):
+    // pthread_attr_getstack,
+    // pthread_attr_getstackaddr,
+    // pthread_attr_getstacksize,
+    // pthread_attr_setschedparam,
+    // pthread_attr_setschedpolicy,
+    // pthread_attr_setscope.
+    // Skipped already wired between
+    // them: pthread_attr_init,
+    // pthread_attr_setdetachstate,
+    // pthread_attr_setguardsize,
+    // pthread_attr_setinheritsched
+    // (guest_libsystem PTHREAD_ATTR).
+    // Handlers follow next; nothing
+    // faked.
+    pub const PTHREAD_ATTR_GETSTACK: u32 = 2517;
+    pub const PTHREAD_ATTR_GETSTACKADDR: u32 = 2518;
+    pub const PTHREAD_ATTR_GETSTACKSIZE: u32 = 2519;
+    pub const PTHREAD_ATTR_SETSCHEDPARAM: u32 = 2520;
+    pub const PTHREAD_ATTR_SETSCHEDPOLICY: u32 = 2521;
+    pub const PTHREAD_ATTR_SETSCOPE: u32 = 2522;
+    // Next in registry order past
+    // pthread_attr_setscope,
+    // re-verified registry-only and
+    // unwired (not in
+    // guest_libsystem, not in
+    // objc-runtime direct):
+    // pthread_attr_setstack,
+    // pthread_attr_setstackaddr,
+    // pthread_cancel,
+    // pthread_cond_signal_thread_np,
+    // pthread_cond_timedwait_relative_np,
+    // pthread_condattr_getpshared.
+    // Skipped already wired between
+    // them: pthread_attr_setstacksize
+    // and pthread_cond_broadcast/
+    // destroy/init/signal/timedwait/
+    // wait (guest_libsystem
+    // PTHREAD_ATTR / PTHREAD_COND_*).
+    // Handlers follow next; nothing
+    // faked.
+    pub const PTHREAD_ATTR_SETSTACK: u32 = 2523;
+    pub const PTHREAD_ATTR_SETSTACKADDR: u32 = 2524;
+    pub const PTHREAD_CANCEL: u32 = 2525;
+    pub const PTHREAD_COND_SIGNAL_THREAD_NP: u32 = 2526;
+    pub const PTHREAD_COND_TIMEDWAIT_RELATIVE_NP: u32 = 2527;
+    pub const PTHREAD_CONDATTR_GETPSHARED: u32 = 2528;
+    // Next in registry order past
+    // pthread_condattr_getpshared,
+    // re-verified registry-only and
+    // unwired (not in
+    // guest_libsystem, not in
+    // objc-runtime direct):
+    // pthread_condattr_setpshared,
+    // pthread_create_from_mach_thread,
+    // pthread_create_suspended_np,
+    // pthread_jit_write_freeze_callbacks_np,
+    // pthread_jit_write_protect_np,
+    // pthread_jit_write_protect_supported_np.
+    // Skipped already wired between
+    // them: pthread_condattr_init,
+    // pthread_cpu_number_np,
+    // pthread_create, pthread_detach,
+    // pthread_equal, pthread_exit,
+    // pthread_from_mach_thread_np,
+    // pthread_get_stackaddr_np,
+    // pthread_get_stacksize_np,
+    // pthread_getconcurrency,
+    // pthread_getname_np,
+    // pthread_getschedparam,
+    // pthread_getspecific,
+    // pthread_getugid_np,
+    // pthread_is_threaded_np.
+    // Handlers follow next; nothing
+    // faked.
+    pub const PTHREAD_CONDATTR_SETPSHARED: u32 = 2529;
+    pub const PTHREAD_CREATE_FROM_MACH_THREAD: u32 = 2530;
+    pub const PTHREAD_CREATE_SUSPENDED_NP: u32 = 2531;
+    pub const PTHREAD_JIT_WRITE_FREEZE_CALLBACKS_NP: u32 = 2532;
+    pub const PTHREAD_JIT_WRITE_PROTECT_NP: u32 = 2533;
+    pub const PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP: u32 = 2534;
+    pub const LAST: u32 = 2534;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8232,6 +8586,145 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_object_setInstanceVariableWithStrongDefault" => f::OBJECT_SET_INSTANCE_VARIABLE_WITH_STRONG_DEFAULT,
         "_object_setIvar" => f::OBJECT_SET_IVAR,
         "_object_setIvarWithStrongDefault" => f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT,
+        "_open_memstream" => f::OPEN_MEMSTREAM,
+        "_open_wmemstream" => f::OPEN_WMEMSTREAM,
+        "_openat_authenticated_np" => f::OPENAT_AUTHENTICATED_NP,
+        "_opendev" => f::OPENDEV,
+        "_openpty" => f::OPENPTY,
+        "_openx_np" => f::OPENX_NP,
+        "_panic" => f::PANIC,
+        "_panic_init" => f::PANIC_INIT,
+        "_pause" => f::PAUSE,
+        "_pclose" => f::PCLOSE,
+        "_perror" => f::PERROR,
+        "_pfctlinput" => f::PFCTLINPUT,
+        "_pidlock" => f::PIDLOCK,
+        "_popen" => f::POPEN,
+        "_port_obj_init" => f::PORT_OBJ_INIT,
+        "_posix2time" => f::POSIX2TIME,
+        "_posix_madvise" => f::POSIX_MADVISE,
+        "_posix_openpt" => f::POSIX_OPENPT,
+        "_posix_spawn" => f::POSIX_SPAWN,
+        "_posix_spawn_file_actions_addchdir_np" => f::POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR_NP,
+        "_posix_spawn_file_actions_addclose" => f::POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE,
+        "_posix_spawn_file_actions_adddup2" => f::POSIX_SPAWN_FILE_ACTIONS_ADDDUP2,
+        "_posix_spawn_file_actions_addfchdir_np" => f::POSIX_SPAWN_FILE_ACTIONS_ADDFCHDIR_NP,
+        "_posix_spawn_file_actions_addinherit_np" => f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP,
+        "_posix_spawn_file_actions_addopen" => f::POSIX_SPAWN_FILE_ACTIONS_ADDOPEN,
+        "_posix_spawn_file_actions_destroy" => f::POSIX_SPAWN_FILE_ACTIONS_DESTROY,
+        "_posix_spawn_file_actions_init" => f::POSIX_SPAWN_FILE_ACTIONS_INIT,
+        "_posix_spawnattr_destroy" => f::POSIX_SPAWNATTR_DESTROY,
+        "_posix_spawnattr_getarchpref_np" => f::POSIX_SPAWNATTR_GETARCHPREF_NP,
+        "_posix_spawnattr_getbinpref_np" => f::POSIX_SPAWNATTR_GETBINPREF_NP,
+        "_posix_spawnattr_getflags" => f::POSIX_SPAWNATTR_GETFLAGS,
+        "_posix_spawnattr_getpgroup" => f::POSIX_SPAWNATTR_GETPGROUP,
+        "_posix_spawnattr_getschedparam" => f::POSIX_SPAWNATTR_GETSCHEDPARAM,
+        "_posix_spawnattr_getschedpolicy" => f::POSIX_SPAWNATTR_GETSCHEDPOLICY,
+        "_posix_spawnattr_getsigdefault" => f::POSIX_SPAWNATTR_GETSIGDEFAULT,
+        "_posix_spawnattr_getsigmask" => f::POSIX_SPAWNATTR_GETSIGMASK,
+        "_posix_spawnattr_init" => f::POSIX_SPAWNATTR_INIT,
+        "_posix_spawnattr_set_csm_np" => f::POSIX_SPAWNATTR_SET_CSM_NP,
+        "_posix_spawnattr_setarchpref_np" => f::POSIX_SPAWNATTR_SETARCHPREF_NP,
+        "_posix_spawnattr_setauditsessionport_np" => f::POSIX_SPAWNATTR_SETAUDITSESSIONPORT_NP,
+        "_posix_spawnattr_setbinpref_np" => f::POSIX_SPAWNATTR_SETBINPREF_NP,
+        "_posix_spawnattr_setexceptionports_np" => f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP,
+        "_posix_spawnattr_setflags" => f::POSIX_SPAWNATTR_SETFLAGS,
+        "_posix_spawnattr_setnosmt_np" => f::POSIX_SPAWNATTR_SETNOSMT_NP,
+        "_posix_spawnattr_setpgroup" => f::POSIX_SPAWNATTR_SETPGROUP,
+        "_posix_spawnattr_setschedparam" => f::POSIX_SPAWNATTR_SETSCHEDPARAM,
+        "_posix_spawnattr_setschedpolicy" => f::POSIX_SPAWNATTR_SETSCHEDPOLICY,
+        "_posix_spawnattr_setsigdefault" => f::POSIX_SPAWNATTR_SETSIGDEFAULT,
+        "_posix_spawnattr_setsigmask" => f::POSIX_SPAWNATTR_SETSIGMASK,
+        "_posix_spawnattr_setspecialport_np" => f::POSIX_SPAWNATTR_SETSPECIALPORT_NP,
+        "_posix_spawnp" => f::POSIX_SPAWNP,
+        "_powl" => f::POWL,
+        "_processor_control" => f::PROCESSOR_CONTROL,
+        "_processor_exit" => f::PROCESSOR_EXIT,
+        "_processor_set_create" => f::PROCESSOR_SET_CREATE,
+        "_processor_set_destroy" => f::PROCESSOR_SET_DESTROY,
+        "_processor_set_policy_control" =>
+            f::PROCESSOR_SET_POLICY_CONTROL,
+        "_processor_set_stack_usage" =>
+            f::PROCESSOR_SET_STACK_USAGE,
+        "_processor_set_statistics" =>
+            f::PROCESSOR_SET_STATISTICS,
+        "_processor_set_tasks_with_flavor" =>
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR,
+        "_processor_start" => f::PROCESSOR_START,
+        "_profil" => f::PROFIL,
+        "_property_copyAttributeList" =>
+            f::PROPERTY_COPY_ATTRIBUTE_LIST,
+        "_property_copyAttributeValue" =>
+            f::PROPERTY_COPY_ATTRIBUTE_VALUE,
+        "_property_getAttributes" =>
+            f::PROPERTY_GET_ATTRIBUTES,
+        "_property_getName" => f::PROPERTY_GET_NAME,
+        "_protocol_addProperty" =>
+            f::PROTOCOL_ADD_PROPERTY,
+        "_protocol_copyMethodDescriptionList" =>
+            f::PROTOCOL_COPY_METHOD_DESCRIPTION_LIST,
+        "_protocol_copyPropertyList" =>
+            f::PROTOCOL_COPY_PROPERTY_LIST,
+        "_protocol_copyPropertyList2" =>
+            f::PROTOCOL_COPY_PROPERTY_LIST2,
+        "_protocol_copyProtocolList" =>
+            f::PROTOCOL_COPY_PROTOCOL_LIST,
+        "_protocol_getMethodDescription" =>
+            f::PROTOCOL_GET_METHOD_DESCRIPTION,
+        "_protocol_getProperty" =>
+            f::PROTOCOL_GET_PROPERTY,
+        "_protocol_isEqual" => f::PROTOCOL_IS_EQUAL,
+        "_pselect" => f::PSELECT,
+        "_psort" => f::PSORT,
+        "_psort_b" => f::PSORT_B,
+        "_psort_r" => f::PSORT_R,
+        "_pthread_attr_getdetachstate" =>
+            f::PTHREAD_ATTR_GETDETACHSTATE,
+        "_pthread_attr_getguardsize" =>
+            f::PTHREAD_ATTR_GETGUARDSIZE,
+        "_pthread_attr_getinheritsched" =>
+            f::PTHREAD_ATTR_GETINHERITSCHED,
+        "_pthread_attr_getschedparam" =>
+            f::PTHREAD_ATTR_GETSCHEDPARAM,
+        "_pthread_attr_getschedpolicy" =>
+            f::PTHREAD_ATTR_GETSCHEDPOLICY,
+        "_pthread_attr_getscope" =>
+            f::PTHREAD_ATTR_GETSCOPE,
+        "_pthread_attr_getstack" =>
+            f::PTHREAD_ATTR_GETSTACK,
+        "_pthread_attr_getstackaddr" =>
+            f::PTHREAD_ATTR_GETSTACKADDR,
+        "_pthread_attr_getstacksize" =>
+            f::PTHREAD_ATTR_GETSTACKSIZE,
+        "_pthread_attr_setschedparam" =>
+            f::PTHREAD_ATTR_SETSCHEDPARAM,
+        "_pthread_attr_setschedpolicy" =>
+            f::PTHREAD_ATTR_SETSCHEDPOLICY,
+        "_pthread_attr_setscope" =>
+            f::PTHREAD_ATTR_SETSCOPE,
+        "_pthread_attr_setstack" =>
+            f::PTHREAD_ATTR_SETSTACK,
+        "_pthread_attr_setstackaddr" =>
+            f::PTHREAD_ATTR_SETSTACKADDR,
+        "_pthread_cancel" => f::PTHREAD_CANCEL,
+        "_pthread_cond_signal_thread_np" =>
+            f::PTHREAD_COND_SIGNAL_THREAD_NP,
+        "_pthread_cond_timedwait_relative_np" =>
+            f::PTHREAD_COND_TIMEDWAIT_RELATIVE_NP,
+        "_pthread_condattr_getpshared" =>
+            f::PTHREAD_CONDATTR_GETPSHARED,
+        "_pthread_condattr_setpshared" =>
+            f::PTHREAD_CONDATTR_SETPSHARED,
+        "_pthread_create_from_mach_thread" =>
+            f::PTHREAD_CREATE_FROM_MACH_THREAD,
+        "_pthread_create_suspended_np" =>
+            f::PTHREAD_CREATE_SUSPENDED_NP,
+        "_pthread_jit_write_freeze_callbacks_np" =>
+            f::PTHREAD_JIT_WRITE_FREEZE_CALLBACKS_NP,
+        "_pthread_jit_write_protect_np" =>
+            f::PTHREAD_JIT_WRITE_PROTECT_NP,
+        "_pthread_jit_write_protect_supported_np" =>
+            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -8714,6 +9207,86 @@ enum Fd {
     /// fstat lstats. Reads and writes
     /// have no byte stream behind them.
     Symlink(PathBuf),
+    /// One openpty end (0 master, 1
+    /// slave) of a shared raw byte
+    /// channel. Shared so dup keeps
+    /// the same end; holders count
+    /// per end for EOF/EIO.
+    Pty(Rc<std::cell::RefCell<PtyChan>>, usize),
+}
+
+/// One openpty channel: queue[side]
+/// is what that side reads next,
+/// holders[side] how many
+/// descriptors hold that end. No
+/// line discipline: bytes cross
+/// verbatim, no echo, canonical
+/// editing or signal characters
+/// (stated limit).
+struct PtyChan {
+    queue: [std::collections::VecDeque<u8>; 2],
+    holders: [usize; 2],
+}
+
+/// One recorded posix_spawn file
+/// action, in add order. Actions
+/// are recorded exactly as added;
+/// posix_spawn itself answers
+/// ENOSYS (no child process), so
+/// no action is ever applied to a
+/// child, stated at POSIX_SPAWN.
+#[derive(Clone, Debug, PartialEq)]
+enum SpawnFileAction {
+    Open { fd: i32, path: String, flags: i32, mode: i32 },
+    Close { fd: i32 },
+    Dup2 { from: i32, to: i32 },
+    Chdir { path: String },
+    Fchdir { fd: i32 },
+    Inherit { fd: i32 },
+}
+
+/// posix_spawnattr_t contents:
+/// flags/pgroup/signal sets/sched
+/// pair the getters read back,
+/// binpref and archpref cpu lists
+/// (kept in sync by their
+/// setters), audit-session and
+/// exception ports, CSM flags.
+/// Defaults are the guest model:
+/// no flags, pgroup 0, empty
+/// signal sets and cpu lists,
+/// SCHED_OTHER (1) at priority 31.
+#[derive(Clone, Debug)]
+struct SpawnAttr {
+    flags: u16,
+    pgroup: i32,
+    sigdefault: u32,
+    sigmask: u32,
+    sched_priority: i32,
+    sched_policy: i32,
+    binpref: Vec<i32>,
+    archpref: Vec<(i32, i32)>,
+    audit_session_port: u32,
+    exception_ports: Vec<(u32, u32, i32, i32)>,
+    special_ports: Vec<(i32, u32)>,
+    csm_flags: u32,
+}
+
+impl Default for SpawnAttr {
+    fn default() -> Self {
+        Self {
+            flags: 0, pgroup: 0,
+            sigdefault: 0, sigmask: 0,
+            sched_priority: 31,
+            sched_policy: 1,
+            binpref: Vec::new(),
+            archpref: Vec::new(),
+            audit_session_port: 0,
+            exception_ports: Vec::new(),
+            special_ports: Vec::new(),
+            csm_flags: 0,
+        }
+    }
 }
 
 /// One fmemopen stream: a fixed-size guest
@@ -8725,6 +9298,20 @@ enum Fd {
 /// contents unspecified until then; the last
 /// byte is reserved for the terminator those
 /// syncs write, so writes stop at size - 1.
+/// An open_memstream/open_wmemstream
+/// stream instead grows without a
+/// fixed cap: `grow` holds the
+/// caller's (bufp, sizep, wide)
+/// addresses, and each sync hands
+/// back a fresh guest-heap buffer
+/// (freeing the previous one) with
+/// *bufp/*sizep updated, exactly
+/// the fflush/fclose contract. The
+/// wide form stores the stream's
+/// UTF-8 bytes decoded to wchar_t
+/// units at sync; a byte that is
+/// not valid UTF-8 becomes its own
+/// unit (stated limit).
 struct MemFile {
     buf_addr: u64,
     owned: bool,
@@ -8734,6 +9321,7 @@ struct MemFile {
     readable: bool,
     writable: bool,
     append: bool,
+    grow: Option<(u64, u64, bool)>,
 }
 
 impl MemFile {
@@ -8756,6 +9344,27 @@ impl MemFile {
         }
         if self.append {
             self.pos = self.len;
+        }
+        if self.grow.is_some() {
+            // No fixed cap: extend the
+            // mirror to fit, zero-filling
+            // any seek gap.
+            let end = self.pos + bytes.len();
+            if end > self.data.len() {
+                self.data.resize(end, 0);
+            }
+            if self.pos > self.len {
+                for slot in &mut self.data[self.len..self.pos] {
+                    *slot = 0;
+                }
+            }
+            self.data[self.pos..end]
+                .copy_from_slice(bytes);
+            self.pos = end;
+            if self.pos > self.len {
+                self.len = self.pos;
+            }
+            return Ok(bytes.len());
         }
         // Reserve the final byte for the
         // terminator a sync writes.
@@ -8787,7 +9396,62 @@ impl MemFile {
     /// current position when it fits, as
     /// fflush/fclose terminate the string.
     /// Read-only streams never touch it.
-    fn sync(&self, core: &mut BridgeCore) {
+    fn sync(
+        &mut self,
+        core: &mut BridgeCore,
+        libsys: &mut LibSysState,
+    ) {
+        if let Some((bufp, sizep, wide)) = self.grow {
+            // Hand back a fresh heap
+            // buffer holding the logical
+            // contents plus terminator;
+            // the previous sync's buffer
+            // is freed, the final one is
+            // the caller's to free.
+            let units: Vec<u32> = if wide {
+                let text =
+                    String::from_utf8_lossy(
+                        &self.data[..self.len]);
+                text.chars()
+                    .map(|c| c as u32)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let count =
+                if wide { units.len() } else { self.len };
+            let bytes = if wide {
+                (count + 1) * 4
+            } else {
+                count + 1
+            };
+            let addr = libsys.heap_alloc(
+                core, bytes as u64, 16);
+            if addr == 0 {
+                return;
+            }
+            if wide {
+                let mut raw = Vec::with_capacity(bytes);
+                for unit in &units {
+                    raw.extend_from_slice(
+                        &unit.to_le_bytes());
+                }
+                raw.extend_from_slice(&[0; 4]);
+                put_bytes(core, addr, &raw);
+            } else {
+                put_bytes(
+                    core, addr, &self.data[..self.len]);
+                put_bytes(
+                    core, addr + self.len as u64, &[0]);
+            }
+            if self.buf_addr != 0 {
+                libsys.heap_free_block(self.buf_addr);
+            }
+            self.buf_addr = addr;
+            core.write_u64(bufp, addr);
+            core.write_u64(sizep, count as u64);
+            return;
+        }
         if !self.writable || self.buf_addr == 0 {
             return;
         }
@@ -10247,6 +10911,13 @@ pub struct LibSysState {
     /// 31 until setscheduler/setparam move them.
     sched_policy: i32,
     sched_priority: i32,
+    /// Live posix_spawn file-action
+    /// lists and spawn attributes by
+    /// guest heap handle; see
+    /// POSIX_SPAWN.
+    spawn_file_actions:
+        HashMap<u64, Vec<SpawnFileAction>>,
+    spawn_attrs: HashMap<u64, SpawnAttr>,
     /// pthread_setconcurrency level, 0 (system
     /// default) until set; moves nothing else.
     pthread_concurrency: i32,
@@ -10748,6 +11419,8 @@ impl LibSysState {
             regex_compiled: HashMap::new(),
             sched_policy: 1,
             sched_priority: 31,
+            spawn_file_actions: HashMap::new(),
+            spawn_attrs: HashMap::new(),
             pthread_concurrency: 0,
             processor_ports: [0; 4],
             processor_set_port: 0,
@@ -12019,6 +12692,21 @@ impl LibSysState {
             }
             Some(Fd::File(file)) => file.write(bytes).map_err(|e| errno_of(&e)),
             Some(Fd::Mem(mem)) => mem.borrow_mut().write(bytes),
+            Some(Fd::Pty(chan, side)) => {
+                let (chan, side) = (Rc::clone(chan), *side);
+                let mut chan = chan.borrow_mut();
+                if chan.holders[1 - side] == 0
+                    && !bytes.is_empty()
+                {
+                    // Writing to a pty whose
+                    // other end is gone is
+                    // EIO, as on Darwin.
+                    return Err(EIO);
+                }
+                chan.queue[1 - side]
+                    .extend(bytes.iter().copied());
+                Ok(bytes.len())
+            }
             Some(Fd::PipeWrite(id)) => {
                 let id = *id;
                 match self.pipes.get_mut(&id) {
@@ -12058,6 +12746,33 @@ impl LibSysState {
             Some(Fd::Stdin) => Ok(0),
             Some(Fd::File(file)) => file.read(out).map_err(|e| errno_of(&e)),
             Some(Fd::Mem(mem)) => mem.borrow_mut().read(out),
+            Some(Fd::Pty(chan, side)) => {
+                let (chan, side) = (Rc::clone(chan), *side);
+                let nonblock =
+                    self.fd_flags.get(&fd).map(|f| f.nonblock).unwrap_or(false);
+                let mut chan = chan.borrow_mut();
+                if chan.queue[side].is_empty() && !out.is_empty() {
+                    if chan.holders[1 - side] == 0 {
+                        return Ok(0);
+                    }
+                    if nonblock {
+                        return Err(EAGAIN);
+                    }
+                    // A blocking read would
+                    // wait for the other end;
+                    // the bridge cannot park
+                    // the guest thread, so an
+                    // empty open pty reads as
+                    // EOF here, the same shape
+                    // an empty open pipe takes.
+                    return Ok(0);
+                }
+                let n = chan.queue[side].len().min(out.len());
+                for slot in out.iter_mut().take(n) {
+                    *slot = chan.queue[side].pop_front().unwrap();
+                }
+                Ok(n)
+            }
             Some(Fd::PipeRead(id)) => {
                 let id = *id;
                 let nonblock =
@@ -12114,6 +12829,9 @@ impl LibSysState {
             Some(Fd::Socket(sock)) => Some(Fd::Socket(Rc::clone(sock))),
             Some(Fd::Kqueue(kq)) => Some(Fd::Kqueue(Rc::clone(kq))),
             Some(Fd::Mem(mem)) => Some(Fd::Mem(Rc::clone(mem))),
+            Some(Fd::Pty(chan, side)) => {
+                Some(Fd::Pty(Rc::clone(chan), *side))
+            }
             Some(Fd::Symlink(path)) => Some(Fd::Symlink(path.clone())),
             None => None,
         }?;
@@ -12132,6 +12850,9 @@ impl LibSysState {
                 if let Some(pipe) = self.pipes.get_mut(id) {
                     pipe.writers += 1;
                 }
+            }
+            Fd::Pty(chan, side) => {
+                chan.borrow_mut().holders[*side] += 1;
             }
             _ => {}
         }
@@ -12154,6 +12875,13 @@ impl LibSysState {
                         pipe.writers = pipe.writers.saturating_sub(1);
                     }
                 }
+                Fd::Pty(chan, side) => {
+                    let (chan, side) =
+                        (Rc::clone(chan), *side);
+                    let mut chan = chan.borrow_mut();
+                    chan.holders[side] =
+                        chan.holders[side].saturating_sub(1);
+                }
                 _ => {}
             }
         }
@@ -12175,6 +12903,7 @@ impl LibSysState {
 }
 
 const ENOENT: i32 = 2;
+const EINTR: i32 = 4;
 const EFAULT: i32 = 14;
 const ENOTSUP: i32 = 45;
 const ENAMETOOLONG: i32 = 63;
@@ -12199,6 +12928,7 @@ const ENOATTR: i32 = 93;
 const EOVERFLOW: i32 = 75;
 const EPERM: i32 = 1;
 const ESRCH: i32 = 3;
+const ETIMEDOUT: i32 = 60;
 const ECHILD: i32 = 10;
 const ENOSPC: i32 = 28;
 const EILSEQ: i32 = 92;
@@ -25778,6 +26508,11 @@ fn setattrlist_guest(
                 Some(Fd::Symlink(_)) => {
                     return Err(EINVAL)
                 }
+                // A pty end has no
+                // filesystem attributes.
+                Some(Fd::Pty(_, _)) => {
+                    return Err(EINVAL)
+                }
             }
         }
         libsys_fn::SETATTRLISTAT => {
@@ -28476,6 +29211,9 @@ pub fn call_libsys_fn(
                     let mode = match state.libsys.fds.get(&(x[0] as i32)) {
                         Some(Fd::Socket(_)) => Some(0o140777u16),
                         Some(Fd::Kqueue(_)) => Some(0o010777u16),
+                        // A pty end stats as a
+                        // character device.
+                        Some(Fd::Pty(_, _)) => Some(0o020666u16),
                         _ => None,
                     };
                     match mode {
@@ -39894,6 +40632,33 @@ fn file_seek_guest(
         .get(&file)
         .map(|v| v.len() as i64)
         .unwrap_or(0);
+    // A memory stream syncs before
+    // it moves; sync needs &mut
+    // libsys for a growing stream's
+    // heap buffer, so it runs ahead
+    // of the fds match below.
+    let mem = match state.libsys.fds.get(&fd) {
+        Some(Fd::Mem(mem)) => Some(Rc::clone(mem)),
+        _ => None,
+    };
+    if let Some(mem) = mem {
+        let mut mem = mem.borrow_mut();
+        mem.sync(core, &mut state.libsys);
+        let base = match whence {
+            0 => 0,
+            1 => mem.pos as i64 - pushback,
+            _ => mem.len as i64,
+        };
+        let next = base + offset;
+        if next < 0 {
+            return Err(EINVAL);
+        }
+        mem.pos = next as usize;
+        drop(mem);
+        state.libsys.file_pushback.remove(&file);
+        state.libsys.file_eof.remove(&file);
+        return Ok(());
+    }
     match state.libsys.fds.get_mut(&fd) {
         Some(Fd::File(file)) => {
             let pos = match whence {
@@ -39909,21 +40674,6 @@ fn file_seek_guest(
             file.seek(pos)
                 .map(|_| ())
                 .map_err(|e| errno_of(&e))?;
-        }
-        Some(Fd::Mem(mem)) => {
-            let mem = Rc::clone(mem);
-            let mut mem = mem.borrow_mut();
-            mem.sync(core);
-            let base = match whence {
-                0 => 0,
-                1 => mem.pos as i64 - pushback,
-                _ => mem.len as i64,
-            };
-            let next = base + offset;
-            if next < 0 {
-                return Err(EINVAL);
-            }
-            mem.pos = next as usize;
         }
         _ => return Err(ESPIPE),
     }
@@ -40113,7 +40863,8 @@ fn call_libsys_fn_rest(
                     None => Vec::new(),
                 };
             for mem in mems {
-                mem.borrow().sync(core);
+                mem.borrow_mut()
+                    .sync(core, &mut state.libsys);
             }
             let HleState { libsys, log_lines, .. } = &mut *state;
             libsys.flush_partials(log_lines);
@@ -40166,12 +40917,18 @@ fn call_libsys_fn_rest(
                         _ => None,
                     };
                     if let Some(mem) = mem {
-                        let mem = mem.borrow();
-                        mem.sync(core);
+                        let mut mem = mem.borrow_mut();
+                        mem.sync(core, &mut state.libsys);
+                        // A growing stream's
+                        // final buffer is the
+                        // caller's, never freed
+                        // here (owned is false).
                         if mem.owned {
+                            let buf = mem.buf_addr;
+                            drop(mem);
                             state
                                 .libsys
-                                .heap_free_block(mem.buf_addr);
+                                .heap_free_block(buf);
                         }
                     }
                     state.libsys.fds.remove(&fd);
@@ -40188,6 +40945,34 @@ fn call_libsys_fn_rest(
             };
             state.libsys.file_pushback.remove(&x[0]);
             state.libsys.file_eof.remove(&x[0]);
+            let mem = match state.libsys.fds.get(&fd) {
+                Some(Fd::Mem(mem)) => Some(Rc::clone(mem)),
+                _ => None,
+            };
+            if let Some(mem) = mem {
+                let mut mem = mem.borrow_mut();
+                // Seeking flushes a memory
+                // stream first, then moves;
+                // SEEK_END is the logical
+                // end, a negative result
+                // EINVAL.
+                mem.sync(core, &mut state.libsys);
+                let base = match x[2] as i32 {
+                    0 => 0,
+                    1 => mem.pos as i64,
+                    _ => mem.len as i64,
+                };
+                let next = base + x[1] as i64;
+                if next < 0 {
+                    drop(mem);
+                    state.libsys.set_errno(core, EINVAL);
+                    ret_i64(gate, -1);
+                } else {
+                    mem.pos = next as usize;
+                    ret(gate, 0);
+                }
+                return Ok(());
+            }
             match state.libsys.fds.get_mut(&fd) {
                 Some(Fd::File(file)) => {
                     let pos = match x[2] as i32 {
@@ -40198,29 +40983,6 @@ fn call_libsys_fn_rest(
                     match file.seek(pos) {
                         Ok(_) => ret(gate, 0),
                         Err(_) => ret_i64(gate, -1),
-                    }
-                }
-                Some(Fd::Mem(mem)) => {
-                    let mem = Rc::clone(mem);
-                    let mut mem = mem.borrow_mut();
-                    // Seeking flushes an
-                    // fmemopen stream first,
-                    // then moves; SEEK_END is
-                    // the logical end, a
-                    // negative result EINVAL.
-                    mem.sync(core);
-                    let base = match x[2] as i32 {
-                        0 => 0,
-                        1 => mem.pos as i64,
-                        _ => mem.len as i64,
-                    };
-                    let next = base + x[1] as i64;
-                    if next < 0 {
-                        state.libsys.set_errno(core, EINVAL);
-                        ret_i64(gate, -1);
-                    } else {
-                        mem.pos = next as usize;
-                        ret(gate, 0);
                     }
                 }
                 _ => ret(gate, 0),
@@ -41457,6 +42219,7 @@ fn call_libsys_fn_rest(
                 readable: first == Some('r') || plus,
                 writable: first != Some('r') || plus,
                 append: first == Some('a'),
+                grow: None,
             };
             let fd = state
                 .libsys
@@ -41857,7 +42620,8 @@ fn call_libsys_fn_rest(
                                 mem.pos = 0;
                             }
                         }
-                        mem.borrow().sync(core);
+                        mem.borrow_mut()
+                            .sync(core, &mut state.libsys);
                         state.libsys.file_pushback
                             .remove(&x[2]);
                         state.libsys.file_eof
@@ -41945,11 +42709,13 @@ fn call_libsys_fn_rest(
                 _ => None,
             };
             if let Some(mem) = mem {
-                let mem = mem.borrow();
-                mem.sync(core);
+                let mut mem = mem.borrow_mut();
+                mem.sync(core, &mut state.libsys);
                 if mem.owned {
+                    let buf = mem.buf_addr;
+                    drop(mem);
                     state.libsys
-                        .heap_free_block(mem.buf_addr);
+                        .heap_free_block(buf);
                 }
             }
             state.libsys.fds.remove(&old_fd);
@@ -44490,6 +45256,24 @@ fn read_cmtime_range(core: &BridgeCore, addr: u64) -> (CmTime, CmTime) {
 fn write_cmtime_range(core: &mut BridgeCore, addr: u64, start: CmTime, duration: CmTime) {
     write_cmtime(core, addr, start);
     write_cmtime(core, addr + 24, duration);
+}
+
+/// The opaque handle behind a
+/// posix_spawnattr_t* /
+/// posix_spawn_file_actions_t*
+/// argument: the guest variable
+/// the init call filled. NULL
+/// pointer, NULL handle and an
+/// unreadable slot are all None;
+/// callers answer EINVAL, the
+/// spawn family's invalid-attr
+/// error, and check the handle
+/// against the live map.
+fn spawn_handle(core: &BridgeCore, addr: u64) -> Option<u64> {
+    if addr == 0 {
+        return None;
+    }
+    core.read_u64(addr).ok().filter(|h| *h != 0)
 }
 
 fn call_libsys_fn_tail(
@@ -54625,6 +55409,2647 @@ fn call_libsys_fn_tail(
             }
             ret(gate, 0);
         }
+        f::OPEN_MEMSTREAM | f::OPEN_WMEMSTREAM => {
+            // open_memstream(bufp, sizep)
+            // and open_wmemstream: a
+            // write-only growing memory
+            // stream (see MemFile::grow).
+            // *bufp/*sizep start NULL/0
+            // and update on fflush/
+            // fseek/fclose with a fresh
+            // heap buffer the caller
+            // frees; a NULL bufp or sizep
+            // is NULL/EINVAL. The wide
+            // form's size counts wchar_t
+            // units.
+            let wide = index == f::OPEN_WMEMSTREAM;
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 || x[1] == 0 {
+                state.libsys.set_errno(core, EINVAL);
+                ret(gate, 0);
+                return Ok(());
+            }
+            core.write_u64(x[0], 0);
+            core.write_u64(x[1], 0);
+            let mem = MemFile {
+                buf_addr: 0,
+                owned: false,
+                data: Vec::new(),
+                len: 0,
+                pos: 0,
+                readable: false,
+                writable: true,
+                append: false,
+                grow: Some((x[0], x[1], wide)),
+            };
+            let fd = state
+                .libsys
+                .alloc_fd(Fd::Mem(Rc::new(
+                    std::cell::RefCell::new(mem),
+                )));
+            let file = state.libsys.file_for_fd(core, fd);
+            ret(gate, file);
+        }
+        f::OPENAT_AUTHENTICATED_NP => {
+            // openat_authenticated_np(
+            // dirfd, path, flags, ...):
+            // openat for a file the
+            // kernel would authenticate
+            // against its code
+            // signature. The guest
+            // filesystem carries no
+            // signatures to check, so
+            // this is exactly openat and
+            // the authentication is a
+            // stated no-op, never a
+            // faked verification.
+            let path = read_cstr_lossy(core, x[1]);
+            let mut state = cell.borrow_mut();
+            let opened = at_guest_path(&state, x[0] as i32, &path)
+                .and_then(|guest| {
+                    open_guest_path(&mut state, &guest, x[2] as u32)
+                });
+            match opened {
+                Ok(fd) => {
+                    let flags = x[2] as i32;
+                    state.libsys.fd_flags.insert(
+                        fd,
+                        FdFlags {
+                            cloexec: flags & O_CLOEXEC != 0,
+                            clofork: flags & O_CLOFORK != 0,
+                            nonblock: flags & O_NONBLOCK != 0,
+                        },
+                    );
+                    ret_i64(gate, fd as i64);
+                }
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::OPENDEV => {
+            // opendev(path, oflags,
+            // dflags, realpath): open a
+            // device by name. A path
+            // with a slash opens as
+            // given; a bare name resolves
+            // under /dev, as BSD does.
+            // dflags (OPENDEV_PART and
+            // friends) have no partition
+            // namespace to consult here
+            // and are ignored, stated.
+            // A non-NULL realpath gets a
+            // heap copy of the resolved
+            // guest path, the caller's
+            // to free; failure is -1
+            // with open's errno and
+            // *realpath untouched.
+            let path = read_cstr_lossy(core, x[0]);
+            let guest = if path.contains('/') {
+                path.clone()
+            } else {
+                format!("/dev/{path}")
+            };
+            let mut state = cell.borrow_mut();
+            match open_guest_path(&mut state, &guest, x[1] as u32) {
+                Ok(fd) => {
+                    let flags = x[1] as i32;
+                    state.libsys.fd_flags.insert(
+                        fd,
+                        FdFlags {
+                            cloexec: flags & O_CLOEXEC != 0,
+                            clofork: flags & O_CLOFORK != 0,
+                            nonblock: flags & O_NONBLOCK != 0,
+                        },
+                    );
+                    if x[3] != 0 {
+                        let addr = state.libsys.heap_alloc(
+                            core, guest.len() as u64 + 1, 16);
+                        if addr != 0 {
+                            let mut bytes =
+                                guest.as_bytes().to_vec();
+                            bytes.push(0);
+                            put_bytes(core, addr, &bytes);
+                        }
+                        core.write_u64(x[3], addr);
+                    }
+                    ret_i64(gate, fd as i64);
+                }
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::OPENPTY => {
+            // openpty(amaster, aslave,
+            // name, termp, winp): a pty
+            // pair over one raw byte
+            // channel (see PtyChan). No
+            // line discipline runs: no
+            // echo, canonical editing or
+            // signal characters, and
+            // termp/winp are accepted
+            // and ignored, stated. name
+            // gets the synthetic slave
+            // path. A NULL amaster or
+            // aslave is -1/EFAULT.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 || x[1] == 0 {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            let chan = Rc::new(std::cell::RefCell::new(
+                PtyChan {
+                    queue: [
+                        std::collections::VecDeque::new(),
+                        std::collections::VecDeque::new(),
+                    ],
+                    holders: [1, 1],
+                },
+            ));
+            let master = state
+                .libsys
+                .alloc_fd(Fd::Pty(Rc::clone(&chan), 0));
+            let slave =
+                state.libsys.alloc_fd(Fd::Pty(chan, 1));
+            put_bytes(core, x[0], &master.to_le_bytes());
+            put_bytes(core, x[1], &slave.to_le_bytes());
+            if x[2] != 0 {
+                let name = format!("/dev/ttys{master:03}");
+                write_cstr(core, x[2], &name, 128);
+            }
+            ret(gate, 0);
+        }
+        f::OPENX_NP => {
+            // openx_np(path, flags,
+            // filesec): open with a file
+            // security object (ACL) to
+            // apply. The guest
+            // filesystem enforces no
+            // ACLs, so this is exactly
+            // open and the filesec is a
+            // stated no-op, never a
+            // faked ACL write.
+            let path = read_cstr_lossy(core, x[0]);
+            let mut state = cell.borrow_mut();
+            match open_guest_path(&mut state, &path, x[1] as u32) {
+                Ok(fd) => {
+                    let flags = x[1] as i32;
+                    state.libsys.fd_flags.insert(
+                        fd,
+                        FdFlags {
+                            cloexec: flags & O_CLOEXEC != 0,
+                            clofork: flags & O_CLOFORK != 0,
+                            nonblock: flags & O_NONBLOCK != 0,
+                        },
+                    );
+                    ret_i64(gate, fd as i64);
+                }
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::PANIC => {
+            // panic(fmt, ...): the kernel
+            // panic entry libSystem
+            // re-exports. It never
+            // returns; with no guest
+            // unwind across the bridge it
+            // ends the session, exactly
+            // as objc_exception_throw
+            // does, carrying the format
+            // string when one was given.
+            let msg = read_cstr_lossy(core, x[0]);
+            return Err(BridgeError::InvalidState(
+                if msg.is_empty() {
+                    "panic".into()
+                } else {
+                    format!("panic: {msg}")
+                }));
+        }
+        f::PANIC_INIT => {
+            // panic_init(): kernel panic
+            // subsystem setup. There is
+            // no panic subsystem to
+            // initialise in the guest,
+            // so the void call is a
+            // stated no-op.
+            ret(gate, 0);
+        }
+        f::PAUSE => {
+            // pause(): suspend until a
+            // signal handler runs, then
+            // answer -1/EINTR. No signal
+            // delivery reaches guest
+            // handlers in this bridge,
+            // so suspending would park
+            // the guest forever; it
+            // answers -1/EINTR at once,
+            // stated, rather than hang.
+            let mut state = cell.borrow_mut();
+            fail(core, &mut state, gate, EINTR);
+        }
+        f::PCLOSE => {
+            // pclose(stream): close a
+            // popen stream and answer
+            // the child's exit status.
+            // popen itself is unwired
+            // (no child processes), so
+            // no stream here has a child
+            // behind it: a known FILE is
+            // really closed, exactly as
+            // fclose closes it, and the
+            // status answer is -1/ECHILD,
+            // stated, never a faked exit
+            // code. An unknown FILE is
+            // -1/EBADF and closes
+            // nothing.
+            let mut state = cell.borrow_mut();
+            match state.libsys.files.remove(&x[0]) {
+                Some(fd) => {
+                    state.libsys.file_lock_counts.remove(&x[0]);
+                    state.libsys.file_orientation
+                        .remove(&x[0]);
+                    if let Some((buf, _)) =
+                        state.libsys.fgetln_buffers.remove(&x[0])
+                    {
+                        state.libsys.heap_free_block(buf);
+                    }
+                    let mem = match state.libsys.fds.get(&fd) {
+                        Some(Fd::Mem(mem)) => Some(Rc::clone(mem)),
+                        _ => None,
+                    };
+                    if let Some(mem) = mem {
+                        let mut mem = mem.borrow_mut();
+                        mem.sync(core, &mut state.libsys);
+                        if mem.owned {
+                            let buf = mem.buf_addr;
+                            drop(mem);
+                            state
+                                .libsys
+                                .heap_free_block(buf);
+                        }
+                    }
+                    state.libsys.release_fd(fd);
+                    state.libsys.fds.remove(&fd);
+                    fail(core, &mut state, gate, ECHILD);
+                }
+                None => fail(core, &mut state, gate, EBADF),
+            }
+        }
+        f::PERROR => {
+            // perror(s): "s: strerror(
+            // errno)\n" on stderr, or
+            // just the message for a
+            // NULL/empty s. errno is
+            // preserved across the call.
+            let label = read_cstr_lossy(core, x[0]);
+            let mut state = cell.borrow_mut();
+            let saved = state.libsys.errno_value(core);
+            let line = if label.is_empty() {
+                format!("{}\n", strerror_text(saved))
+            } else {
+                format!("{label}: {}\n",
+                        strerror_text(saved))
+            };
+            state.libsys.ensure_files(core);
+            let stderr = state.libsys.stderr_file;
+            write_file_bytes(&mut state, stderr,
+                             line.as_bytes());
+            state.libsys.set_errno(core, saved);
+            ret(gate, 0);
+        }
+        f::PFCTLINPUT => {
+            // pfctlinput(cmd, sa): the
+            // kernel packet-filter input
+            // hook libSystem re-exports.
+            // No pf firewall runs in the
+            // guest, so the void call is
+            // a stated no-op, never a
+            // faked filter action.
+            ret(gate, 0);
+        }
+        f::PIDLOCK => {
+            // pidlock(lockfile, flags,
+            // locker, info): libutil
+            // lockfile. Created
+            // exclusively in the guest
+            // filesystem with the pid
+            // padded to ten chars, the
+            // hostname and the optional
+            // info, one per line;
+            // *locker gets the pid
+            // either way when given. An
+            // existing lockfile is
+            // -1/EPERM with its pid in
+            // *locker: this bridge never
+            // blocks on a lock and never
+            // steals a stale one,
+            // stated, so the NONBLOCK
+            // and USEHOSTNAME flags do
+            // not change the answer.
+            let path = read_cstr_lossy(core, x[0]);
+            let info = read_cstr_lossy(core, x[3]);
+            let mut state = cell.borrow_mut();
+            if path.is_empty() {
+                fail(core, &mut state, gate, EINVAL);
+                return Ok(());
+            }
+            let pid = std::process::id() as i32;
+            match open_guest_path(
+                &mut state, &path, 1 | 0x200 | 0x800)
+            {
+                Ok(fd) => {
+                    let mut text =
+                        format!("{pid:10}\n{}\n",
+                                state.libsys.hostname);
+                    if !info.is_empty() {
+                        text.push_str(&info);
+                        text.push('\n');
+                    }
+                    let mut log = Vec::new();
+                    let _ = state.libsys.fd_write(
+                        &mut log, fd, text.as_bytes());
+                    state.libsys.release_fd(fd);
+                    state.libsys.fds.remove(&fd);
+                    if x[2] != 0 {
+                        put_bytes(core, x[2],
+                                  &pid.to_le_bytes());
+                    }
+                    ret(gate, 0);
+                }
+                Err(EEXIST) => {
+                    let mut locker = -1i32;
+                    if let Ok(fd) = open_guest_path(
+                        &mut state, &path, 0)
+                    {
+                        let mut buf = [0u8; 64];
+                        let n = state.libsys
+                            .fd_read(fd, &mut buf);
+                        if n > 0 {
+                            let text = String::from_utf8_lossy(
+                                &buf[..n as usize]);
+                            if let Some(first) =
+                                text.split_whitespace().next()
+                            {
+                                locker = first
+                                    .parse::<i32>()
+                                    .unwrap_or(-1);
+                            }
+                        }
+                        state.libsys.release_fd(fd);
+                        state.libsys.fds.remove(&fd);
+                    }
+                    if x[2] != 0 {
+                        put_bytes(core, x[2],
+                                  &locker.to_le_bytes());
+                    }
+                    fail(core, &mut state, gate, EPERM);
+                }
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::POPEN => {
+            // popen(command, type): a
+            // shell child behind a pipe
+            // stream. No child process
+            // or shell exists in the
+            // guest, so a well-formed
+            // call is NULL/ENOSYS,
+            // stated, never a stream
+            // with nothing behind it;
+            // pclose keeps its ECHILD
+            // answer for real streams.
+            // A NULL/empty command or a
+            // type that is not r/w with
+            // an optional e is
+            // NULL/EINVAL.
+            let command = read_cstr_lossy(core, x[0]);
+            let kind = read_cstr_lossy(core, x[1]);
+            let mut state = cell.borrow_mut();
+            let kind_ok = matches!(
+                kind.as_str(), "r" | "w" | "re" | "we");
+            if command.is_empty() || !kind_ok {
+                state.libsys.set_errno(core, EINVAL);
+            } else {
+                state.libsys.set_errno(core, ENOSYS);
+            }
+            ret(gate, 0);
+        }
+        f::PORT_OBJ_INIT => {
+            // port_obj_init(maxsize):
+            // allocate the Mach port
+            // object table. Port
+            // contexts here are already
+            // map-backed with no fixed
+            // table to size, so the
+            // void call is a stated
+            // no-op at any maxsize.
+            ret(gate, 0);
+        }
+        f::POSIX2TIME => {
+            // posix2time(t): POSIX
+            // seconds to local time_t.
+            // The guest clock is POSIX
+            // seconds with no leap-second
+            // offset in time_t, so the
+            // conversion is the
+            // identity, stated.
+            ret_i64(gate, x[0] as i64);
+        }
+        f::POSIX_MADVISE => {
+            // posix_madvise(addr, len,
+            // advice): POSIX_MADV_NORMAL
+            // ..= POSIX_MADV_DONTNEED
+            // (0..=4, the same values
+            // as MADV_* here). Returns
+            // the error number itself,
+            // never -1/errno; range
+            // validation is exactly
+            // guest_madvise's and no
+            // pager runs, stated.
+            let mut state = cell.borrow_mut();
+            let advice = x[2] as u32;
+            let result = if advice > 4 {
+                Err(EINVAL)
+            } else {
+                state.libsys.guest_madvise(
+                    core, x[0], x[1], advice)
+            };
+            match result {
+                Ok(()) => ret(gate, 0),
+                Err(e) => ret_i64(gate, i64::from(e)),
+            }
+        }
+        f::POSIX_OPENPT => {
+            // posix_openpt(flags): the
+            // master side of a new pty,
+            // over the openpty raw byte
+            // channel. Only O_RDWR with
+            // O_NOCTTY/O_CLOEXEC/
+            // O_NONBLOCK is accepted;
+            // anything else is
+            // -1/EINVAL. No slave fd is
+            // handed out (the channel's
+            // slave side exists
+            // unopened, so master writes
+            // queue and an empty master
+            // read is EOF in this
+            // bridge's blocking model),
+            // and ptsname/grantpt keep
+            // their ENOTTY verdict,
+            // stated. No line
+            // discipline, as openpty.
+            let mut state = cell.borrow_mut();
+            let flags = x[0] as i32;
+            const KNOWN: i32 =
+                0x3 | 0x20000 | O_NONBLOCK | O_CLOEXEC;
+            if flags & !KNOWN != 0 || flags & 0x3 != 2 {
+                fail(core, &mut state, gate, EINVAL);
+                return Ok(());
+            }
+            let chan = Rc::new(std::cell::RefCell::new(
+                PtyChan {
+                    queue: [
+                        std::collections::VecDeque::new(),
+                        std::collections::VecDeque::new(),
+                    ],
+                    holders: [1, 1],
+                },
+            ));
+            let master = state
+                .libsys
+                .alloc_fd(Fd::Pty(chan, 0));
+            state.libsys.fd_flags.insert(
+                master,
+                FdFlags {
+                    cloexec: flags & O_CLOEXEC != 0,
+                    clofork: false,
+                    nonblock: flags & O_NONBLOCK != 0,
+                },
+            );
+            ret_i64(gate, master as i64);
+        }
+        f::POSIX_SPAWN => {
+            // posix_spawn(pid, path,
+            // file_actions, attr, argv,
+            // envp): create a child
+            // running path. The guest
+            // is one process with no
+            // child creation, so a
+            // well-formed call returns
+            // ENOSYS as the error
+            // number itself, *pid
+            // untouched and no file
+            // action applied, stated,
+            // never a faked child pid.
+            // A NULL/empty path, or a
+            // file_actions/attr pointer
+            // naming no live object, is
+            // EINVAL first.
+            let path = read_cstr_lossy(core, x[1]);
+            let state = cell.borrow();
+            let actions_ok = x[2] == 0
+                || spawn_handle(core, x[2])
+                    .is_some_and(|h| state.libsys
+                        .spawn_file_actions.contains_key(&h));
+            let attr_ok = x[3] == 0
+                || spawn_handle(core, x[3])
+                    .is_some_and(|h| state.libsys
+                        .spawn_attrs.contains_key(&h));
+            if path.is_empty() || !actions_ok || !attr_ok {
+                ret_i64(gate, i64::from(EINVAL));
+            } else {
+                ret_i64(gate, i64::from(ENOSYS));
+            }
+        }
+        f::POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR_NP
+        | f::POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE
+        | f::POSIX_SPAWN_FILE_ACTIONS_ADDDUP2
+        | f::POSIX_SPAWN_FILE_ACTIONS_ADDFCHDIR_NP
+        | f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP => {
+            // The add* file actions:
+            // each records one action
+            // on the live list in add
+            // order and returns 0, or
+            // EINVAL for a pointer
+            // naming no live list, a
+            // negative fd, or (chdir) a
+            // NULL/empty path. Existence
+            // of the chdir path and the
+            // fds is not judged here:
+            // the real add calls only
+            // record, and the spawn
+            // that would judge them
+            // answers ENOSYS.
+            let path = read_cstr_lossy(core, x[1]);
+            let mut state = cell.borrow_mut();
+            let Some(handle) = spawn_handle(core, x[0])
+                .filter(|h| state.libsys
+                    .spawn_file_actions.contains_key(h))
+            else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            let action = match index {
+                f::POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR_NP => {
+                    if path.is_empty() {
+                        ret_i64(gate, i64::from(EINVAL));
+                        return Ok(());
+                    }
+                    SpawnFileAction::Chdir { path }
+                }
+                f::POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE => {
+                    if (x[1] as i32) < 0 {
+                        ret_i64(gate, i64::from(EINVAL));
+                        return Ok(());
+                    }
+                    SpawnFileAction::Close { fd: x[1] as i32 }
+                }
+                f::POSIX_SPAWN_FILE_ACTIONS_ADDDUP2 => {
+                    if (x[1] as i32) < 0 || (x[2] as i32) < 0 {
+                        ret_i64(gate, i64::from(EINVAL));
+                        return Ok(());
+                    }
+                    SpawnFileAction::Dup2 {
+                        from: x[1] as i32,
+                        to: x[2] as i32,
+                    }
+                }
+                f::POSIX_SPAWN_FILE_ACTIONS_ADDFCHDIR_NP => {
+                    if (x[1] as i32) < 0 {
+                        ret_i64(gate, i64::from(EINVAL));
+                        return Ok(());
+                    }
+                    SpawnFileAction::Fchdir { fd: x[1] as i32 }
+                }
+                _ => {
+                    if (x[1] as i32) < 0 {
+                        ret_i64(gate, i64::from(EINVAL));
+                        return Ok(());
+                    }
+                    SpawnFileAction::Inherit { fd: x[1] as i32 }
+                }
+            };
+            state.libsys.spawn_file_actions
+                .get_mut(&handle).unwrap().push(action);
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWN_FILE_ACTIONS_ADDOPEN => {
+            // addopen(actions, fd, path,
+            // oflag, mode): record an
+            // open onto fd in the child.
+            // EINVAL for no live list, a
+            // negative fd or a
+            // NULL/empty path; the path
+            // and flags are recorded
+            // exactly, existence is the
+            // spawn's to judge (ENOSYS).
+            let path = read_cstr_lossy(core, x[2]);
+            let mut state = cell.borrow_mut();
+            let Some(handle) = spawn_handle(core, x[0])
+                .filter(|h| state.libsys
+                    .spawn_file_actions.contains_key(h))
+            else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            if (x[1] as i32) < 0 || path.is_empty() {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            }
+            state.libsys.spawn_file_actions
+                .get_mut(&handle).unwrap()
+                .push(SpawnFileAction::Open {
+                    fd: x[1] as i32, path,
+                    flags: x[3] as i32,
+                    mode: x[4] as i32,
+                });
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWN_FILE_ACTIONS_DESTROY
+        | f::POSIX_SPAWNATTR_DESTROY => {
+            // destroy(actions/attr):
+            // drop the live object, free
+            // its heap handle and NULL
+            // the guest variable, so a
+            // second destroy is EINVAL
+            // rather than a double free.
+            // A pointer naming no live
+            // object is EINVAL.
+            let mut state = cell.borrow_mut();
+            let Some(handle) = spawn_handle(core, x[0])
+            else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            let removed = if index
+                == f::POSIX_SPAWN_FILE_ACTIONS_DESTROY
+            {
+                state.libsys.spawn_file_actions
+                    .remove(&handle).is_some()
+            } else {
+                state.libsys.spawn_attrs
+                    .remove(&handle).is_some()
+            };
+            if !removed {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            }
+            state.libsys.heap_free_block(handle);
+            core.write_u64(x[0], 0);
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWN_FILE_ACTIONS_INIT => {
+            // init(actions): a fresh
+            // empty file-actions list
+            // behind a guest heap
+            // handle written to
+            // *actions. NULL actions is
+            // EINVAL; allocation failure
+            // is ENOMEM, *actions
+            // untouched either way.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            }
+            let handle = state.libsys.heap_alloc(core, 64, 16);
+            if handle == 0 {
+                ret_i64(gate, i64::from(ENOMEM));
+                return Ok(());
+            }
+            state.libsys.spawn_file_actions
+                .insert(handle, Vec::new());
+            core.write_u64(x[0], handle);
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWNATTR_GETARCHPREF_NP
+        | f::POSIX_SPAWNATTR_GETBINPREF_NP => {
+            // getarchpref_np(attr, count,
+            // pref, subpref, ocount) /
+            // getbinpref_np(attr, count,
+            // pref, ocount): copy the
+            // recorded cpu (and subtype)
+            // preference list, at most
+            // count entries, *ocount the
+            // number copied. EINVAL for
+            // no live attr, a NULL
+            // ocount, or a NULL pref/
+            // subpref with count > 0;
+            // *ocount is 0 on failure
+            // when it can be written.
+            let arch = index
+                == f::POSIX_SPAWNATTR_GETARCHPREF_NP;
+            let count = x[1] as usize;
+            let pref = x[2];
+            let subpref = if arch { x[3] } else { 0 };
+            let ocount = if arch { x[4] } else { x[3] };
+            let state = cell.borrow();
+            let attr = spawn_handle(core, x[0])
+                .and_then(|h| state.libsys.spawn_attrs.get(&h));
+            let Some(attr) = attr else {
+                if ocount != 0 { core.write_u64(ocount, 0); }
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            if ocount == 0
+                || (count > 0
+                    && (pref == 0 || (arch && subpref == 0)))
+            {
+                if ocount != 0 { core.write_u64(ocount, 0); }
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            }
+            let copied = count.min(attr.archpref.len());
+            for i in 0..copied {
+                let (cpu, sub) = attr.archpref[i];
+                put_bytes(core, pref + i as u64 * 4,
+                          &cpu.to_le_bytes());
+                if arch {
+                    put_bytes(core, subpref + i as u64 * 4,
+                              &sub.to_le_bytes());
+                }
+            }
+            core.write_u64(ocount, copied as u64);
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWNATTR_GETFLAGS
+        | f::POSIX_SPAWNATTR_GETPGROUP
+        | f::POSIX_SPAWNATTR_GETSCHEDPARAM
+        | f::POSIX_SPAWNATTR_GETSCHEDPOLICY
+        | f::POSIX_SPAWNATTR_GETSIGDEFAULT
+        | f::POSIX_SPAWNATTR_GETSIGMASK => {
+            // The attr getters: each
+            // copies one recorded field
+            // to the out pointer (flags
+            // a short, pgroup/policy/
+            // sched_priority/sigset an
+            // int word; sched_param's
+            // first field is the
+            // priority, as sched_getparam
+            // writes it) and returns 0.
+            // No live attr or a NULL out
+            // pointer is EINVAL with
+            // nothing written.
+            let state = cell.borrow();
+            let attr = spawn_handle(core, x[0])
+                .and_then(|h| state.libsys.spawn_attrs.get(&h));
+            let Some(attr) = attr else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            if x[1] == 0 {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            }
+            match index {
+                f::POSIX_SPAWNATTR_GETFLAGS => {
+                    put_bytes(core, x[1],
+                              &attr.flags.to_le_bytes());
+                }
+                f::POSIX_SPAWNATTR_GETPGROUP => {
+                    put_bytes(core, x[1],
+                              &attr.pgroup.to_le_bytes());
+                }
+                f::POSIX_SPAWNATTR_GETSCHEDPARAM => {
+                    put_bytes(core, x[1], &attr
+                        .sched_priority.to_le_bytes());
+                }
+                f::POSIX_SPAWNATTR_GETSCHEDPOLICY => {
+                    put_bytes(core, x[1], &attr
+                        .sched_policy.to_le_bytes());
+                }
+                f::POSIX_SPAWNATTR_GETSIGDEFAULT => {
+                    put_bytes(core, x[1],
+                              &attr.sigdefault.to_le_bytes());
+                }
+                _ => {
+                    put_bytes(core, x[1],
+                              &attr.sigmask.to_le_bytes());
+                }
+            }
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWNATTR_INIT => {
+            // init(attr): a fresh attr
+            // at the guest-model
+            // defaults behind a guest
+            // heap handle written to
+            // *attr. NULL attr is
+            // EINVAL, allocation
+            // failure ENOMEM, *attr
+            // untouched either way.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            }
+            let handle = state.libsys.heap_alloc(core, 64, 16);
+            if handle == 0 {
+                ret_i64(gate, i64::from(ENOMEM));
+                return Ok(());
+            }
+            state.libsys.spawn_attrs
+                .insert(handle, SpawnAttr::default());
+            core.write_u64(x[0], handle);
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWNATTR_SET_CSM_NP => {
+            // set_csm_np(attr, flags):
+            // CPU security mitigation
+            // for the child, ALL (1),
+            // NOSMT (2) and/or TECS (4).
+            // Recorded on the attr;
+            // spawn answers ENOSYS so
+            // no mitigation is applied
+            // to any process, stated.
+            // Unknown bits or no live
+            // attr is EINVAL, unchanged.
+            let mut state = cell.borrow_mut();
+            let flags = x[1] as u32;
+            let Some(attr) = spawn_handle(core, x[0])
+                .and_then(|h| state.libsys
+                    .spawn_attrs.get_mut(&h))
+            else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            if flags & !0x7 != 0 {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            }
+            attr.csm_flags = flags;
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWNATTR_SETARCHPREF_NP
+        | f::POSIX_SPAWNATTR_SETBINPREF_NP => {
+            // setarchpref_np(attr, count,
+            // pref, subpref, ocount) /
+            // setbinpref_np(attr, count,
+            // pref, ocount): record the
+            // cpu preference list in
+            // order, *ocount the number
+            // recorded. The two lists
+            // are one preference: a
+            // binpref entry is an
+            // archpref entry with
+            // CPU_SUBTYPE_ANY (-1), and
+            // each setter rewrites both
+            // views. At most 64 entries
+            // are recorded, stated;
+            // EINVAL for no live attr, a
+            // NULL ocount, or a NULL
+            // pref/subpref with
+            // count > 0, *ocount 0 on
+            // failure when writable.
+            let arch = index
+                == f::POSIX_SPAWNATTR_SETARCHPREF_NP;
+            let count = (x[1] as usize).min(64);
+            let pref = x[2];
+            let subpref = if arch { x[3] } else { 0 };
+            let ocount = if arch { x[4] } else { x[3] };
+            let mut entries = Vec::new();
+            if x[1] > 0 && pref != 0
+                && (!arch || subpref != 0)
+            {
+                for i in 0..count {
+                    let cpu = i32::from_le_bytes(
+                        guest_bytes(core, pref + i as u64 * 4, 4)
+                            .try_into().unwrap_or([0; 4]));
+                    let sub = if arch {
+                        i32::from_le_bytes(guest_bytes(
+                            core, subpref + i as u64 * 4, 4)
+                            .try_into().unwrap_or([0; 4]))
+                    } else { -1 };
+                    entries.push((cpu, sub));
+                }
+            }
+            let mut state = cell.borrow_mut();
+            let Some(attr) = spawn_handle(core, x[0])
+                .and_then(|h| state.libsys
+                    .spawn_attrs.get_mut(&h))
+            else {
+                if ocount != 0 { core.write_u64(ocount, 0); }
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            if ocount == 0
+                || (x[1] > 0
+                    && (pref == 0 || (arch && subpref == 0)))
+            {
+                if ocount != 0 { core.write_u64(ocount, 0); }
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            }
+            attr.binpref =
+                entries.iter().map(|(cpu, _)| *cpu).collect();
+            attr.archpref = entries;
+            core.write_u64(ocount, count as u64);
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWNATTR_SETAUDITSESSIONPORT_NP => {
+            // setauditsessionport_np(attr,
+            // port): the audit session
+            // the child joins. The port
+            // is recorded on the attr;
+            // no audit session is
+            // resolved and spawn answers
+            // ENOSYS, stated. No live
+            // attr is EINVAL.
+            let mut state = cell.borrow_mut();
+            let Some(attr) = spawn_handle(core, x[0])
+                .and_then(|h| state.libsys
+                    .spawn_attrs.get_mut(&h))
+            else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            attr.audit_session_port = x[1] as u32;
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP => {
+            // setexceptionports_np(attr,
+            // mask, port, behavior,
+            // flavor): exception ports
+            // for the child, one entry
+            // per mask, a repeat mask
+            // replacing its entry.
+            // Recorded only; spawn
+            // answers ENOSYS so no port
+            // is installed anywhere,
+            // stated. A zero mask or no
+            // live attr is EINVAL.
+            let mut state = cell.borrow_mut();
+            let Some(attr) = spawn_handle(core, x[0])
+                .and_then(|h| state.libsys
+                    .spawn_attrs.get_mut(&h))
+            else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            if x[1] as u32 == 0 {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            }
+            let entry = (x[1] as u32, x[2] as u32,
+                         x[3] as i32, x[4] as i32);
+            match attr.exception_ports.iter_mut()
+                .find(|e| e.0 == entry.0)
+            {
+                Some(slot) => *slot = entry,
+                None => attr.exception_ports.push(entry),
+            }
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWNATTR_SETFLAGS => {
+            // setflags(attr, flags): the
+            // Darwin spawn flags RESETIDS
+            // 1, SETPGROUP 2, SETSIGDEF
+            // 4, SETSIGMASK 8, SETEXEC
+            // 0x40, START_SUSPENDED 0x80,
+            // SETSID 0x400 and
+            // CLOEXEC_DEFAULT 0x4000.
+            // The POSIX sched bits 0x10/
+            // 0x20 are not supported on
+            // Darwin and, like any other
+            // unknown bit, are EINVAL
+            // with the flags unchanged.
+            // No live attr is EINVAL.
+            let mut state = cell.borrow_mut();
+            let flags = x[1] as u16;
+            const KNOWN: u16 = 0x0001 | 0x0002 | 0x0004
+                | 0x0008 | 0x0040 | 0x0080 | 0x0400 | 0x4000;
+            let Some(attr) = spawn_handle(core, x[0])
+                .and_then(|h| state.libsys
+                    .spawn_attrs.get_mut(&h))
+            else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            if flags & !KNOWN != 0 {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            }
+            attr.flags = flags;
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWNATTR_SETNOSMT_NP => {
+            // setnosmt_np(attr): the
+            // child runs with no SMT,
+            // exactly set_csm_np with
+            // CSM_NOSMT (2) ORed in.
+            // Recorded only; spawn
+            // answers ENOSYS, stated.
+            // No live attr is EINVAL.
+            let mut state = cell.borrow_mut();
+            let Some(attr) = spawn_handle(core, x[0])
+                .and_then(|h| state.libsys
+                    .spawn_attrs.get_mut(&h))
+            else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            attr.csm_flags |= 0x2;
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWNATTR_SETPGROUP => {
+            // setpgroup(attr, pgroup):
+            // the child's process group
+            // under SETPGROUP, 0 meaning
+            // the child's own pid. A
+            // negative pgroup or no live
+            // attr is EINVAL, unchanged.
+            let mut state = cell.borrow_mut();
+            let Some(attr) = spawn_handle(core, x[0])
+                .and_then(|h| state.libsys
+                    .spawn_attrs.get_mut(&h))
+            else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            if (x[1] as i32) < 0 {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            }
+            attr.pgroup = x[1] as i32;
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWNATTR_SETSCHEDPARAM => {
+            // setschedparam(attr, param):
+            // sched_priority, the first
+            // sched_param word, in the
+            // guest sched range 15..=47
+            // sched_setparam enforces.
+            // A NULL param, an
+            // out-of-range priority or
+            // no live attr is EINVAL,
+            // unchanged.
+            let prio = if x[1] == 0 {
+                None
+            } else {
+                Some(i32::from_le_bytes(
+                    guest_bytes(core, x[1], 4)
+                        .try_into().unwrap_or([0; 4])))
+            };
+            let mut state = cell.borrow_mut();
+            let Some(attr) = spawn_handle(core, x[0])
+                .and_then(|h| state.libsys
+                    .spawn_attrs.get_mut(&h))
+            else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            match prio {
+                Some(p) if (15..=47).contains(&p) => {
+                    attr.sched_priority = p;
+                    ret(gate, 0);
+                }
+                _ => ret_i64(gate, i64::from(EINVAL)),
+            }
+        }
+        f::POSIX_SPAWNATTR_SETSCHEDPOLICY => {
+            // setschedpolicy(attr,
+            // policy): SCHED_OTHER (1),
+            // SCHED_RR (2) or SCHED_FIFO
+            // (4), the guest sched
+            // policies. Recording a
+            // realtime policy needs no
+            // privilege; applying it is
+            // the spawn's, and spawn
+            // answers ENOSYS, stated.
+            // Anything else, or no live
+            // attr, is EINVAL.
+            let mut state = cell.borrow_mut();
+            let Some(attr) = spawn_handle(core, x[0])
+                .and_then(|h| state.libsys
+                    .spawn_attrs.get_mut(&h))
+            else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            if ![1, 2, 4].contains(&(x[1] as i32)) {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            }
+            attr.sched_policy = x[1] as i32;
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWNATTR_SETSIGDEFAULT => {
+            // setsigdefault(attr, set):
+            // the signals reset to their
+            // default disposition in the
+            // child under SETSIGDEF, one
+            // Darwin sigset_t word. A
+            // NULL set or no live attr
+            // is EINVAL, unchanged.
+            let set = if x[1] == 0 {
+                None
+            } else {
+                Some(u32::from_le_bytes(
+                    guest_bytes(core, x[1], 4)
+                        .try_into().unwrap_or([0; 4])))
+            };
+            let mut state = cell.borrow_mut();
+            let Some(attr) = spawn_handle(core, x[0])
+                .and_then(|h| state.libsys
+                    .spawn_attrs.get_mut(&h))
+            else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            match set {
+                Some(set) => {
+                    attr.sigdefault = set;
+                    ret(gate, 0);
+                }
+                None => ret_i64(gate, i64::from(EINVAL)),
+            }
+        }
+        f::POSIX_SPAWNATTR_SETSIGMASK => {
+            // setsigmask(attr, set): the
+            // signal mask the child
+            // starts with under
+            // SETSIGMASK, one Darwin
+            // sigset_t word, read back
+            // by getsigmask. A NULL set
+            // or no live attr is EINVAL,
+            // unchanged.
+            let set = if x[1] == 0 {
+                None
+            } else {
+                Some(u32::from_le_bytes(
+                    guest_bytes(core, x[1], 4)
+                        .try_into().unwrap_or([0; 4])))
+            };
+            let mut state = cell.borrow_mut();
+            let Some(attr) = spawn_handle(core, x[0])
+                .and_then(|h| state.libsys
+                    .spawn_attrs.get_mut(&h))
+            else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            match set {
+                Some(set) => {
+                    attr.sigmask = set;
+                    ret(gate, 0);
+                }
+                None => ret_i64(gate, i64::from(EINVAL)),
+            }
+        }
+        f::POSIX_SPAWNATTR_SETSPECIALPORT_NP => {
+            // setspecialport_np(attr,
+            // port, which): a special
+            // port for the child under
+            // the given which id, one
+            // entry per id, a repeat id
+            // replacing its entry (port
+            // 0 clears it). Recorded
+            // only; spawn answers ENOSYS
+            // so no port is installed
+            // anywhere, stated. A
+            // negative which or no live
+            // attr is EINVAL, unchanged.
+            let mut state = cell.borrow_mut();
+            let Some(attr) = spawn_handle(core, x[0])
+                .and_then(|h| state.libsys
+                    .spawn_attrs.get_mut(&h))
+            else {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            };
+            if (x[2] as i32) < 0 {
+                ret_i64(gate, i64::from(EINVAL));
+                return Ok(());
+            }
+            let entry = (x[2] as i32, x[1] as u32);
+            match attr.special_ports.iter_mut()
+                .find(|e| e.0 == entry.0)
+            {
+                Some(slot) => *slot = entry,
+                None => attr.special_ports.push(entry),
+            }
+            ret(gate, 0);
+        }
+        f::POSIX_SPAWNP => {
+            // posix_spawnp(pid, file,
+            // file_actions, attr, argv,
+            // envp): posix_spawn with a
+            // PATH search for file. The
+            // guest is one process with
+            // no child creation, so a
+            // well-formed call returns
+            // ENOSYS as the error
+            // number itself, *pid
+            // untouched, no PATH search
+            // and no file action
+            // applied, stated, never a
+            // faked child pid. A NULL/
+            // empty file, or a
+            // file_actions/attr pointer
+            // naming no live object, is
+            // EINVAL first.
+            let path = read_cstr_lossy(core, x[1]);
+            let state = cell.borrow();
+            let actions_ok = x[2] == 0
+                || spawn_handle(core, x[2])
+                    .is_some_and(|h| state.libsys
+                        .spawn_file_actions.contains_key(&h));
+            let attr_ok = x[3] == 0
+                || spawn_handle(core, x[3])
+                    .is_some_and(|h| state.libsys
+                        .spawn_attrs.contains_key(&h));
+            if path.is_empty() || !actions_ok || !attr_ok {
+                ret_i64(gate, i64::from(EINVAL));
+            } else {
+                ret_i64(gate, i64::from(ENOSYS));
+            }
+        }
+        f::POWL => {
+            // powl(x, y): long double
+            // power. On arm64 Darwin
+            // long double is the 64-bit
+            // double, so this is pow
+            // over the v registers,
+            // exactly as the math
+            // dispatch computes it.
+            ret_f64(gate,
+                arg_f64(gate, 0).powf(arg_f64(gate, 1)));
+        }
+        f::PROCESSOR_CONTROL | f::PROCESSOR_EXIT => {
+            // processor_control(processor,
+            // cmd, count) /
+            // processor_exit(processor):
+            // drive a processor with a
+            // command array, or take it
+            // offline. The guest model
+            // processors from
+            // host_processors cannot be
+            // controlled or exited, so a
+            // handed-out processor port
+            // answers
+            // KERN_NOT_SUPPORTED (46),
+            // stated, never a faked
+            // success. A port never
+            // handed out, or (control) a
+            // NULL cmd with count > 0,
+            // is KERN_INVALID_ARGUMENT
+            // (4).
+            let port = x[0] as u32;
+            let known = port != 0 && cell.borrow().libsys
+                .processor_ports.contains(&port);
+            let kr: u32 = if !known
+                || (index == f::PROCESSOR_CONTROL
+                    && x[1] == 0 && x[2] as u32 != 0)
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::PROCESSOR_SET_CREATE => {
+            // processor_set_create(
+            // host_priv, &new_set,
+            // &new_set_name): make a
+            // second processor set. The
+            // guest model has the one
+            // set (pset0) every other
+            // processor-set call
+            // recognizes, and no empty
+            // second set to hand out,
+            // so a well-formed call on
+            // the host port answers
+            // KERN_NOT_SUPPORTED (46),
+            // stated, both outs
+            // untouched, never the
+            // default set passed off as
+            // a new one. A NULL out is
+            // KERN_INVALID_ARGUMENT (4),
+            // a non-host port
+            // KERN_INVALID_HOST (22),
+            // the processor_set_default
+            // order.
+            let kr: u32 = if x[1] == 0 || x[2] == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if x[0] as u32
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                46 // KERN_NOT_SUPPORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::PROCESSOR_SET_DESTROY
+        | f::PROCESSOR_SET_POLICY_CONTROL
+        | f::PROCESSOR_SET_STACK_USAGE
+        | f::PROCESSOR_SET_STATISTICS => {
+            // destroy(pset);
+            // policy_control(pset,
+            // flavor, policy_info,
+            // count, change);
+            // stack_usage(pset, &ltotal,
+            // &space, &resident,
+            // &maxusage, &maxstack);
+            // statistics(pset_name,
+            // flavor, info_out, &count).
+            // The one guest set cannot
+            // be destroyed under the
+            // running guest, has no
+            // policy-default state past
+            // the enable/disable/
+            // max_priority calls
+            // already wired, and no
+            // kernel-stack or load
+            // accounting to report (the
+            // processor_set_info
+            // BASIC_INFO rule), so a
+            // handed-out set port
+            // answers
+            // KERN_NOT_SUPPORTED (46),
+            // stated, every out
+            // untouched, never faked
+            // numbers. A port never
+            // handed out, a NULL out,
+            // or (policy_control) a
+            // NULL policy_info / zero
+            // count is
+            // KERN_INVALID_ARGUMENT (4).
+            let name = x[0] as u32;
+            let known = name != 0 && name
+                == cell.borrow().libsys.processor_set_port;
+            let bad = !known || match index {
+                f::PROCESSOR_SET_POLICY_CONTROL =>
+                    x[2] == 0 || x[3] as u32 == 0,
+                f::PROCESSOR_SET_STACK_USAGE =>
+                    x[1] == 0 || x[2] == 0 || x[3] == 0
+                        || x[4] == 0 || x[5] == 0,
+                f::PROCESSOR_SET_STATISTICS =>
+                    x[2] == 0 || x[3] == 0,
+                _ => false,
+            };
+            ret(gate, u64::from(if bad { 4u32 } else { 46 }));
+        }
+        f::PROCESSOR_SET_TASKS_WITH_FLAVOR => {
+            // processor_set_tasks_with_
+            // flavor(pset, flavor,
+            // &task_list, &count): the
+            // processor_set_tasks list
+            // at a task flavor
+            // (TASK_FLAVOR_CONTROL 0 /
+            // READ 1 / INSPECT 2 / NAME
+            // 3, mach/task.h). The one
+            // guest task is its own
+            // task at every flavor, so
+            // the same one-port array
+            // (fresh send reference,
+            // vm_deallocate-able) is
+            // the honest list. A port
+            // never handed out, a
+            // flavor past NAME, or a
+            // NULL out is
+            // KERN_INVALID_ARGUMENT (4).
+            let (name, flavor, arrayp, countp) =
+                (x[0] as u32, x[1] as u32, x[2], x[3]);
+            let known = name != 0 && name
+                == cell.borrow().libsys.processor_set_port;
+            let kr: u32 = if arrayp == 0 || countp == 0
+                || !known || flavor > 3
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else {
+                let member =
+                    darwin_kernel::mach_ipc::TASK_SELF_PORT;
+                let array = {
+                    let mut state = cell.borrow_mut();
+                    let array = state.libsys
+                        .heap_alloc(core, 4, 16384);
+                    if array != 0 {
+                        let _ = state.libsys.mach_ipc
+                            .mod_refs(member, 0, 1);
+                    }
+                    array
+                };
+                if array == 0 {
+                    6 // KERN_RESOURCE_SHORTAGE
+                } else {
+                    put_bytes(core, array,
+                              &member.to_le_bytes());
+                    put_bytes(core, arrayp,
+                              &array.to_le_bytes());
+                    put_bytes(core, countp,
+                              &1u32.to_le_bytes());
+                    0
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::PROCESSOR_START => {
+            // processor_start(processor):
+            // bring a processor online.
+            // The guest model processors
+            // from host_processors are
+            // already running and cannot
+            // be controlled, exited, or
+            // restarted (the
+            // processor_control/exit
+            // rule), so a handed-out
+            // processor port answers
+            // KERN_NOT_SUPPORTED (46),
+            // stated, never a faked
+            // success. A port never
+            // handed out is
+            // KERN_INVALID_ARGUMENT (4).
+            let port = x[0] as u32;
+            let known = port != 0 && cell.borrow().libsys
+                .processor_ports.contains(&port);
+            ret(gate, u64::from(if known { 46u32 } else { 4 }));
+        }
+        f::PROFIL => {
+            // profil(buf, bufsiz, offset,
+            // scale): PC-sampling
+            // profiling into buf. The
+            // guest has no sampling
+            // profiler, so enabling
+            // (scale != 0) is -1/ENOSYS,
+            // stated, buf untouched,
+            // never faked samples; a
+            // NULL buf or zero bufsiz on
+            // an enable is -1/EINVAL
+            // first. Disabling (scale 0)
+            // is the truthful no-op: no
+            // profiling is running, so
+            // it succeeds with 0.
+            if x[3] as u32 == 0 {
+                ret(gate, 0);
+            } else {
+                let errno = if x[0] == 0 || x[1] == 0 {
+                    EINVAL
+                } else {
+                    ENOSYS
+                };
+                let mut state = cell.borrow_mut();
+                fail(core, &mut state, gate, errno);
+            }
+        }
+        f::PROPERTY_COPY_ATTRIBUTE_LIST
+        | f::PROPERTY_COPY_ATTRIBUTE_VALUE
+        | f::PROPERTY_GET_ATTRIBUTES
+        | f::PROPERTY_GET_NAME => {
+            // property_getName(property) /
+            // property_getAttributes
+            // (property) /
+            // property_copyAttributeValue
+            // (property, attributeName) /
+            // property_copyAttributeList
+            // (property, &outCount): read
+            // the objc_property_t the
+            // guest holds, property_t
+            // { const char *name; const
+            // char *attributes; } (the
+            // method_getName offset-0
+            // rule). getName/getAttributes
+            // return those pointers
+            // themselves. The attribute
+            // string is comma-separated
+            // single-letter names with
+            // the rest as value
+            // (T@"NSString",C,N,V_name);
+            // commas inside quotes or
+            // {}[]() nesting are part of
+            // the value, not separators.
+            // copyAttributeValue returns a
+            // heap copy of the value
+            // (empty for a valueless
+            // attribute like N), NULL
+            // when the name is absent.
+            // copyAttributeList returns
+            // one heap block: the
+            // {name, value} pointer array
+            // then its strings, so the
+            // caller's single free()
+            // releases all of it, and
+            // *outCount when given. A
+            // NULL/unreadable property or
+            // an empty name is NULL for
+            // all four, outCount
+            // untouched, never an
+            // invented name or attribute.
+            let raw = guest_bytes(core, x[0], 16);
+            let (namep, attrp) = if raw.len() == 16 {
+                (u64::from_le_bytes(
+                     raw[0..8].try_into().unwrap()),
+                 u64::from_le_bytes(
+                     raw[8..16].try_into().unwrap()))
+            } else {
+                (0, 0)
+            };
+            let name = read_cstr_lossy(core, namep);
+            let attrs = read_cstr_lossy(core, attrp);
+            let mut parsed: Vec<(String, String)> =
+                Vec::new();
+            if !name.is_empty() && !attrs.is_empty() {
+                let mut parts: Vec<String> = Vec::new();
+                let mut cur = String::new();
+                let mut depth = 0i32;
+                let mut quoted = false;
+                for ch in attrs.chars() {
+                    match ch {
+                        '"' => {
+                            quoted = !quoted;
+                            cur.push(ch);
+                        }
+                        '{' | '[' | '(' if !quoted => {
+                            depth += 1;
+                            cur.push(ch);
+                        }
+                        '}' | ']' | ')' if !quoted => {
+                            depth -= 1;
+                            cur.push(ch);
+                        }
+                        ',' if !quoted && depth == 0 => {
+                            parts.push(core::mem::take(
+                                &mut cur));
+                        }
+                        _ => cur.push(ch),
+                    }
+                }
+                parts.push(cur);
+                if depth == 0 && !quoted
+                    && parts.iter().all(|p| !p.is_empty())
+                {
+                    parsed = parts.iter().map(|p| {
+                        let mut chars = p.chars();
+                        let key = chars.next().unwrap()
+                            .to_string();
+                        (key, chars.collect())
+                    }).collect();
+                }
+            }
+            let result: u64 = match index {
+                f::PROPERTY_GET_NAME => {
+                    if name.is_empty() { 0 } else { namep }
+                }
+                f::PROPERTY_GET_ATTRIBUTES => {
+                    if name.is_empty() { 0 } else { attrp }
+                }
+                f::PROPERTY_COPY_ATTRIBUTE_VALUE => {
+                    let want = read_cstr_lossy(core, x[1]);
+                    match parsed.iter()
+                        .find(|(key, _)| *key == want)
+                    {
+                        None => 0,
+                        Some((_, value)) => {
+                            let addr = cell.borrow_mut()
+                                .libsys.heap_alloc(
+                                    core,
+                                    value.len() as u64 + 1,
+                                    8);
+                            if addr != 0 {
+                                put_bytes(core, addr,
+                                          value.as_bytes());
+                                put_bytes(
+                                    core,
+                                    addr + value.len() as u64,
+                                    &[0]);
+                            }
+                            addr
+                        }
+                    }
+                }
+                _ => {
+                    // copyAttributeList
+                    if parsed.is_empty() {
+                        0
+                    } else {
+                        let strings: u64 = parsed.iter()
+                            .map(|(key, value)| {
+                                key.len() as u64 + 1
+                                    + value.len() as u64 + 1
+                            }).sum();
+                        let block = cell.borrow_mut()
+                            .libsys.heap_alloc(
+                                core,
+                                16 * parsed.len() as u64
+                                    + strings,
+                                16);
+                        if block == 0 {
+                            0
+                        } else {
+                            let mut at = block
+                                + 16 * parsed.len() as u64;
+                            for (i, (key, value))
+                                in parsed.iter().enumerate()
+                            {
+                                let entry = block
+                                    + 16 * i as u64;
+                                put_bytes(core, entry,
+                                          &at.to_le_bytes());
+                                put_bytes(core, at,
+                                          key.as_bytes());
+                                put_bytes(core,
+                                    at + key.len() as u64,
+                                    &[0]);
+                                at += key.len() as u64 + 1;
+                                put_bytes(core, entry + 8,
+                                          &at.to_le_bytes());
+                                put_bytes(core, at,
+                                          value.as_bytes());
+                                put_bytes(core,
+                                    at + value.len() as u64,
+                                    &[0]);
+                                at += value.len() as u64 + 1;
+                            }
+                            if x[1] != 0 {
+                                put_bytes(
+                                    core, x[1],
+                                    &(parsed.len() as u32)
+                                        .to_le_bytes());
+                            }
+                            block
+                        }
+                    }
+                }
+            };
+            ret(gate, result);
+        }
+        f::PROTOCOL_ADD_PROPERTY => {
+            // protocol_addProperty(proto,
+            // name, attributes, count,
+            // isRequired, isInstance): each
+            // attribute is {name, value};
+            // the stored attribute string
+            // joins name+value pairs with
+            // commas (T@"NSString",C,N,
+            // V_title), the form
+            // property_getAttributes reads
+            // back. An unknown protocol,
+            // empty name, an unreadable
+            // attribute array, or an empty
+            // attribute name records
+            // nothing. Void return.
+            let name = read_cstr_lossy(core, x[1]);
+            let count = x[3] as u32 as usize;
+            let raw = if count == 0 {
+                Vec::new()
+            } else if count <= 64 {
+                guest_bytes(core, x[2], count * 16)
+            } else {
+                Vec::new()
+            };
+            if !name.is_empty()
+                && (count == 0 || raw.len() == count * 16)
+            {
+                let mut parts: Vec<String> = Vec::new();
+                let mut valid = true;
+                for i in 0..count {
+                    let at = i * 16;
+                    let keyp = u64::from_le_bytes(
+                        raw[at..at + 8]
+                            .try_into().unwrap());
+                    let valp = u64::from_le_bytes(
+                        raw[at + 8..at + 16]
+                            .try_into().unwrap());
+                    let key =
+                        read_cstr_lossy(core, keyp);
+                    if key.is_empty() {
+                        valid = false;
+                        break;
+                    }
+                    let value =
+                        read_cstr_lossy(core, valp);
+                    parts.push(format!("{key}{value}"));
+                }
+                if valid {
+                    core.protocol_add_property(
+                        x[0], &name,
+                        &parts.join(","),
+                        x[4] != 0, x[5] != 0);
+                }
+            }
+            ret(gate, 0);
+        }
+        f::PROTOCOL_COPY_METHOD_DESCRIPTION_LIST => {
+            // protocol_copyMethodDescription
+            // List(proto, isRequired,
+            // isInstance, &outCount): own
+            // method descriptions added
+            // through
+            // protocol_addMethodDescription,
+            // one heap block of {SEL,
+            // types} entries then the type
+            // strings, so the caller's
+            // single free() releases all.
+            // A known protocol with none
+            // matching is NULL with
+            // *outCount 0; an unknown/NULL
+            // protocol is NULL with
+            // outCount untouched.
+            // Guest-image protocol method
+            // lists are not parsed (stated
+            // limit, as addProperty).
+            match core.protocol_method_descs_of(
+                x[0], x[1] != 0, x[2] != 0)
+            {
+                None => ret(gate, 0),
+                Some(list) => {
+                    if x[3] != 0 {
+                        put_bytes(core, x[3],
+                            &(list.len() as u32)
+                                .to_le_bytes());
+                    }
+                    if list.is_empty() {
+                        ret(gate, 0);
+                    } else {
+                        let strings: u64 = list
+                            .iter()
+                            .map(|(_, t)| {
+                                t.len() as u64 + 1
+                            }).sum();
+                        let block = cell.borrow_mut()
+                            .libsys.heap_alloc(
+                                core,
+                                16 * list.len() as u64
+                                    + strings,
+                                16);
+                        if block == 0 {
+                            ret(gate, 0);
+                        } else {
+                            let mut at = block
+                                + 16 * list.len() as u64;
+                            for (i, (sel, types))
+                                in list.iter()
+                                    .enumerate()
+                            {
+                                let entry = block
+                                    + 16 * i as u64;
+                                let sel_addr = core
+                                    .intern_selector(sel);
+                                put_bytes(
+                                    core, entry,
+                                    &sel_addr
+                                        .to_le_bytes());
+                                put_bytes(
+                                    core, entry + 8,
+                                    &at.to_le_bytes());
+                                put_bytes(core, at,
+                                    types.as_bytes());
+                                put_bytes(
+                                    core,
+                                    at + types.len()
+                                        as u64,
+                                    &[0]);
+                                at += types.len() as u64
+                                    + 1;
+                            }
+                            ret(gate, block);
+                        }
+                    }
+                }
+            }
+        }
+        f::PROTOCOL_COPY_PROPERTY_LIST
+        | f::PROTOCOL_COPY_PROPERTY_LIST2 => {
+            // protocol_copyPropertyList
+            // (proto, &outCount) is the
+            // required instance list;
+            // protocol_copyPropertyList2
+            // (proto, &outCount,
+            // isRequired, isInstance)
+            // filters exactly. Own
+            // properties added through
+            // protocol_addProperty only,
+            // not inherited. The array is
+            // one heap block for free();
+            // each objc_property_t
+            // {name, attributes} and its
+            // strings are arena-backed
+            // runtime handles. Known but
+            // empty is NULL with *outCount
+            // 0; unknown/NULL is NULL with
+            // outCount untouched.
+            let (required, instance) =
+                if index
+                    == f::PROTOCOL_COPY_PROPERTY_LIST
+                {
+                    (true, true)
+                } else {
+                    (x[2] != 0, x[3] != 0)
+                };
+            match core.protocol_properties_of(
+                x[0], required, instance)
+            {
+                None => ret(gate, 0),
+                Some(list) => {
+                    if x[1] != 0 {
+                        put_bytes(core, x[1],
+                            &(list.len() as u32)
+                                .to_le_bytes());
+                    }
+                    if list.is_empty() {
+                        ret(gate, 0);
+                    } else {
+                        let mut handles: Vec<u64> =
+                            Vec::new();
+                        for (name, attrs) in &list {
+                            let namep = core
+                                .data_alloc(
+                                    name.len() + 1, 1);
+                            put_bytes(core, namep,
+                                name.as_bytes());
+                            put_bytes(
+                                core,
+                                namep + name.len()
+                                    as u64,
+                                &[0]);
+                            let attrp = core
+                                .data_alloc(
+                                    attrs.len() + 1, 1);
+                            put_bytes(core, attrp,
+                                attrs.as_bytes());
+                            put_bytes(
+                                core,
+                                attrp + attrs.len()
+                                    as u64,
+                                &[0]);
+                            let prop = core
+                                .data_alloc(16, 8);
+                            core.write_u64(prop, namep);
+                            core.write_u64(
+                                prop + 8, attrp);
+                            handles.push(prop);
+                        }
+                        let block = cell.borrow_mut()
+                            .libsys.heap_alloc(
+                                core,
+                                8 * handles.len() as u64,
+                                16);
+                        if block == 0 {
+                            ret(gate, 0);
+                        } else {
+                            for (i, handle)
+                                in handles.iter()
+                                    .enumerate()
+                            {
+                                put_bytes(
+                                    core,
+                                    block
+                                        + 8 * i as u64,
+                                    &handle
+                                        .to_le_bytes());
+                            }
+                            ret(gate, block);
+                        }
+                    }
+                }
+            }
+        }
+        f::PROTOCOL_COPY_PROTOCOL_LIST => {
+            // protocol_copyProtocolList
+            // (proto, &outCount): adopted
+            // protocols in adoption order,
+            // NULL-terminated heap array
+            // for free(). Known but none
+            // adopted is NULL with
+            // *outCount 0; unknown/NULL is
+            // NULL with outCount
+            // untouched.
+            match core.protocol_parent_addrs(x[0]) {
+                None => ret(gate, 0),
+                Some(list) => {
+                    if x[1] != 0 {
+                        put_bytes(core, x[1],
+                            &(list.len() as u32)
+                                .to_le_bytes());
+                    }
+                    if list.is_empty() {
+                        ret(gate, 0);
+                    } else {
+                        let block = cell.borrow_mut()
+                            .libsys.heap_alloc(
+                                core,
+                                8 * (list.len() as u64
+                                    + 1),
+                                16);
+                        if block == 0 {
+                            ret(gate, 0);
+                        } else {
+                            for (i, addr)
+                                in list.iter()
+                                    .enumerate()
+                            {
+                                put_bytes(
+                                    core,
+                                    block
+                                        + 8 * i as u64,
+                                    &addr.to_le_bytes());
+                            }
+                            put_bytes(
+                                core,
+                                block
+                                    + 8 * list.len()
+                                        as u64,
+                                &0u64.to_le_bytes());
+                            ret(gate, block);
+                        }
+                    }
+                }
+            }
+        }
+        f::PROTOCOL_GET_METHOD_DESCRIPTION => {
+            // protocol_getMethodDescription
+            // (proto, sel, isRequired,
+            // isInstance) returns struct
+            // objc_method_description
+            // {SEL name; char *types} in
+            // x0/x1. Own records first,
+            // then adopted protocols. No
+            // match (including unknown
+            // protocol or selector) is
+            // {NULL, NULL}, never an
+            // invented encoding.
+            let found = core
+                .selector_name_of(x[1])
+                .and_then(|sel| {
+                    core.protocol_method_desc_types(
+                        x[0], &sel,
+                        x[2] != 0, x[3] != 0)
+                        .map(|types| (sel, types))
+                });
+            match found {
+                Some((sel, types)) => {
+                    let sel_addr =
+                        core.intern_selector(&sel);
+                    let typesp = core.data_alloc(
+                        types.len() + 1, 1);
+                    put_bytes(core, typesp,
+                        types.as_bytes());
+                    put_bytes(
+                        core,
+                        typesp + types.len() as u64,
+                        &[0]);
+                    gate.x[1] = typesp;
+                    ret(gate, sel_addr);
+                }
+                None => {
+                    gate.x[1] = 0;
+                    ret(gate, 0);
+                }
+            }
+        }
+        f::PROTOCOL_GET_PROPERTY => {
+            // protocol_getProperty(proto,
+            // name, isRequired, isInstance):
+            // own properties added through
+            // protocol_addProperty first,
+            // then adopted protocols. The
+            // objc_property_t {name,
+            // attributes} handle is
+            // arena-backed like
+            // copyPropertyList's. No match
+            // (unknown protocol, empty or
+            // absent name, wrong
+            // required/instance) is NULL,
+            // never an invented property.
+            let name = read_cstr_lossy(core, x[1]);
+            let found = if name.is_empty() {
+                None
+            } else {
+                core.protocol_property_of(
+                    x[0], &name,
+                    x[2] != 0, x[3] != 0)
+            };
+            match found {
+                Some((name, attrs)) => {
+                    let namep = core
+                        .data_alloc(name.len() + 1, 1);
+                    put_bytes(core, namep,
+                        name.as_bytes());
+                    put_bytes(
+                        core,
+                        namep + name.len() as u64,
+                        &[0]);
+                    let attrp = core
+                        .data_alloc(attrs.len() + 1, 1);
+                    put_bytes(core, attrp,
+                        attrs.as_bytes());
+                    put_bytes(
+                        core,
+                        attrp + attrs.len() as u64,
+                        &[0]);
+                    let prop = core.data_alloc(16, 8);
+                    core.write_u64(prop, namep);
+                    core.write_u64(prop + 8, attrp);
+                    ret(gate, prop);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::PROTOCOL_IS_EQUAL => {
+            // protocol_isEqual(proto, other):
+            // identical addresses (both NULL
+            // included, as objc4) or known
+            // protocols sharing a name.
+            let eq = core.protocol_is_equal(x[0], x[1]);
+            ret(gate, u64::from(eq));
+        }
+        f::PSELECT => {
+            // pselect(nfds, readfds,
+            // writefds, errorfds, timeout,
+            // sigmask): readiness snapshot
+            // with select's fd semantics; no
+            // blocking wait and no signal
+            // mask is installed (stated
+            // limit, same as select here).
+            // Negative nfds or an invalid
+            // timespec (negative sec, nsec
+            // outside 0..1e9) is -1/EINVAL
+            // with the sets untouched.
+            let nfds_raw = x[0] as i32;
+            let timeout_bad = if x[4] == 0 {
+                false
+            } else {
+                let sec = core.read_u64(x[4])
+                    .unwrap_or(0) as i64;
+                let nsec = core.read_u64(x[4] + 8)
+                    .unwrap_or(0) as i64;
+                sec < 0 || !(0..1_000_000_000)
+                    .contains(&nsec)
+            };
+            if nfds_raw < 0 || timeout_bad {
+                let mut state = cell.borrow_mut();
+                fail(core, &mut state, gate, EINVAL);
+            } else {
+                let mut state = cell.borrow_mut();
+                let nfds = nfds_raw.clamp(0, 1024);
+                let read_set =
+                    |core: &BridgeCore, ptr: u64|
+                     -> [u8; 128] {
+                        let mut set = [0u8; 128];
+                        if ptr != 0 {
+                            if let Ok(b) =
+                                core.read_bytes(ptr, 128)
+                            {
+                                set.copy_from_slice(&b);
+                            }
+                        }
+                        set
+                    };
+                let in_set =
+                    |set: &[u8; 128], fd: i32| -> bool {
+                        fd >= 0
+                            && (set[(fd / 8) as usize]
+                                >> (fd % 8)) & 1 == 1
+                    };
+                let rset = read_set(core, x[1]);
+                let wset = read_set(core, x[2]);
+                let eset = read_set(core, x[3]);
+                let mut rout = [0u8; 128];
+                let mut wout = [0u8; 128];
+                let mut eout = [0u8; 128];
+                let mut ready = 0i64;
+                for fd in 0..nfds {
+                    if in_set(&rset, fd)
+                        && fd_readable(&state, fd, 0).0
+                    {
+                        rout[(fd / 8) as usize] |=
+                            1 << (fd % 8);
+                        ready += 1;
+                    }
+                    if in_set(&wset, fd)
+                        && fd_writable(&state, fd, 0)
+                    {
+                        wout[(fd / 8) as usize] |=
+                            1 << (fd % 8);
+                        ready += 1;
+                    }
+                    if in_set(&eset, fd)
+                        && fd_exception(&state, fd)
+                    {
+                        eout[(fd / 8) as usize] |=
+                            1 << (fd % 8);
+                        ready += 1;
+                    }
+                }
+                if x[1] != 0 {
+                    put_bytes(core, x[1], &rout);
+                }
+                if x[2] != 0 {
+                    put_bytes(core, x[2], &wout);
+                }
+                if x[3] != 0 {
+                    put_bytes(core, x[3], &eout);
+                }
+                ret_i64(gate, ready);
+            }
+        }
+        f::PTHREAD_ATTR_GETDETACHSTATE
+        | f::PTHREAD_ATTR_GETGUARDSIZE
+        | f::PTHREAD_ATTR_GETINHERITSCHED
+        | f::PTHREAD_ATTR_GETSCHEDPARAM
+        | f::PTHREAD_ATTR_GETSCHEDPOLICY
+        | f::PTHREAD_ATTR_GETSCOPE => {
+            // pthread_attr_get*(attr, out):
+            // the attr is the 64-byte opaque
+            // pthread_attr_t our init zeroes
+            // (PTHREAD_ATTR), so a zero field
+            // is the Darwin default: joinable
+            // (1), one guest page of guard
+            // (16384), inherit sched (1),
+            // SCHED_OTHER (1) at priority 31,
+            // scope system (1). A nonzero
+            // field at its opaque offset
+            // (detach 8, inherit 12, policy
+            // 16, scope 20, priority 24,
+            // guardsize 32) is read back as
+            // stored, so setters that record
+            // there round-trip. NULL attr or
+            // NULL out is EINVAL with out
+            // untouched, as Darwin; no value
+            // is invented past the defaults
+            // the zeroed attr means. An
+            // explicit guardsize of 0 is
+            // indistinguishable from unset in
+            // this representation and reads
+            // as the default page.
+            if x[0] == 0 || x[1] == 0 {
+                ret_i64(gate, i64::from(EINVAL));
+            } else {
+                let field32 = |off: u64| -> i32 {
+                    i32::from_le_bytes(
+                        guest_bytes(core, x[0] + off, 4)
+                            .try_into()
+                            .unwrap_or([0; 4]))
+                };
+                let or_default =
+                    |value: i32, default: i32| -> i32 {
+                        if value == 0 { default }
+                        else { value }
+                    };
+                match index {
+                    f::PTHREAD_ATTR_GETDETACHSTATE => {
+                        let v = or_default(field32(8), 1);
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                    }
+                    f::PTHREAD_ATTR_GETGUARDSIZE => {
+                        let stored = u64::from_le_bytes(
+                            guest_bytes(core, x[0] + 32, 8)
+                                .try_into()
+                                .unwrap_or([0; 8]));
+                        let v = if stored == 0 {
+                            16384
+                        } else {
+                            stored
+                        };
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                    }
+                    f::PTHREAD_ATTR_GETINHERITSCHED => {
+                        let v = or_default(field32(12), 1);
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                    }
+                    f::PTHREAD_ATTR_GETSCHEDPARAM => {
+                        // struct sched_param:
+                        // int priority + reserved.
+                        let v = or_default(field32(24), 31);
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                        put_bytes(core, x[1] + 4,
+                                  &[0u8; 4]);
+                    }
+                    f::PTHREAD_ATTR_GETSCHEDPOLICY => {
+                        let v = or_default(field32(16), 1);
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                    }
+                    _ => {
+                        let v = or_default(field32(20), 1);
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                    }
+                }
+                ret(gate, 0);
+            }
+        }
+        f::PTHREAD_ATTR_GETSTACK
+        | f::PTHREAD_ATTR_GETSTACKADDR
+        | f::PTHREAD_ATTR_GETSTACKSIZE
+        | f::PTHREAD_ATTR_SETSCHEDPARAM
+        | f::PTHREAD_ATTR_SETSCHEDPOLICY
+        | f::PTHREAD_ATTR_SETSCOPE => {
+            // Same 64-byte opaque attr as
+            // the getters above: stackaddr
+            // at 40, stacksize at 48,
+            // policy 16, scope 20,
+            // priority 24. A zeroed init
+            // attr means no user stack
+            // (addr NULL) at the Darwin
+            // default stack size 524288;
+            // stored nonzero fields read
+            // back as stored. The setters
+            // record into the same fields
+            // the getters read, validating
+            // as Darwin: priority in the
+            // guest sched band 15..=47,
+            // policy SCHED_OTHER (1),
+            // SCHED_RR (2) or SCHED_FIFO
+            // (4), scope system (1) only
+            // (process scope 2 is ENOTSUP
+            // on Darwin, never recorded
+            // as if it took effect). NULL
+            // attr, NULL out or NULL param
+            // and any invalid value is
+            // EINVAL with the attr and
+            // outs untouched; validation
+            // runs before any write, so
+            // getstack never half-fills
+            // its two outs.
+            let field64 = |off: u64| -> u64 {
+                u64::from_le_bytes(
+                    guest_bytes(core, x[0] + off, 8)
+                        .try_into()
+                        .unwrap_or([0; 8]))
+            };
+            let stacksize = || -> u64 {
+                let stored = field64(48);
+                if stored == 0 { 524288 }
+                else { stored }
+            };
+            let (stackaddr, stack_size) =
+                if x[0] == 0 {
+                    (0, 524288)
+                } else {
+                    (field64(40), stacksize())
+                };
+            match index {
+                f::PTHREAD_ATTR_GETSTACK => {
+                    if x[0] == 0 || x[1] == 0
+                        || x[2] == 0
+                    {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        put_bytes(core, x[1],
+                            &stackaddr.to_le_bytes());
+                        put_bytes(core, x[2],
+                            &stack_size.to_le_bytes());
+                        ret(gate, 0);
+                    }
+                }
+                f::PTHREAD_ATTR_GETSTACKADDR => {
+                    if x[0] == 0 || x[1] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        put_bytes(core, x[1],
+                            &stackaddr.to_le_bytes());
+                        ret(gate, 0);
+                    }
+                }
+                f::PTHREAD_ATTR_GETSTACKSIZE => {
+                    if x[0] == 0 || x[1] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        put_bytes(core, x[1],
+                            &stack_size.to_le_bytes());
+                        ret(gate, 0);
+                    }
+                }
+                f::PTHREAD_ATTR_SETSCHEDPARAM => {
+                    let prio = if x[1] == 0 {
+                        None
+                    } else {
+                        Some(i32::from_le_bytes(
+                            guest_bytes(core, x[1], 4)
+                                .try_into()
+                                .unwrap_or([0; 4])))
+                    };
+                    match prio {
+                        Some(p) if x[0] != 0
+                            && (15..=47).contains(&p) =>
+                        {
+                            put_bytes(core, x[0] + 24,
+                                      &p.to_le_bytes());
+                            ret(gate, 0);
+                        }
+                        _ => ret_i64(gate,
+                                     i64::from(EINVAL)),
+                    }
+                }
+                f::PTHREAD_ATTR_SETSCHEDPOLICY => {
+                    if x[0] == 0
+                        || ![1, 2, 4]
+                            .contains(&(x[1] as i32))
+                    {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        put_bytes(core, x[0] + 16,
+                            &(x[1] as i32).to_le_bytes());
+                        ret(gate, 0);
+                    }
+                }
+                _ => {
+                    // setscope(attr, scope)
+                    if x[0] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else if x[1] as i32 == 1 {
+                        put_bytes(core, x[0] + 20,
+                            &1i32.to_le_bytes());
+                        ret(gate, 0);
+                    } else if x[1] as i32 == 2 {
+                        ret_i64(gate,
+                                i64::from(ENOTSUP));
+                    } else {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    }
+                }
+            }
+        }
+        f::PTHREAD_ATTR_SETSTACK
+        | f::PTHREAD_ATTR_SETSTACKADDR
+        | f::PTHREAD_CANCEL
+        | f::PTHREAD_COND_SIGNAL_THREAD_NP
+        | f::PTHREAD_COND_TIMEDWAIT_RELATIVE_NP
+        | f::PTHREAD_CONDATTR_GETPSHARED => {
+            // setstack/setstackaddr record
+            // into the same opaque attr
+            // fields getstack reads
+            // (stackaddr 40, stacksize 48),
+            // validating as Darwin: addr
+            // page-aligned (guest page
+            // 16384) and non-NULL, size at
+            // least PTHREAD_STACK_MIN
+            // (16384); anything else is
+            // EINVAL with the attr
+            // untouched, validation before
+            // any write so setstack never
+            // half-records. The guest has
+            // exactly one thread, main (1):
+            // pthread_create answers
+            // EAGAIN, so cancel/signal of
+            // any other thread is ESRCH,
+            // and cancelling main is
+            // ENOTSUP stated plainly --
+            // deferred cancellation has no
+            // cancellation points in this
+            // bridge, so a silent 0 would
+            // fake a pending cancel that
+            // never lands. signal_thread
+            // to main is a real no-op:
+            // nobody is ever blocked on a
+            // cond (cond_wait returns at
+            // once), like signal/broadcast
+            // with no waiters. For the
+            // same reason timedwait_relative
+            // can never be signalled: it
+            // validates the relative
+            // timespec, drops and retakes
+            // the mutex count around a
+            // real sleep of the requested
+            // interval (capped at 10s, the
+            // nanosleep cap), then answers
+            // ETIMEDOUT -- the only outcome
+            // a lone thread can reach, never
+            // a faked signal. condattr is
+            // the 64-byte opaque our init
+            // zeroes, so getpshared reads
+            // the Darwin default
+            // PTHREAD_PROCESS_PRIVATE (1),
+            // or a stored nonzero field at
+            // offset 8 as stored; NULL attr
+            // or out is EINVAL, out
+            // untouched.
+            match index {
+                f::PTHREAD_ATTR_SETSTACK => {
+                    if x[0] == 0 || x[1] == 0
+                        || x[1] % 16384 != 0
+                        || x[2] < 16384
+                    {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        put_bytes(core, x[0] + 40,
+                            &x[1].to_le_bytes());
+                        put_bytes(core, x[0] + 48,
+                            &x[2].to_le_bytes());
+                        ret(gate, 0);
+                    }
+                }
+                f::PTHREAD_ATTR_SETSTACKADDR => {
+                    if x[0] == 0 || x[1] == 0
+                        || x[1] % 16384 != 0
+                    {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        put_bytes(core, x[0] + 40,
+                            &x[1].to_le_bytes());
+                        ret(gate, 0);
+                    }
+                }
+                f::PTHREAD_CANCEL => {
+                    if x[0] == 1 {
+                        ret_i64(gate,
+                                i64::from(ENOTSUP));
+                    } else {
+                        ret_i64(gate,
+                                i64::from(ESRCH));
+                    }
+                }
+                f::PTHREAD_COND_SIGNAL_THREAD_NP => {
+                    if x[0] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else if x[1] == 1 {
+                        ret(gate, 0);
+                    } else {
+                        ret_i64(gate,
+                                i64::from(ESRCH));
+                    }
+                }
+                f::PTHREAD_COND_TIMEDWAIT_RELATIVE_NP => {
+                    let rel = if x[2] == 0 {
+                        None
+                    } else {
+                        let b = guest_bytes(core,
+                                            x[2], 16);
+                        if b.len() == 16 {
+                            Some((
+                                i64::from_le_bytes(
+                                    b[0..8].try_into()
+                                        .unwrap_or([0; 8])),
+                                i64::from_le_bytes(
+                                    b[8..16].try_into()
+                                        .unwrap_or([0; 8])),
+                            ))
+                        } else {
+                            None
+                        }
+                    };
+                    match rel {
+                        Some((sec, nsec))
+                            if x[0] != 0 && x[1] != 0
+                                && sec >= 0
+                                && (0..1_000_000_000)
+                                    .contains(&nsec) =>
+                        {
+                            {
+                                let mut state =
+                                    cell.borrow_mut();
+                                if let Some(c) = state
+                                    .libsys.mutex_counts
+                                    .get_mut(&x[1])
+                                {
+                                    *c = c
+                                        .saturating_sub(1);
+                                }
+                            }
+                            let total = (sec as u64)
+                                .saturating_mul(
+                                    1_000_000_000)
+                                .saturating_add(
+                                    nsec as u64)
+                                .min(10_000_000_000);
+                            std::thread::sleep(
+                                std::time::Duration::
+                                    from_nanos(total));
+                            {
+                                let mut state =
+                                    cell.borrow_mut();
+                                if let Some(c) = state
+                                    .libsys.mutex_counts
+                                    .get_mut(&x[1])
+                                {
+                                    *c += 1;
+                                }
+                            }
+                            ret_i64(gate,
+                                    i64::from(ETIMEDOUT));
+                        }
+                        _ => ret_i64(gate,
+                                     i64::from(EINVAL)),
+                    }
+                }
+                _ => {
+                    // condattr_getpshared
+                    if x[0] == 0 || x[1] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        let stored = i32::from_le_bytes(
+                            guest_bytes(core, x[0] + 8, 4)
+                                .try_into()
+                                .unwrap_or([0; 4]));
+                        let v = if stored == 0 {
+                            1
+                        } else {
+                            stored
+                        };
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                        ret(gate, 0);
+                    }
+                }
+            }
+        }
+        f::PTHREAD_CONDATTR_SETPSHARED
+        | f::PTHREAD_CREATE_FROM_MACH_THREAD
+        | f::PTHREAD_CREATE_SUSPENDED_NP
+        | f::PTHREAD_JIT_WRITE_FREEZE_CALLBACKS_NP
+        | f::PTHREAD_JIT_WRITE_PROTECT_NP
+        | f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP => {
+            // condattr_setpshared records
+            // into the same opaque field
+            // getpshared reads (offset 8):
+            // process-private (1) is the
+            // only sharing this single
+            // guest process can honor, so
+            // process-shared (2) is ENOTSUP
+            // stated plainly with the attr
+            // untouched, never recorded as
+            // if cross-process conds could
+            // work; other values and NULL
+            // attr are EINVAL. The guest
+            // has exactly one thread, main
+            // (pthread 1 on mach port 2),
+            // and pthread_create answers
+            // EAGAIN, so both creation
+            // variants answer the same:
+            // create_from_mach_thread on a
+            // port never handed out is
+            // ESRCH, on main's port with
+            // NULL out/start is EINVAL,
+            // well-formed is EAGAIN;
+            // create_suspended_np with NULL
+            // out/start is EINVAL (attr may
+            // be NULL), well-formed is
+            // EAGAIN. Outs are untouched on
+            // every error. There is no
+            // MAP_JIT/W^X toggling in this
+            // bridge, so
+            // jit_write_protect_supported_np
+            // honestly answers 0, and per
+            // Darwin semantics
+            // jit_write_protect_np is then
+            // a no-op (void) for any
+            // enabled value, as is freezing
+            // the empty set of JIT write
+            // callbacks: none can have been
+            // registered, so nothing is
+            // faked by sealing it.
+            match index {
+                f::PTHREAD_CONDATTR_SETPSHARED => {
+                    if x[0] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else if x[1] as i32 == 1 {
+                        put_bytes(core, x[0] + 8,
+                            &1i32.to_le_bytes());
+                        ret(gate, 0);
+                    } else if x[1] as i32 == 2 {
+                        ret_i64(gate,
+                                i64::from(ENOTSUP));
+                    } else {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    }
+                }
+                f::PTHREAD_CREATE_FROM_MACH_THREAD => {
+                    if x[0] as u32 != 2 {
+                        ret_i64(gate,
+                                i64::from(ESRCH));
+                    } else if x[1] == 0 || x[2] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        ret_i64(gate,
+                                i64::from(EAGAIN));
+                    }
+                }
+                f::PTHREAD_CREATE_SUSPENDED_NP => {
+                    if x[0] == 0 || x[2] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        ret_i64(gate,
+                                i64::from(EAGAIN));
+                    }
+                }
+                f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP => {
+                    ret(gate, 0);
+                }
+                _ => {
+                    // freeze_callbacks (void,
+                    // no callbacks exist) and
+                    // write_protect (void no-op
+                    // while unsupported).
+                    ret(gate, 0);
+                }
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -58319,16 +61744,25 @@ fn call_libsys_fn_tail(
         }
         f::QSORT_R | f::HEAPSORT | f::MERGESORT
         | f::HEAPSORT_B | f::MERGESORT_B
-        | f::QSORT_B => {
+        | f::QSORT_B | f::PSORT | f::PSORT_B
+        | f::PSORT_R => {
             // See QSORT_R: thunk only for qsort_r,
             // compar position shifts with it. The
             // _b forms take a compar block, called
             // invoke(block, a, b); qsort_b is void
             // like qsort_r, heapsort_b/mergesort_b
             // answer -1/EINVAL like heapsort.
+            // psort/psort_b/psort_r are the
+            // parallel forms of qsort/qsort_b/
+            // qsort_r with identical argument
+            // shapes and void returns; sorted
+            // serially here, unstable as a
+            // parallel sort may be.
             let (base, nmemb, size) =
                 (x[0], x[1] as usize, x[2] as usize);
-            let (thunk, compar) = if index == f::QSORT_R {
+            let (thunk, compar) = if index == f::QSORT_R
+                || index == f::PSORT_R
+            {
                 (Some(x[3]), x[4])
             } else {
                 (None, x[3])
@@ -58336,7 +61770,7 @@ fn call_libsys_fn_tail(
             let block_cb = matches!(
                 index,
                 f::HEAPSORT_B | f::MERGESORT_B
-                    | f::QSORT_B
+                    | f::QSORT_B | f::PSORT_B
             );
             let total = nmemb.checked_mul(size);
             if nmemb > 1
@@ -58349,6 +61783,9 @@ fn call_libsys_fn_tail(
             {
                 if index == f::QSORT_R
                     || index == f::QSORT_B
+                    || index == f::PSORT
+                    || index == f::PSORT_B
+                    || index == f::PSORT_R
                 {
                     ret(gate, 0);
                 } else {
@@ -58396,6 +61833,9 @@ fn call_libsys_fn_tail(
                     if index == f::HEAPSORT
                         || index == f::HEAPSORT_B
                         || index == f::QSORT_B
+                        || index == f::PSORT
+                        || index == f::PSORT_B
+                        || index == f::PSORT_R
                     {
                         indices.sort_unstable_by(&mut cmp);
                     } else {
@@ -68504,9 +71944,7 @@ mod tests {
         for symbol in [
             "_fork",
             "_vfork",
-            "_posix_spawn",
             "_system",
-            "_popen",
             "_waitid",
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), None, "{symbol}");
@@ -84485,7 +87923,7 @@ mod tests {
         // The premise stays true: no child maker,
         // and closefrom is not a registry symbol.
         for symbol in ["_fork", "_vfork",
-                       "_posix_spawn", "_closefrom"] {
+                       "_closefrom"] {
             assert_eq!(libsys_fn_for_symbol(symbol),
                        None, "{symbol}");
         }
@@ -93049,7 +96487,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -93347,7 +96785,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -93759,7 +97197,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -94296,7 +97734,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -94666,7 +98104,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99137,7 +102575,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -100980,7 +104418,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -101340,7 +104778,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101755,7 +105193,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101876,7 +105314,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101974,7 +105412,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102159,7 +105597,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102283,7 +105721,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102405,7 +105843,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102538,7 +105976,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103200,7 +106638,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103758,7 +107196,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103866,7 +107304,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103962,7 +107400,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104126,7 +107564,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104435,7 +107873,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -104614,7 +108052,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -104774,7 +108212,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -104902,7 +108340,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -105013,7 +108451,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -105170,7 +108608,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -105301,6 +108739,2754 @@ mod tests {
         assert_eq!(call(&mut core,
             f::OBJECT_GET_IVAR,
             [obj, slot, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+    #[test]
+    fn open_memstream_open_wmemstream_openat_authenticated_np_opendev_openpty_openx_np_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_open_memstream", f::OPEN_MEMSTREAM),
+            ("_open_wmemstream", f::OPEN_WMEMSTREAM),
+            ("_openat_authenticated_np",
+             f::OPENAT_AUTHENTICATED_NP),
+            ("_opendev", f::OPENDEV),
+            ("_openpty", f::OPENPTY),
+            ("_openx_np", f::OPENX_NP),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::OPENX_NP);
+        // Already wired between them,
+        // skipped here.
+        for symbol in ["_open", "_open_dprotected_np",
+                       "_openat", "_openat_dprotected_np",
+                       "_opendir", "_openlog"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // open_memstream: grows, fflush
+        // and fclose hand back the
+        // buffer and size, and the
+        // final buffer outlives fclose.
+        let bufp = core.data_alloc(8, 8);
+        let sizep = core.data_alloc(8, 8);
+        let stream = call(&mut core, f::OPEN_MEMSTREAM,
+            [bufp, sizep, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(stream, 0);
+        assert_eq!(core.read_u64(bufp).unwrap(), 0);
+        assert_eq!(core.read_u64(sizep).unwrap(), 0);
+        let hello = write_cstr(&mut core, "hello");
+        assert_eq!(call(&mut core, f::FWRITE,
+            [hello, 1, 5, stream, 0, 0, 0, 0, 0]), 5);
+        assert_eq!(call(&mut core, f::FFLUSH,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(sizep).unwrap(), 5);
+        let buf = core.read_u64(bufp).unwrap();
+        assert_ne!(buf, 0);
+        assert_eq!(guest_bytes(&core, buf, 6), b"hello\0");
+        let world = write_cstr(&mut core, " world");
+        assert_eq!(call(&mut core, f::FWRITE,
+            [world, 1, 6, stream, 0, 0, 0, 0, 0]), 6);
+        assert_eq!(call(&mut core, f::FCLOSE,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(sizep).unwrap(), 11);
+        let buf = core.read_u64(bufp).unwrap();
+        assert_eq!(guest_bytes(&core, buf, 12),
+                   b"hello world\0");
+        // NULL bufp or sizep is EINVAL.
+        assert_eq!(call(&mut core, f::OPEN_MEMSTREAM,
+            [0, sizep, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::OPEN_WMEMSTREAM,
+            [bufp, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        // open_wmemstream: size counts
+        // wchar_t units, terminator
+        // included in the buffer only.
+        let stream = call(&mut core, f::OPEN_WMEMSTREAM,
+            [bufp, sizep, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(stream, 0);
+        assert_eq!(call(&mut core, f::FPUTWC,
+            [0xe9, stream, 0, 0, 0, 0, 0, 0, 0]), 0xe9);
+        let ex = write_cstr(&mut core, "x");
+        assert_eq!(call(&mut core, f::FWRITE,
+            [ex, 1, 1, stream, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, f::FCLOSE,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(sizep).unwrap(), 2);
+        let buf = core.read_u64(bufp).unwrap();
+        let raw = guest_bytes(&core, buf, 12);
+        let units: Vec<u32> = raw.chunks_exact(4)
+            .map(|c| u32::from_le_bytes(
+                c.try_into().unwrap()))
+            .collect();
+        assert_eq!(units, vec![0xe9, b'x' as u32, 0]);
+        // A real guest file the three
+        // open spellings read back.
+        // O_RDWR|O_CREAT|O_TRUNC.
+        let path = write_cstr(
+            &mut core, "/tmp/openx-probe-2433.txt");
+        let fd = call(&mut core, f::OPEN,
+            [path, 2 | 0x200 | 0x400, 0o644,
+             0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 3, "fd {fd}");
+        let data = write_cstr(&mut core, "data");
+        assert_eq!(call(&mut core, f::WRITE,
+            [fd as u64, data, 4, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core, f::CLOSE,
+            [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let out = core.data_alloc(16, 8);
+        // openx_np: filesec ignored,
+        // plain open underneath.
+        let fd = call(&mut core, f::OPENX_NP,
+            [path, 0, 0xdead, 0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 3, "fd {fd}");
+        assert_eq!(call(&mut core, f::READ,
+            [fd as u64, out, 4, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(guest_bytes(&core, out, 4), b"data");
+        assert_eq!(call(&mut core, f::CLOSE,
+            [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // openat_authenticated_np at
+        // AT_FDCWD (-2): same bytes.
+        let fd = call(&mut core,
+            f::OPENAT_AUTHENTICATED_NP,
+            [(-2i64) as u64, path, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 3, "fd {fd}");
+        assert_eq!(call(&mut core, f::READ,
+            [fd as u64, out, 4, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(guest_bytes(&core, out, 4), b"data");
+        assert_eq!(call(&mut core, f::CLOSE,
+            [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // opendev with a slash opens as
+        // given and reports realpath.
+        let realp = core.data_alloc(8, 8);
+        core.write_u64(realp, 0);
+        let fd = call(&mut core, f::OPENDEV,
+            [path, 0, 0, realp, 0, 0, 0, 0, 0]);
+        assert!(fd >= 3, "fd {fd}");
+        let real = core.read_u64(realp).unwrap();
+        assert_ne!(real, 0);
+        assert_eq!(read_cstr_lossy(&core, real),
+                   "/tmp/openx-probe-2433.txt");
+        assert_eq!(call(&mut core, f::CLOSE,
+            [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // opendev bare name resolves
+        // under /dev: a missing device
+        // is ENOENT, realpath untouched.
+        core.write_u64(realp, 0x1234);
+        let missing = write_cstr(&mut core, "nope-2433");
+        assert_eq!(call(&mut core, f::OPENDEV,
+            [missing, 0, 0, realp, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOENT);
+        assert_eq!(core.read_u64(realp).unwrap(), 0x1234);
+        assert_eq!(call(&mut core, f::UNLINK,
+            [path, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // openpty: bytes cross both
+        // ways verbatim; after the
+        // slave closes a master write
+        // is EIO and a drained master
+        // read is EOF.
+        let masterp = core.data_alloc(8, 8);
+        let slavep = core.data_alloc(8, 8);
+        let namep = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::OPENPTY,
+            [masterp, slavep, namep, 0, 0, 0, 0, 0, 0]),
+            0);
+        let master = core.read_u64(masterp).unwrap() as i64;
+        let slave = core.read_u64(slavep).unwrap() as i64;
+        assert!(master >= 3 && slave >= 3
+                && master != slave,
+                "{master} {slave}");
+        assert!(read_cstr_lossy(&core, namep)
+                .starts_with("/dev/ttys"));
+        let ping = write_cstr(&mut core, "ping");
+        assert_eq!(call(&mut core, f::WRITE,
+            [master as u64, ping, 4, 0, 0, 0, 0, 0, 0]),
+            4);
+        assert_eq!(call(&mut core, f::READ,
+            [slave as u64, out, 4, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(guest_bytes(&core, out, 4), b"ping");
+        let pong = write_cstr(&mut core, "pong");
+        assert_eq!(call(&mut core, f::WRITE,
+            [slave as u64, pong, 4, 0, 0, 0, 0, 0, 0]),
+            4);
+        assert_eq!(call(&mut core, f::READ,
+            [master as u64, out, 4, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(guest_bytes(&core, out, 4), b"pong");
+        assert_eq!(call(&mut core, f::CLOSE,
+            [slave as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::WRITE,
+            [master as u64, ping, 4, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EIO);
+        assert_eq!(call(&mut core, f::READ,
+            [master as u64, out, 4, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::CLOSE,
+            [master as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // NULL amaster is EFAULT.
+        assert_eq!(call(&mut core, f::OPENPTY,
+            [0, slavep, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+    }
+    #[test]
+    fn panic_panic_init_pause_pclose_perror_pfctlinput_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_panic", f::PANIC),
+            ("_panic_init", f::PANIC_INIT),
+            ("_pause", f::PAUSE),
+            ("_pclose", f::PCLOSE),
+            ("_perror", f::PERROR),
+            ("_pfctlinput", f::PFCTLINPUT),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        // pathconf between them is
+        // already wired, skipped here.
+        assert!(libsys_fn_for_symbol("_pathconf").is_some());
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // panic_init and pfctlinput are
+        // stated void no-ops.
+        assert_eq!(call(&mut core, f::PANIC_INIT,
+            [0; 9]), 0);
+        assert_eq!(call(&mut core, f::PFCTLINPUT,
+            [1, 0xdead, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // pause answers -1/EINTR at
+        // once instead of parking.
+        assert_eq!(call(&mut core, f::PAUSE, [0; 9]), -1);
+        assert_eq!(errno(&mut core), EINTR);
+        // perror writes label plus the
+        // strerror of the saved errno
+        // to stderr and preserves it;
+        // NULL label is the message
+        // alone.
+        cell.borrow_mut()
+            .libsys.set_errno(&mut core, ENOENT);
+        let label = write_cstr(&mut core, "probe-2439");
+        assert_eq!(call(&mut core, f::PERROR,
+            [label, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), ENOENT);
+        assert_eq!(call(&mut core, f::PERROR,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), ENOENT);
+        {
+            let state = cell.borrow();
+            assert!(state.log_lines.iter().any(|line|
+                line == "probe-2439: No such file or directory"),
+                "{:?}", state.log_lines);
+            assert!(state.log_lines.iter().any(|line|
+                line == "No such file or directory"),
+                "{:?}", state.log_lines);
+        }
+        // pclose on a real stream closes
+        // it for real and answers
+        // -1/ECHILD, no child behind
+        // it; the stream is gone after.
+        let bufp = core.data_alloc(8, 8);
+        let sizep = core.data_alloc(8, 8);
+        let stream = call(&mut core, f::OPEN_MEMSTREAM,
+            [bufp, sizep, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(stream, 0);
+        let hi = write_cstr(&mut core, "hi");
+        assert_eq!(call(&mut core, f::FWRITE,
+            [hi, 1, 2, stream, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::PCLOSE,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ECHILD);
+        // The close still synced the
+        // memstream buffer back.
+        assert_eq!(core.read_u64(sizep).unwrap(), 2);
+        let buf = core.read_u64(bufp).unwrap();
+        assert_eq!(guest_bytes(&core, buf, 3), b"hi\0");
+        assert_eq!(call(&mut core, f::FCLOSE,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        // pclose on an unknown FILE is
+        // -1/EBADF.
+        assert_eq!(call(&mut core, f::PCLOSE,
+            [0xdead, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        // panic never returns: the call
+        // itself errors, carrying the
+        // format string.
+        let fmt = write_cstr(&mut core, "probe panic");
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::PANIC as u64,
+            x: [fmt, 0, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: 0, lr: 0,
+        };
+        let err = call_libsys_fn(
+            &cell, &mut core, f::PANIC, &mut gate)
+            .unwrap_err();
+        assert!(format!("{err:?}").contains("probe panic"),
+                "{err:?}");
+    }
+
+    #[test]
+    fn pidlock_popen_port_obj_init_posix2time_posix_madvise_posix_openpt_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_pidlock", f::PIDLOCK),
+            ("_popen", f::POPEN),
+            ("_port_obj_init", f::PORT_OBJ_INIT),
+            ("_posix2time", f::POSIX2TIME),
+            ("_posix_madvise", f::POSIX_MADVISE),
+            ("_posix_openpt", f::POSIX_OPENPT),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        // Already wired between them,
+        // skipped here.
+        for symbol in ["_pid_for_task", "_pipe",
+                       "_poll", "_posix_memalign"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // pidlock creates the lockfile
+        // with our pid; a second call
+        // is EPERM naming the locker.
+        let path = write_cstr(
+            &mut core, "/tmp/pidlock-probe-2445.lock");
+        let _ = call(&mut core, f::UNLINK,
+            [path, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let locker = core.data_alloc(8, 8);
+        let info = write_cstr(&mut core, "probe");
+        assert_eq!(call(&mut core, f::PIDLOCK,
+            [path, 0, locker, info, 0, 0, 0, 0, 0]), 0);
+        let pid = std::process::id() as i64;
+        assert_eq!(core.read_u64(locker).unwrap() as i32 as i64,
+                   pid);
+        let fd = call(&mut core, f::OPEN,
+            [path, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 3, "fd {fd}");
+        let out = core.data_alloc(64, 8);
+        let n = call(&mut core, f::READ,
+            [fd as u64, out, 64, 0, 0, 0, 0, 0, 0]);
+        assert!(n > 10, "n {n}");
+        let text = String::from_utf8_lossy(
+            &guest_bytes(&core, out, n as usize)).into_owned();
+        assert!(text.contains(&pid.to_string()), "{text:?}");
+        assert!(text.contains("probe"), "{text:?}");
+        assert_eq!(call(&mut core, f::CLOSE,
+            [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        core.write_u64(locker, 0);
+        assert_eq!(call(&mut core, f::PIDLOCK,
+            [path, 0, locker, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EPERM);
+        assert_eq!(core.read_u64(locker).unwrap() as i32 as i64,
+                   pid);
+        assert_eq!(call(&mut core, f::UNLINK,
+            [path, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::PIDLOCK,
+            [0, 0, locker, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // popen: well-formed is
+        // NULL/ENOSYS, malformed is
+        // NULL/EINVAL.
+        let cmd = write_cstr(&mut core, "echo hi");
+        for kind in ["r", "w", "re", "we"] {
+            let k = write_cstr(&mut core, kind);
+            assert_eq!(call(&mut core, f::POPEN,
+                [cmd, k, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(errno(&mut core), ENOSYS);
+        }
+        let bad = write_cstr(&mut core, "x");
+        assert_eq!(call(&mut core, f::POPEN,
+            [cmd, bad, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        let r = write_cstr(&mut core, "r");
+        assert_eq!(call(&mut core, f::POPEN,
+            [0, r, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        // port_obj_init is a void
+        // no-op; posix2time is the
+        // identity.
+        assert_eq!(call(&mut core, f::PORT_OBJ_INIT,
+            [65536, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        for t in [0i64, 1, -1, 1_700_000_000, -2_208_988_800] {
+            assert_eq!(call(&mut core, f::POSIX2TIME,
+                [t as u64, 0, 0, 0, 0, 0, 0, 0, 0]), t);
+        }
+        // posix_madvise returns the
+        // error number itself.
+        let addr = call(&mut core, f::MMAP,
+            [0, 32768, 1 | 2, 0x2 | 0x1000,
+             u64::MAX, 0, 0, 0, 0]) as u64;
+        assert_ne!(addr, u64::MAX);
+        for advice in [0u64, 1, 2, 3, 4] {
+            assert_eq!(call(&mut core, f::POSIX_MADVISE,
+                [addr, 32768, advice, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        assert_eq!(call(&mut core, f::POSIX_MADVISE,
+            [addr, 32768, 5, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::POSIX_MADVISE,
+            [addr + 1, 4096, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::POSIX_MADVISE,
+            [0xdead_0000, 4096, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(ENOMEM));
+        // posix_openpt: O_RDWR master
+        // fd, writes queue, empty
+        // read is EOF, bad flags are
+        // EINVAL.
+        let master = call(&mut core, f::POSIX_OPENPT,
+            [2 | 0x20000, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(master >= 3, "master {master}");
+        let ping = write_cstr(&mut core, "ping");
+        assert_eq!(call(&mut core, f::WRITE,
+            [master as u64, ping, 4, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core, f::READ,
+            [master as u64, out, 4, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::CLOSE,
+            [master as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        for flags in [0u64, 1, 2 | 0x800, u64::MAX] {
+            assert_eq!(call(&mut core, f::POSIX_OPENPT,
+                [flags, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+            assert_eq!(errno(&mut core), EINVAL);
+        }
+    }
+
+    #[test]
+    fn posix_spawn_file_actions_addchdir_addclose_adddup2_addfchdir_addinherit_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_posix_spawn", f::POSIX_SPAWN),
+            ("_posix_spawn_file_actions_addchdir_np",
+             f::POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR_NP),
+            ("_posix_spawn_file_actions_addclose",
+             f::POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE),
+            ("_posix_spawn_file_actions_adddup2",
+             f::POSIX_SPAWN_FILE_ACTIONS_ADDDUP2),
+            ("_posix_spawn_file_actions_addfchdir_np",
+             f::POSIX_SPAWN_FILE_ACTIONS_ADDFCHDIR_NP),
+            ("_posix_spawn_file_actions_addinherit_np",
+             f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        // Seed a live file-actions
+        // list exactly as init (next
+        // batch) leaves one.
+        let slot = core.data_alloc(8, 8);
+        let handle = core.data_alloc(64, 8);
+        core.write_u64(slot, handle);
+        cell.borrow_mut().libsys.spawn_file_actions
+            .insert(handle, Vec::new());
+        let dir = write_cstr(&mut core, "/tmp");
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR_NP,
+            [slot, dir, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE,
+            [slot, 7, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDDUP2,
+            [slot, 7, 1, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDFCHDIR_NP,
+            [slot, 9, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDINHERIT_NP,
+            [slot, 10, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(
+            cell.borrow().libsys.spawn_file_actions[&handle],
+            vec![
+                SpawnFileAction::Chdir { path: "/tmp".into() },
+                SpawnFileAction::Close { fd: 7 },
+                SpawnFileAction::Dup2 { from: 7, to: 1 },
+                SpawnFileAction::Fchdir { fd: 9 },
+                SpawnFileAction::Inherit { fd: 10 },
+            ]);
+        for (index, x) in [
+            (f::POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE,
+             [slot, u64::MAX, 0, 0, 0, 0, 0, 0, 0]),
+            (f::POSIX_SPAWN_FILE_ACTIONS_ADDDUP2,
+             [slot, 1, u64::MAX, 0, 0, 0, 0, 0, 0]),
+            (f::POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR_NP,
+             [slot, 0, 0, 0, 0, 0, 0, 0, 0]),
+            (f::POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE,
+             [0, 1, 0, 0, 0, 0, 0, 0, 0]),
+            (f::POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE,
+             [0xdead_0000, 1, 0, 0, 0, 0, 0, 0, 0]),
+        ] {
+            assert_eq!(call(&mut core, index, x),
+                       i64::from(EINVAL));
+        }
+        assert_eq!(cell.borrow().libsys
+            .spawn_file_actions[&handle].len(), 5);
+        // posix_spawn: well-formed is
+        // ENOSYS with *pid untouched,
+        // malformed is EINVAL.
+        let pidp = core.data_alloc(8, 8);
+        core.write_u64(pidp, 0x1234);
+        let path = write_cstr(&mut core, "/bin/echo");
+        assert_eq!(call(&mut core, f::POSIX_SPAWN,
+            [pidp, path, slot, 0, 0, 0, 0, 0, 0]),
+            i64::from(ENOSYS));
+        assert_eq!(call(&mut core, f::POSIX_SPAWN,
+            [pidp, path, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(ENOSYS));
+        assert_eq!(call(&mut core, f::POSIX_SPAWN,
+            [pidp, 0, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::POSIX_SPAWN,
+            [pidp, path, 0xdead_0000, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::POSIX_SPAWN,
+            [pidp, path, 0, 0xdead_0000, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(core.read_u64(pidp).unwrap(), 0x1234);
+    }
+
+    #[test]
+    fn spawn_file_actions_addopen_destroy_init_attr_destroy_getarchpref_getbinpref_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_posix_spawn_file_actions_addopen",
+             f::POSIX_SPAWN_FILE_ACTIONS_ADDOPEN),
+            ("_posix_spawn_file_actions_destroy",
+             f::POSIX_SPAWN_FILE_ACTIONS_DESTROY),
+            ("_posix_spawn_file_actions_init",
+             f::POSIX_SPAWN_FILE_ACTIONS_INIT),
+            ("_posix_spawnattr_destroy",
+             f::POSIX_SPAWNATTR_DESTROY),
+            ("_posix_spawnattr_getarchpref_np",
+             f::POSIX_SPAWNATTR_GETARCHPREF_NP),
+            ("_posix_spawnattr_getbinpref_np",
+             f::POSIX_SPAWNATTR_GETBINPREF_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let slot = core.data_alloc(8, 8);
+        core.write_u64(slot, 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWN_FILE_ACTIONS_INIT,
+            [slot, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let handle = core.read_u64(slot).unwrap();
+        assert_ne!(handle, 0);
+        let path = write_cstr(&mut core, "/tmp/spawn-probe.txt");
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDOPEN,
+            [slot, 3, path, 0x202, 0o644, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE,
+            [slot, 4, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(
+            cell.borrow().libsys.spawn_file_actions[&handle],
+            vec![
+                SpawnFileAction::Open {
+                    fd: 3,
+                    path: "/tmp/spawn-probe.txt".into(),
+                    flags: 0x202, mode: 0o644 },
+                SpawnFileAction::Close { fd: 4 },
+            ]);
+        for x in [
+            [slot, u64::MAX, path, 0, 0, 0, 0, 0, 0],
+            [slot, 3, 0, 0, 0, 0, 0, 0, 0],
+            [0, 3, path, 0, 0, 0, 0, 0, 0],
+        ] {
+            assert_eq!(call(&mut core,
+                f::POSIX_SPAWN_FILE_ACTIONS_ADDOPEN, x),
+                i64::from(EINVAL));
+        }
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWN_FILE_ACTIONS_INIT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWN_FILE_ACTIONS_DESTROY,
+            [slot, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(slot).unwrap(), 0);
+        assert!(!cell.borrow().libsys
+            .spawn_file_actions.contains_key(&handle));
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWN_FILE_ACTIONS_DESTROY,
+            [slot, 0, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        // Seed an attr with cpu lists
+        // (init is a later batch) and
+        // read them back truncated.
+        let aslot = core.data_alloc(8, 8);
+        let ahandle = core.data_alloc(64, 8);
+        core.write_u64(aslot, ahandle);
+        cell.borrow_mut().libsys.spawn_attrs.insert(
+            ahandle,
+            SpawnAttr {
+                binpref: vec![0x0100_000c, 0x0100_0007],
+                archpref: vec![(0x0100_000c, 2),
+                               (0x0100_0007, 3)],
+                ..SpawnAttr::default()
+            });
+        let pref = core.data_alloc(16, 8);
+        let sub = core.data_alloc(16, 8);
+        let ocount = core.data_alloc(8, 8);
+        core.write_u64(ocount, 99);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_GETARCHPREF_NP,
+            [aslot, 1, pref, sub, ocount, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(ocount).unwrap(), 1);
+        assert_eq!(guest_bytes(&core, pref, 4),
+                   0x0100_000ci32.to_le_bytes());
+        assert_eq!(guest_bytes(&core, sub, 4),
+                   2i32.to_le_bytes());
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_GETBINPREF_NP,
+            [aslot, 8, pref, ocount, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(ocount).unwrap(), 2);
+        assert_eq!(guest_bytes(&core, pref + 4, 4),
+                   0x0100_0007i32.to_le_bytes());
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_GETBINPREF_NP,
+            [aslot, 0, 0, ocount, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(ocount).unwrap(), 0);
+        core.write_u64(ocount, 99);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_GETBINPREF_NP,
+            [aslot, 2, 0, ocount, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(core.read_u64(ocount).unwrap(), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_GETARCHPREF_NP,
+            [0xdead_0000, 2, pref, sub, ocount, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_DESTROY,
+            [aslot, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(aslot).unwrap(), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_DESTROY,
+            [aslot, 0, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+    }
+
+    #[test]
+    fn spawnattr_getflags_getpgroup_getschedparam_getschedpolicy_getsigdefault_getsigmask_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_posix_spawnattr_getflags",
+             f::POSIX_SPAWNATTR_GETFLAGS),
+            ("_posix_spawnattr_getpgroup",
+             f::POSIX_SPAWNATTR_GETPGROUP),
+            ("_posix_spawnattr_getschedparam",
+             f::POSIX_SPAWNATTR_GETSCHEDPARAM),
+            ("_posix_spawnattr_getschedpolicy",
+             f::POSIX_SPAWNATTR_GETSCHEDPOLICY),
+            ("_posix_spawnattr_getsigdefault",
+             f::POSIX_SPAWNATTR_GETSIGDEFAULT),
+            ("_posix_spawnattr_getsigmask",
+             f::POSIX_SPAWNATTR_GETSIGMASK),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let slot = core.data_alloc(8, 8);
+        let handle = core.data_alloc(64, 8);
+        core.write_u64(slot, handle);
+        cell.borrow_mut().libsys.spawn_attrs.insert(
+            handle,
+            SpawnAttr {
+                flags: 0x4002, pgroup: 4242,
+                sigdefault: 0b1010, sigmask: 0b0101,
+                sched_priority: 40, sched_policy: 2,
+                ..SpawnAttr::default()
+            });
+        let out = core.data_alloc(8, 8);
+        let read32 = |core: &BridgeCore| -> i32 {
+            i32::from_le_bytes(
+                guest_bytes(core, out, 4).try_into().unwrap())
+        };
+        core.write_u64(out, 0xffff_ffff_ffff_ffff);
+        assert_eq!(call(&mut core, f::POSIX_SPAWNATTR_GETFLAGS,
+            [slot, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, out, 2),
+                   0x4002u16.to_le_bytes());
+        assert_eq!(guest_bytes(&core, out + 2, 2), [0xff, 0xff]);
+        for (index, want) in [
+            (f::POSIX_SPAWNATTR_GETPGROUP, 4242),
+            (f::POSIX_SPAWNATTR_GETSCHEDPARAM, 40),
+            (f::POSIX_SPAWNATTR_GETSCHEDPOLICY, 2),
+            (f::POSIX_SPAWNATTR_GETSIGDEFAULT, 0b1010),
+            (f::POSIX_SPAWNATTR_GETSIGMASK, 0b0101),
+        ] {
+            core.write_u64(out, 0);
+            assert_eq!(call(&mut core, index,
+                [slot, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(read32(&core), want);
+            assert_eq!(call(&mut core, index,
+                [slot, 0, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+            assert_eq!(call(&mut core, index,
+                [0xdead_0000, out, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        cell.borrow_mut().libsys.spawn_attrs
+            .insert(handle, SpawnAttr::default());
+        for (index, want) in [
+            (f::POSIX_SPAWNATTR_GETFLAGS, 0),
+            (f::POSIX_SPAWNATTR_GETPGROUP, 0),
+            (f::POSIX_SPAWNATTR_GETSCHEDPARAM, 31),
+            (f::POSIX_SPAWNATTR_GETSCHEDPOLICY, 1),
+            (f::POSIX_SPAWNATTR_GETSIGDEFAULT, 0),
+            (f::POSIX_SPAWNATTR_GETSIGMASK, 0),
+        ] {
+            core.write_u64(out, 0xffff);
+            assert_eq!(call(&mut core, index,
+                [slot, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(read32(&core), want);
+        }
+    }
+
+    #[test]
+    fn spawnattr_init_set_csm_setarchpref_setauditsessionport_setbinpref_setexceptionports_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_posix_spawnattr_init",
+             f::POSIX_SPAWNATTR_INIT),
+            ("_posix_spawnattr_set_csm_np",
+             f::POSIX_SPAWNATTR_SET_CSM_NP),
+            ("_posix_spawnattr_setarchpref_np",
+             f::POSIX_SPAWNATTR_SETARCHPREF_NP),
+            ("_posix_spawnattr_setauditsessionport_np",
+             f::POSIX_SPAWNATTR_SETAUDITSESSIONPORT_NP),
+            ("_posix_spawnattr_setbinpref_np",
+             f::POSIX_SPAWNATTR_SETBINPREF_NP),
+            ("_posix_spawnattr_setexceptionports_np",
+             f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let slot = core.data_alloc(8, 8);
+        core.write_u64(slot, 0);
+        assert_eq!(call(&mut core, f::POSIX_SPAWNATTR_INIT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::POSIX_SPAWNATTR_INIT,
+            [slot, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let handle = core.read_u64(slot).unwrap();
+        assert_ne!(handle, 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SET_CSM_NP,
+            [slot, 0x3, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .spawn_attrs[&handle].csm_flags, 0x3);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SET_CSM_NP,
+            [slot, 0x8, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(cell.borrow().libsys
+            .spawn_attrs[&handle].csm_flags, 0x3);
+        let pref = core.data_alloc(16, 8);
+        let sub = core.data_alloc(16, 8);
+        let ocount = core.data_alloc(8, 8);
+        put_bytes(&mut core, pref,
+                  &0x0100_000ci32.to_le_bytes());
+        put_bytes(&mut core, pref + 4,
+                  &0x0100_0007i32.to_le_bytes());
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETBINPREF_NP,
+            [slot, 2, pref, ocount, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(ocount).unwrap(), 2);
+        assert_eq!(cell.borrow().libsys
+            .spawn_attrs[&handle].archpref,
+            vec![(0x0100_000c, -1), (0x0100_0007, -1)]);
+        put_bytes(&mut core, sub, &2i32.to_le_bytes());
+        put_bytes(&mut core, sub + 4, &3i32.to_le_bytes());
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETARCHPREF_NP,
+            [slot, 2, pref, sub, ocount, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(ocount).unwrap(), 2);
+        let out = core.data_alloc(16, 8);
+        let osub = core.data_alloc(16, 8);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_GETARCHPREF_NP,
+            [slot, 8, out, osub, ocount, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(ocount).unwrap(), 2);
+        assert_eq!(guest_bytes(&core, osub + 4, 4),
+                   3i32.to_le_bytes());
+        core.write_u64(ocount, 99);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETBINPREF_NP,
+            [slot, 2, 0, ocount, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(core.read_u64(ocount).unwrap(), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETAUDITSESSIONPORT_NP,
+            [slot, 0x1234, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .spawn_attrs[&handle].audit_session_port, 0x1234);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP,
+            [slot, 0x2, 0x99, 1, 6, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP,
+            [slot, 0x2, 0x88, 2, 7, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .spawn_attrs[&handle].exception_ports,
+            vec![(0x2, 0x88, 2, 7)]);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP,
+            [slot, 0, 0x88, 2, 7, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        for index in [
+            f::POSIX_SPAWNATTR_SET_CSM_NP,
+            f::POSIX_SPAWNATTR_SETAUDITSESSIONPORT_NP,
+            f::POSIX_SPAWNATTR_SETEXCEPTIONPORTS_NP,
+        ] {
+            assert_eq!(call(&mut core, index,
+                [0xdead_0000, 1, 1, 1, 1, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        assert_eq!(call(&mut core, f::POSIX_SPAWNATTR_DESTROY,
+            [slot, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
+    #[test]
+    fn spawnattr_setflags_setnosmt_setpgroup_setschedparam_setschedpolicy_setsigdefault_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_posix_spawnattr_setflags",
+             f::POSIX_SPAWNATTR_SETFLAGS),
+            ("_posix_spawnattr_setnosmt_np",
+             f::POSIX_SPAWNATTR_SETNOSMT_NP),
+            ("_posix_spawnattr_setpgroup",
+             f::POSIX_SPAWNATTR_SETPGROUP),
+            ("_posix_spawnattr_setschedparam",
+             f::POSIX_SPAWNATTR_SETSCHEDPARAM),
+            ("_posix_spawnattr_setschedpolicy",
+             f::POSIX_SPAWNATTR_SETSCHEDPOLICY),
+            ("_posix_spawnattr_setsigdefault",
+             f::POSIX_SPAWNATTR_SETSIGDEFAULT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let slot = core.data_alloc(8, 8);
+        assert_eq!(call(&mut core, f::POSIX_SPAWNATTR_INIT,
+            [slot, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let handle = core.read_u64(slot).unwrap();
+        let out = core.data_alloc(8, 8);
+        let read32 = |core: &BridgeCore| -> i32 {
+            i32::from_le_bytes(
+                guest_bytes(core, out, 4).try_into().unwrap())
+        };
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETFLAGS,
+            [slot, 0x4002, 0, 0, 0, 0, 0, 0, 0]), 0);
+        core.write_u64(out, 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_GETFLAGS,
+            [slot, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, out, 2),
+                   0x4002u16.to_le_bytes());
+        for flags in [0x10u64, 0x20, 0x8000, u64::MAX] {
+            assert_eq!(call(&mut core,
+                f::POSIX_SPAWNATTR_SETFLAGS,
+                [slot, flags, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        assert_eq!(cell.borrow().libsys
+            .spawn_attrs[&handle].flags, 0x4002);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SET_CSM_NP,
+            [slot, 0x4, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETNOSMT_NP,
+            [slot, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .spawn_attrs[&handle].csm_flags, 0x6);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETPGROUP,
+            [slot, 4242, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_GETPGROUP,
+            [slot, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&core), 4242);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETPGROUP,
+            [slot, u64::MAX, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        let param = core.data_alloc(8, 8);
+        put_bytes(&mut core, param, &40i32.to_le_bytes());
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETSCHEDPARAM,
+            [slot, param, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_GETSCHEDPARAM,
+            [slot, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&core), 40);
+        put_bytes(&mut core, param, &99i32.to_le_bytes());
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETSCHEDPARAM,
+            [slot, param, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETSCHEDPARAM,
+            [slot, 0, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        for policy in [1i64, 2, 4] {
+            assert_eq!(call(&mut core,
+                f::POSIX_SPAWNATTR_SETSCHEDPOLICY,
+                [slot, policy as u64, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(call(&mut core,
+                f::POSIX_SPAWNATTR_GETSCHEDPOLICY,
+                [slot, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(i64::from(read32(&core)), policy);
+        }
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETSCHEDPOLICY,
+            [slot, 3, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        let set = core.data_alloc(8, 8);
+        put_bytes(&mut core, set, &0b1010u32.to_le_bytes());
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETSIGDEFAULT,
+            [slot, set, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_GETSIGDEFAULT,
+            [slot, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&core), 0b1010);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETSIGDEFAULT,
+            [slot, 0, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        for index in [
+            f::POSIX_SPAWNATTR_SETFLAGS,
+            f::POSIX_SPAWNATTR_SETNOSMT_NP,
+            f::POSIX_SPAWNATTR_SETPGROUP,
+            f::POSIX_SPAWNATTR_SETSCHEDPARAM,
+            f::POSIX_SPAWNATTR_SETSCHEDPOLICY,
+            f::POSIX_SPAWNATTR_SETSIGDEFAULT,
+        ] {
+            assert_eq!(call(&mut core, index,
+                [0xdead_0000, 1, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        assert_eq!(call(&mut core, f::POSIX_SPAWNATTR_DESTROY,
+            [slot, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
+    #[test]
+    fn spawnattr_setsigmask_setspecialport_spawnp_powl_processor_control_exit_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_posix_spawnattr_setsigmask",
+             f::POSIX_SPAWNATTR_SETSIGMASK),
+            ("_posix_spawnattr_setspecialport_np",
+             f::POSIX_SPAWNATTR_SETSPECIALPORT_NP),
+            ("_posix_spawnp", f::POSIX_SPAWNP),
+            ("_powl", f::POWL),
+            ("_processor_control", f::PROCESSOR_CONTROL),
+            ("_processor_exit", f::PROCESSOR_EXIT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let slot = core.data_alloc(8, 8);
+        assert_eq!(call(&mut core, f::POSIX_SPAWNATTR_INIT,
+            [slot, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let handle = core.read_u64(slot).unwrap();
+        let out = core.data_alloc(8, 8);
+        let set = core.data_alloc(8, 8);
+        put_bytes(&mut core, set, &0b101u32.to_le_bytes());
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETSIGMASK,
+            [slot, set, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_GETSIGMASK,
+            [slot, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, out, 4),
+                   0b101u32.to_le_bytes());
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETSIGMASK,
+            [slot, 0, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(cell.borrow().libsys
+            .spawn_attrs[&handle].sigmask, 0b101);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETSPECIALPORT_NP,
+            [slot, 0x1234, 1, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETSPECIALPORT_NP,
+            [slot, 0x5678, 1, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETSPECIALPORT_NP,
+            [slot, 0x9abc, 2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys
+            .spawn_attrs[&handle].special_ports,
+            vec![(1, 0x5678), (2, 0x9abc)]);
+        assert_eq!(call(&mut core,
+            f::POSIX_SPAWNATTR_SETSPECIALPORT_NP,
+            [slot, 0x1234, u64::MAX, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        let pidp = core.data_alloc(8, 8);
+        core.write_u64(pidp, 0x1234);
+        let path = write_cstr(&mut core, "echo");
+        assert_eq!(call(&mut core, f::POSIX_SPAWNP,
+            [pidp, path, 0, slot, 0, 0, 0, 0, 0]),
+            i64::from(ENOSYS));
+        assert_eq!(call(&mut core, f::POSIX_SPAWNP,
+            [pidp, 0, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::POSIX_SPAWNP,
+            [pidp, path, 0xdead_0000, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::POSIX_SPAWNP,
+            [pidp, path, 0, 0xdead_0000, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(core.read_u64(pidp).unwrap(), 0x1234);
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::POWL as u64, x: [0; 9],
+            _pad: 0,
+            v: [2.0f64.to_bits() as u128,
+                10.0f64.to_bits() as u128,
+                0, 0, 0, 0, 0, 0],
+            sp: 0, lr: 0,
+        };
+        call_libsys_fn(&cell, &mut core, f::POWL,
+                       &mut gate).unwrap();
+        assert_eq!(f64::from_bits(gate.v[0] as u64), 1024.0);
+        // No processor port handed out yet.
+        assert_eq!(call(&mut core, f::PROCESSOR_EXIT,
+            [3, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        let listp = core.data_alloc(8, 8);
+        let countp = core.data_alloc(8, 8);
+        assert_eq!(call(&mut core, f::HOST_PROCESSORS,
+            [3, listp, countp, 0, 0, 0, 0, 0, 0]), 0);
+        let list = core.read_u64(listp).unwrap();
+        let proc_port = u32::from_le_bytes(
+            guest_bytes(&core, list, 4).try_into().unwrap());
+        assert_ne!(proc_port, 0);
+        let cmd = core.data_alloc(8, 8);
+        assert_eq!(call(&mut core, f::PROCESSOR_CONTROL,
+            [u64::from(proc_port), cmd, 1, 0, 0, 0, 0, 0, 0]),
+            46);
+        assert_eq!(call(&mut core, f::PROCESSOR_CONTROL,
+            [u64::from(proc_port), 0, 1, 0, 0, 0, 0, 0, 0]),
+            4);
+        assert_eq!(call(&mut core, f::PROCESSOR_EXIT,
+            [u64::from(proc_port), 0, 0, 0, 0, 0, 0, 0, 0]),
+            46);
+        for index in [
+            f::POSIX_SPAWNATTR_SETSIGMASK,
+            f::POSIX_SPAWNATTR_SETSPECIALPORT_NP,
+        ] {
+            assert_eq!(call(&mut core, index,
+                [0xdead_0000, 1, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        assert_eq!(call(&mut core, f::POSIX_SPAWNATTR_DESTROY,
+            [slot, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
+    #[test]
+    fn processor_set_create_destroy_policy_control_stack_usage_statistics_tasks_with_flavor_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_processor_set_create",
+             f::PROCESSOR_SET_CREATE),
+            ("_processor_set_destroy",
+             f::PROCESSOR_SET_DESTROY),
+            ("_processor_set_policy_control",
+             f::PROCESSOR_SET_POLICY_CONTROL),
+            ("_processor_set_stack_usage",
+             f::PROCESSOR_SET_STACK_USAGE),
+            ("_processor_set_statistics",
+             f::PROCESSOR_SET_STATISTICS),
+            ("_processor_set_tasks_with_flavor",
+             f::PROCESSOR_SET_TASKS_WITH_FLAVOR),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        // No set handed out yet.
+        assert_eq!(call(&mut core, f::PROCESSOR_SET_DESTROY,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        let psetp = core.data_alloc(8, 8);
+        assert_eq!(call(&mut core, f::PROCESSOR_SET_DEFAULT,
+            [3, psetp, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let pset = u64::from(u32::from_le_bytes(
+            guest_bytes(&core, psetp, 4).try_into().unwrap()));
+        assert_ne!(pset, 0);
+        // create: no second set, outs untouched.
+        let newp = core.data_alloc(8, 8);
+        let namep = core.data_alloc(8, 8);
+        core.write_u64(newp, 0xaaaa);
+        core.write_u64(namep, 0xbbbb);
+        assert_eq!(call(&mut core, f::PROCESSOR_SET_CREATE,
+            [3, newp, namep, 0, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(core.read_u64(newp).unwrap(), 0xaaaa);
+        assert_eq!(core.read_u64(namep).unwrap(), 0xbbbb);
+        assert_eq!(call(&mut core, f::PROCESSOR_SET_CREATE,
+            [3, 0, namep, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core, f::PROCESSOR_SET_CREATE,
+            [99, newp, namep, 0, 0, 0, 0, 0, 0]), 22);
+        // destroy / policy_control / stack_usage /
+        // statistics on the one set: not supported,
+        // outs untouched; unknown port or null
+        // out is invalid argument.
+        assert_eq!(call(&mut core, f::PROCESSOR_SET_DESTROY,
+            [pset, 0, 0, 0, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(call(&mut core, f::PROCESSOR_SET_DESTROY,
+            [0x7777, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        let info = core.data_alloc(8, 8);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_POLICY_CONTROL,
+            [pset, 1, info, 1, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_POLICY_CONTROL,
+            [pset, 1, 0, 1, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_POLICY_CONTROL,
+            [pset, 1, info, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_POLICY_CONTROL,
+            [0x7777, 1, info, 1, 0, 0, 0, 0, 0]), 4);
+        let outs: Vec<u64> = (0..5)
+            .map(|_| core.data_alloc(8, 8)).collect();
+        for out in &outs {
+            core.write_u64(*out, 0xcccc);
+        }
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_STACK_USAGE,
+            [pset, outs[0], outs[1], outs[2], outs[3],
+             outs[4], 0, 0, 0]), 46);
+        for out in &outs {
+            assert_eq!(core.read_u64(*out).unwrap(), 0xcccc);
+        }
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_STACK_USAGE,
+            [pset, outs[0], outs[1], outs[2], outs[3],
+             0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_STACK_USAGE,
+            [0x7777, outs[0], outs[1], outs[2], outs[3],
+             outs[4], 0, 0, 0]), 4);
+        let countp = core.data_alloc(8, 8);
+        core.write_u64(countp, 7);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_STATISTICS,
+            [pset, 1, info, countp, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(core.read_u64(countp).unwrap(), 7);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_STATISTICS,
+            [pset, 1, info, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_STATISTICS,
+            [0x7777, 1, info, countp, 0, 0, 0, 0, 0]), 4);
+        // tasks_with_flavor: the one guest task at
+        // every task flavor; the set survived the
+        // refused destroy above.
+        for flavor in 0..=3u64 {
+            let listp = core.data_alloc(8, 8);
+            let cntp = core.data_alloc(8, 8);
+            assert_eq!(call(&mut core,
+                f::PROCESSOR_SET_TASKS_WITH_FLAVOR,
+                [pset, flavor, listp, cntp, 0, 0, 0, 0, 0]),
+                0, "flavor {flavor}");
+            let list = core.read_u64(listp).unwrap();
+            assert_eq!(u32::from_le_bytes(
+                guest_bytes(&core, list, 4)
+                    .try_into().unwrap()), 1);
+            assert_eq!(u32::from_le_bytes(
+                guest_bytes(&core, cntp, 4)
+                    .try_into().unwrap()), 1);
+        }
+        let listp = core.data_alloc(8, 8);
+        let cntp = core.data_alloc(8, 8);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR,
+            [pset, 4, listp, cntp, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR,
+            [0x7777, 0, listp, cntp, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::PROCESSOR_SET_TASKS_WITH_FLAVOR,
+            [pset, 0, 0, cntp, 0, 0, 0, 0, 0]), 4);
+    }
+
+    #[test]
+    fn processor_start_profil_property_copy_attribute_list_value_get_attributes_get_name_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_processor_start", f::PROCESSOR_START),
+            ("_profil", f::PROFIL),
+            ("_property_copyAttributeList",
+             f::PROPERTY_COPY_ATTRIBUTE_LIST),
+            ("_property_copyAttributeValue",
+             f::PROPERTY_COPY_ATTRIBUTE_VALUE),
+            ("_property_getAttributes",
+             f::PROPERTY_GET_ATTRIBUTES),
+            ("_property_getName", f::PROPERTY_GET_NAME),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        // property_* were not already wired in
+        // objc-runtime either.
+        for symbol in ["_property_copyAttributeList",
+                       "_property_copyAttributeValue",
+                       "_property_getAttributes",
+                       "_property_getName"] {
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // processor_start: no port handed out yet,
+        // then a real one from host_processors.
+        assert_eq!(call(&mut core, f::PROCESSOR_START,
+            [3, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        let listp = core.data_alloc(8, 8);
+        let countp = core.data_alloc(8, 8);
+        assert_eq!(call(&mut core, f::HOST_PROCESSORS,
+            [3, listp, countp, 0, 0, 0, 0, 0, 0]), 0);
+        let list = core.read_u64(listp).unwrap();
+        let proc_port = u64::from(u32::from_le_bytes(
+            guest_bytes(&core, list, 4).try_into().unwrap()));
+        assert_ne!(proc_port, 0);
+        assert_eq!(call(&mut core, f::PROCESSOR_START,
+            [proc_port, 0, 0, 0, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(call(&mut core, f::PROCESSOR_START,
+            [0x7777, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core, f::PROCESSOR_START,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        // profil: disable is a truthful no-op;
+        // enabling is ENOSYS with buf untouched;
+        // NULL buf / zero size is EINVAL first.
+        let buf = core.data_alloc(64, 8);
+        core.write_u64(buf, 0xdddd);
+        assert_eq!(call(&mut core, f::PROFIL,
+            [buf, 64, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::PROFIL,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::PROFIL,
+            [buf, 64, 0x1000, 0x8000, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOSYS);
+        assert_eq!(core.read_u64(buf).unwrap(), 0xdddd);
+        assert_eq!(call(&mut core, f::PROFIL,
+            [0, 64, 0, 0x8000, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::PROFIL,
+            [buf, 0, 0, 0x8000, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // property_*: a guest property_t
+        // {name, attributes} round-trips.
+        let namep = write_bytes_nul(&mut core, b"title");
+        let attrp = write_bytes_nul(&mut core,
+            b"T@\"NSString\",C,N,V_title");
+        let prop = core.data_alloc(16, 8);
+        core.write_u64(prop, namep);
+        core.write_u64(prop + 8, attrp);
+        assert_eq!(call(&mut core, f::PROPERTY_GET_NAME,
+            [prop, 0, 0, 0, 0, 0, 0, 0, 0]),
+            namep as i64);
+        assert_eq!(call(&mut core,
+            f::PROPERTY_GET_ATTRIBUTES,
+            [prop, 0, 0, 0, 0, 0, 0, 0, 0]),
+            attrp as i64);
+        for (key, want) in [("T", "@\"NSString\""),
+                            ("C", ""), ("N", ""),
+                            ("V", "_title")] {
+            let keyp = write_bytes_nul(
+                &mut core, key.as_bytes());
+            let got = call(&mut core,
+                f::PROPERTY_COPY_ATTRIBUTE_VALUE,
+                [prop, keyp, 0, 0, 0, 0, 0, 0, 0]);
+            assert_ne!(got, 0, "{key}");
+            assert_eq!(read_cstr_lossy(&core, got as u64),
+                       want, "{key}");
+        }
+        for key in ["R", "TQ", ""] {
+            let keyp = write_bytes_nul(
+                &mut core, key.as_bytes());
+            assert_eq!(call(&mut core,
+                f::PROPERTY_COPY_ATTRIBUTE_VALUE,
+                [prop, keyp, 0, 0, 0, 0, 0, 0, 0]),
+                0, "{key}");
+        }
+        assert_eq!(call(&mut core,
+            f::PROPERTY_COPY_ATTRIBUTE_VALUE,
+            [prop, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let outp = core.data_alloc(8, 8);
+        core.write_u64(outp, 7);
+        let entries = call(&mut core,
+            f::PROPERTY_COPY_ATTRIBUTE_LIST,
+            [prop, outp, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(entries, 0);
+        assert_eq!(u32::from_le_bytes(
+            guest_bytes(&core, outp, 4).try_into().unwrap()),
+            4);
+        for (i, (key, want)) in [("T", "@\"NSString\""),
+                                 ("C", ""), ("N", ""),
+                                 ("V", "_title")]
+            .iter().enumerate()
+        {
+            let entry = entries + 16 * i as u64;
+            assert_eq!(read_cstr_lossy(&core,
+                core.read_u64(entry).unwrap()), *key);
+            assert_eq!(read_cstr_lossy(&core,
+                core.read_u64(entry + 8).unwrap()), *want);
+        }
+        // Commas inside {} nesting stay in the value.
+        let name2 = write_bytes_nul(&mut core, b"frame");
+        let attr2 = write_bytes_nul(&mut core,
+            b"T{CGRect={CGPoint=dd},{CGSize=dd}},N,V_frame");
+        let prop2 = core.data_alloc(16, 8);
+        core.write_u64(prop2, name2);
+        core.write_u64(prop2 + 8, attr2);
+        let keyp = write_bytes_nul(&mut core, b"T");
+        let got = call(&mut core,
+            f::PROPERTY_COPY_ATTRIBUTE_VALUE,
+            [prop2, keyp, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(read_cstr_lossy(&core, got as u64),
+                   "{CGRect={CGPoint=dd},{CGSize=dd}}");
+        // NULL / empty-name property: NULL from all
+        // four, outCount untouched.
+        let empty = core.data_alloc(16, 8);
+        core.write_u64(empty, 0);
+        core.write_u64(empty + 8, attrp);
+        for bad in [0, empty] {
+            assert_eq!(call(&mut core, f::PROPERTY_GET_NAME,
+                [bad, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(call(&mut core,
+                f::PROPERTY_GET_ATTRIBUTES,
+                [bad, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+            let keyp = write_bytes_nul(&mut core, b"T");
+            assert_eq!(call(&mut core,
+                f::PROPERTY_COPY_ATTRIBUTE_VALUE,
+                [bad, keyp, 0, 0, 0, 0, 0, 0, 0]), 0);
+            core.write_u64(outp, 9);
+            assert_eq!(call(&mut core,
+                f::PROPERTY_COPY_ATTRIBUTE_LIST,
+                [bad, outp, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(core.read_u64(outp).unwrap(), 9);
+        }
+    }
+
+    #[test]
+    fn protocol_add_property_copy_method_description_list_copy_property_list_copy_property_list2_copy_protocol_list_get_method_description_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_protocol_addProperty",
+             f::PROTOCOL_ADD_PROPERTY),
+            ("_protocol_copyMethodDescriptionList",
+             f::PROTOCOL_COPY_METHOD_DESCRIPTION_LIST),
+            ("_protocol_copyPropertyList",
+             f::PROTOCOL_COPY_PROPERTY_LIST),
+            ("_protocol_copyPropertyList2",
+             f::PROTOCOL_COPY_PROPERTY_LIST2),
+            ("_protocol_copyProtocolList",
+             f::PROTOCOL_COPY_PROTOCOL_LIST),
+            ("_protocol_getMethodDescription",
+             f::PROTOCOL_GET_METHOD_DESCRIPTION),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST,
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        // Skipped between them: already wired in
+        // objc-runtime.
+        for symbol in [
+            "_protocol_addMethodDescription",
+            "_protocol_addProtocol",
+            "_protocol_conformsToProtocol",
+            "_protocol_getName",
+        ] {
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_some(), "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let call2 = |core: &mut BridgeCore,
+                     index: u32,
+                     x: [u64; 9]| -> (u64, u64) {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            (gate.x[0], gate.x[1])
+        };
+        // Parent and child protocols, built the
+        // way guest code builds them.
+        let parent = core.allocate_protocol("ZZProtoParent");
+        assert_ne!(parent, 0);
+        core.register_protocol(parent);
+        let child = core.allocate_protocol("ZZProtoChild");
+        assert_ne!(child, 0);
+        core.register_protocol(child);
+        core.protocol_add_protocol(child, parent);
+        let sel = core.intern_selector("parentMethod:");
+        core.protocol_add_method_desc(
+            parent, sel, "v@:@", true, true);
+        let sel = core.intern_selector("optClass");
+        core.protocol_add_method_desc(
+            parent, sel, "@@:", false, false);
+        let sel = core.intern_selector("childMethod:");
+        core.protocol_add_method_desc(
+            child, sel, "i@:q", true, true);
+        let sel = core.intern_selector("makeIt");
+        core.protocol_add_method_desc(
+            child, sel, "@@:", true, false);
+        // addProperty: required instance title,
+        // optional instance count, required
+        // class classProp.
+        let add_prop = |core: &mut BridgeCore,
+                        proto: u64, name: &[u8],
+                        attrs: &[(&[u8], &[u8])],
+                        required: u64, instance: u64| {
+            let namep = write_bytes_nul(core, name);
+            let array = core.data_alloc(
+                attrs.len().max(1) * 16, 8);
+            for (i, (key, value)) in
+                attrs.iter().enumerate()
+            {
+                let keyp = write_bytes_nul(core, key);
+                let valp =
+                    write_bytes_nul(core, value);
+                core.write_u64(
+                    array + 16 * i as u64, keyp);
+                core.write_u64(
+                    array + 16 * i as u64 + 8, valp);
+            }
+            call(core, f::PROTOCOL_ADD_PROPERTY,
+                [proto, namep, array,
+                 attrs.len() as u64, required,
+                 instance, 0, 0, 0])
+        };
+        add_prop(&mut core, child, b"title",
+            &[(b"T", b"@\"NSString\""), (b"C", b""),
+              (b"N", b""), (b"V", b"_title")],
+            1, 1);
+        add_prop(&mut core, child, b"count",
+            &[(b"T", b"q"), (b"N", b"")], 0, 1);
+        add_prop(&mut core, child, b"classProp",
+            &[(b"T", b"@"), (b"R", b"")], 1, 0);
+        // Invalid adds record nothing.
+        add_prop(&mut core, 0x7777, b"ghost",
+            &[(b"T", b"i")], 1, 1);
+        add_prop(&mut core, child, b"",
+            &[(b"T", b"i")], 1, 1);
+        add_prop(&mut core, child, b"bad",
+            &[(b"", b"i")], 1, 1);
+        let outp = core.data_alloc(8, 8);
+        let count_of = |core: &BridgeCore| -> u32 {
+            u32::from_le_bytes(
+                guest_bytes(core, outp, 4)
+                    .try_into().unwrap())
+        };
+        // copyPropertyList: required instance
+        // only, round-trips through
+        // property_getName/getAttributes.
+        core.write_u64(outp, 9);
+        let list = call(&mut core,
+            f::PROTOCOL_COPY_PROPERTY_LIST,
+            [child, outp, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(list, 0);
+        assert_eq!(count_of(&core), 1);
+        let prop = core.read_u64(list).unwrap();
+        let namep = call(&mut core,
+            f::PROPERTY_GET_NAME,
+            [prop, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_eq!(read_cstr_lossy(&core, namep),
+                   "title");
+        let attrp = call(&mut core,
+            f::PROPERTY_GET_ATTRIBUTES,
+            [prop, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_eq!(read_cstr_lossy(&core, attrp),
+                   "T@\"NSString\",C,N,V_title");
+        // copyPropertyList2 filters exactly.
+        for (required, instance, want) in
+            [(0u64, 1u64, "count"),
+             (1, 0, "classProp")]
+        {
+            let list = call(&mut core,
+                f::PROTOCOL_COPY_PROPERTY_LIST2,
+                [child, outp, required, instance,
+                 0, 0, 0, 0, 0]) as u64;
+            assert_ne!(list, 0);
+            assert_eq!(count_of(&core), 1);
+            let prop = core.read_u64(list).unwrap();
+            assert_eq!(read_cstr_lossy(&core,
+                core.read_u64(prop).unwrap()), want);
+        }
+        core.write_u64(outp, 9);
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_COPY_PROPERTY_LIST2,
+            [child, outp, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(count_of(&core), 0);
+        // Duplicate add replaces attributes,
+        // count stays 1.
+        add_prop(&mut core, child, b"title",
+            &[(b"T", b"i"), (b"N", b"")], 1, 1);
+        let list = call(&mut core,
+            f::PROTOCOL_COPY_PROPERTY_LIST,
+            [child, outp, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_eq!(count_of(&core), 1);
+        let prop = core.read_u64(list).unwrap();
+        assert_eq!(read_cstr_lossy(&core,
+            core.read_u64(prop + 8).unwrap()),
+            "Ti,N");
+        // copyMethodDescriptionList: own only,
+        // not inherited.
+        let list = call(&mut core,
+            f::PROTOCOL_COPY_METHOD_DESCRIPTION_LIST,
+            [child, 1, 1, outp, 0, 0, 0, 0, 0])
+            as u64;
+        assert_ne!(list, 0);
+        assert_eq!(count_of(&core), 1);
+        assert_eq!(read_cstr_lossy(&core,
+            core.read_u64(list).unwrap()),
+            "childMethod:");
+        assert_eq!(read_cstr_lossy(&core,
+            core.read_u64(list + 8).unwrap()),
+            "i@:q");
+        let list = call(&mut core,
+            f::PROTOCOL_COPY_METHOD_DESCRIPTION_LIST,
+            [parent, 0, 0, outp, 0, 0, 0, 0, 0])
+            as u64;
+        assert_eq!(count_of(&core), 1);
+        assert_eq!(read_cstr_lossy(&core,
+            core.read_u64(list).unwrap()),
+            "optClass");
+        core.write_u64(outp, 9);
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_COPY_METHOD_DESCRIPTION_LIST,
+            [child, 0, 1, outp, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(count_of(&core), 0);
+        // copyProtocolList: adopted, NULL
+        // terminated; parent adopts none.
+        let list = call(&mut core,
+            f::PROTOCOL_COPY_PROTOCOL_LIST,
+            [child, outp, 0, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert_ne!(list, 0);
+        assert_eq!(count_of(&core), 1);
+        assert_eq!(core.read_u64(list).unwrap(),
+                   parent);
+        assert_eq!(core.read_u64(list + 8).unwrap(),
+                   0);
+        core.write_u64(outp, 9);
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_COPY_PROTOCOL_LIST,
+            [parent, outp, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(count_of(&core), 0);
+        // getMethodDescription: inherited
+        // lookup, struct in x0/x1; misses are
+        // {NULL, NULL}.
+        let sel = core.intern_selector("parentMethod:");
+        let (name, types) = call2(&mut core,
+            f::PROTOCOL_GET_METHOD_DESCRIPTION,
+            [child, sel, 1, 1, 0, 0, 0, 0, 0]);
+        assert_eq!(read_cstr_lossy(&core, name),
+                   "parentMethod:");
+        assert_eq!(read_cstr_lossy(&core, types),
+                   "v@:@");
+        let sel = core.intern_selector("childMethod:");
+        assert_eq!(call2(&mut core,
+            f::PROTOCOL_GET_METHOD_DESCRIPTION,
+            [child, sel, 0, 1, 0, 0, 0, 0, 0]),
+            (0, 0));
+        let sel = core.intern_selector("noSuchMethod");
+        assert_eq!(call2(&mut core,
+            f::PROTOCOL_GET_METHOD_DESCRIPTION,
+            [child, sel, 1, 1, 0, 0, 0, 0, 0]),
+            (0, 0));
+        // Unknown/NULL protocol: NULL from the
+        // copy lists, outCount untouched.
+        for bad in [0u64, 0x7777] {
+            core.write_u64(outp, 9);
+            assert_eq!(call(&mut core,
+                f::PROTOCOL_COPY_PROPERTY_LIST,
+                [bad, outp, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(core.read_u64(outp).unwrap(), 9);
+            assert_eq!(call(&mut core,
+                f::PROTOCOL_COPY_PROPERTY_LIST2,
+                [bad, outp, 1, 1, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(core.read_u64(outp).unwrap(), 9);
+            assert_eq!(call(&mut core,
+                f::PROTOCOL_COPY_METHOD_DESCRIPTION_LIST,
+                [bad, 1, 1, outp, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(core.read_u64(outp).unwrap(), 9);
+            assert_eq!(call(&mut core,
+                f::PROTOCOL_COPY_PROTOCOL_LIST,
+                [bad, outp, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(core.read_u64(outp).unwrap(), 9);
+            let sel =
+                core.intern_selector("childMethod:");
+            assert_eq!(call2(&mut core,
+                f::PROTOCOL_GET_METHOD_DESCRIPTION,
+                [bad, sel, 1, 1, 0, 0, 0, 0, 0]),
+                (0, 0));
+        }
+    }
+
+    #[test]
+    fn protocol_get_property_is_equal_pselect_psort_psort_b_psort_r_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_protocol_getProperty",
+             f::PROTOCOL_GET_PROPERTY),
+            ("_protocol_isEqual",
+             f::PROTOCOL_IS_EQUAL),
+            ("_pselect", f::PSELECT),
+            ("_psort", f::PSORT),
+            ("_psort_b", f::PSORT_B),
+            ("_psort_r", f::PSORT_R),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        // Skipped between them: already wired.
+        assert!(objc_runtime::direct::stub_for_symbol(
+            "_protocol_getName").is_some());
+        assert_eq!(libsys_fn_for_symbol("_psignal"),
+                   Some(f::PSIGNAL));
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        // Parent/child protocols with properties.
+        let parent = core.allocate_protocol("ZZPropParent");
+        assert_ne!(parent, 0);
+        core.register_protocol(parent);
+        let child = core.allocate_protocol("ZZPropChild");
+        assert_ne!(child, 0);
+        core.register_protocol(child);
+        core.protocol_add_protocol(child, parent);
+        core.protocol_add_property(
+            parent, "inherited", "T@,N", true, true);
+        core.protocol_add_property(
+            child, "own", "Tq,N", true, true);
+        core.protocol_add_property(
+            child, "opt", "Ti,N", false, true);
+        // getProperty: own and inherited hits
+        // round-trip name/attributes.
+        for (proto, name, required, instance, attrs) in [
+            (child, "own", 1u64, 1u64, "Tq,N"),
+            (child, "inherited", 1, 1, "T@,N"),
+            (child, "opt", 0, 1, "Ti,N"),
+        ] {
+            let namep = write_bytes_nul(
+                &mut core, name.as_bytes());
+            let prop = call(&mut core,
+                f::PROTOCOL_GET_PROPERTY,
+                [proto, namep, required, instance,
+                 0, 0, 0, 0, 0]) as u64;
+            assert_ne!(prop, 0, "{name}");
+            assert_eq!(read_cstr_lossy(&core,
+                core.read_u64(prop).unwrap()), name);
+            assert_eq!(read_cstr_lossy(&core,
+                core.read_u64(prop + 8).unwrap()),
+                attrs);
+        }
+        // Misses are NULL: wrong required,
+        // absent name, empty/NULL name,
+        // unknown/NULL protocol.
+        let ownp = write_bytes_nul(&mut core, b"own");
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_GET_PROPERTY,
+            [child, ownp, 0, 1, 0, 0, 0, 0, 0]), 0);
+        let absentp =
+            write_bytes_nul(&mut core, b"absent");
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_GET_PROPERTY,
+            [child, absentp, 1, 1, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_GET_PROPERTY,
+            [child, 0, 1, 1, 0, 0, 0, 0, 0]), 0);
+        for bad in [0u64, 0x7777] {
+            assert_eq!(call(&mut core,
+                f::PROTOCOL_GET_PROPERTY,
+                [bad, ownp, 1, 1, 0, 0, 0, 0, 0]), 0);
+        }
+        // isEqual: self, both NULL, distinct
+        // known, known vs unknown/NULL.
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_IS_EQUAL,
+            [child, child, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_IS_EQUAL,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_IS_EQUAL,
+            [child, parent, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_IS_EQUAL,
+            [child, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_IS_EQUAL,
+            [0x7777, 0x8888, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // pselect: no fds, zero/invalid
+        // timeout, negative nfds, writable
+        // stdout, unknown fd cleared.
+        cell.borrow_mut().libsys.fds
+            .insert(1, Fd::Stdout);
+        assert_eq!(call(&mut core, f::PSELECT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let timeout = core.data_alloc(16, 8);
+        core.write_u64(timeout, 0);
+        core.write_u64(timeout + 8, 0);
+        let wset = core.data_alloc(128, 8);
+        core.write_u64(wset, 0b10);
+        assert_eq!(call(&mut core, f::PSELECT,
+            [2, 0, wset, 0, timeout, 0, 0, 0, 0]), 1);
+        assert_eq!(core.read_u64(wset).unwrap(), 0b10);
+        let rset = core.data_alloc(128, 8);
+        core.write_u64(rset + 12, 1 << 3);
+        assert_eq!(call(&mut core, f::PSELECT,
+            [100, rset, 0, 0, timeout, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(rset + 12).unwrap(), 0);
+        core.write_u64(timeout + 8, 1_000_000_000);
+        core.write_u64(wset, 0b10);
+        assert_eq!(call(&mut core, f::PSELECT,
+            [2, 0, wset, 0, timeout, 0, 0, 0, 0]), -1);
+        assert_eq!(cell.borrow_mut().libsys
+                       .errno_value(&mut core), EINVAL);
+        assert_eq!(core.read_u64(wset).unwrap(), 0b10);
+        assert_eq!(call(&mut core, f::PSELECT,
+            [u64::MAX, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(cell.borrow_mut().libsys
+                       .errno_value(&mut core), EINVAL);
+        // psort family: invalid args are void
+        // no-ops, array untouched; nmemb <= 1
+        // needs no compar.
+        let base = core.data_alloc(64, 8);
+        let reset = |core: &mut BridgeCore| {
+            for (i, v) in [30u64, 10, 20]
+                .iter().enumerate()
+            {
+                core.write_u64(
+                    base + (i * 8) as u64, *v);
+            }
+        };
+        let sorted = |core: &BridgeCore| -> Vec<u64> {
+            (0..3).map(|i| core.read_u64(
+                base + (i * 8) as u64).unwrap())
+                .collect()
+        };
+        reset(&mut core);
+        for index in [f::PSORT, f::PSORT_B] {
+            call(&mut core, index,
+                 [base, 1, 8, 0, 0, 0, 0, 0, 0]);
+            call(&mut core, index,
+                 [base, 3, 8, 0, 0, 0, 0, 0, 0]);
+            call(&mut core, index,
+                 [0, 3, 8, 0x1234, 0, 0, 0, 0, 0]);
+            call(&mut core, index,
+                 [base, 3, 0, 0x1234, 0, 0, 0, 0, 0]);
+        }
+        call(&mut core, f::PSORT_R,
+             [base, 1, 8, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::PSORT_R,
+             [base, 3, 8, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(sorted(&core), vec![30, 10, 20]);
+        // Guest compars sort where guest code
+        // can run (x86_64 host propagates
+        // UnsupportedHost, same as qsort_b).
+        // psort: ldr x2,[x0]; ldr x3,[x1];
+        // sub x0,x2,x3; ret. psort_b/psort_r
+        // compar takes (block/thunk, a, b):
+        // ldr x3,[x1]; ldr x4,[x2];
+        // sub x0,x3,x4; ret.
+        let mk = |core: &mut BridgeCore,
+                  words: &[u32]| -> u64 {
+            let addr =
+                core.data_alloc(4 * words.len(), 8);
+            for (i, w) in words.iter().enumerate() {
+                core.write_bytes(
+                    addr + (i * 4) as u64,
+                    &w.to_le_bytes(),
+                ).unwrap();
+            }
+            addr
+        };
+        let cmp2 = mk(&mut core,
+            &[0xf940_0002, 0xf940_0023,
+              0xcb03_0040, 0xd65f_03c0]);
+        let cmp3 = mk(&mut core,
+            &[0xf940_0023, 0xf940_0044,
+              0xcb04_0060, 0xd65f_03c0]);
+        let block = core.data_alloc(32, 8);
+        core.write_u64(block + 16, cmp3);
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::PSORT as u64,
+            x: [base, 3, 8, cmp2, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: 0, lr: 0,
+        };
+        if call_libsys_fn(&cell, &mut core,
+                          f::PSORT, &mut gate).is_ok() {
+            assert_eq!(sorted(&core),
+                       vec![10, 20, 30]);
+            reset(&mut core);
+            call(&mut core, f::PSORT_B,
+                 [base, 3, 8, block, 0, 0, 0, 0, 0]);
+            assert_eq!(sorted(&core),
+                       vec![10, 20, 30]);
+            reset(&mut core);
+            call(&mut core, f::PSORT_R,
+                 [base, 3, 8, 0xbeef, cmp3,
+                  0, 0, 0, 0]);
+            assert_eq!(sorted(&core),
+                       vec![10, 20, 30]);
+        }
+    }
+
+    #[test]
+    fn pthread_attr_getdetachstate_getguardsize_getinheritsched_getschedparam_getschedpolicy_getscope_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_pthread_attr_getdetachstate",
+             f::PTHREAD_ATTR_GETDETACHSTATE),
+            ("_pthread_attr_getguardsize",
+             f::PTHREAD_ATTR_GETGUARDSIZE),
+            ("_pthread_attr_getinheritsched",
+             f::PTHREAD_ATTR_GETINHERITSCHED),
+            ("_pthread_attr_getschedparam",
+             f::PTHREAD_ATTR_GETSCHEDPARAM),
+            ("_pthread_attr_getschedpolicy",
+             f::PTHREAD_ATTR_GETSCHEDPOLICY),
+            ("_pthread_attr_getscope",
+             f::PTHREAD_ATTR_GETSCOPE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST,
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        // Skipped before them: already wired.
+        assert_eq!(
+            libsys_fn_for_symbol("_pthread_attr_destroy"),
+            Some(f::PTHREAD_ATTR));
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        // Init the way guest code does, then
+        // every getter answers its Darwin
+        // default.
+        let attr = core.data_alloc(64, 8);
+        core.write_u64(attr, 0xdead_beef);
+        assert_eq!(call(&mut core, f::PTHREAD_ATTR,
+            [attr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let out = core.data_alloc(16, 8);
+        let get32 = |core: &mut BridgeCore,
+                     index: u32| -> i32 {
+            core.write_u64(out, 0xaaaa);
+            assert_eq!(call(core, index,
+                [attr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+            i32::from_le_bytes(
+                guest_bytes(core, out, 4)
+                    .try_into().unwrap())
+        };
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETDETACHSTATE), 1);
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETINHERITSCHED), 1);
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETSCHEDPOLICY), 1);
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETSCOPE), 1);
+        core.write_u64(out, 0xaaaa);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETGUARDSIZE,
+            [attr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(out).unwrap(), 16384);
+        core.write_u64(out, 0xaaaa);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETSCHEDPARAM,
+            [attr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&core, out, 4)
+                .try_into().unwrap()), 31);
+        assert_eq!(core.read_u64(out).unwrap() >> 32, 0);
+        // Stored fields round-trip: detached
+        // (2), explicit sched (2), SCHED_RR
+        // (2), scope process (2), priority
+        // 40, guardsize 32768.
+        for (off, v) in [(8u64, 2i32), (12, 2),
+                         (16, 2), (20, 2), (24, 40)]
+        {
+            put_bytes(&mut core, attr + off,
+                      &v.to_le_bytes());
+        }
+        core.write_u64(attr + 32, 32768);
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETDETACHSTATE), 2);
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETINHERITSCHED), 2);
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETSCHEDPOLICY), 2);
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETSCOPE), 2);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETGUARDSIZE,
+            [attr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(out).unwrap(), 32768);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETSCHEDPARAM,
+            [attr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&core, out, 4)
+                .try_into().unwrap()), 40);
+        // NULL attr or NULL out is EINVAL,
+        // out untouched.
+        for index in [
+            f::PTHREAD_ATTR_GETDETACHSTATE,
+            f::PTHREAD_ATTR_GETGUARDSIZE,
+            f::PTHREAD_ATTR_GETINHERITSCHED,
+            f::PTHREAD_ATTR_GETSCHEDPARAM,
+            f::PTHREAD_ATTR_GETSCHEDPOLICY,
+            f::PTHREAD_ATTR_GETSCOPE,
+        ] {
+            core.write_u64(out, 0xbbbb);
+            assert_eq!(call(&mut core, index,
+                [0, out, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+            assert_eq!(core.read_u64(out).unwrap(),
+                       0xbbbb);
+            assert_eq!(call(&mut core, index,
+                [attr, 0, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+    }
+
+
+    #[test]
+    fn pthread_attr_getstack_getstackaddr_getstacksize_setschedparam_setschedpolicy_setscope_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_pthread_attr_getstack",
+             f::PTHREAD_ATTR_GETSTACK),
+            ("_pthread_attr_getstackaddr",
+             f::PTHREAD_ATTR_GETSTACKADDR),
+            ("_pthread_attr_getstacksize",
+             f::PTHREAD_ATTR_GETSTACKSIZE),
+            ("_pthread_attr_setschedparam",
+             f::PTHREAD_ATTR_SETSCHEDPARAM),
+            ("_pthread_attr_setschedpolicy",
+             f::PTHREAD_ATTR_SETSCHEDPOLICY),
+            ("_pthread_attr_setscope",
+             f::PTHREAD_ATTR_SETSCOPE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST,
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        // Skipped between them: already wired.
+        for symbol in ["_pthread_attr_init",
+                       "_pthread_attr_setdetachstate",
+                       "_pthread_attr_setguardsize",
+                       "_pthread_attr_setinheritsched"] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(f::PTHREAD_ATTR), "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        // Init the way guest code does: no
+        // user stack, default stack size.
+        let attr = core.data_alloc(64, 8);
+        core.write_u64(attr, 0xdead_beef);
+        assert_eq!(call(&mut core, f::PTHREAD_ATTR,
+            [attr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let out = core.data_alloc(16, 8);
+        let out2 = core.data_alloc(16, 8);
+        core.write_u64(out, 0xaaaa);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETSTACKADDR,
+            [attr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(out).unwrap(), 0);
+        core.write_u64(out, 0xaaaa);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETSTACKSIZE,
+            [attr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(out).unwrap(), 524288);
+        core.write_u64(out, 0xaaaa);
+        core.write_u64(out2, 0xaaaa);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETSTACK,
+            [attr, out, out2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(out).unwrap(), 0);
+        assert_eq!(core.read_u64(out2).unwrap(), 524288);
+        // Stored stack fields round-trip.
+        core.write_u64(attr + 40, 0x1234_0000);
+        core.write_u64(attr + 48, 1_048_576);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETSTACK,
+            [attr, out, out2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(out).unwrap(),
+                   0x1234_0000);
+        assert_eq!(core.read_u64(out2).unwrap(),
+                   1_048_576);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETSTACKADDR,
+            [attr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(out).unwrap(),
+                   0x1234_0000);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETSTACKSIZE,
+            [attr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(out).unwrap(),
+                   1_048_576);
+        // Setters record where the earlier
+        // getters read.
+        let get32 = |core: &mut BridgeCore,
+                     index: u32| -> i32 {
+            core.write_u64(out, 0xaaaa);
+            assert_eq!(call(core, index,
+                [attr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+            i32::from_le_bytes(
+                guest_bytes(core, out, 4)
+                    .try_into().unwrap())
+        };
+        let param = core.data_alloc(16, 8);
+        put_bytes(&mut core, param,
+                  &40i32.to_le_bytes());
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_SETSCHEDPARAM,
+            [attr, param, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETSCHEDPARAM), 40);
+        for bad in [14i32, 48] {
+            put_bytes(&mut core, param,
+                      &bad.to_le_bytes());
+            assert_eq!(call(&mut core,
+                f::PTHREAD_ATTR_SETSCHEDPARAM,
+                [attr, param, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETSCHEDPARAM), 40);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_SETSCHEDPOLICY,
+            [attr, 2, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETSCHEDPOLICY), 2);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_SETSCHEDPOLICY,
+            [attr, 4, 0, 0, 0, 0, 0, 0, 0]), 0);
+        for bad in [0u64, 3] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_ATTR_SETSCHEDPOLICY,
+                [attr, bad, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETSCHEDPOLICY), 4);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_SETSCOPE,
+            [attr, 1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETSCOPE), 1);
+        // Process scope is ENOTSUP on
+        // Darwin, never recorded.
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_SETSCOPE,
+            [attr, 2, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(ENOTSUP));
+        for bad in [0u64, 3] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_ATTR_SETSCOPE,
+                [attr, bad, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        assert_eq!(get32(&mut core,
+            f::PTHREAD_ATTR_GETSCOPE), 1);
+        // NULL attr/out/param is EINVAL,
+        // outs untouched, getstack never
+        // half-fills.
+        for index in [f::PTHREAD_ATTR_GETSTACKADDR,
+                      f::PTHREAD_ATTR_GETSTACKSIZE] {
+            core.write_u64(out, 0xbbbb);
+            assert_eq!(call(&mut core, index,
+                [0, out, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+            assert_eq!(core.read_u64(out).unwrap(),
+                       0xbbbb);
+            assert_eq!(call(&mut core, index,
+                [attr, 0, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        for x in [[0, out, out2, 0, 0, 0, 0, 0, 0],
+                  [attr, 0, out2, 0, 0, 0, 0, 0, 0],
+                  [attr, out, 0, 0, 0, 0, 0, 0, 0]] {
+            core.write_u64(out, 0xbbbb);
+            core.write_u64(out2, 0xcccc);
+            assert_eq!(call(&mut core,
+                f::PTHREAD_ATTR_GETSTACK, x),
+                i64::from(EINVAL));
+            assert_eq!(core.read_u64(out).unwrap(),
+                       0xbbbb);
+            assert_eq!(core.read_u64(out2).unwrap(),
+                       0xcccc);
+        }
+        put_bytes(&mut core, param,
+                  &40i32.to_le_bytes());
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_SETSCHEDPARAM,
+            [0, param, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_SETSCHEDPARAM,
+            [attr, 0, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_SETSCHEDPOLICY,
+            [0, 1, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_SETSCOPE,
+            [0, 1, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+    }
+
+    #[test]
+    fn pthread_attr_setstack_setstackaddr_cancel_cond_signal_thread_timedwait_relative_condattr_getpshared_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_pthread_attr_setstack",
+             f::PTHREAD_ATTR_SETSTACK),
+            ("_pthread_attr_setstackaddr",
+             f::PTHREAD_ATTR_SETSTACKADDR),
+            ("_pthread_cancel", f::PTHREAD_CANCEL),
+            ("_pthread_cond_signal_thread_np",
+             f::PTHREAD_COND_SIGNAL_THREAD_NP),
+            ("_pthread_cond_timedwait_relative_np",
+             f::PTHREAD_COND_TIMEDWAIT_RELATIVE_NP),
+            ("_pthread_condattr_getpshared",
+             f::PTHREAD_CONDATTR_GETPSHARED),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST,
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        // Skipped between them: already wired.
+        assert_eq!(libsys_fn_for_symbol(
+            "_pthread_attr_setstacksize"),
+            Some(f::PTHREAD_ATTR));
+        for (symbol, index) in [
+            ("_pthread_cond_broadcast",
+             f::PTHREAD_COND_BROADCAST),
+            ("_pthread_cond_destroy",
+             f::PTHREAD_COND_DESTROY),
+            ("_pthread_cond_init", f::PTHREAD_COND_INIT),
+            ("_pthread_cond_signal",
+             f::PTHREAD_COND_SIGNAL),
+            ("_pthread_cond_timedwait",
+             f::PTHREAD_COND_TIMEDWAIT),
+            ("_pthread_cond_wait", f::PTHREAD_COND_WAIT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let attr = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::PTHREAD_ATTR,
+            [attr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let out = core.data_alloc(16, 8);
+        let out2 = core.data_alloc(16, 8);
+        // setstack records where getstack reads.
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_SETSTACK,
+            [attr, 0x2000_0000, 1_048_576,
+             0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETSTACK,
+            [attr, out, out2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(out).unwrap(),
+                   0x2000_0000);
+        assert_eq!(core.read_u64(out2).unwrap(),
+                   1_048_576);
+        // Minimum size accepted, addr-only
+        // setter leaves size recorded.
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_SETSTACK,
+            [attr, 0x2000_4000, 16384,
+             0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_SETSTACKADDR,
+            [attr, 0x3000_0000, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETSTACK,
+            [attr, out, out2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(out).unwrap(),
+                   0x3000_0000);
+        assert_eq!(core.read_u64(out2).unwrap(), 16384);
+        // Invalid setstack/setstackaddr is
+        // EINVAL, attr untouched, never
+        // half-recorded.
+        for x in [[0, 0x2000_0000, 524288, 0, 0, 0, 0, 0, 0],
+                  [attr, 0, 524288, 0, 0, 0, 0, 0, 0],
+                  [attr, 0x2000_0008, 524288, 0, 0, 0, 0, 0, 0],
+                  [attr, 0x2000_0000, 16383, 0, 0, 0, 0, 0, 0],
+                  [attr, 0x2000_0000, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_ATTR_SETSTACK, x),
+                i64::from(EINVAL));
+        }
+        for x in [[0, 0x2000_0000, 0, 0, 0, 0, 0, 0, 0],
+                  [attr, 0, 0, 0, 0, 0, 0, 0, 0],
+                  [attr, 0x2000_0008, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_ATTR_SETSTACKADDR, x),
+                i64::from(EINVAL));
+        }
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETSTACK,
+            [attr, out, out2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(out).unwrap(),
+                   0x3000_0000);
+        assert_eq!(core.read_u64(out2).unwrap(), 16384);
+        // Only main (1) exists: cancel of
+        // others ESRCH, main ENOTSUP stated,
+        // never a faked pending cancel.
+        assert_eq!(call(&mut core, f::PTHREAD_SELF,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, f::PTHREAD_CANCEL,
+            [1, 0, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(ENOTSUP));
+        for thread in [0u64, 2, 0xdead] {
+            assert_eq!(call(&mut core, f::PTHREAD_CANCEL,
+                [thread, 0, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(ESRCH));
+        }
+        // signal_thread: no waiters ever, main
+        // is a real no-op, others ESRCH, NULL
+        // cond EINVAL.
+        let cond = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::PTHREAD_COND_INIT,
+            [cond, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_COND_SIGNAL_THREAD_NP,
+            [cond, 1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        for thread in [0u64, 2] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_COND_SIGNAL_THREAD_NP,
+                [cond, thread, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(ESRCH));
+        }
+        assert_eq!(call(&mut core,
+            f::PTHREAD_COND_SIGNAL_THREAD_NP,
+            [0, 1, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        // timedwait_relative: lone thread can
+        // only time out, after really waiting
+        // the interval; mutex count is
+        // dropped and retaken.
+        let mutex = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::PTHREAD_MUTEX_INIT,
+            [mutex, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::PTHREAD_MUTEX_LOCK,
+            [mutex, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let rel = core.data_alloc(16, 8);
+        put_bytes(&mut core, rel, &[0u8; 16]);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_COND_TIMEDWAIT_RELATIVE_NP,
+            [cond, mutex, rel, 0, 0, 0, 0, 0, 0]),
+            i64::from(ETIMEDOUT));
+        put_bytes(&mut core, rel,
+                  &0i64.to_le_bytes());
+        put_bytes(&mut core, rel + 8,
+                  &1_000_000i64.to_le_bytes());
+        let started = std::time::Instant::now();
+        assert_eq!(call(&mut core,
+            f::PTHREAD_COND_TIMEDWAIT_RELATIVE_NP,
+            [cond, mutex, rel, 0, 0, 0, 0, 0, 0]),
+            i64::from(ETIMEDOUT));
+        assert!(started.elapsed()
+                >= std::time::Duration::from_millis(1));
+        // Mutex still held after the wait:
+        // trylock sees it busy.
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEX_TRYLOCK,
+            [mutex, 0, 0, 0, 0, 0, 0, 0, 0]), 16);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEX_UNLOCK,
+            [mutex, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // NULL cond/mutex/reltime and bad
+        // timespec values are EINVAL.
+        for x in [[0, mutex, rel, 0, 0, 0, 0, 0, 0],
+                  [cond, 0, rel, 0, 0, 0, 0, 0, 0],
+                  [cond, mutex, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_COND_TIMEDWAIT_RELATIVE_NP, x),
+                i64::from(EINVAL));
+        }
+        for (sec, nsec) in [(-1i64, 0i64), (0, -1),
+                            (0, 1_000_000_000)] {
+            put_bytes(&mut core, rel,
+                      &sec.to_le_bytes());
+            put_bytes(&mut core, rel + 8,
+                      &nsec.to_le_bytes());
+            assert_eq!(call(&mut core,
+                f::PTHREAD_COND_TIMEDWAIT_RELATIVE_NP,
+                [cond, mutex, rel, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        // condattr_getpshared: zeroed init
+        // reads process-private (1), stored
+        // field round-trips, NULL EINVAL out
+        // untouched.
+        let cattr = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::PTHREAD_ATTR,
+            [cattr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        core.write_u64(out, 0xaaaa);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_CONDATTR_GETPSHARED,
+            [cattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&mut core, out, 4)
+                .try_into().unwrap()), 1);
+        put_bytes(&mut core, cattr + 8,
+                  &2i32.to_le_bytes());
+        assert_eq!(call(&mut core,
+            f::PTHREAD_CONDATTR_GETPSHARED,
+            [cattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&mut core, out, 4)
+                .try_into().unwrap()), 2);
+        core.write_u64(out, 0xbbbb);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_CONDATTR_GETPSHARED,
+            [0, out, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(core.read_u64(out).unwrap(), 0xbbbb);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_CONDATTR_GETPSHARED,
+            [cattr, 0, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+    }
+
+    #[test]
+    fn pthread_condattr_setpshared_create_from_mach_thread_create_suspended_jit_write_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_pthread_condattr_setpshared",
+             f::PTHREAD_CONDATTR_SETPSHARED),
+            ("_pthread_create_from_mach_thread",
+             f::PTHREAD_CREATE_FROM_MACH_THREAD),
+            ("_pthread_create_suspended_np",
+             f::PTHREAD_CREATE_SUSPENDED_NP),
+            ("_pthread_jit_write_freeze_callbacks_np",
+             f::PTHREAD_JIT_WRITE_FREEZE_CALLBACKS_NP),
+            ("_pthread_jit_write_protect_np",
+             f::PTHREAD_JIT_WRITE_PROTECT_NP),
+            ("_pthread_jit_write_protect_supported_np",
+             f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST,
+                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        // Skipped between them: already wired.
+        for (symbol, index) in [
+            ("_pthread_create", f::PTHREAD_CREATE),
+            ("_pthread_detach", f::PTHREAD_DETACH),
+            ("_pthread_equal", f::PTHREAD_EQUAL),
+            ("_pthread_exit", f::PTHREAD_EXIT),
+            ("_pthread_from_mach_thread_np",
+             f::PTHREAD_FROM_MACH_THREAD_NP),
+            ("_pthread_get_stackaddr_np",
+             f::PTHREAD_GET_STACKADDR_NP),
+            ("_pthread_get_stacksize_np",
+             f::PTHREAD_GET_STACKSIZE_NP),
+            ("_pthread_getname_np",
+             f::PTHREAD_GETNAME_NP),
+            ("_pthread_getspecific",
+             f::PTHREAD_GETSPECIFIC),
+            ("_pthread_is_threaded_np",
+             f::PTHREAD_IS_THREADED_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        // condattr_setpshared: private (1)
+        // records where getpshared reads,
+        // shared (2) is ENOTSUP stated and
+        // leaves the attr untouched, other
+        // values/NULL are EINVAL.
+        let cattr = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::PTHREAD_ATTR,
+            [cattr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let out = core.data_alloc(16, 8);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_CONDATTR_SETPSHARED,
+            [cattr, 1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_CONDATTR_GETPSHARED,
+            [cattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&mut core, out, 4)
+                .try_into().unwrap()), 1);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_CONDATTR_SETPSHARED,
+            [cattr, 2, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(ENOTSUP));
+        assert_eq!(call(&mut core,
+            f::PTHREAD_CONDATTR_GETPSHARED,
+            [cattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&mut core, out, 4)
+                .try_into().unwrap()), 1);
+        for x in [[0, 1, 0, 0, 0, 0, 0, 0, 0],
+                  [cattr, 0, 0, 0, 0, 0, 0, 0, 0],
+                  [cattr, 3, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_CONDATTR_SETPSHARED, x),
+                i64::from(EINVAL));
+        }
+        // Only main exists (pthread 1, mach
+        // port 2): creation variants match
+        // pthread_create's EAGAIN when
+        // well-formed, outs untouched.
+        assert_eq!(call(&mut core, f::PTHREAD_SELF,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, f::MACH_THREAD_SELF,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+        let start = 0x1000_0000u64;
+        core.write_u64(out, 0xaaaa);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_CREATE_FROM_MACH_THREAD,
+            [2, out, start, 0, 0, 0, 0, 0, 0]),
+            i64::from(EAGAIN));
+        assert_eq!(core.read_u64(out).unwrap(), 0xaaaa);
+        for port in [0u64, 1, 3, 0xdead] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_CREATE_FROM_MACH_THREAD,
+                [port, out, start, 0, 0, 0, 0, 0, 0]),
+                i64::from(ESRCH));
+        }
+        assert_eq!(core.read_u64(out).unwrap(), 0xaaaa);
+        for x in [[2, 0, start, 0, 0, 0, 0, 0, 0],
+                  [2, out, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_CREATE_FROM_MACH_THREAD, x),
+                i64::from(EINVAL));
+        }
+        assert_eq!(core.read_u64(out).unwrap(), 0xaaaa);
+        // create_suspended_np: attr may be
+        // NULL, NULL out/start is EINVAL,
+        // well-formed is EAGAIN, out
+        // untouched throughout.
+        assert_eq!(call(&mut core,
+            f::PTHREAD_CREATE_SUSPENDED_NP,
+            [out, 0, start, 0, 0, 0, 0, 0, 0]),
+            i64::from(EAGAIN));
+        assert_eq!(call(&mut core,
+            f::PTHREAD_CREATE_SUSPENDED_NP,
+            [out, cattr, start, 0x1234, 0, 0, 0, 0, 0]),
+            i64::from(EAGAIN));
+        for x in [[0, 0, start, 0, 0, 0, 0, 0, 0],
+                  [out, 0, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_CREATE_SUSPENDED_NP, x),
+                i64::from(EINVAL));
+        }
+        assert_eq!(core.read_u64(out).unwrap(), 0xaaaa);
+        // No MAP_JIT/W^X toggling: supported
+        // honestly answers 0, protect is the
+        // documented no-op while unsupported
+        // for any enabled value, freezing
+        // the empty callback set is a no-op.
+        assert_eq!(call(&mut core,
+            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        for enabled in [0u64, 1, 2] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_JIT_WRITE_PROTECT_NP,
+                [enabled, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        assert_eq!(call(&mut core,
+            f::PTHREAD_JIT_WRITE_FREEZE_CALLBACKS_NP,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
     }
 
 }
