@@ -71697,7 +71697,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        for name in ["sigsuspend", "sigwait", "sigwaitinfo", "pause"] {
+        for name in ["sigsuspend", "sigwait", "sigwaitinfo"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -95026,7 +95026,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -95388,7 +95388,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -95775,7 +95775,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -96132,7 +96132,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -96279,7 +96279,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97490,7 +97490,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97883,7 +97883,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -98374,7 +98374,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -98647,7 +98647,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -98924,7 +98924,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99212,7 +99212,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99563,7 +99563,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -100001,7 +100001,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -100319,7 +100319,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -100593,7 +100593,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -100895,7 +100895,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -101259,7 +101259,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -101551,7 +101551,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -101831,7 +101831,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -102071,7 +102071,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -102353,7 +102353,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -102804,7 +102804,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103014,7 +103014,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103247,7 +103247,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103446,7 +103446,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103552,7 +103552,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103632,7 +103632,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103730,7 +103730,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103872,7 +103872,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104051,7 +104051,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104156,7 +104156,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104259,7 +104259,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104618,7 +104618,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104894,7 +104894,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105022,7 +105022,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105110,7 +105110,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105502,7 +105502,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106078,7 +106078,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106184,7 +106184,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106276,7 +106276,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106399,7 +106399,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106504,7 +106504,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106831,7 +106831,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107039,7 +107039,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OBJECT_SET_IVAR_WITH_STRONG_DEFAULT);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -108758,7 +108758,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::OPENX_NP);
+        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
         // Already wired between them,
         // skipped here.
         for symbol in ["_open", "_open_dprotected_np",
