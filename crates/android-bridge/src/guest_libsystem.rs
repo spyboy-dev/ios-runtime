@@ -6692,7 +6692,29 @@ pub mod libsys_fn {
     pub const PSORT: u32 = 2508;
     pub const PSORT_B: u32 = 2509;
     pub const PSORT_R: u32 = 2510;
-    pub const LAST: u32 = 2510;
+    // Next in registry order past
+    // psort_r, re-verified
+    // registry-only and unwired
+    // (not in guest_libsystem, not
+    // in objc-runtime direct):
+    // pthread_attr_getdetachstate,
+    // pthread_attr_getguardsize,
+    // pthread_attr_getinheritsched,
+    // pthread_attr_getschedparam,
+    // pthread_attr_getschedpolicy,
+    // pthread_attr_getscope.
+    // Skipped already wired before
+    // them: pthread_attr_destroy
+    // (guest_libsystem PTHREAD_ATTR).
+    // Handlers follow next; nothing
+    // faked.
+    pub const PTHREAD_ATTR_GETDETACHSTATE: u32 = 2511;
+    pub const PTHREAD_ATTR_GETGUARDSIZE: u32 = 2512;
+    pub const PTHREAD_ATTR_GETINHERITSCHED: u32 = 2513;
+    pub const PTHREAD_ATTR_GETSCHEDPARAM: u32 = 2514;
+    pub const PTHREAD_ATTR_GETSCHEDPOLICY: u32 = 2515;
+    pub const PTHREAD_ATTR_GETSCOPE: u32 = 2516;
+    pub const LAST: u32 = 2516;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8570,6 +8592,18 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_psort" => f::PSORT,
         "_psort_b" => f::PSORT_B,
         "_psort_r" => f::PSORT_R,
+        "_pthread_attr_getdetachstate" =>
+            f::PTHREAD_ATTR_GETDETACHSTATE,
+        "_pthread_attr_getguardsize" =>
+            f::PTHREAD_ATTR_GETGUARDSIZE,
+        "_pthread_attr_getinheritsched" =>
+            f::PTHREAD_ATTR_GETINHERITSCHED,
+        "_pthread_attr_getschedparam" =>
+            f::PTHREAD_ATTR_GETSCHEDPARAM,
+        "_pthread_attr_getschedpolicy" =>
+            f::PTHREAD_ATTR_GETSCHEDPOLICY,
+        "_pthread_attr_getscope" =>
+            f::PTHREAD_ATTR_GETSCOPE,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
