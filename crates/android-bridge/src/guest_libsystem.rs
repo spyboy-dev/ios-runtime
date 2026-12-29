@@ -6766,7 +6766,41 @@ pub mod libsys_fn {
     pub const PTHREAD_COND_SIGNAL_THREAD_NP: u32 = 2526;
     pub const PTHREAD_COND_TIMEDWAIT_RELATIVE_NP: u32 = 2527;
     pub const PTHREAD_CONDATTR_GETPSHARED: u32 = 2528;
-    pub const LAST: u32 = 2528;
+    // Next in registry order past
+    // pthread_condattr_getpshared,
+    // re-verified registry-only and
+    // unwired (not in
+    // guest_libsystem, not in
+    // objc-runtime direct):
+    // pthread_condattr_setpshared,
+    // pthread_create_from_mach_thread,
+    // pthread_create_suspended_np,
+    // pthread_jit_write_freeze_callbacks_np,
+    // pthread_jit_write_protect_np,
+    // pthread_jit_write_protect_supported_np.
+    // Skipped already wired between
+    // them: pthread_condattr_init,
+    // pthread_cpu_number_np,
+    // pthread_create, pthread_detach,
+    // pthread_equal, pthread_exit,
+    // pthread_from_mach_thread_np,
+    // pthread_get_stackaddr_np,
+    // pthread_get_stacksize_np,
+    // pthread_getconcurrency,
+    // pthread_getname_np,
+    // pthread_getschedparam,
+    // pthread_getspecific,
+    // pthread_getugid_np,
+    // pthread_is_threaded_np.
+    // Handlers follow next; nothing
+    // faked.
+    pub const PTHREAD_CONDATTR_SETPSHARED: u32 = 2529;
+    pub const PTHREAD_CREATE_FROM_MACH_THREAD: u32 = 2530;
+    pub const PTHREAD_CREATE_SUSPENDED_NP: u32 = 2531;
+    pub const PTHREAD_JIT_WRITE_FREEZE_CALLBACKS_NP: u32 = 2532;
+    pub const PTHREAD_JIT_WRITE_PROTECT_NP: u32 = 2533;
+    pub const PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP: u32 = 2534;
+    pub const LAST: u32 = 2534;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8679,6 +8713,18 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::PTHREAD_COND_TIMEDWAIT_RELATIVE_NP,
         "_pthread_condattr_getpshared" =>
             f::PTHREAD_CONDATTR_GETPSHARED,
+        "_pthread_condattr_setpshared" =>
+            f::PTHREAD_CONDATTR_SETPSHARED,
+        "_pthread_create_from_mach_thread" =>
+            f::PTHREAD_CREATE_FROM_MACH_THREAD,
+        "_pthread_create_suspended_np" =>
+            f::PTHREAD_CREATE_SUSPENDED_NP,
+        "_pthread_jit_write_freeze_callbacks_np" =>
+            f::PTHREAD_JIT_WRITE_FREEZE_CALLBACKS_NP,
+        "_pthread_jit_write_protect_np" =>
+            f::PTHREAD_JIT_WRITE_PROTECT_NP,
+        "_pthread_jit_write_protect_supported_np" =>
+            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
