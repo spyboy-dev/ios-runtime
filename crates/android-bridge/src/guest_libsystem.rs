@@ -7772,7 +7772,41 @@ pub mod libsys_fn {
     pub const VXPRINTF: u32 = 2784;
     pub const VXPRINTF_EXEC: u32 = 2785;
     pub const WAITID: u32 = 2786;
-    pub const LAST: u32 = 2786;
+    // Next in registry order past
+    // waitid, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // wcsftime, wcstod, wcstof,
+    // wcstold, wprintf, wscanf.
+    // Skipped already wired between
+    // them: waitpid, warn, warnc,
+    // warnx, wcpcpy, wcpncpy,
+    // wcrtomb, wcscasecmp, wcscat,
+    // wcschr, wcscmp, wcscoll,
+    // wcscpy, wcscspn, wcsdup,
+    // wcslcat, wcslcpy, wcslen,
+    // wcsncasecmp, wcsncat, wcsncmp,
+    // wcsncpy, wcsnlen, wcsnrtombs,
+    // wcspbrk, wcsrchr, wcsrtombs,
+    // wcsspn, wcsstr, wcstoimax,
+    // wcstok, wcstol, wcstoll,
+    // wcstombs, wcstoul, wcstoull,
+    // wcstoumax, wcswidth, wcsxfrm,
+    // wctob, wctomb, wctrans,
+    // wctype, wcwidth, wmemchr,
+    // wmemcmp, wmemcpy, wmemmove,
+    // wmemset, wordexp, wordfree,
+    // write, writev.
+    // Handlers follow next; nothing
+    // faked.
+    pub const WCSFTIME: u32 = 2787;
+    pub const WCSTOD: u32 = 2788;
+    pub const WCSTOF: u32 = 2789;
+    pub const WCSTOLD: u32 = 2790;
+    pub const WPRINTF: u32 = 2791;
+    pub const WSCANF: u32 = 2792;
+    pub const LAST: u32 = 2792;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -10019,6 +10053,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_vxprintf_exec" =>
             f::VXPRINTF_EXEC,
         "_waitid" => f::WAITID,
+        "_wcsftime" => f::WCSFTIME,
+        "_wcstod" => f::WCSTOD,
+        "_wcstof" => f::WCSTOF,
+        "_wcstold" => f::WCSTOLD,
+        "_wprintf" => f::WPRINTF,
+        "_wscanf" => f::WSCANF,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
