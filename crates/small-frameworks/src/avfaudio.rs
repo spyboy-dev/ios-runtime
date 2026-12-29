@@ -774,6 +774,72 @@ impl AVMusicTrack {
     }
 }
 
+/// An `AVSpeechSynthesisMarker`: mark, text range, byte sample offset, bookmark name and phoneme handles held real as set. No speech is synthesized.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSpeechSynthesisMarker {
+    mark: i64,
+    text_range: (u64, u64),
+    byte_sample_offset: i64,
+    bookmark_name: u64,
+    phoneme: u64,
+}
+
+impl AVSpeechSynthesisMarker {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_bookmark(bookmark_name: u64, byte_sample_offset: i64) -> Self {
+        Self { mark: 3, bookmark_name, byte_sample_offset, ..Self::default() }
+    }
+    pub fn new_marker(mark: i64, location: u64, length: u64, byte_sample_offset: i64) -> Self {
+        Self { mark, text_range: (location, length), byte_sample_offset, ..Self::default() }
+    }
+    pub fn new_paragraph_range(location: u64, length: u64, byte_sample_offset: i64) -> Self {
+        Self::new_marker(2, location, length, byte_sample_offset)
+    }
+    pub fn new_phoneme(phoneme: u64, byte_sample_offset: i64) -> Self {
+        Self { mark: 4, phoneme, byte_sample_offset, ..Self::default() }
+    }
+    pub fn new_sentence_range(location: u64, length: u64, byte_sample_offset: i64) -> Self {
+        Self::new_marker(1, location, length, byte_sample_offset)
+    }
+    pub fn new_word_range(location: u64, length: u64, byte_sample_offset: i64) -> Self {
+        Self::new_marker(0, location, length, byte_sample_offset)
+    }
+    pub fn set_mark(&mut self, value: i64) { self.mark = value; }
+    pub fn mark(&self) -> i64 { self.mark }
+    pub fn set_text_range(&mut self, location: u64, length: u64) { self.text_range = (location, length); }
+    pub fn text_range(&self) -> (u64, u64) { self.text_range }
+    pub fn set_byte_sample_offset(&mut self, value: i64) { self.byte_sample_offset = value; }
+    pub fn byte_sample_offset(&self) -> i64 { self.byte_sample_offset }
+    pub fn set_bookmark_name(&mut self, value: u64) { self.bookmark_name = value; }
+    pub fn bookmark_name(&self) -> u64 { self.bookmark_name }
+    pub fn set_phoneme(&mut self, value: u64) { self.phoneme = value; }
+    pub fn phoneme(&self) -> u64 { self.phoneme }
+    pub fn description(&self) -> String {
+        format!("<AVSpeechSynthesisMarker: mark={} byteSampleOffset={}>", self.mark, self.byte_sample_offset)
+    }
+}
+
+/// An `AVSpeechSynthesisProviderRequest`: SSML representation and voice handles held real as set. No speech request is synthesized.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSpeechSynthesisProviderRequest {
+    ssml_representation: u64,
+    voice: u64,
+}
+
+impl AVSpeechSynthesisProviderRequest {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_with_ssml(ssml_representation: u64, voice: u64) -> Self {
+        Self { ssml_representation, voice }
+    }
+    pub fn set_ssml_representation(&mut self, value: u64) { self.ssml_representation = value; }
+    pub fn ssml_representation(&self) -> u64 { self.ssml_representation }
+    pub fn set_voice(&mut self, value: u64) { self.voice = value; }
+    pub fn voice(&self) -> u64 { self.voice }
+    pub fn description(&self) -> String {
+        format!("<AVSpeechSynthesisProviderRequest: ssmlRepresentation={} voice={}>", self.ssml_representation, self.voice)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1369,6 +1435,66 @@ mod tests {
         other.set_destination_audio_unit(0);
         assert_eq!(other.destination_audio_unit(), 0);
         assert!(other.description().contains("AVMusicTrack"));
+    }
+
+
+    #[test]
+    fn speech_synthesis_marker_and_speech_synthesis_provider_request_hold_real_values() {
+        let mut subject = AVSpeechSynthesisMarker::new();
+        assert_eq!(subject.mark(), 0);
+        assert_eq!(subject.text_range(), (0, 0));
+        assert_eq!(subject.byte_sample_offset(), 0);
+        assert_eq!(subject.bookmark_name(), 0);
+        assert_eq!(subject.phoneme(), 0);
+        subject.set_mark(1);
+        assert_eq!(subject.mark(), 1);
+        subject.set_text_range(2, 5);
+        assert_eq!(subject.text_range(), (2, 5));
+        subject.set_byte_sample_offset(4096);
+        assert_eq!(subject.byte_sample_offset(), 4096);
+        subject.set_bookmark_name(11);
+        assert_eq!(subject.bookmark_name(), 11);
+        subject.set_phoneme(21);
+        assert_eq!(subject.phoneme(), 21);
+        let word = AVSpeechSynthesisMarker::new_word_range(0, 4, 128);
+        assert_eq!(word.mark(), 0);
+        assert_eq!(word.text_range(), (0, 4));
+        assert_eq!(word.byte_sample_offset(), 128);
+        let sentence = AVSpeechSynthesisMarker::new_sentence_range(0, 9, 256);
+        assert_eq!(sentence.mark(), 1);
+        let paragraph = AVSpeechSynthesisMarker::new_paragraph_range(0, 20, 512);
+        assert_eq!(paragraph.mark(), 2);
+        let bookmark = AVSpeechSynthesisMarker::new_bookmark(31, 768);
+        assert_eq!(bookmark.mark(), 3);
+        assert_eq!(bookmark.bookmark_name(), 31);
+        assert_eq!(bookmark.byte_sample_offset(), 768);
+        let phoneme = AVSpeechSynthesisMarker::new_phoneme(41, 1024);
+        assert_eq!(phoneme.mark(), 4);
+        assert_eq!(phoneme.phoneme(), 41);
+        let typed = AVSpeechSynthesisMarker::new_marker(2, 6, 3, 2048);
+        assert_eq!(typed.mark(), 2);
+        assert_eq!(typed.text_range(), (6, 3));
+        subject.set_bookmark_name(0);
+        assert_eq!(subject.bookmark_name(), 0);
+        subject.set_phoneme(0);
+        assert_eq!(subject.phoneme(), 0);
+        assert!(subject.description().contains("AVSpeechSynthesisMarker"));
+
+        let mut other = AVSpeechSynthesisProviderRequest::new();
+        assert_eq!(other.ssml_representation(), 0);
+        assert_eq!(other.voice(), 0);
+        other.set_ssml_representation(11);
+        assert_eq!(other.ssml_representation(), 11);
+        other.set_voice(21);
+        assert_eq!(other.voice(), 21);
+        let made = AVSpeechSynthesisProviderRequest::new_with_ssml(31, 41);
+        assert_eq!(made.ssml_representation(), 31);
+        assert_eq!(made.voice(), 41);
+        other.set_ssml_representation(0);
+        assert_eq!(other.ssml_representation(), 0);
+        other.set_voice(0);
+        assert_eq!(other.voice(), 0);
+        assert!(other.description().contains("AVSpeechSynthesisProviderRequest"));
     }
 
 }

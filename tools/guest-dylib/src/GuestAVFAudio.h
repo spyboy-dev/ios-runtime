@@ -655,4 +655,49 @@ typedef struct GuestBeatRange { double start; double length; } GuestBeatRange;
 - (NSString *)description;
 @end
 
+@interface AVSpeechSynthesisMarker : NSObject {
+@public
+    long _mark;
+    NSRange _textRange;
+    long _byteSampleOffset;
+    id _bookmarkName;
+    id _phoneme;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithBookmarkName:(id)name atByteSampleOffset:(long)offset;
+- (id)initWithMarkerType:(long)mark forTextRange:(NSRange)range atByteSampleOffset:(long)offset;
+- (id)initWithParagraphRange:(NSRange)range atByteSampleOffset:(long)offset;
+- (id)initWithPhonemeString:(id)phoneme atByteSampleOffset:(long)offset;
+- (id)initWithSentenceRange:(NSRange)range atByteSampleOffset:(long)offset;
+- (id)initWithWordRange:(NSRange)range atByteSampleOffset:(long)offset;
+- (long)mark;
+- (void)setMark:(long)value;
+- (NSRange)textRange;
+- (void)setTextRange:(NSRange)value;
+- (long)byteSampleOffset;
+- (void)setByteSampleOffset:(long)value;
+- (id)bookmarkName;
+- (void)setBookmarkName:(id)value;
+- (id)phoneme;
+- (void)setPhoneme:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVSpeechSynthesisProviderRequest : NSObject {
+@public
+    id _ssmlRepresentation;
+    id _voice;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithSSMLRepresentation:(id)ssml voice:(id)voice;
+- (id)initWithSsmlRepresentation:(id)ssml voice:(id)voice;
+- (id)ssmlRepresentation;
+- (void)setSsmlRepresentation:(id)value;
+- (id)voice;
+- (void)setVoice:(id)value;
+- (NSString *)description;
+@end
+
 #endif

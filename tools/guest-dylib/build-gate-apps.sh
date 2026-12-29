@@ -925,3 +925,5 @@ build_one avaudiouniteqfilterparameters GateAVAudioUnitEQFilterParametersApp com
 build_one avmidiplayer GateAVMIDIPlayerApp com.example.gate.avmidiplayer arm64 "-framework AVFAudio"
 build_one avmusicevent GateAVMusicEventApp com.example.gate.avmusicevent arm64 "-framework AVFAudio"
 build_one avmusictrack GateAVMusicTrackApp com.example.gate.avmusictrack arm64 "-framework AVFAudio"
+build_one avspeechsynthesismarker GateAVSpeechSynthesisMarkerApp com.example.gate.avspeechsynthesismarker arm64 "-framework AVFAudio"
+build_one avspeechsynthesisproviderrequest GateAVSpeechSynthesisProviderRequestApp com.example.gate.avspeechsynthesisproviderrequest arm64 "-framework AVFAudio"

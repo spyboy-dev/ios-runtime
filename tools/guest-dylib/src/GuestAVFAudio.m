@@ -855,3 +855,75 @@
     return [NSString stringWithFormat:@"<AVMusicTrack: lengthInBeats=%f muted=%d events=%ld>", _lengthInBeats, _muted, _eventCount];
 }
 @end
+
+@implementation AVSpeechSynthesisMarker
+// Values held real as set. No speech is synthesized.
+- (id)init {
+    self = [super init];
+    if (self) { _mark = 0; _textRange.location = 0; _textRange.length = 0; _byteSampleOffset = 0; _bookmarkName = nil; _phoneme = nil; }
+    return self;
+}
+- (id)initWithCoder:(id)coder { (void)coder; return [self init]; }
+- (id)initWithBookmarkName:(id)name atByteSampleOffset:(long)offset {
+    self = [self init];
+    if (self) { _mark = 3; _bookmarkName = name; _byteSampleOffset = offset; }
+    return self;
+}
+- (id)initWithMarkerType:(long)mark forTextRange:(NSRange)range atByteSampleOffset:(long)offset {
+    self = [self init];
+    if (self) { _mark = mark; _textRange = range; _byteSampleOffset = offset; }
+    return self;
+}
+- (id)initWithParagraphRange:(NSRange)range atByteSampleOffset:(long)offset {
+    return [self initWithMarkerType:2 forTextRange:range atByteSampleOffset:offset];
+}
+- (id)initWithPhonemeString:(id)phoneme atByteSampleOffset:(long)offset {
+    self = [self init];
+    if (self) { _mark = 4; _phoneme = phoneme; _byteSampleOffset = offset; }
+    return self;
+}
+- (id)initWithSentenceRange:(NSRange)range atByteSampleOffset:(long)offset {
+    return [self initWithMarkerType:1 forTextRange:range atByteSampleOffset:offset];
+}
+- (id)initWithWordRange:(NSRange)range atByteSampleOffset:(long)offset {
+    return [self initWithMarkerType:0 forTextRange:range atByteSampleOffset:offset];
+}
+- (long)mark { return _mark; }
+- (void)setMark:(long)value { _mark = value; }
+- (NSRange)textRange { return _textRange; }
+- (void)setTextRange:(NSRange)value { _textRange = value; }
+- (long)byteSampleOffset { return _byteSampleOffset; }
+- (void)setByteSampleOffset:(long)value { _byteSampleOffset = value; }
+- (id)bookmarkName { return _bookmarkName; }
+- (void)setBookmarkName:(id)value { _bookmarkName = value; }
+- (id)phoneme { return _phoneme; }
+- (void)setPhoneme:(id)value { _phoneme = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSpeechSynthesisMarker: mark=%ld byteSampleOffset=%ld>", _mark, _byteSampleOffset];
+}
+@end
+
+@implementation AVSpeechSynthesisProviderRequest
+// Values held real as set. No speech request is synthesized.
+- (id)init {
+    self = [super init];
+    if (self) { _ssmlRepresentation = nil; _voice = nil; }
+    return self;
+}
+- (id)initWithCoder:(id)coder { (void)coder; return [self init]; }
+- (id)initWithSSMLRepresentation:(id)ssml voice:(id)voice {
+    self = [self init];
+    if (self) { _ssmlRepresentation = ssml; _voice = voice; }
+    return self;
+}
+- (id)initWithSsmlRepresentation:(id)ssml voice:(id)voice {
+    return [self initWithSSMLRepresentation:ssml voice:voice];
+}
+- (id)ssmlRepresentation { return _ssmlRepresentation; }
+- (void)setSsmlRepresentation:(id)value { _ssmlRepresentation = value; }
+- (id)voice { return _voice; }
+- (void)setVoice:(id)value { _voice = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSpeechSynthesisProviderRequest: ssmlRepresentation=%p voice=%p>", _ssmlRepresentation, _voice];
+}
+@end
