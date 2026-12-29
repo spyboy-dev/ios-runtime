@@ -1811,4 +1811,34 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+
+@interface AVDisplayCriteria : NSObject {
+@public
+    double _refreshRate;
+    id _formatDescription;
+}
+- (id)init;
+- (double)refreshRate;
+- (void)setRefreshRate:(double)value;
+- (id)formatDescription;
+- (void)setFormatDescription:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVExternalStorageDevice : NSObject {
+@public
+    id _displayName;
+    BOOL _connected;
+    id _uuid;
+}
+- (id)init;
+- (id)displayName;
+- (void)setDisplayName:(id)value;
+- (BOOL)isConnected;
+- (void)setConnected:(BOOL)value;
+- (id)uuid;
+- (void)setUuid:(id)value;
+- (NSString *)description;
+@end
+
 #endif

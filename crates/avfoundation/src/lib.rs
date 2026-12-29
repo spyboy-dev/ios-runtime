@@ -2672,6 +2672,47 @@ impl AVDepthData {
     }
 }
 
+/// `AVDisplayCriteria`: refresh rate and format description handle held real as set. No display mode is switched.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVDisplayCriteria {
+    refresh_rate: f64,
+    format_description: u64,
+}
+
+impl AVDisplayCriteria {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_refresh_rate(&mut self, value: f64) { self.refresh_rate = value; }
+    pub fn refresh_rate(&self) -> f64 { self.refresh_rate }
+    pub fn set_format_description(&mut self, value: u64) { self.format_description = value; }
+    pub fn format_description(&self) -> u64 { self.format_description }
+    pub fn description(&self) -> String {
+        format!("<AVDisplayCriteria: refreshRate={} formatDescription={}>", self.refresh_rate, self.format_description)
+    }
+}
+
+
+/// `AVExternalStorageDevice`: display name handle, connected flag and uuid handle held real as set. No external storage device is accessed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVExternalStorageDevice {
+    display_name: u64,
+    connected: bool,
+    uuid: u64,
+}
+
+impl AVExternalStorageDevice {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_display_name(&mut self, value: u64) { self.display_name = value; }
+    pub fn display_name(&self) -> u64 { self.display_name }
+    pub fn set_connected(&mut self, value: bool) { self.connected = value; }
+    pub fn is_connected(&self) -> bool { self.connected }
+    pub fn set_uuid(&mut self, value: u64) { self.uuid = value; }
+    pub fn uuid(&self) -> u64 { self.uuid }
+    pub fn description(&self) -> String {
+        format!("<AVExternalStorageDevice: displayName={} connected={} uuid={}>", self.display_name, self.connected, self.uuid)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -5270,5 +5311,37 @@ mod integration {
         other.set_camera_calibration_data(0);
         assert_eq!(other.camera_calibration_data(), 0);
         assert!(other.description().contains("AVDepthData"));
+    }
+    #[test]
+    fn display_criteria_and_external_storage_device_hold_real_values() {
+        let mut subject = AVDisplayCriteria::new();
+        assert_eq!(subject.refresh_rate(), 0.0);
+        assert_eq!(subject.format_description(), 0);
+        subject.set_refresh_rate(59.94);
+        assert_eq!(subject.refresh_rate(), 59.94);
+        subject.set_format_description(21);
+        assert_eq!(subject.format_description(), 21);
+        subject.set_refresh_rate(0.0);
+        assert_eq!(subject.refresh_rate(), 0.0);
+        subject.set_format_description(0);
+        assert_eq!(subject.format_description(), 0);
+        assert!(subject.description().contains("AVDisplayCriteria"));
+        let mut other = AVExternalStorageDevice::new();
+        assert_eq!(other.display_name(), 0);
+        assert!(!other.is_connected());
+        assert_eq!(other.uuid(), 0);
+        other.set_display_name(31);
+        assert_eq!(other.display_name(), 31);
+        other.set_connected(true);
+        assert!(other.is_connected());
+        other.set_uuid(41);
+        assert_eq!(other.uuid(), 41);
+        other.set_display_name(0);
+        assert_eq!(other.display_name(), 0);
+        other.set_connected(false);
+        assert!(!other.is_connected());
+        other.set_uuid(0);
+        assert_eq!(other.uuid(), 0);
+        assert!(other.description().contains("AVExternalStorageDevice"));
     }
 }

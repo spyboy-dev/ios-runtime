@@ -2434,3 +2434,39 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVDepthData: availableDepthDataTypes=%p depthDataFiltered=%d cameraCalibrationData=%p>", _availableDepthDataTypes, (int)_depthDataFiltered, _cameraCalibrationData];
 }
 @end
+
+
+@implementation AVDisplayCriteria
+// refresh rate and format description handle held real as set. No display mode is switched.
+- (id)init {
+    self = [super init];
+    if (self) { _refreshRate = 0; _formatDescription = nil; }
+    return self;
+}
+- (double)refreshRate { return _refreshRate; }
+- (void)setRefreshRate:(double)value { _refreshRate = value; }
+- (id)formatDescription { return _formatDescription; }
+- (void)setFormatDescription:(id)value { _formatDescription = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVDisplayCriteria: refreshRate=%f formatDescription=%p>", _refreshRate, _formatDescription];
+}
+@end
+
+
+@implementation AVExternalStorageDevice
+// display name handle, connected flag and uuid handle held real as set. No external storage device is accessed.
+- (id)init {
+    self = [super init];
+    if (self) { _displayName = nil; _connected = NO; _uuid = nil; }
+    return self;
+}
+- (id)displayName { return _displayName; }
+- (void)setDisplayName:(id)value { _displayName = value; }
+- (BOOL)isConnected { return _connected; }
+- (void)setConnected:(BOOL)value { _connected = value; }
+- (id)uuid { return _uuid; }
+- (void)setUuid:(id)value { _uuid = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVExternalStorageDevice: displayName=%p connected=%d uuid=%p>", _displayName, (int)_connected, _uuid];
+}
+@end
