@@ -919,3 +919,5 @@ build_one avaudiosessionportdescription GateAVAudioSessionPortDescriptionApp com
 build_one avaudiosessionportextensionbluetoothmicrophone GateAVAudioSessionPortExtensionBluetoothMicrophoneApp com.example.gate.avaudiosessionportextensionbluetoothmicrophone arm64 "-framework AVFAudio"
 build_one avaudiosessionroutedescription GateAVAudioSessionRouteDescriptionApp com.example.gate.avaudiosessionroutedescription arm64 "-framework AVFAudio"
 build_one avaudiotime GateAVAudioTimeApp com.example.gate.avaudiotime arm64 "-framework AVFAudio"
+build_one avaudiounitcomponent GateAVAudioUnitComponentApp com.example.gate.avaudiounitcomponent arm64 "-framework AVFAudio"
+build_one avaudiounitcomponentmanager GateAVAudioUnitComponentManagerApp com.example.gate.avaudiounitcomponentmanager arm64 "-framework AVFAudio"

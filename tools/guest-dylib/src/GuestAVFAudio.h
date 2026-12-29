@@ -420,4 +420,102 @@
 - (NSString *)description;
 @end
 
+typedef struct GuestAudioComponentDescription { unsigned int componentType; unsigned int componentSubType; unsigned int componentManufacturer; unsigned int componentFlags; unsigned int componentFlagsMask; } GuestAudioComponentDescription;
+
+@interface AVAudioUnitComponent : NSObject {
+@public
+    id _name;
+    id _manufacturerName;
+    id _typeName;
+    id _localizedTypeName;
+    id _versionString;
+    id _componentURL;
+    id _iconURL;
+    id _icon;
+    id _allTagNames;
+    id _userTagNames;
+    id _availableArchitectures;
+    id _configurationDictionary;
+    id _audioComponent;
+    unsigned int _version;
+    BOOL _hasCustomView;
+    BOOL _hasMIDIInput;
+    BOOL _hasMIDIOutput;
+    BOOL _sandboxSafe;
+    BOOL _passesAUVal;
+    GuestAudioComponentDescription _audioComponentDescription;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)name;
+- (void)setName:(id)value;
+- (id)manufacturerName;
+- (void)setManufacturerName:(id)value;
+- (id)typeName;
+- (void)setTypeName:(id)value;
+- (id)localizedTypeName;
+- (void)setLocalizedTypeName:(id)value;
+- (id)versionString;
+- (void)setVersionString:(id)value;
+- (id)componentURL;
+- (void)setComponentURL:(id)value;
+- (id)iconURL;
+- (void)setIconURL:(id)value;
+- (id)icon;
+- (void)setIcon:(id)value;
+- (id)allTagNames;
+- (void)setAllTagNames:(id)value;
+- (id)userTagNames;
+- (void)setUserTagNames:(id)value;
+- (id)availableArchitectures;
+- (void)setAvailableArchitectures:(id)value;
+- (id)configurationDictionary;
+- (void)setConfigurationDictionary:(id)value;
+- (id)audioComponent;
+- (void)setAudioComponent:(id)value;
+- (unsigned int)version;
+- (void)setVersion:(unsigned int)value;
+- (BOOL)hasCustomView;
+- (void)setHasCustomView:(BOOL)value;
+- (BOOL)hasMIDIInput;
+- (void)setHasMIDIInput:(BOOL)value;
+- (BOOL)hasMIDIOutput;
+- (void)setHasMIDIOutput:(BOOL)value;
+- (BOOL)sandboxSafe;
+- (void)setSandboxSafe:(BOOL)value;
+- (BOOL)passesAUVal;
+- (void)setPassesAUVal:(BOOL)value;
+- (BOOL)isSandboxSafe;
+- (GuestAudioComponentDescription)audioComponentDescription;
+- (void)setAudioComponentDescription:(GuestAudioComponentDescription)value;
+- (BOOL)supportsNumberInputChannels:(long)input outputChannels:(long)output;
+- (NSString *)description;
+@end
+
+@interface AVAudioUnitComponentManager : NSObject {
+@public
+    id _components;
+    id _tagNames;
+    id _standardLocalizedTagNames;
+    id _registrationsChangedNotification;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
++ (id)shared;
++ (id)sharedAudioUnitComponentManager;
+- (id)components;
+- (void)setComponents:(id)value;
+- (id)tagNames;
+- (void)setTagNames:(id)value;
+- (id)standardLocalizedTagNames;
+- (void)setStandardLocalizedTagNames:(id)value;
+- (id)registrationsChangedNotification;
+- (void)setRegistrationsChangedNotification:(id)value;
+- (id)componentsMatching:(id)query;
+- (id)componentsMatchingDescription:(GuestAudioComponentDescription)description;
+- (id)componentsMatchingPredicate:(id)predicate;
+- (id)componentsPassingTest:(id)test;
+- (NSString *)description;
+@end
+
 #endif

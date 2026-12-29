@@ -1538,6 +1538,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVAudioSessionPortExtensionBluetoothMicrophone" => "NSObject",
         "AVAudioSessionRouteDescription" => "NSObject",
         "AVAudioTime" => "NSObject",
+        "AVAudioUnitComponent" => "NSObject",
+        "AVAudioUnitComponentManager" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

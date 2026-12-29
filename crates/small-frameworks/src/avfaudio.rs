@@ -504,6 +504,121 @@ impl AVAudioTime {
     }
 }
 
+/// An `AVAudioUnitComponent`: name/manufacturer/type handles, version, URLs, tags, capability flags and component-description fields held real as set. No audio unit is registered, loaded or validated.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioUnitComponent {
+    name: u64,
+    manufacturer_name: u64,
+    type_name: u64,
+    localized_type_name: u64,
+    version_string: u64,
+    component_url: u64,
+    icon_url: u64,
+    icon: u64,
+    all_tag_names: u64,
+    user_tag_names: u64,
+    available_architectures: u64,
+    configuration_dictionary: u64,
+    audio_component: u64,
+    version: u32,
+    has_custom_view: bool,
+    has_midi_input: bool,
+    has_midi_output: bool,
+    sandbox_safe: bool,
+    passes_au_val: bool,
+    component_type: u32,
+    component_sub_type: u32,
+    component_manufacturer: u32,
+    component_flags: u32,
+    component_flags_mask: u32,
+}
+
+impl AVAudioUnitComponent {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_name(&mut self, value: u64) { self.name = value; }
+    pub fn name(&self) -> u64 { self.name }
+    pub fn set_manufacturer_name(&mut self, value: u64) { self.manufacturer_name = value; }
+    pub fn manufacturer_name(&self) -> u64 { self.manufacturer_name }
+    pub fn set_type_name(&mut self, value: u64) { self.type_name = value; }
+    pub fn type_name(&self) -> u64 { self.type_name }
+    pub fn set_localized_type_name(&mut self, value: u64) { self.localized_type_name = value; }
+    pub fn localized_type_name(&self) -> u64 { self.localized_type_name }
+    pub fn set_version_string(&mut self, value: u64) { self.version_string = value; }
+    pub fn version_string(&self) -> u64 { self.version_string }
+    pub fn set_component_url(&mut self, value: u64) { self.component_url = value; }
+    pub fn component_url(&self) -> u64 { self.component_url }
+    pub fn set_icon_url(&mut self, value: u64) { self.icon_url = value; }
+    pub fn icon_url(&self) -> u64 { self.icon_url }
+    pub fn set_icon(&mut self, value: u64) { self.icon = value; }
+    pub fn icon(&self) -> u64 { self.icon }
+    pub fn set_all_tag_names(&mut self, value: u64) { self.all_tag_names = value; }
+    pub fn all_tag_names(&self) -> u64 { self.all_tag_names }
+    pub fn set_user_tag_names(&mut self, value: u64) { self.user_tag_names = value; }
+    pub fn user_tag_names(&self) -> u64 { self.user_tag_names }
+    pub fn set_available_architectures(&mut self, value: u64) { self.available_architectures = value; }
+    pub fn available_architectures(&self) -> u64 { self.available_architectures }
+    pub fn set_configuration_dictionary(&mut self, value: u64) { self.configuration_dictionary = value; }
+    pub fn configuration_dictionary(&self) -> u64 { self.configuration_dictionary }
+    pub fn set_audio_component(&mut self, value: u64) { self.audio_component = value; }
+    pub fn audio_component(&self) -> u64 { self.audio_component }
+    pub fn set_version(&mut self, value: u32) { self.version = value; }
+    pub fn version(&self) -> u32 { self.version }
+    pub fn set_has_custom_view(&mut self, value: bool) { self.has_custom_view = value; }
+    pub fn has_custom_view(&self) -> bool { self.has_custom_view }
+    pub fn set_has_midi_input(&mut self, value: bool) { self.has_midi_input = value; }
+    pub fn has_midi_input(&self) -> bool { self.has_midi_input }
+    pub fn set_has_midi_output(&mut self, value: bool) { self.has_midi_output = value; }
+    pub fn has_midi_output(&self) -> bool { self.has_midi_output }
+    pub fn set_sandbox_safe(&mut self, value: bool) { self.sandbox_safe = value; }
+    pub fn sandbox_safe(&self) -> bool { self.sandbox_safe }
+    pub fn set_passes_au_val(&mut self, value: bool) { self.passes_au_val = value; }
+    pub fn passes_au_val(&self) -> bool { self.passes_au_val }
+    pub fn is_sandbox_safe(&self) -> bool { self.sandbox_safe }
+    pub fn set_component_type(&mut self, value: u32) { self.component_type = value; }
+    pub fn component_type(&self) -> u32 { self.component_type }
+    pub fn set_component_sub_type(&mut self, value: u32) { self.component_sub_type = value; }
+    pub fn component_sub_type(&self) -> u32 { self.component_sub_type }
+    pub fn set_component_manufacturer(&mut self, value: u32) { self.component_manufacturer = value; }
+    pub fn component_manufacturer(&self) -> u32 { self.component_manufacturer }
+    pub fn set_component_flags(&mut self, value: u32) { self.component_flags = value; }
+    pub fn component_flags(&self) -> u32 { self.component_flags }
+    pub fn set_component_flags_mask(&mut self, value: u32) { self.component_flags_mask = value; }
+    pub fn component_flags_mask(&self) -> u32 { self.component_flags_mask }
+    pub fn audio_component_description(&self) -> [u32; 5] { [self.component_type, self.component_sub_type, self.component_manufacturer, self.component_flags, self.component_flags_mask] }
+    pub fn supports_number_input_channels(&self, input: i64, output: i64) -> bool { (0..=32).contains(&input) && (0..=32).contains(&output) }
+    pub fn description(&self) -> String {
+        format!("<AVAudioUnitComponent: name={} version={}>", self.name, self.version)
+    }
+}
+
+/// An `AVAudioUnitComponentManager`: component/tag handles and registrations-changed notification handle held real as set; matching queries return the held components. No registry is scanned.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioUnitComponentManager {
+    components: u64,
+    tag_names: u64,
+    standard_localized_tag_names: u64,
+    registrations_changed_notification: u64,
+}
+
+impl AVAudioUnitComponentManager {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_components(&mut self, value: u64) { self.components = value; }
+    pub fn components(&self) -> u64 { self.components }
+    pub fn set_tag_names(&mut self, value: u64) { self.tag_names = value; }
+    pub fn tag_names(&self) -> u64 { self.tag_names }
+    pub fn set_standard_localized_tag_names(&mut self, value: u64) { self.standard_localized_tag_names = value; }
+    pub fn standard_localized_tag_names(&self) -> u64 { self.standard_localized_tag_names }
+    pub fn set_registrations_changed_notification(&mut self, value: u64) { self.registrations_changed_notification = value; }
+    pub fn registrations_changed_notification(&self) -> u64 { self.registrations_changed_notification }
+    pub fn components_matching(&self, _query: u64) -> u64 { self.components }
+    pub fn components_matching_description(&self, _description: [u32; 5]) -> u64 { self.components }
+    pub fn components_matching_predicate(&self, _predicate: u64) -> u64 { self.components }
+    pub fn components_passing_test(&self, _test: u64) -> u64 { self.components }
+    pub fn description(&self) -> String {
+        format!("<AVAudioUnitComponentManager: components={}>", self.components)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -877,5 +992,89 @@ mod tests {
         assert!(other.description().contains("AVAudioTime"));
     }
 
+
+
+    #[test]
+    fn audio_unit_component_and_audio_unit_component_manager_hold_real_values() {
+        let mut subject = AVAudioUnitComponent::new();
+        assert_eq!(subject.name(), 0);
+        assert_eq!(subject.version(), 0);
+        assert_eq!(subject.has_custom_view(), false);
+        assert_eq!(subject.is_sandbox_safe(), false);
+        assert_eq!(subject.audio_component_description(), [0; 5]);
+        subject.set_name(11);
+        assert_eq!(subject.name(), 11);
+        subject.set_manufacturer_name(21);
+        assert_eq!(subject.manufacturer_name(), 21);
+        subject.set_type_name(31);
+        assert_eq!(subject.type_name(), 31);
+        subject.set_localized_type_name(41);
+        assert_eq!(subject.localized_type_name(), 41);
+        subject.set_version(0x00010203);
+        assert_eq!(subject.version(), 0x00010203);
+        subject.set_version_string(51);
+        assert_eq!(subject.version_string(), 51);
+        subject.set_component_url(61);
+        assert_eq!(subject.component_url(), 61);
+        subject.set_icon_url(71);
+        assert_eq!(subject.icon_url(), 71);
+        subject.set_icon(81);
+        assert_eq!(subject.icon(), 81);
+        subject.set_all_tag_names(91);
+        assert_eq!(subject.all_tag_names(), 91);
+        subject.set_user_tag_names(101);
+        assert_eq!(subject.user_tag_names(), 101);
+        subject.set_available_architectures(111);
+        assert_eq!(subject.available_architectures(), 111);
+        subject.set_configuration_dictionary(121);
+        assert_eq!(subject.configuration_dictionary(), 121);
+        subject.set_audio_component(131);
+        assert_eq!(subject.audio_component(), 131);
+        subject.set_has_custom_view(true);
+        assert_eq!(subject.has_custom_view(), true);
+        subject.set_has_midi_input(true);
+        assert_eq!(subject.has_midi_input(), true);
+        subject.set_has_midi_output(true);
+        assert_eq!(subject.has_midi_output(), true);
+        subject.set_sandbox_safe(true);
+        assert_eq!(subject.sandbox_safe(), true);
+        assert_eq!(subject.is_sandbox_safe(), true);
+        subject.set_passes_au_val(true);
+        assert_eq!(subject.passes_au_val(), true);
+        subject.set_component_type(1);
+        subject.set_component_sub_type(2);
+        subject.set_component_manufacturer(3);
+        subject.set_component_flags(4);
+        subject.set_component_flags_mask(5);
+        assert_eq!(subject.audio_component_description(), [1, 2, 3, 4, 5]);
+        assert_eq!(subject.supports_number_input_channels(2, 2), true);
+        assert_eq!(subject.supports_number_input_channels(-1, 2), false);
+        assert_eq!(subject.supports_number_input_channels(2, 99), false);
+        subject.set_name(0);
+        assert_eq!(subject.name(), 0);
+        assert!(subject.description().contains("AVAudioUnitComponent"));
+
+        let mut other = AVAudioUnitComponentManager::new();
+        assert_eq!(other.components(), 0);
+        assert_eq!(other.tag_names(), 0);
+        assert_eq!(other.standard_localized_tag_names(), 0);
+        assert_eq!(other.registrations_changed_notification(), 0);
+        assert_eq!(other.components_matching(7), 0);
+        other.set_components(141);
+        assert_eq!(other.components(), 141);
+        other.set_tag_names(151);
+        assert_eq!(other.tag_names(), 151);
+        other.set_standard_localized_tag_names(161);
+        assert_eq!(other.standard_localized_tag_names(), 161);
+        other.set_registrations_changed_notification(171);
+        assert_eq!(other.registrations_changed_notification(), 171);
+        assert_eq!(other.components_matching(7), 141);
+        assert_eq!(other.components_matching_description([1, 2, 3, 4, 5]), 141);
+        assert_eq!(other.components_matching_predicate(7), 141);
+        assert_eq!(other.components_passing_test(7), 141);
+        other.set_components(0);
+        assert_eq!(other.components_matching(7), 0);
+        assert!(other.description().contains("AVAudioUnitComponentManager"));
+    }
 
 }

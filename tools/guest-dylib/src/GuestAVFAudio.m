@@ -637,3 +637,85 @@
     return [NSString stringWithFormat:@"<AVAudioTime: hostTime=%llu sampleTime=%lld sampleRate=%f>", _hostTime, _sampleTime, _sampleRate];
 }
 @end
+
+@implementation AVAudioUnitComponent
+// Values held real as set. No audio unit is registered, loaded or validated.
+- (id)init {
+    self = [super init];
+    if (self) { _name = nil; _manufacturerName = nil; _typeName = nil; _localizedTypeName = nil; _versionString = nil; _componentURL = nil; _iconURL = nil; _icon = nil; _allTagNames = nil; _userTagNames = nil; _availableArchitectures = nil; _configurationDictionary = nil; _audioComponent = nil; _version = 0; _hasCustomView = NO; _hasMIDIInput = NO; _hasMIDIOutput = NO; _sandboxSafe = NO; _passesAUVal = NO; _audioComponentDescription = (GuestAudioComponentDescription){0,0,0,0,0}; }
+    return self;
+}
+- (id)initWithCoder:(id)coder { (void)coder; return [self init]; }
+- (id)name { return _name; }
+- (void)setName:(id)value { _name = value; }
+- (id)manufacturerName { return _manufacturerName; }
+- (void)setManufacturerName:(id)value { _manufacturerName = value; }
+- (id)typeName { return _typeName; }
+- (void)setTypeName:(id)value { _typeName = value; }
+- (id)localizedTypeName { return _localizedTypeName; }
+- (void)setLocalizedTypeName:(id)value { _localizedTypeName = value; }
+- (id)versionString { return _versionString; }
+- (void)setVersionString:(id)value { _versionString = value; }
+- (id)componentURL { return _componentURL; }
+- (void)setComponentURL:(id)value { _componentURL = value; }
+- (id)iconURL { return _iconURL; }
+- (void)setIconURL:(id)value { _iconURL = value; }
+- (id)icon { return _icon; }
+- (void)setIcon:(id)value { _icon = value; }
+- (id)allTagNames { return _allTagNames; }
+- (void)setAllTagNames:(id)value { _allTagNames = value; }
+- (id)userTagNames { return _userTagNames; }
+- (void)setUserTagNames:(id)value { _userTagNames = value; }
+- (id)availableArchitectures { return _availableArchitectures; }
+- (void)setAvailableArchitectures:(id)value { _availableArchitectures = value; }
+- (id)configurationDictionary { return _configurationDictionary; }
+- (void)setConfigurationDictionary:(id)value { _configurationDictionary = value; }
+- (id)audioComponent { return _audioComponent; }
+- (void)setAudioComponent:(id)value { _audioComponent = value; }
+- (unsigned int)version { return _version; }
+- (void)setVersion:(unsigned int)value { _version = value; }
+- (BOOL)hasCustomView { return _hasCustomView; }
+- (void)setHasCustomView:(BOOL)value { _hasCustomView = value; }
+- (BOOL)hasMIDIInput { return _hasMIDIInput; }
+- (void)setHasMIDIInput:(BOOL)value { _hasMIDIInput = value; }
+- (BOOL)hasMIDIOutput { return _hasMIDIOutput; }
+- (void)setHasMIDIOutput:(BOOL)value { _hasMIDIOutput = value; }
+- (BOOL)sandboxSafe { return _sandboxSafe; }
+- (void)setSandboxSafe:(BOOL)value { _sandboxSafe = value; }
+- (BOOL)passesAUVal { return _passesAUVal; }
+- (void)setPassesAUVal:(BOOL)value { _passesAUVal = value; }
+- (BOOL)isSandboxSafe { return _sandboxSafe; }
+- (GuestAudioComponentDescription)audioComponentDescription { return _audioComponentDescription; }
+- (void)setAudioComponentDescription:(GuestAudioComponentDescription)value { _audioComponentDescription = value; }
+- (BOOL)supportsNumberInputChannels:(long)input outputChannels:(long)output { return input >= 0 && input <= 32 && output >= 0 && output <= 32; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAudioUnitComponent: name=%p version=%u>", _name, _version];
+}
+@end
+
+@implementation AVAudioUnitComponentManager
+// Values held real as set; matching queries return the held components. No registry is scanned.
+- (id)init {
+    self = [super init];
+    if (self) { _components = nil; _tagNames = nil; _standardLocalizedTagNames = nil; _registrationsChangedNotification = nil; }
+    return self;
+}
+- (id)initWithCoder:(id)coder { (void)coder; return [self init]; }
++ (id)shared { static AVAudioUnitComponentManager *sharedManager = nil; if (!sharedManager) sharedManager = [[AVAudioUnitComponentManager alloc] init]; return sharedManager; }
++ (id)sharedAudioUnitComponentManager { return [AVAudioUnitComponentManager shared]; }
+- (id)components { return _components; }
+- (void)setComponents:(id)value { _components = value; }
+- (id)tagNames { return _tagNames; }
+- (void)setTagNames:(id)value { _tagNames = value; }
+- (id)standardLocalizedTagNames { return _standardLocalizedTagNames; }
+- (void)setStandardLocalizedTagNames:(id)value { _standardLocalizedTagNames = value; }
+- (id)registrationsChangedNotification { return _registrationsChangedNotification; }
+- (void)setRegistrationsChangedNotification:(id)value { _registrationsChangedNotification = value; }
+- (id)componentsMatching:(id)query { (void)query; return _components; }
+- (id)componentsMatchingDescription:(GuestAudioComponentDescription)description { (void)description; return _components; }
+- (id)componentsMatchingPredicate:(id)predicate { (void)predicate; return _components; }
+- (id)componentsPassingTest:(id)test { (void)test; return _components; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAudioUnitComponentManager: components=%p>", _components];
+}
+@end
