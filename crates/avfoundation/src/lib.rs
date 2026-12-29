@@ -2258,6 +2258,28 @@ impl AVCaptureReactionEffectState {
     }
 }
 
+/// `AVCaptureResolvedPhotoSettings`: flash enabled flag, expected photo count and unique ID held real as set. No resolved photo settings are applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureResolvedPhotoSettings {
+    flash_enabled: bool,
+    expected_photo_count: i64,
+    unique_id: i64,
+}
+
+impl AVCaptureResolvedPhotoSettings {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_flash_enabled(&mut self, value: bool) { self.flash_enabled = value; }
+    pub fn flash_enabled(&self) -> bool { self.flash_enabled }
+    pub fn set_expected_photo_count(&mut self, value: i64) { self.expected_photo_count = value; }
+    pub fn expected_photo_count(&self) -> i64 { self.expected_photo_count }
+    pub fn set_unique_id(&mut self, value: i64) { self.unique_id = value; }
+    pub fn unique_id(&self) -> i64 { self.unique_id }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureResolvedPhotoSettings: flashEnabled={} expectedPhotoCount={} uniqueID={}>", self.flash_enabled, self.expected_photo_count, self.unique_id)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -2435,6 +2457,9 @@ pub struct AVCaptureSession {
     pub outputs: Vec<String>,
     pub running: bool,
     frame_index: u32,
+    automatically_configures_application_audio_session: bool,
+    session_preset_handle: u64,
+    connections_handle: u64,
 }
 
 impl AVCaptureSession {
@@ -2445,6 +2470,9 @@ impl AVCaptureSession {
             outputs: Vec::new(),
             running: false,
             frame_index: 0,
+            automatically_configures_application_audio_session: false,
+            session_preset_handle: 0,
+            connections_handle: 0,
         }
     }
 
@@ -2496,6 +2524,15 @@ impl AVCaptureSession {
         self.running
     }
 
+    pub fn set_automatically_configures_application_audio_session(&mut self, value: bool) { self.automatically_configures_application_audio_session = value; }
+    pub fn automatically_configures_application_audio_session(&self) -> bool { self.automatically_configures_application_audio_session }
+    pub fn set_session_preset_handle(&mut self, value: u64) { self.session_preset_handle = value; }
+    pub fn session_preset_handle(&self) -> u64 { self.session_preset_handle }
+    pub fn set_connections_handle(&mut self, value: u64) { self.connections_handle = value; }
+    pub fn connections_handle(&self) -> u64 { self.connections_handle }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureSession: automaticallyConfiguresApplicationAudioSession={} sessionPreset={} connections={}>", self.automatically_configures_application_audio_session, self.session_preset_handle, self.connections_handle)
+    }
     /// The still-image size for the current preset.
     pub fn photo_dimensions(&self) -> (u32, u32) {
         match self.preset {
@@ -4476,5 +4513,42 @@ mod integration {
         other.set_end_time(0);
         assert_eq!(other.end_time(), 0);
         assert!(other.description().contains("AVCaptureReactionEffectState"));
+    }
+    #[test]
+    fn capture_resolved_photo_settings_and_capture_session_hold_real_values() {
+        let mut subject = AVCaptureResolvedPhotoSettings::new();
+        assert!(!subject.flash_enabled());
+        assert_eq!(subject.expected_photo_count(), 0);
+        assert_eq!(subject.unique_id(), 0);
+        subject.set_flash_enabled(true);
+        assert!(subject.flash_enabled());
+        subject.set_expected_photo_count(11);
+        assert_eq!(subject.expected_photo_count(), 11);
+        subject.set_unique_id(21);
+        assert_eq!(subject.unique_id(), 21);
+        subject.set_flash_enabled(false);
+        assert!(!subject.flash_enabled());
+        subject.set_expected_photo_count(0);
+        assert_eq!(subject.expected_photo_count(), 0);
+        subject.set_unique_id(0);
+        assert_eq!(subject.unique_id(), 0);
+        assert!(subject.description().contains("AVCaptureResolvedPhotoSettings"));
+        let mut other = AVCaptureSession::new();
+        assert!(!other.automatically_configures_application_audio_session());
+        assert_eq!(other.session_preset_handle(), 0);
+        assert_eq!(other.connections_handle(), 0);
+        other.set_automatically_configures_application_audio_session(true);
+        assert!(other.automatically_configures_application_audio_session());
+        other.set_session_preset_handle(31);
+        assert_eq!(other.session_preset_handle(), 31);
+        other.set_connections_handle(41);
+        assert_eq!(other.connections_handle(), 41);
+        other.set_automatically_configures_application_audio_session(false);
+        assert!(!other.automatically_configures_application_audio_session());
+        other.set_session_preset_handle(0);
+        assert_eq!(other.session_preset_handle(), 0);
+        other.set_connections_handle(0);
+        assert_eq!(other.connections_handle(), 0);
+        assert!(other.description().contains("AVCaptureSession"));
     }
 }

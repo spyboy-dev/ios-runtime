@@ -1001,3 +1001,5 @@ build_one avcapturephoto GateAVCapturePhotoApp com.example.gate.avcapturephoto a
 build_one avcapturephotooutputreadinesscoordinator GateAVCapturePhotoOutputReadinessCoordinatorApp com.example.gate.avcapturephotooutputreadinesscoordinator arm64 "-framework AVFoundation"
 build_one avcapturephotosettings GateAVCapturePhotoSettingsApp com.example.gate.avcapturephotosettings arm64 "-framework AVFoundation"
 build_one avcapturereactioneffectstate GateAVCaptureReactionEffectStateApp com.example.gate.avcapturereactioneffectstate arm64 "-framework AVFoundation"
+build_one avcaptureresolvedphotosettings GateAVCaptureResolvedPhotoSettingsApp com.example.gate.avcaptureresolvedphotosettings arm64 "-framework AVFoundation"
+build_one avcapturesession GateAVCaptureSessionApp com.example.gate.avcapturesession arm64 "-framework AVFoundation"

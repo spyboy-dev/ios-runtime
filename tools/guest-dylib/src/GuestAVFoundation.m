@@ -2057,3 +2057,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVCaptureReactionEffectState: reactionType=%p startTime=%ld endTime=%ld>", _reactionType, (long)_startTime, (long)_endTime];
 }
 @end
+
+@implementation AVCaptureResolvedPhotoSettings
+// flash enabled flag, expected photo count and unique ID held real as set. No resolved photo settings are applied.
+- (id)init {
+    self = [super init];
+    if (self) { _flashEnabled = NO; _expectedPhotoCount = 0; _uniqueID = 0; }
+    return self;
+}
+- (BOOL)flashEnabled { return _flashEnabled; }
+- (void)setFlashEnabled:(BOOL)value { _flashEnabled = value; }
+- (NSInteger)expectedPhotoCount { return _expectedPhotoCount; }
+- (void)setExpectedPhotoCount:(NSInteger)value { _expectedPhotoCount = value; }
+- (NSInteger)uniqueID { return _uniqueID; }
+- (void)setUniqueID:(NSInteger)value { _uniqueID = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureResolvedPhotoSettings: flashEnabled=%d expectedPhotoCount=%ld uniqueID=%ld>", (int)_flashEnabled, (long)_expectedPhotoCount, (long)_uniqueID];
+}
+@end
+
+
+@implementation AVCaptureSession
+// automatically configures application audio session flag, session preset handle and connections handle held real as set. No capture session is started.
+- (id)init {
+    self = [super init];
+    if (self) { _automaticallyConfiguresApplicationAudioSession = NO; _sessionPreset = nil; _connections = nil; }
+    return self;
+}
+- (BOOL)automaticallyConfiguresApplicationAudioSession { return _automaticallyConfiguresApplicationAudioSession; }
+- (void)setAutomaticallyConfiguresApplicationAudioSession:(BOOL)value { _automaticallyConfiguresApplicationAudioSession = value; }
+- (id)sessionPreset { return _sessionPreset; }
+- (void)setSessionPreset:(id)value { _sessionPreset = value; }
+- (id)connections { return _connections; }
+- (void)setConnections:(id)value { _connections = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureSession: automaticallyConfiguresApplicationAudioSession=%d sessionPreset=%p connections=%p>", (int)_automaticallyConfiguresApplicationAudioSession, _sessionPreset, _connections];
+}
+@end
+

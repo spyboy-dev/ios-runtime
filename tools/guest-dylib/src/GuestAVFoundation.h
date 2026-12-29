@@ -1494,4 +1494,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCaptureResolvedPhotoSettings : NSObject {
+@public
+    BOOL _flashEnabled;
+    NSInteger _expectedPhotoCount;
+    NSInteger _uniqueID;
+}
+- (id)init;
+- (BOOL)flashEnabled;
+- (void)setFlashEnabled:(BOOL)value;
+- (NSInteger)expectedPhotoCount;
+- (void)setExpectedPhotoCount:(NSInteger)value;
+- (NSInteger)uniqueID;
+- (void)setUniqueID:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureSession : NSObject {
+@public
+    BOOL _automaticallyConfiguresApplicationAudioSession;
+    id _sessionPreset;
+    id _connections;
+}
+- (id)init;
+- (BOOL)automaticallyConfiguresApplicationAudioSession;
+- (void)setAutomaticallyConfiguresApplicationAudioSession:(BOOL)value;
+- (id)sessionPreset;
+- (void)setSessionPreset:(id)value;
+- (id)connections;
+- (void)setConnections:(id)value;
+- (NSString *)description;
+@end
+
 #endif

@@ -1618,6 +1618,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVCapturePhotoOutputReadinessCoordinator" => "NSObject",
         "AVCapturePhotoSettings" => "NSObject",
         "AVCaptureReactionEffectState" => "NSObject",
+        "AVCaptureResolvedPhotoSettings" => "NSObject",
+        "AVCaptureSession" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",
