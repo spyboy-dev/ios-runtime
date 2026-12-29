@@ -1841,3 +1841,39 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVCaptureDeviceDiscoverySession: devices=%p supportedMultiCamDeviceSets=%p discoveryCount=%ld>", _devices, _supportedMultiCamDeviceSets, (long)_discoveryCount];
 }
 @end
+
+@implementation AVCaptureDeviceFormat
+// multi cam supported flag, auto focus system and media type handle held real as set. No capture device format is queried.
+- (id)init {
+    self = [super init];
+    if (self) { _multiCamSupported = NO; _autoFocusSystem = 0; _mediaType = nil; }
+    return self;
+}
+- (BOOL)multiCamSupported { return _multiCamSupported; }
+- (void)setMultiCamSupported:(BOOL)value { _multiCamSupported = value; }
+- (NSInteger)autoFocusSystem { return _autoFocusSystem; }
+- (void)setAutoFocusSystem:(NSInteger)value { _autoFocusSystem = value; }
+- (id)mediaType { return _mediaType; }
+- (void)setMediaType:(id)value { _mediaType = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureDeviceFormat: multiCamSupported=%d autoFocusSystem=%ld mediaType=%p>", (int)_multiCamSupported, (long)_autoFocusSystem, _mediaType];
+}
+@end
+
+@implementation AVCaptureDeviceInputSource
+// enabled flag, input source ID and localized name handles held real as set. No capture device input source is selected.
+- (id)init {
+    self = [super init];
+    if (self) { _enabled = NO; _inputSourceID = nil; _localizedName = nil; }
+    return self;
+}
+- (BOOL)enabled { return _enabled; }
+- (void)setEnabled:(BOOL)value { _enabled = value; }
+- (id)inputSourceID { return _inputSourceID; }
+- (void)setInputSourceID:(id)value { _inputSourceID = value; }
+- (id)localizedName { return _localizedName; }
+- (void)setLocalizedName:(id)value { _localizedName = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureDeviceInputSource: enabled=%d inputSourceID=%p localizedName=%p>", (int)_enabled, _inputSourceID, _localizedName];
+}
+@end

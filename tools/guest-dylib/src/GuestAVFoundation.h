@@ -1302,4 +1302,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCaptureDeviceFormat : NSObject {
+@public
+    BOOL _multiCamSupported;
+    NSInteger _autoFocusSystem;
+    id _mediaType;
+}
+- (id)init;
+- (BOOL)multiCamSupported;
+- (void)setMultiCamSupported:(BOOL)value;
+- (NSInteger)autoFocusSystem;
+- (void)setAutoFocusSystem:(NSInteger)value;
+- (id)mediaType;
+- (void)setMediaType:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureDeviceInputSource : NSObject {
+@public
+    BOOL _enabled;
+    id _inputSourceID;
+    id _localizedName;
+}
+- (id)init;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (id)inputSourceID;
+- (void)setInputSourceID:(id)value;
+- (id)localizedName;
+- (void)setLocalizedName:(id)value;
+- (NSString *)description;
+@end
+
 #endif

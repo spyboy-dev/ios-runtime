@@ -2006,6 +2006,48 @@ impl AVCaptureDeviceDiscoverySession {
     }
 }
 
+/// `AVCaptureDeviceFormat`: multi cam supported flag, auto focus system and media type handle held real as set. No capture device format is queried.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureDeviceFormat {
+    multi_cam_supported: bool,
+    auto_focus_system: i64,
+    media_type: u64,
+}
+
+impl AVCaptureDeviceFormat {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_multi_cam_supported(&mut self, value: bool) { self.multi_cam_supported = value; }
+    pub fn multi_cam_supported(&self) -> bool { self.multi_cam_supported }
+    pub fn set_auto_focus_system(&mut self, value: i64) { self.auto_focus_system = value; }
+    pub fn auto_focus_system(&self) -> i64 { self.auto_focus_system }
+    pub fn set_media_type(&mut self, value: u64) { self.media_type = value; }
+    pub fn media_type(&self) -> u64 { self.media_type }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureDeviceFormat: multiCamSupported={} autoFocusSystem={} mediaType={}>", self.multi_cam_supported, self.auto_focus_system, self.media_type)
+    }
+}
+
+/// `AVCaptureDeviceInputSource`: enabled flag, input source ID and localized name handles held real as set. No capture device input source is selected.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureDeviceInputSource {
+    enabled: bool,
+    input_source_id: u64,
+    localized_name: u64,
+}
+
+impl AVCaptureDeviceInputSource {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_enabled(&mut self, value: bool) { self.enabled = value; }
+    pub fn enabled(&self) -> bool { self.enabled }
+    pub fn set_input_source_id(&mut self, value: u64) { self.input_source_id = value; }
+    pub fn input_source_id(&self) -> u64 { self.input_source_id }
+    pub fn set_localized_name(&mut self, value: u64) { self.localized_name = value; }
+    pub fn localized_name(&self) -> u64 { self.localized_name }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureDeviceInputSource: enabled={} inputSourceID={} localizedName={}>", self.enabled, self.input_source_id, self.localized_name)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -3996,5 +4038,43 @@ mod integration {
         other.set_discovery_count(0);
         assert_eq!(other.discovery_count(), 0);
         assert!(other.description().contains("AVCaptureDeviceDiscoverySession"));
+    }
+
+    #[test]
+    fn capture_device_format_and_capture_device_input_source_hold_real_values() {
+        let mut subject = AVCaptureDeviceFormat::new();
+        assert!(!subject.multi_cam_supported());
+        assert_eq!(subject.auto_focus_system(), 0);
+        assert_eq!(subject.media_type(), 0);
+        subject.set_multi_cam_supported(true);
+        assert!(subject.multi_cam_supported());
+        subject.set_auto_focus_system(2);
+        assert_eq!(subject.auto_focus_system(), 2);
+        subject.set_media_type(11);
+        assert_eq!(subject.media_type(), 11);
+        subject.set_multi_cam_supported(false);
+        assert!(!subject.multi_cam_supported());
+        subject.set_auto_focus_system(0);
+        assert_eq!(subject.auto_focus_system(), 0);
+        subject.set_media_type(0);
+        assert_eq!(subject.media_type(), 0);
+        assert!(subject.description().contains("AVCaptureDeviceFormat"));
+        let mut other = AVCaptureDeviceInputSource::new();
+        assert!(!other.enabled());
+        assert_eq!(other.input_source_id(), 0);
+        assert_eq!(other.localized_name(), 0);
+        other.set_enabled(true);
+        assert!(other.enabled());
+        other.set_input_source_id(21);
+        assert_eq!(other.input_source_id(), 21);
+        other.set_localized_name(31);
+        assert_eq!(other.localized_name(), 31);
+        other.set_enabled(false);
+        assert!(!other.enabled());
+        other.set_input_source_id(0);
+        assert_eq!(other.input_source_id(), 0);
+        other.set_localized_name(0);
+        assert_eq!(other.localized_name(), 0);
+        assert!(other.description().contains("AVCaptureDeviceInputSource"));
     }
 }
