@@ -3100,3 +3100,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVPlayerItemOutput: delegate=%p queue=%p suppressesPlayerRendering=%p>", _delegate, _queue, _suppressesPlayerRendering];
 }
 @end
+
+
+@implementation AVPlayerItemSampleBufferOutputConfiguration
+// track ids handle, media type handle, queue handle held real as set. No sample buffer output is configured and no samples are delivered.
+- (id)init {
+    self = [super init];
+    if (self) { _trackIDs = nil; _mediaType = nil; _queue = nil; }
+    return self;
+}
+- (id)trackIDs { return _trackIDs; }
+- (void)setTrackIDs:(id)value { _trackIDs = value; }
+- (id)mediaType { return _mediaType; }
+- (void)setMediaType:(id)value { _mediaType = value; }
+- (id)queue { return _queue; }
+- (void)setQueue:(id)value { _queue = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemSampleBufferOutputConfiguration: trackIDs=%p mediaType=%p queue=%p>", _trackIDs, _mediaType, _queue];
+}
+@end
+
+
+@implementation AVPlayerItemSegment
+// start time handle, duration handle, identifier handle held real as set. No segment is played and no time is mapped.
+- (id)init {
+    self = [super init];
+    if (self) { _startTime = nil; _duration = nil; _identifier = nil; }
+    return self;
+}
+- (id)startTime { return _startTime; }
+- (void)setStartTime:(id)value { _startTime = value; }
+- (id)duration { return _duration; }
+- (void)setDuration:(id)value { _duration = value; }
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemSegment: startTime=%p duration=%p identifier=%p>", _startTime, _duration, _identifier];
+}
+@end

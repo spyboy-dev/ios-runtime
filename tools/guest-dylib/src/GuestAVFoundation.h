@@ -2366,4 +2366,38 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+
+@interface AVPlayerItemSampleBufferOutputConfiguration : NSObject {
+@public
+    id _trackIDs;
+    id _mediaType;
+    id _queue;
+}
+- (id)init;
+- (id)trackIDs;
+- (void)setTrackIDs:(id)value;
+- (id)mediaType;
+- (void)setMediaType:(id)value;
+- (id)queue;
+- (void)setQueue:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVPlayerItemSegment : NSObject {
+@public
+    id _startTime;
+    id _duration;
+    id _identifier;
+}
+- (id)init;
+- (id)startTime;
+- (void)setStartTime:(id)value;
+- (id)duration;
+- (void)setDuration:(id)value;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (NSString *)description;
+@end
+
 #endif

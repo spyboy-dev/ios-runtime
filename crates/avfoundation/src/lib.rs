@@ -3436,6 +3436,50 @@ impl AVPlayerItemOutput {
     }
 }
 
+
+/// `AVPlayerItemSampleBufferOutputConfiguration`: track ids handle, media type handle, queue handle held real as set. No sample buffer output is configured and no samples are delivered.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemSampleBufferOutputConfiguration {
+    track_ids: u64,
+    media_type: u64,
+    queue: u64,
+}
+
+impl AVPlayerItemSampleBufferOutputConfiguration {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_track_ids(&mut self, value: u64) { self.track_ids = value; }
+    pub fn track_ids(&self) -> u64 { self.track_ids }
+    pub fn set_media_type(&mut self, value: u64) { self.media_type = value; }
+    pub fn media_type(&self) -> u64 { self.media_type }
+    pub fn set_queue(&mut self, value: u64) { self.queue = value; }
+    pub fn queue(&self) -> u64 { self.queue }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemSampleBufferOutputConfiguration: trackIDs={} mediaType={} queue={}>", self.track_ids, self.media_type, self.queue)
+    }
+}
+
+
+/// `AVPlayerItemSegment`: start time handle, duration handle, identifier handle held real as set. No segment is played and no time is mapped.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemSegment {
+    start_time: u64,
+    duration: u64,
+    identifier: u64,
+}
+
+impl AVPlayerItemSegment {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_start_time(&mut self, value: u64) { self.start_time = value; }
+    pub fn start_time(&self) -> u64 { self.start_time }
+    pub fn set_duration(&mut self, value: u64) { self.duration = value; }
+    pub fn duration(&self) -> u64 { self.duration }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemSegment: startTime={} duration={} identifier={}>", self.start_time, self.duration, self.identifier)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -6655,5 +6699,42 @@ mod integration {
         other.set_suppresses_player_rendering(0);
         assert_eq!(other.suppresses_player_rendering(), 0);
         assert!(other.description().contains("AVPlayerItemOutput"));
+    }
+    #[test]
+    fn player_item_sample_buffer_output_configuration_and_player_item_segment_hold_real_values() {
+        let mut subject = AVPlayerItemSampleBufferOutputConfiguration::new();
+        assert_eq!(subject.track_ids(), 0);
+        assert_eq!(subject.media_type(), 0);
+        assert_eq!(subject.queue(), 0);
+        subject.set_track_ids(11);
+        assert_eq!(subject.track_ids(), 11);
+        subject.set_media_type(22);
+        assert_eq!(subject.media_type(), 22);
+        subject.set_queue(33);
+        assert_eq!(subject.queue(), 33);
+        subject.set_track_ids(0);
+        assert_eq!(subject.track_ids(), 0);
+        subject.set_media_type(0);
+        assert_eq!(subject.media_type(), 0);
+        subject.set_queue(0);
+        assert_eq!(subject.queue(), 0);
+        assert!(subject.description().contains("AVPlayerItemSampleBufferOutputConfiguration"));
+        let mut other = AVPlayerItemSegment::new();
+        assert_eq!(other.start_time(), 0);
+        assert_eq!(other.duration(), 0);
+        assert_eq!(other.identifier(), 0);
+        other.set_start_time(11);
+        assert_eq!(other.start_time(), 11);
+        other.set_duration(22);
+        assert_eq!(other.duration(), 22);
+        other.set_identifier(33);
+        assert_eq!(other.identifier(), 33);
+        other.set_start_time(0);
+        assert_eq!(other.start_time(), 0);
+        other.set_duration(0);
+        assert_eq!(other.duration(), 0);
+        other.set_identifier(0);
+        assert_eq!(other.identifier(), 0);
+        assert!(other.description().contains("AVPlayerItemSegment"));
     }
 }
