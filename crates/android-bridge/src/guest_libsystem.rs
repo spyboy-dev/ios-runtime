@@ -67879,6 +67879,309 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+        f::VOUCHER_MACH_MSG_SET | f::VSCANF
+        | f::VSSCANF | f::VSWPRINTF
+        | f::VSWSCANF | f::VSXPRINTF => {
+            // voucher_mach_msg_set(msg) is
+            // void: stamps the current
+            // voucher into msgh_voucher_port
+            // (header +16), clear's mirror;
+            // a NULL/short header is a
+            // no-op, names stored as-is
+            // (no refcount traffic, the
+            // voucher family limit).
+            // vscanf(format, ap): scanf
+            // with the argument pointers
+            // in ap instead of varargs,
+            // same stdin fscanf_guest core
+            // and byte orientation rule; a
+            // NULL format or ap is
+            // EOF/EFAULT.
+            // vsscanf(str, format, ap):
+            // sscanf with ap, same
+            // sscanf_into core; a NULL
+            // input, format, or ap is
+            // EOF/EFAULT.
+            // vswprintf(wcs, n, format,
+            // ap): swprintf with ap, same
+            // prepare_fwprintf/format_c_str
+            // path and wide-char count;
+            // output that cannot fit n
+            // wide characters plus the
+            // NUL writes a truncated
+            // NUL-terminated prefix (when
+            // n > 0) and answers
+            // -1/EOVERFLOW, a NULL format
+            // or ap or a NULL wcs with
+            // n > 0 is -1/EFAULT, an
+            // invalid wide format or
+            // %ls/%lc argument -1/EILSEQ
+            // with nothing written.
+            // vswscanf(wcs, format, ap):
+            // swscanf with ap, same wide
+            // sscanf_into core; a NULL
+            // input, format, or ap is
+            // EOF/EFAULT, an invalid wide
+            // string either side
+            // EOF/EILSEQ.
+            // vsxprintf(str, size, domain,
+            // loc, format, ap): sxprintf
+            // with ap; a NULL domain runs
+            // the standard conversions, a
+            // non-NULL one fails
+            // -1/ENOTSUP rather than
+            // dropping its registered
+            // conversions, loc must be
+            // NULL, LC_GLOBAL_LOCALE, or a
+            // C locale else -1/EINVAL, a
+            // NULL/unmapped format, a
+            // NULL ap, or a NULL str with
+            // size > 0 is -1/EFAULT; the
+            // return is the would-be
+            // length.
+            match index {
+                f::VOUCHER_MACH_MSG_SET => {
+                    if x[0] != 0
+                        && core.read_bytes(x[0], 24)
+                            .is_ok()
+                    {
+                        let current = cell.borrow()
+                            .libsys.current_voucher;
+                        put_bytes(core, x[0] + 16,
+                            &current.to_le_bytes());
+                    }
+                    ret(gate, 0);
+                }
+                f::VSCANF => {
+                    let mut state = cell.borrow_mut();
+                    state.libsys.ensure_files(core);
+                    let stdin = state.libsys.stdin_file;
+                    let format = if x[0] == 0
+                        || x[1] == 0
+                    {
+                        Err(EFAULT)
+                    } else {
+                        core.read_cstr(x[0])
+                            .map_err(|_| EFAULT)
+                    };
+                    match format {
+                        Err(e) => fail(
+                            core, &mut state, gate, e),
+                        Ok(_) if state.libsys
+                            .file_orientation
+                            .get(&stdin) == Some(&1) =>
+                        {
+                            fail(core, &mut state,
+                                 gate, EINVAL)
+                        }
+                        Ok(format) => {
+                            state.libsys
+                                .file_orientation
+                                .entry(stdin)
+                                .or_insert(-1);
+                            let mut shifted = [0u64; 9];
+                            shifted[0] = stdin;
+                            shifted[1] = x[0];
+                            match fscanf_guest(
+                                &mut state, core, x[1],
+                                &shifted, &format,
+                                false,
+                            ) {
+                                Ok(value) => ret_i64(
+                                    gate, value),
+                                Err(e) => fail(
+                                    core, &mut state,
+                                    gate, e),
+                            }
+                        }
+                    }
+                }
+                f::VSSCANF => {
+                    if x[0] == 0 || x[1] == 0
+                        || x[2] == 0
+                    {
+                        let mut state =
+                            cell.borrow_mut();
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                        return Ok(());
+                    }
+                    match (
+                        core.read_cstr(x[0]),
+                        core.read_cstr(x[1]),
+                    ) {
+                        (Ok(input), Ok(format)) => {
+                            let mut va = VaCursor {
+                                addr: x[2],
+                                index: 0,
+                            };
+                            let (assigned, _) =
+                                sscanf_into(
+                                    core, &input,
+                                    &format, &mut va,
+                                    false);
+                            ret_i64(gate, assigned);
+                        }
+                        _ => {
+                            let mut state =
+                                cell.borrow_mut();
+                            fail(core, &mut state,
+                                 gate, EFAULT);
+                        }
+                    }
+                }
+                f::VSWPRINTF => {
+                    let n = x[1] as usize;
+                    let format = if x[2] == 0
+                        || x[3] == 0
+                        || (x[0] == 0 && n > 0)
+                    {
+                        Err(EFAULT)
+                    } else {
+                        read_wide_cstr(core, x[2])
+                            .ok_or(EILSEQ)
+                    };
+                    let prepared = format
+                        .and_then(|fmt| {
+                            prepare_fwprintf(
+                                core, &fmt, x[3])
+                        });
+                    match prepared {
+                        Err(e) => {
+                            let mut state =
+                                cell.borrow_mut();
+                            fail(core, &mut state,
+                                 gate, e);
+                        }
+                        Ok(fmt) => {
+                            let text = format_c_str(
+                                core, &fmt, x[3]);
+                            let chars: Vec<char> =
+                                text.chars().collect();
+                            if chars.len() + 1 > n {
+                                if n > 0 {
+                                    for (i, ch) in chars
+                                        [..n - 1]
+                                        .iter()
+                                        .enumerate()
+                                    {
+                                        put_bytes(
+                                            core,
+                                            x[0] + i as u64
+                                                * 4,
+                                            &(*ch as u32)
+                                                .to_le_bytes(),
+                                        );
+                                    }
+                                    put_bytes(
+                                        core,
+                                        x[0] + (n - 1)
+                                            as u64 * 4,
+                                        &0u32
+                                            .to_le_bytes(),
+                                    );
+                                }
+                                let mut state =
+                                    cell.borrow_mut();
+                                fail(core, &mut state,
+                                     gate, EOVERFLOW);
+                            } else {
+                                for (i, ch) in chars
+                                    .iter().enumerate()
+                                {
+                                    put_bytes(
+                                        core,
+                                        x[0] + i as u64
+                                            * 4,
+                                        &(*ch as u32)
+                                            .to_le_bytes(),
+                                    );
+                                }
+                                put_bytes(
+                                    core,
+                                    x[0] + chars.len()
+                                        as u64 * 4,
+                                    &0u32.to_le_bytes(),
+                                );
+                                ret_i64(
+                                    gate,
+                                    chars.len() as i64,
+                                );
+                            }
+                        }
+                    }
+                }
+                f::VSWSCANF => {
+                    if x[0] == 0 || x[1] == 0
+                        || x[2] == 0
+                    {
+                        let mut state =
+                            cell.borrow_mut();
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                        return Ok(());
+                    }
+                    match (
+                        read_wide_cstr(core, x[0]),
+                        read_wide_cstr(core, x[1]),
+                    ) {
+                        (Some(input),
+                         Some(format)) => {
+                            let mut va = VaCursor {
+                                addr: x[2],
+                                index: 0,
+                            };
+                            let (assigned, _) =
+                                sscanf_into(
+                                    core, &input,
+                                    &format, &mut va,
+                                    true);
+                            ret_i64(gate, assigned);
+                        }
+                        _ => {
+                            let mut state =
+                                cell.borrow_mut();
+                            fail(core, &mut state,
+                                 gate, EILSEQ);
+                        }
+                    }
+                }
+                _ => {
+                    // VSXPRINTF
+                    let mut state =
+                        cell.borrow_mut();
+                    if x[2] != 0 {
+                        fail(core, &mut state,
+                             gate, ENOTSUP);
+                    } else if x[3] != 0
+                        && x[3] != u64::MAX
+                        && guest_bytes(core, x[3], 8)
+                            != b"ioslocC\0"
+                    {
+                        fail(core, &mut state,
+                             gate, EINVAL);
+                    } else if x[4] == 0
+                        || core.read_bytes(x[4], 1)
+                            .is_err()
+                        || x[5] == 0
+                        || (x[0] == 0 && x[1] > 0)
+                    {
+                        fail(core, &mut state,
+                             gate, EFAULT);
+                    } else {
+                        drop(state);
+                        let text = format_c(
+                            core, x[4], x[5]);
+                        write_cstr(
+                            core, x[0], &text,
+                            x[1] as usize);
+                        ret_i64(
+                            gate,
+                            text.len() as i64);
+                    }
+                }
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -104367,7 +104670,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104729,7 +105032,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -105116,7 +105419,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -105473,7 +105776,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -105620,7 +105923,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105827,7 +106130,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106124,7 +106427,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106535,7 +106838,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106828,7 +107131,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107071,7 +107374,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -107220,7 +107523,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -107440,7 +107743,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -107710,7 +108013,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -107983,7 +108286,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -108260,7 +108563,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -108548,7 +108851,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -108899,7 +109202,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -109337,7 +109640,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -109655,7 +109958,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -109929,7 +110232,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -110231,7 +110534,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -110595,7 +110898,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -110887,7 +111190,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -111167,7 +111470,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -111407,7 +111710,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -111689,7 +111992,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -111910,7 +112213,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -112139,7 +112442,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -112349,7 +112652,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -112582,7 +112885,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -112781,7 +113084,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -112887,7 +113190,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -112967,7 +113270,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -113065,7 +113368,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -113207,7 +113510,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -113386,7 +113689,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -113491,7 +113794,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -113594,7 +113897,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -113752,7 +114055,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -113952,7 +114255,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114111,7 +114414,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114227,7 +114530,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114355,7 +114658,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114443,7 +114746,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114525,7 +114828,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114645,7 +114948,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114742,7 +115045,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114832,7 +115135,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114926,7 +115229,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -115049,7 +115352,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -115170,7 +115473,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -115302,7 +115605,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -115404,7 +115707,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -115510,7 +115813,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -115602,7 +115905,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -115725,7 +116028,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -115830,7 +116133,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -115963,7 +116266,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -116156,7 +116459,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -116364,7 +116667,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -116520,7 +116823,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -116627,7 +116930,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -116722,7 +117025,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -116885,7 +117188,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -117193,7 +117496,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -117371,7 +117674,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -117530,7 +117833,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -117657,7 +117960,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -117767,7 +118070,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -117923,7 +118226,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -118073,7 +118376,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Already wired between them,
         // skipped here.
         for symbol in ["_open", "_open_dprotected_np",
@@ -118281,7 +118584,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -118397,7 +118700,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -118548,7 +118851,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -118657,7 +118960,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -118794,7 +119097,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -118886,7 +119189,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -119006,7 +119309,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -119142,7 +119445,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -119275,7 +119578,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -119413,7 +119716,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // property_* were not already wired in
         // objc-runtime either.
         for symbol in ["_property_copyAttributeList",
@@ -119593,7 +119896,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired in
         // objc-runtime.
         for symbol in [
@@ -119862,7 +120165,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         assert!(objc_runtime::direct::stub_for_symbol(
             "_protocol_getName").is_some());
@@ -120091,7 +120394,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped before them: already wired.
         assert_eq!(
             libsys_fn_for_symbol("_pthread_attr_destroy"),
@@ -120222,7 +120525,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_pthread_attr_init",
                        "_pthread_attr_setdetachstate",
@@ -120423,7 +120726,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_attr_setstacksize"),
@@ -120656,7 +120959,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_create", f::PTHREAD_CREATE),
@@ -120818,7 +121121,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_join", f::PTHREAD_JOIN),
@@ -121033,7 +121336,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_mutexattr_init"),
@@ -121186,7 +121489,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_mutexattr_settype", f::PTHREAD_ATTR),
@@ -121397,7 +121700,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_pthread_setconcurrency",
                        "_pthread_setname_np",
@@ -121560,7 +121863,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_qsort", "_qsort_b", "_qsort_r",
                        "_querylocale", "_quotactl",
@@ -121781,7 +122084,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_read", "_readdir", "_readlink",
                        "_readlinkat", "_readv", "_realloc",
                        "_reallocf", "_realpath"] {
@@ -121993,7 +122296,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_recv", "_recvfrom", "_recvmsg",
                        "_regerror", "_regexec", "_regfree"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -122130,7 +122433,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_remainder", "_remove",
                        "_removexattr", "_remque",
                        "_remquo", "_rename", "_rewind",
@@ -122296,7 +122599,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_rmdir", "_round", "_roundf",
                        "_rpmatch", "_sbrk"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -122400,7 +122703,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         assert!(libsys_fn_for_symbol("_sbrk").is_some());
         let mut core = BridgeCore::new().unwrap();
@@ -122543,7 +122846,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired
         // in the bridge or objc-runtime.
         for symbol in ["_scalbn", "_scalbnf", "_scandir",
@@ -122716,7 +123019,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_sem_open", "_sem_post",
                        "_sem_trywait", "_sem_unlink",
@@ -122879,7 +123182,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_send", "_sendmsg", "_sendto",
                        "_setattrlist", "_setdomainname",
@@ -123036,7 +123339,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_setgroups", "_sethostent",
                        "_sethostid", "_sethostname",
                        "_setitimer"] {
@@ -123155,7 +123458,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_setlocale", "_setlogin",
                        "_setnetent", "_setpgid",
                        "_setpriority", "_setprotoent",
@@ -123281,7 +123584,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_setxattr", "_shm_open",
                        "_shm_unlink"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -123399,7 +123702,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_shutdown", "_sigaction",
                        "_sigaddset", "_sigblock",
                        "_sigemptyset", "_sighold",
@@ -123531,7 +123834,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_sigsetmask", "_sin", "_sinf",
                        "_sinh", "_sinhf"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -123672,7 +123975,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_sleep", "_snprintf", "_socket"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
                     "{symbol}");
@@ -123801,7 +124104,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_socketpair", "_sqrt", "_sqrtf",
                        "_srand", "_srandomdev", "_stat",
                        "_statfs"] {
@@ -123926,7 +124229,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_strcasecmp", "_strdup",
                        "_strerror", "_strftime",
                        "_strlen", "_strnunvis",
@@ -124048,7 +124351,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_strspn", "_strstr",
                        "_strtod", "_strtoimax",
                        "_strtok", "_strtok_r",
@@ -124191,7 +124494,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_strtoll", "_strtonum",
                        "_strtoq", "_strtoul",
                        "_strtoull", "_strtoumax",
@@ -124370,7 +124673,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_symlink", "_symlinkat",
                        "_sync"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -124549,7 +124852,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_sysconf", "_sysctl",
                        "_sysctlbyname", "_syslog",
                        "_tan", "_tanf", "_tanh",
@@ -124770,7 +125073,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_task_for_pid",
                        "_task_get_assignment"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -124960,7 +125263,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_task_get_exception_ports",
                        "_task_get_mach_voucher",
@@ -125184,7 +125487,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_task_name_for_pid",
                        "_task_policy"] {
@@ -125370,7 +125673,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         assert!(libsys_fn_for_symbol("_task_resume")
             .is_some());
@@ -125517,7 +125820,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_task_self_trap",
                        "_task_set_exception_ports",
@@ -125690,7 +125993,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         assert!(libsys_fn_for_symbol("_task_suspend")
             .is_some());
@@ -125958,7 +126261,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in [
             "_task_swap_mach_voucher", "_task_terminate",
@@ -126164,7 +126467,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in [
             "_thread_create", "_thread_create_running",
@@ -126418,7 +126721,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in [
             "_thread_set_exception_ports",
@@ -126624,7 +126927,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_tsearch", "_ttyname",
                        "_ttyname_r", "_ttyslot",
@@ -126729,7 +127032,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_umask", "_uname", "_ungetc",
                        "_unlink", "_unlinkat"] {
@@ -126852,7 +127155,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_unsetenv", "_unvis", "_uselocale",
                        "_user_from_uid", "_usleep",
@@ -127055,7 +127358,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_vis", "_vm_allocate",
                        "_vm_behavior_set", "_vm_copy",
@@ -127232,7 +127535,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         assert_eq!(f::LAST, 2768);
         // Skipped between them: already wired.
         for symbol in ["_vm_msync", "_vm_protect",
@@ -127444,7 +127747,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VOUCHER_MACH_MSG_REVERT);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         assert_eq!(f::LAST, 2774);
         // Skipped between them: already wired.
         for symbol in ["_vm_wire", "_vm_write"] {
@@ -127598,5 +127901,234 @@ mod tests {
             [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
         assert_eq!(call(&mut core, f::VOUCHER_COPY,
             [0; 9]), 0);
+    }
+
+    #[test]
+    fn voucher_mach_msg_set_vscanf_vsscanf_vswprintf_vswscanf_vsxprintf_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_voucher_mach_msg_set",
+             f::VOUCHER_MACH_MSG_SET),
+            ("_vscanf", f::VSCANF),
+            ("_vsscanf", f::VSSCANF),
+            ("_vswprintf", f::VSWPRINTF),
+            ("_vswscanf", f::VSWSCANF),
+            ("_vsxprintf", f::VSXPRINTF),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::VSXPRINTF);
+        assert_eq!(f::LAST, 2780);
+        // Skipped between them: already wired.
+        for symbol in ["_vprintf", "_vsnprintf"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let out = core.data_alloc(8192, 8);
+        let cstr = |core: &mut BridgeCore, at: u64,
+                    text: &str| {
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(at, &bytes).unwrap();
+            at
+        };
+        let wstr = |core: &mut BridgeCore, at: u64,
+                    text: &str| {
+            let mut bytes = Vec::new();
+            for ch in text.chars() {
+                bytes.extend_from_slice(
+                    &(ch as u32).to_le_bytes());
+            }
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            core.write_bytes(at, &bytes).unwrap();
+            at
+        };
+        let read32 = |core: &BridgeCore, at: u64| -> u32 {
+            u32::from_le_bytes(core.read_bytes(at, 4)
+                .unwrap().try_into().unwrap())
+        };
+        let units = |core: &BridgeCore, at: u64,
+                     n: usize| -> Vec<u32> {
+            core.read_bytes(at, n * 4).unwrap()
+                .chunks_exact(4)
+                .map(|b| u32::from_le_bytes(
+                    b.try_into().unwrap()))
+                .collect()
+        };
+        // voucher_mach_msg_set: stamps the
+        // current voucher into the header,
+        // NULL is a no-op.
+        let task = darwin_kernel::mach_ipc::TASK_SELF_PORT
+            as u64;
+        assert_eq!(call(&mut core, f::MACH_PORT_ALLOCATE,
+            [task, 1, out, 0, 0, 0, 0, 0, 0]), 0);
+        let v1 = u64::from(read32(&core, out));
+        assert_ne!(v1, 0);
+        assert_eq!(call(&mut core,
+            f::VOUCHER_MACH_MSG_REVERT,
+            [v1, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let msg = out + 256;
+        core.write_bytes(msg + 16,
+            &0u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core,
+            f::VOUCHER_MACH_MSG_SET,
+            [msg, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(u64::from(read32(&core, msg + 16)), v1);
+        assert_eq!(call(&mut core,
+            f::VOUCHER_MACH_MSG_REVERT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::VOUCHER_MACH_MSG_SET,
+            [msg, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&core, msg + 16), 0);
+        assert_eq!(call(&mut core,
+            f::VOUCHER_MACH_MSG_SET,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // vscanf: ap pointers filled from
+        // stdin pushback, NULL format/ap
+        // EOF/EFAULT.
+        {
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(&mut core);
+            let stdin = state.libsys.stdin_file;
+            state.libsys.file_pushback.insert(
+                stdin, b"42 hello tail".to_vec());
+        }
+        let scan_fmt = cstr(&mut core, out + 512, "%d %s");
+        let int_slot = out + 768;
+        let str_slot = out + 1024;
+        let sap = out + 1280;
+        core.write_u64(sap, int_slot);
+        core.write_u64(sap + 8, str_slot);
+        assert_eq!(call(&mut core, f::VSCANF,
+            [scan_fmt, sap, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(core.read_bytes(int_slot, 4).unwrap(),
+                   42i32.to_le_bytes());
+        assert_eq!(core.read_cstr(str_slot).unwrap(),
+                   "hello");
+        for x in [[0, sap, 0, 0, 0, 0, 0, 0, 0],
+                  [scan_fmt, 0, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::VSCANF, x), -1);
+            assert_eq!(errno(&mut core), 14); // EFAULT
+        }
+        // vsscanf: sscanf through ap, NULL
+        // input/format/ap EOF/EFAULT.
+        let input = cstr(&mut core, out + 1536, "7 wide");
+        assert_eq!(call(&mut core, f::VSSCANF,
+            [input, scan_fmt, sap, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(core.read_bytes(int_slot, 4).unwrap(),
+                   7i32.to_le_bytes());
+        assert_eq!(core.read_cstr(str_slot).unwrap(),
+                   "wide");
+        for x in [[0, scan_fmt, sap, 0, 0, 0, 0, 0, 0],
+                  [input, 0, sap, 0, 0, 0, 0, 0, 0],
+                  [input, scan_fmt, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::VSSCANF, x), -1);
+            assert_eq!(errno(&mut core), 14); // EFAULT
+        }
+        // vswprintf: wide output through ap,
+        // overflow truncates -1/EOVERFLOW,
+        // NULL format/ap -1/EFAULT.
+        let wfmt = wstr(&mut core, out + 1792,
+                        "hi %ls %d");
+        let wword = wstr(&mut core, out + 2048, "wide");
+        let wap = out + 2304;
+        core.write_u64(wap, wword);
+        core.write_u64(wap + 8, 7);
+        let wbuf = out + 2560;
+        assert_eq!(call(&mut core, f::VSWPRINTF,
+            [wbuf, 32, wfmt, wap, 0, 0, 0, 0, 0]), 9);
+        let want: Vec<u32> = "hi wide 7".chars()
+            .map(|c| c as u32).chain([0]).collect();
+        assert_eq!(units(&core, wbuf, 10), want);
+        assert_eq!(call(&mut core, f::VSWPRINTF,
+            [wbuf, 4, wfmt, wap, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), 75); // EOVERFLOW
+        assert_eq!(units(&core, wbuf, 4),
+                   [b'h' as u32, b'i' as u32,
+                    b' ' as u32, 0]);
+        for x in [[wbuf, 32, 0, wap, 0, 0, 0, 0, 0],
+                  [wbuf, 32, wfmt, 0, 0, 0, 0, 0, 0],
+                  [0, 32, wfmt, wap, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::VSWPRINTF, x),
+                       -1);
+            assert_eq!(errno(&mut core), 14); // EFAULT
+        }
+        // vswscanf: wide input/format through
+        // ap, %s stores wchar units, NULL ap
+        // EOF/EFAULT.
+        let winput = wstr(&mut core, out + 2816,
+                          "9 wide");
+        let wscan_fmt = wstr(&mut core, out + 3072,
+                             "%d %s");
+        let wint_slot = out + 3328;
+        let wstr_slot = out + 3584;
+        let wsap = out + 3840;
+        core.write_u64(wsap, wint_slot);
+        core.write_u64(wsap + 8, wstr_slot);
+        assert_eq!(call(&mut core, f::VSWSCANF,
+            [winput, wscan_fmt, wsap, 0, 0, 0, 0, 0, 0]),
+            2);
+        assert_eq!(core.read_bytes(wint_slot, 4).unwrap(),
+                   9i32.to_le_bytes());
+        assert_eq!(units(&core, wstr_slot, 5),
+                   [b'w' as u32, b'i' as u32,
+                    b'd' as u32, b'e' as u32, 0]);
+        assert_eq!(call(&mut core, f::VSWSCANF,
+            [winput, wscan_fmt, 0, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), 14); // EFAULT
+        // vsxprintf: NULL domain formats
+        // through ap, would-be length on
+        // truncation, domain ENOTSUP, bad
+        // loc EINVAL, NULL format/ap EFAULT.
+        let xbuf = out + 4096;
+        core.write_bytes(xbuf, &[0u8; 64]).unwrap();
+        let xfmt = cstr(&mut core, out + 4352, "x=%d");
+        let xap = out + 4608;
+        core.write_u64(xap, 123);
+        assert_eq!(call(&mut core, f::VSXPRINTF,
+            [xbuf, 64, 0, 0, xfmt, xap, 0, 0, 0]), 5);
+        assert_eq!(core.read_cstr(xbuf).unwrap(),
+                   "x=123");
+        assert_eq!(call(&mut core, f::VSXPRINTF,
+            [xbuf, 4, 0, 0, xfmt, xap, 0, 0, 0]), 5);
+        assert_eq!(core.read_cstr(xbuf).unwrap(), "x=1");
+        assert_eq!(call(&mut core, f::VSXPRINTF,
+            [xbuf, 64, 0x1234, 0, xfmt, xap, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), 45); // ENOTSUP
+        assert_eq!(call(&mut core, f::VSXPRINTF,
+            [xbuf, 64, 0, out + 4864, xfmt, xap, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), 22); // EINVAL
+        for x in [[xbuf, 64, 0, 0, 0, xap, 0, 0, 0],
+                  [xbuf, 64, 0, 0, xfmt, 0, 0, 0, 0],
+                  [0, 64, 0, 0, xfmt, xap, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::VSXPRINTF, x),
+                       -1);
+            assert_eq!(errno(&mut core), 14); // EFAULT
+        }
     }
 }
