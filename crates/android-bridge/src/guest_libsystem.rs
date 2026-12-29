@@ -6672,7 +6672,27 @@ pub mod libsys_fn {
     pub const PROTOCOL_COPY_PROPERTY_LIST2: u32 = 2502;
     pub const PROTOCOL_COPY_PROTOCOL_LIST: u32 = 2503;
     pub const PROTOCOL_GET_METHOD_DESCRIPTION: u32 = 2504;
-    pub const LAST: u32 = 2504;
+    // Next in registry order past
+    // protocol_getMethodDescription,
+    // re-verified registry-only and
+    // unwired (not in guest_libsystem,
+    // not in objc-runtime direct):
+    // protocol_getProperty,
+    // protocol_isEqual, pselect,
+    // psort, psort_b, psort_r.
+    // Skipped already wired between
+    // them: protocol_getName
+    // (objc-runtime direct), psignal
+    // (guest_libsystem).
+    // Handlers follow next; nothing
+    // faked.
+    pub const PROTOCOL_GET_PROPERTY: u32 = 2505;
+    pub const PROTOCOL_IS_EQUAL: u32 = 2506;
+    pub const PSELECT: u32 = 2507;
+    pub const PSORT: u32 = 2508;
+    pub const PSORT_B: u32 = 2509;
+    pub const PSORT_R: u32 = 2510;
+    pub const LAST: u32 = 2510;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8543,6 +8563,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::PROTOCOL_COPY_PROTOCOL_LIST,
         "_protocol_getMethodDescription" =>
             f::PROTOCOL_GET_METHOD_DESCRIPTION,
+        "_protocol_getProperty" =>
+            f::PROTOCOL_GET_PROPERTY,
+        "_protocol_isEqual" => f::PROTOCOL_IS_EQUAL,
+        "_pselect" => f::PSELECT,
+        "_psort" => f::PSORT,
+        "_psort_b" => f::PSORT_B,
+        "_psort_r" => f::PSORT_R,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
