@@ -2266,4 +2266,37 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+
+@interface AVPlayerItemErrorLog : NSObject {
+@public
+    id _events;
+    id _extendedLogData;
+    id _extendedLogDataStringEncoding;
+}
+- (id)init;
+- (id)events;
+- (void)setEvents:(id)value;
+- (id)extendedLogData;
+- (void)setExtendedLogData:(id)value;
+- (id)extendedLogDataStringEncoding;
+- (void)setExtendedLogDataStringEncoding:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlayerItemErrorLogEvent : NSObject {
+@public
+    id _URI;
+    id _errorDomain;
+    id _errorComment;
+}
+- (id)init;
+- (id)URI;
+- (void)setURI:(id)value;
+- (id)errorDomain;
+- (void)setErrorDomain:(id)value;
+- (id)errorComment;
+- (void)setErrorComment:(id)value;
+- (NSString *)description;
+@end
+
 #endif

@@ -1051,3 +1051,5 @@ build_one avplayerinterstitialevent GateAVPlayerInterstitialEventApp com.example
 build_one avplayerinterstitialeventmonitor GateAVPlayerInterstitialEventMonitorApp com.example.gate.avplayerinterstitialeventmonitor arm64 "-framework AVFoundation"
 build_one avplayeritemaccesslog GateAVPlayerItemAccessLogApp com.example.gate.avplayeritemaccesslog arm64 "-framework AVFoundation"
 build_one avplayeritemaccesslogevent GateAVPlayerItemAccessLogEventApp com.example.gate.avplayeritemaccesslogevent arm64 "-framework AVFoundation"
+build_one avplayeritemerrorlog GateAVPlayerItemErrorLogApp com.example.gate.avplayeritemerrorlog arm64 "-framework AVFoundation"
+build_one avplayeritemerrorlogevent GateAVPlayerItemErrorLogEventApp com.example.gate.avplayeritemerrorlogevent arm64 "-framework AVFoundation"

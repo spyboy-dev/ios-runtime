@@ -2986,3 +2986,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVPlayerItemAccessLogEvent: URI=%p playbackSessionID=%p serverAddress=%p>", _URI, _playbackSessionID, _serverAddress];
 }
 @end
+
+
+@implementation AVPlayerItemErrorLog
+// events handle, extended log data handle, and extended log data string encoding handle held real as set. No error log is collected and no event is recorded.
+- (id)init {
+    self = [super init];
+    if (self) { _events = nil; _extendedLogData = nil; _extendedLogDataStringEncoding = nil; }
+    return self;
+}
+- (id)events { return _events; }
+- (void)setEvents:(id)value { _events = value; }
+- (id)extendedLogData { return _extendedLogData; }
+- (void)setExtendedLogData:(id)value { _extendedLogData = value; }
+- (id)extendedLogDataStringEncoding { return _extendedLogDataStringEncoding; }
+- (void)setExtendedLogDataStringEncoding:(id)value { _extendedLogDataStringEncoding = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemErrorLog: events=%p extendedLogData=%p extendedLogDataStringEncoding=%p>", _events, _extendedLogData, _extendedLogDataStringEncoding];
+}
+@end
+
+
+@implementation AVPlayerItemErrorLogEvent
+// uri handle, error domain handle, and error comment handle held real as set. No error log event is recorded and no server is contacted.
+- (id)init {
+    self = [super init];
+    if (self) { _URI = nil; _errorDomain = nil; _errorComment = nil; }
+    return self;
+}
+- (id)URI { return _URI; }
+- (void)setURI:(id)value { _URI = value; }
+- (id)errorDomain { return _errorDomain; }
+- (void)setErrorDomain:(id)value { _errorDomain = value; }
+- (id)errorComment { return _errorComment; }
+- (void)setErrorComment:(id)value { _errorComment = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemErrorLogEvent: URI=%p errorDomain=%p errorComment=%p>", _URI, _errorDomain, _errorComment];
+}
+@end

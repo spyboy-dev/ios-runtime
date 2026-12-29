@@ -3304,6 +3304,50 @@ impl AVPlayerItemAccessLogEvent {
 }
 
 
+
+/// `AVPlayerItemErrorLog`: events handle, extended log data handle, and extended log data string encoding handle held real as set. No error log is collected and no event is recorded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemErrorLog {
+    events: u64,
+    extended_log_data: u64,
+    extended_log_data_string_encoding: u64,
+}
+
+impl AVPlayerItemErrorLog {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_events(&mut self, value: u64) { self.events = value; }
+    pub fn events(&self) -> u64 { self.events }
+    pub fn set_extended_log_data(&mut self, value: u64) { self.extended_log_data = value; }
+    pub fn extended_log_data(&self) -> u64 { self.extended_log_data }
+    pub fn set_extended_log_data_string_encoding(&mut self, value: u64) { self.extended_log_data_string_encoding = value; }
+    pub fn extended_log_data_string_encoding(&self) -> u64 { self.extended_log_data_string_encoding }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemErrorLog: events={} extendedLogData={} extendedLogDataStringEncoding={}>", self.events, self.extended_log_data, self.extended_log_data_string_encoding)
+    }
+}
+
+
+/// `AVPlayerItemErrorLogEvent`: uri handle, error domain handle, and error comment handle held real as set. No error log event is recorded and no server is contacted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemErrorLogEvent {
+    uri: u64,
+    error_domain: u64,
+    error_comment: u64,
+}
+
+impl AVPlayerItemErrorLogEvent {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_uri(&mut self, value: u64) { self.uri = value; }
+    pub fn uri(&self) -> u64 { self.uri }
+    pub fn set_error_domain(&mut self, value: u64) { self.error_domain = value; }
+    pub fn error_domain(&self) -> u64 { self.error_domain }
+    pub fn set_error_comment(&mut self, value: u64) { self.error_comment = value; }
+    pub fn error_comment(&self) -> u64 { self.error_comment }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemErrorLogEvent: URI={} errorDomain={} errorComment={}>", self.uri, self.error_domain, self.error_comment)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -6412,5 +6456,42 @@ mod integration {
         other.set_server_address(0);
         assert_eq!(other.server_address(), 0);
         assert!(other.description().contains("AVPlayerItemAccessLogEvent"));
+    }
+    #[test]
+    fn player_item_error_log_and_player_item_error_log_event_hold_real_values() {
+        let mut subject = AVPlayerItemErrorLog::new();
+        assert_eq!(subject.events(), 0);
+        assert_eq!(subject.extended_log_data(), 0);
+        assert_eq!(subject.extended_log_data_string_encoding(), 0);
+        subject.set_events(11);
+        assert_eq!(subject.events(), 11);
+        subject.set_extended_log_data(22);
+        assert_eq!(subject.extended_log_data(), 22);
+        subject.set_extended_log_data_string_encoding(33);
+        assert_eq!(subject.extended_log_data_string_encoding(), 33);
+        subject.set_events(0);
+        assert_eq!(subject.events(), 0);
+        subject.set_extended_log_data(0);
+        assert_eq!(subject.extended_log_data(), 0);
+        subject.set_extended_log_data_string_encoding(0);
+        assert_eq!(subject.extended_log_data_string_encoding(), 0);
+        assert!(subject.description().contains("AVPlayerItemErrorLog"));
+        let mut other = AVPlayerItemErrorLogEvent::new();
+        assert_eq!(other.uri(), 0);
+        assert_eq!(other.error_domain(), 0);
+        assert_eq!(other.error_comment(), 0);
+        other.set_uri(11);
+        assert_eq!(other.uri(), 11);
+        other.set_error_domain(22);
+        assert_eq!(other.error_domain(), 22);
+        other.set_error_comment(33);
+        assert_eq!(other.error_comment(), 33);
+        other.set_uri(0);
+        assert_eq!(other.uri(), 0);
+        other.set_error_domain(0);
+        assert_eq!(other.error_domain(), 0);
+        other.set_error_comment(0);
+        assert_eq!(other.error_comment(), 0);
+        assert!(other.description().contains("AVPlayerItemErrorLogEvent"));
     }
 }
