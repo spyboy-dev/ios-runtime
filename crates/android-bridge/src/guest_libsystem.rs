@@ -7011,7 +7011,29 @@ pub mod libsys_fn {
     pub const REMQUOL: u32 = 2580;
     pub const REVOKE: u32 = 2581;
     pub const RINTL: u32 = 2582;
-    pub const LAST: u32 = 2582;
+    // Next in registry order past
+    // rintl, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // rinttol,
+    // roundl,
+    // roundtol,
+    // rresvport,
+    // rresvport_af,
+    // ruserok.
+    // Skipped already wired between
+    // them: rmdir, round, roundf,
+    // rpmatch.
+    // Handlers follow next; nothing
+    // faked.
+    pub const RINTTOL: u32 = 2583;
+    pub const ROUNDL: u32 = 2584;
+    pub const ROUNDTOL: u32 = 2585;
+    pub const RRESVPORT: u32 = 2586;
+    pub const RRESVPORT_AF: u32 = 2587;
+    pub const RUSEROK: u32 = 2588;
+    pub const LAST: u32 = 2588;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9008,6 +9030,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_remquol" => f::REMQUOL,
         "_revoke" => f::REVOKE,
         "_rintl" => f::RINTL,
+        "_rinttol" => f::RINTTOL,
+        "_roundl" => f::ROUNDL,
+        "_roundtol" => f::ROUNDTOL,
+        "_rresvport" => f::RRESVPORT,
+        "_rresvport_af" => f::RRESVPORT_AF,
+        "_ruserok" => f::RUSEROK,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
