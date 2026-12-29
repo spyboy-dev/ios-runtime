@@ -1658,6 +1658,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVMetadataObject" => "NSObject",
         "AVMetricEvent" => "NSObject",
         "AVMetricEventStream" => "NSObject",
+        "AVMetricMediaRendition" => "NSObject",
+        "AVOutputSettingsAssistant" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

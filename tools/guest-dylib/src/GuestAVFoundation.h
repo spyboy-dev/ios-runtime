@@ -2115,4 +2115,33 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVMetricMediaRendition : NSObject {
+@public
+    id _stableID;
+    id _url;
+}
+- (id)init;
+- (id)stableID;
+- (void)setStableID:(id)value;
+- (id)url;
+- (void)setUrl:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVOutputSettingsAssistant : NSObject {
+@public
+    id _preset;
+    id _audioSettings;
+    id _videoSettings;
+}
+- (id)init;
+- (id)preset;
+- (void)setPreset:(id)value;
+- (id)audioSettings;
+- (void)setAudioSettings:(id)value;
+- (id)videoSettings;
+- (void)setVideoSettings:(id)value;
+- (NSString *)description;
+@end
+
 #endif

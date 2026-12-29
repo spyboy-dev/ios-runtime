@@ -3093,6 +3093,47 @@ impl AVMetricEventStream {
 }
 
 
+/// `AVMetricMediaRendition`: stable id handle and url handle held real as set. No media rendition is resolved and no url is fetched.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMetricMediaRendition {
+    stable_id: u64,
+    url: u64,
+}
+
+impl AVMetricMediaRendition {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_stable_id(&mut self, value: u64) { self.stable_id = value; }
+    pub fn stable_id(&self) -> u64 { self.stable_id }
+    pub fn set_url(&mut self, value: u64) { self.url = value; }
+    pub fn url(&self) -> u64 { self.url }
+    pub fn description(&self) -> String {
+        format!("<AVMetricMediaRendition: stableID={} url={}>", self.stable_id, self.url)
+    }
+}
+
+
+/// `AVOutputSettingsAssistant`: preset handle, audio settings handle and video settings handle held real as set. No output settings are applied and no export is configured.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVOutputSettingsAssistant {
+    preset: u64,
+    audio_settings: u64,
+    video_settings: u64,
+}
+
+impl AVOutputSettingsAssistant {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_preset(&mut self, value: u64) { self.preset = value; }
+    pub fn preset(&self) -> u64 { self.preset }
+    pub fn set_audio_settings(&mut self, value: u64) { self.audio_settings = value; }
+    pub fn audio_settings(&self) -> u64 { self.audio_settings }
+    pub fn set_video_settings(&mut self, value: u64) { self.video_settings = value; }
+    pub fn video_settings(&self) -> u64 { self.video_settings }
+    pub fn description(&self) -> String {
+        format!("<AVOutputSettingsAssistant: preset={} audioSettings={} videoSettings={}>", self.preset, self.audio_settings, self.video_settings)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -6031,5 +6072,37 @@ mod integration {
         other.set_queue(0);
         assert_eq!(other.queue(), 0);
         assert!(other.description().contains("AVMetricEventStream"));
+    }
+    #[test]
+    fn metric_media_rendition_and_output_settings_assistant_hold_real_values() {
+        let mut subject = AVMetricMediaRendition::new();
+        assert_eq!(subject.stable_id(), 0);
+        assert_eq!(subject.url(), 0);
+        subject.set_stable_id(11);
+        assert_eq!(subject.stable_id(), 11);
+        subject.set_url(22);
+        assert_eq!(subject.url(), 22);
+        subject.set_stable_id(0);
+        assert_eq!(subject.stable_id(), 0);
+        subject.set_url(0);
+        assert_eq!(subject.url(), 0);
+        assert!(subject.description().contains("AVMetricMediaRendition"));
+        let mut other = AVOutputSettingsAssistant::new();
+        assert_eq!(other.preset(), 0);
+        assert_eq!(other.audio_settings(), 0);
+        assert_eq!(other.video_settings(), 0);
+        other.set_preset(11);
+        assert_eq!(other.preset(), 11);
+        other.set_audio_settings(22);
+        assert_eq!(other.audio_settings(), 22);
+        other.set_video_settings(33);
+        assert_eq!(other.video_settings(), 33);
+        other.set_preset(0);
+        assert_eq!(other.preset(), 0);
+        other.set_audio_settings(0);
+        assert_eq!(other.audio_settings(), 0);
+        other.set_video_settings(0);
+        assert_eq!(other.video_settings(), 0);
+        assert!(other.description().contains("AVOutputSettingsAssistant"));
     }
 }

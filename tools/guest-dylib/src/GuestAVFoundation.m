@@ -2802,3 +2802,39 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVMetricEventStream: publisher=%p subscriber=%p queue=%p>", _publisher, _subscriber, _queue];
 }
 @end
+
+
+@implementation AVMetricMediaRendition
+// stable id handle and url handle held real as set. No media rendition is resolved and no url is fetched.
+- (id)init {
+    self = [super init];
+    if (self) { _stableID = nil; _url = nil; }
+    return self;
+}
+- (id)stableID { return _stableID; }
+- (void)setStableID:(id)value { _stableID = value; }
+- (id)url { return _url; }
+- (void)setUrl:(id)value { _url = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMetricMediaRendition: stableID=%p url=%p>", _stableID, _url];
+}
+@end
+
+
+@implementation AVOutputSettingsAssistant
+// preset handle, audio settings handle and video settings handle held real as set. No output settings are applied and no export is configured.
+- (id)init {
+    self = [super init];
+    if (self) { _preset = nil; _audioSettings = nil; _videoSettings = nil; }
+    return self;
+}
+- (id)preset { return _preset; }
+- (void)setPreset:(id)value { _preset = value; }
+- (id)audioSettings { return _audioSettings; }
+- (void)setAudioSettings:(id)value { _audioSettings = value; }
+- (id)videoSettings { return _videoSettings; }
+- (void)setVideoSettings:(id)value { _videoSettings = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVOutputSettingsAssistant: preset=%p audioSettings=%p videoSettings=%p>", _preset, _audioSettings, _videoSettings];
+}
+@end
