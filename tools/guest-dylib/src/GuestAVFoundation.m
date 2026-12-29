@@ -1949,3 +1949,39 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVCaptureInput: enabled=%d ports=%p portCount=%ld>", (int)_enabled, _ports, (long)_portCount];
 }
 @end
+
+@implementation AVCaptureInputPort
+// enabled flag, media type and format description handles held real as set. No capture input port is opened.
+- (id)init {
+    self = [super init];
+    if (self) { _enabled = NO; _mediaType = nil; _formatDescription = nil; }
+    return self;
+}
+- (BOOL)enabled { return _enabled; }
+- (void)setEnabled:(BOOL)value { _enabled = value; }
+- (id)mediaType { return _mediaType; }
+- (void)setMediaType:(id)value { _mediaType = value; }
+- (id)formatDescription { return _formatDescription; }
+- (void)setFormatDescription:(id)value { _formatDescription = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureInputPort: enabled=%d mediaType=%p formatDescription=%p>", (int)_enabled, _mediaType, _formatDescription];
+}
+@end
+
+@implementation AVCaptureOutput
+// deferred start enabled flag, connections handle and connection count held real as set. No capture output is started.
+- (id)init {
+    self = [super init];
+    if (self) { _deferredStartEnabled = NO; _connections = nil; _connectionCount = 0; }
+    return self;
+}
+- (BOOL)isDeferredStartEnabled { return _deferredStartEnabled; }
+- (void)setDeferredStartEnabled:(BOOL)value { _deferredStartEnabled = value; }
+- (id)connections { return _connections; }
+- (void)setConnections:(id)value { _connections = value; }
+- (NSInteger)connectionCount { return _connectionCount; }
+- (void)setConnectionCount:(NSInteger)value { _connectionCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureOutput: isDeferredStartEnabled=%d connections=%p connectionCount=%ld>", (int)_deferredStartEnabled, _connections, (long)_connectionCount];
+}
+@end

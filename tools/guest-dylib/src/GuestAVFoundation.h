@@ -1398,4 +1398,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCaptureInputPort : NSObject {
+@public
+    BOOL _enabled;
+    id _mediaType;
+    id _formatDescription;
+}
+- (id)init;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (id)mediaType;
+- (void)setMediaType:(id)value;
+- (id)formatDescription;
+- (void)setFormatDescription:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureOutput : NSObject {
+@public
+    BOOL _deferredStartEnabled;
+    id _connections;
+    NSInteger _connectionCount;
+}
+- (id)init;
+- (BOOL)isDeferredStartEnabled;
+- (void)setDeferredStartEnabled:(BOOL)value;
+- (id)connections;
+- (void)setConnections:(id)value;
+- (NSInteger)connectionCount;
+- (void)setConnectionCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif

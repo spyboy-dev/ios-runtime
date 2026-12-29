@@ -2132,6 +2132,48 @@ impl AVCaptureInput {
     }
 }
 
+/// `AVCaptureInputPort`: enabled flag, media type and format description handles held real as set. No capture input port is opened.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureInputPort {
+    enabled: bool,
+    media_type: u64,
+    format_description: u64,
+}
+
+impl AVCaptureInputPort {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_enabled(&mut self, value: bool) { self.enabled = value; }
+    pub fn enabled(&self) -> bool { self.enabled }
+    pub fn set_media_type(&mut self, value: u64) { self.media_type = value; }
+    pub fn media_type(&self) -> u64 { self.media_type }
+    pub fn set_format_description(&mut self, value: u64) { self.format_description = value; }
+    pub fn format_description(&self) -> u64 { self.format_description }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureInputPort: enabled={} mediaType={} formatDescription={}>", self.enabled, self.media_type, self.format_description)
+    }
+}
+
+/// `AVCaptureOutput`: deferred start enabled flag, connections handle and connection count held real as set. No capture output is started.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureOutput {
+    deferred_start_enabled: bool,
+    connections: u64,
+    connection_count: i64,
+}
+
+impl AVCaptureOutput {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_deferred_start_enabled(&mut self, value: bool) { self.deferred_start_enabled = value; }
+    pub fn is_deferred_start_enabled(&self) -> bool { self.deferred_start_enabled }
+    pub fn set_connections(&mut self, value: u64) { self.connections = value; }
+    pub fn connections(&self) -> u64 { self.connections }
+    pub fn set_connection_count(&mut self, value: i64) { self.connection_count = value; }
+    pub fn connection_count(&self) -> i64 { self.connection_count }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureOutput: isDeferredStartEnabled={} connections={} connectionCount={}>", self.deferred_start_enabled, self.connections, self.connection_count)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -4236,5 +4278,43 @@ mod integration {
         other.set_port_count(0);
         assert_eq!(other.port_count(), 0);
         assert!(other.description().contains("AVCaptureInput"));
+    }
+
+    #[test]
+    fn capture_input_port_and_capture_output_hold_real_values() {
+        let mut subject = AVCaptureInputPort::new();
+        assert!(!subject.enabled());
+        assert_eq!(subject.media_type(), 0);
+        assert_eq!(subject.format_description(), 0);
+        subject.set_enabled(true);
+        assert!(subject.enabled());
+        subject.set_media_type(11);
+        assert_eq!(subject.media_type(), 11);
+        subject.set_format_description(21);
+        assert_eq!(subject.format_description(), 21);
+        subject.set_enabled(false);
+        assert!(!subject.enabled());
+        subject.set_media_type(0);
+        assert_eq!(subject.media_type(), 0);
+        subject.set_format_description(0);
+        assert_eq!(subject.format_description(), 0);
+        assert!(subject.description().contains("AVCaptureInputPort"));
+        let mut other = AVCaptureOutput::new();
+        assert!(!other.is_deferred_start_enabled());
+        assert_eq!(other.connections(), 0);
+        assert_eq!(other.connection_count(), 0);
+        other.set_deferred_start_enabled(true);
+        assert!(other.is_deferred_start_enabled());
+        other.set_connections(31);
+        assert_eq!(other.connections(), 31);
+        other.set_connection_count(41);
+        assert_eq!(other.connection_count(), 41);
+        other.set_deferred_start_enabled(false);
+        assert!(!other.is_deferred_start_enabled());
+        other.set_connections(0);
+        assert_eq!(other.connections(), 0);
+        other.set_connection_count(0);
+        assert_eq!(other.connection_count(), 0);
+        assert!(other.description().contains("AVCaptureOutput"));
     }
 }

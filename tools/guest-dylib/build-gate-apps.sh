@@ -995,3 +995,5 @@ build_one avcaptureexternaldisplayconfiguration GateAVCaptureExternalDisplayConf
 build_one avcaptureexternaldisplayconfigurator GateAVCaptureExternalDisplayConfiguratorApp com.example.gate.avcaptureexternaldisplayconfigurator arm64 "-framework AVFoundation"
 build_one avcaptureframing GateAVCaptureFramingApp com.example.gate.avcaptureframing arm64 "-framework AVFoundation"
 build_one avcaptureinput GateAVCaptureInputApp com.example.gate.avcaptureinput arm64 "-framework AVFoundation"
+build_one avcaptureinputport GateAVCaptureInputPortApp com.example.gate.avcaptureinputport arm64 "-framework AVFoundation"
+build_one avcaptureoutput GateAVCaptureOutputApp com.example.gate.avcaptureoutput arm64 "-framework AVFoundation"
