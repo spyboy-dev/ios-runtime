@@ -6885,7 +6885,38 @@ pub mod libsys_fn {
     pub const PTHREAD_RWLOCKATTR_GETPSHARED: u32 = 2550;
     pub const PTHREAD_RWLOCKATTR_SETPSHARED: u32 = 2551;
     pub const PTHREAD_SETCANCELSTATE: u32 = 2552;
-    pub const LAST: u32 = 2552;
+    // Next in registry order past
+    // pthread_setcancelstate,
+    // re-verified registry-only and
+    // unwired (not in
+    // guest_libsystem, not in
+    // objc-runtime direct):
+    // pthread_setcanceltype,
+    // pthread_testcancel,
+    // ptrauth_string_discriminator,
+    // putwc, putwchar,
+    // qos_class_main.
+    // Skipped already wired between
+    // them: pthread_setconcurrency,
+    // pthread_setname_np,
+    // pthread_setschedparam,
+    // pthread_setspecific,
+    // pthread_sigmask,
+    // pthread_threadid_np,
+    // pthread_yield_np, ptsname,
+    // ptsname_r, putc, putc_unlocked,
+    // putchar, putchar_unlocked,
+    // putenv, puts, pututxline, putw,
+    // pwrite, pwritev, qos_class_self.
+    // Handlers follow next; nothing
+    // faked.
+    pub const PTHREAD_SETCANCELTYPE: u32 = 2553;
+    pub const PTHREAD_TESTCANCEL: u32 = 2554;
+    pub const PTRAUTH_STRING_DISCRIMINATOR: u32 = 2555;
+    pub const PUTWC: u32 = 2556;
+    pub const PUTWCHAR: u32 = 2557;
+    pub const QOS_CLASS_MAIN: u32 = 2558;
+    pub const LAST: u32 = 2558;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8845,6 +8876,15 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::PTHREAD_RWLOCKATTR_SETPSHARED,
         "_pthread_setcancelstate" =>
             f::PTHREAD_SETCANCELSTATE,
+        "_pthread_setcanceltype" =>
+            f::PTHREAD_SETCANCELTYPE,
+        "_pthread_testcancel" =>
+            f::PTHREAD_TESTCANCEL,
+        "_ptrauth_string_discriminator" =>
+            f::PTRAUTH_STRING_DISCRIMINATOR,
+        "_putwc" => f::PUTWC,
+        "_putwchar" => f::PUTWCHAR,
+        "_qos_class_main" => f::QOS_CLASS_MAIN,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
