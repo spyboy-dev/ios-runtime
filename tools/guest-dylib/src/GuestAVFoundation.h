@@ -229,4 +229,1365 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVAssetDownloadConfiguration : NSObject {
+@public
+    id _asset;
+    id _title;
+    id _artworkData;
+    id _auxiliaryContentConfigurations;
+    id _primaryContentConfiguration;
+    BOOL _optimizesAuxiliary;
+    BOOL _downloadsInterstitial;
+    id _interstitialCriteria;
+    id _interstitialCharacteristic;
+}
+- (id)init;
+- (id)initWithAsset:(id)asset title:(id)title;
++ (id)downloadConfigurationWithAsset:(id)asset title:(id)title;
+- (id)asset;
+- (void)setAsset:(id)value;
+- (id)title;
+- (void)setTitle:(id)value;
+- (id)artworkData;
+- (void)setArtworkData:(id)value;
+- (id)auxiliaryContentConfigurations;
+- (void)setAuxiliaryContentConfigurations:(id)value;
+- (id)primaryContentConfiguration;
+- (void)setPrimaryContentConfiguration:(id)value;
+- (BOOL)optimizesAuxiliaryContentConfigurations;
+- (void)setOptimizesAuxiliaryContentConfigurations:(BOOL)value;
+- (BOOL)downloadsInterstitialAssets;
+- (void)setDownloadsInterstitialAssets:(BOOL)value;
+- (void)setInterstitialMediaSelectionCriteria:(id)criteria forMediaCharacteristic:(id)characteristic;
+- (id)interstitialCriteria;
+- (id)interstitialCharacteristic;
+- (NSString *)description;
+@end
+
+@interface AVAssetDownloadContentConfiguration : NSObject {
+@public
+    id _mediaSelections;
+    id _variantQualifiers;
+}
+- (id)init;
+- (id)mediaSelections;
+- (void)setMediaSelections:(id)value;
+- (id)variantQualifiers;
+- (void)setVariantQualifiers:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetDownloadStorageManagementPolicy : NSObject {
+@public
+    id _expirationDate;
+    NSInteger _priority;
+}
+- (id)init;
+- (id)initWithExpirationDate:(id)expirationDate priority:(NSInteger)priority;
+- (id)expirationDate;
+- (void)setExpirationDate:(id)value;
+- (NSInteger)priority;
+- (void)setPriority:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetDownloadStorageManager : NSObject {
+@public
+    id _urlKeys[16];
+    id _urlPolicies[16];
+    id _assetKeys[16];
+    id _assetPolicies[16];
+}
+- (id)init;
++ (id)sharedDownloadStorageManager;
++ (id)shared;
+- (void)setStorageManagementPolicy:(id)policy forURL:(id)url;
+- (id)storageManagementPolicyForURL:(id)url;
+- (void)setStorageManagementPolicy:(id)policy for:(id)asset;
+- (id)storageManagementPolicyFor:(id)asset;
+- (NSInteger)urlPolicyCount;
+- (NSInteger)assetPolicyCount;
+- (NSString *)description;
+@end
+
+
+@interface AVAssetExportSessionResumptionState : NSObject {
+@public
+    id _configurationFailureReason;
+    BOOL _resumingFromPreviousState;
+    BOOL _resumptionConfigured;
+}
+- (id)init;
+- (id)configurationFailureReason;
+- (void)setConfigurationFailureReason:(id)value;
+- (BOOL)resumingFromPreviousState;
+- (void)setResumingFromPreviousState:(BOOL)value;
+- (BOOL)resumptionConfigured;
+- (void)setResumptionConfigured:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetImageGenerator : NSObject {
+@public
+    id _asset;
+    id _apertureMode;
+    BOOL _appliesPreferredTrackTransform;
+    double _maximumWidth;
+    double _maximumHeight;
+    NSInteger _requestedTimeToleranceBefore;
+    NSInteger _requestedTimeToleranceAfter;
+    id _videoComposition;
+    id _customVideoCompositor;
+    NSInteger _dynamicRangePolicy;
+    NSInteger _generationRequests;
+    NSInteger _cancelCount;
+}
+- (id)init;
+- (id)initWithAsset:(id)asset;
++ (id)assetImageGeneratorWithAsset:(id)asset;
+- (id)asset;
+- (id)apertureMode;
+- (void)setApertureMode:(id)value;
+- (BOOL)appliesPreferredTrackTransform;
+- (void)setAppliesPreferredTrackTransform:(BOOL)value;
+- (void)setMaximumSizeWidth:(double)width height:(double)height;
+- (double)maximumWidth;
+- (double)maximumHeight;
+- (NSInteger)requestedTimeToleranceBefore;
+- (void)setRequestedTimeToleranceBefore:(NSInteger)value;
+- (NSInteger)requestedTimeToleranceAfter;
+- (void)setRequestedTimeToleranceAfter:(NSInteger)value;
+- (id)videoComposition;
+- (void)setVideoComposition:(id)value;
+- (id)customVideoCompositor;
+- (void)setCustomVideoCompositor:(id)value;
+- (NSInteger)dynamicRangePolicy;
+- (void)setDynamicRangePolicy:(NSInteger)value;
+- (id)copyCGImageAtTime:(NSInteger)time;
+- (void)generateCGImages:(NSInteger)count;
+- (NSInteger)generationRequests;
+- (void)cancelAllCGImageGeneration;
+- (NSInteger)cancelCount;
+- (NSString *)description;
+@end
+
+@interface AVAssetPlaybackAssistant : NSObject {
+@public
+    id _asset;
+    id _configurationOptions;
+    NSInteger _loadRequestCount;
+}
+- (id)init;
+- (id)initWithAsset:(id)asset;
++ (id)assetPlaybackAssistantWithAsset:(id)asset;
+- (id)asset;
+- (id)configurationOptions;
+- (void)setConfigurationOptions:(id)value;
+- (NSInteger)loadRequestCount;
+- (void)setLoadRequestCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetReaderOutput : NSObject {
+@public
+    id _mediaType;
+    BOOL _alwaysCopiesSampleData;
+    BOOL _supportsRandomAccess;
+    BOOL _configurationFinal;
+    NSInteger _sampleBufferCount;
+}
+- (id)init;
+- (id)mediaType;
+- (void)setMediaType:(id)value;
+- (BOOL)alwaysCopiesSampleData;
+- (void)setAlwaysCopiesSampleData:(BOOL)value;
+- (BOOL)supportsRandomAccess;
+- (void)setSupportsRandomAccess:(BOOL)value;
+- (BOOL)configurationFinal;
+- (void)setConfigurationFinal:(BOOL)value;
+- (NSInteger)sampleBufferCount;
+- (void)setSampleBufferCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetReaderOutputCaptionAdaptor : NSObject {
+@public
+    id _assetReaderTrackOutput;
+    id _validationDelegate;
+    NSInteger _captionGroupCount;
+}
+- (id)init;
+- (id)initWithAssetReaderTrackOutput:(id)assetReaderTrackOutput;
++ (id)assetReaderOutputCaptionAdaptorWithAssetReaderTrackOutput:(id)assetReaderTrackOutput;
+- (id)assetReaderTrackOutput;
+- (id)validationDelegate;
+- (void)setValidationDelegate:(id)value;
+- (NSInteger)captionGroupCount;
+- (void)setCaptionGroupCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetReaderOutputMetadataAdaptor : NSObject {
+@public
+    id _assetReaderTrackOutput;
+    NSInteger _timedMetadataGroupCount;
+}
+- (id)init;
+- (id)initWithAssetReaderTrackOutput:(id)assetReaderTrackOutput;
++ (id)assetReaderOutputMetadataAdaptorWithAssetReaderTrackOutput:(id)assetReaderTrackOutput;
+- (id)assetReaderTrackOutput;
+- (NSInteger)timedMetadataGroupCount;
+- (void)setTimedMetadataGroupCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetResourceLoader : NSObject {
+@public
+    id _delegate;
+    id _delegateQueue;
+    BOOL _preloadsEligibleContentKeys;
+    BOOL _sendsCommonMediaClientDataAsHTTPHeaders;
+}
+- (id)init;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (id)delegateQueue;
+- (void)setDelegateQueue:(id)value;
+- (BOOL)preloadsEligibleContentKeys;
+- (void)setPreloadsEligibleContentKeys:(BOOL)value;
+- (BOOL)sendsCommonMediaClientDataAsHTTPHeaders;
+- (void)setSendsCommonMediaClientDataAsHTTPHeaders:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetResourceLoadingContentInformationRequest : NSObject {
+@public
+    id _contentType;
+    id _allowedContentTypes;
+    id _renewalDate;
+    NSInteger _contentLength;
+    BOOL _byteRangeAccessSupported;
+    BOOL _entireLengthAvailableOnDemand;
+}
+- (id)init;
+- (id)contentType;
+- (void)setContentType:(id)value;
+- (id)allowedContentTypes;
+- (void)setAllowedContentTypes:(id)value;
+- (id)renewalDate;
+- (void)setRenewalDate:(id)value;
+- (NSInteger)contentLength;
+- (void)setContentLength:(NSInteger)value;
+- (BOOL)byteRangeAccessSupported;
+- (void)setByteRangeAccessSupported:(BOOL)value;
+- (BOOL)entireLengthAvailableOnDemand;
+- (void)setEntireLengthAvailableOnDemand:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetResourceLoadingDataRequest : NSObject {
+@public
+    NSInteger _requestedOffset;
+    NSInteger _requestedLength;
+    NSInteger _currentOffset;
+    BOOL _requestsAllDataToEndOfResource;
+    id _respondedData;
+}
+- (id)init;
+- (NSInteger)requestedOffset;
+- (void)setRequestedOffset:(NSInteger)value;
+- (NSInteger)requestedLength;
+- (void)setRequestedLength:(NSInteger)value;
+- (NSInteger)currentOffset;
+- (void)setCurrentOffset:(NSInteger)value;
+- (BOOL)requestsAllDataToEndOfResource;
+- (void)setRequestsAllDataToEndOfResource:(BOOL)value;
+- (id)respondedData;
+- (void)setRespondedData:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetResourceLoadingRequest : NSObject {
+@public
+    id _request;
+    id _contentInformationRequest;
+    id _dataRequest;
+    id _redirect;
+    id _response;
+    id _requestor;
+    BOOL _cancelled;
+    BOOL _finished;
+}
+- (id)init;
+- (id)request;
+- (void)setRequest:(id)value;
+- (id)contentInformationRequest;
+- (void)setContentInformationRequest:(id)value;
+- (id)dataRequest;
+- (void)setDataRequest:(id)value;
+- (id)redirect;
+- (void)setRedirect:(id)value;
+- (id)response;
+- (void)setResponse:(id)value;
+- (id)requestor;
+- (void)setRequestor:(id)value;
+- (BOOL)cancelled;
+- (void)setCancelled:(BOOL)value;
+- (BOOL)finished;
+- (void)setFinished:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetResourceLoadingRequestor : NSObject {
+@public
+    BOOL _providesExpiredSessionReports;
+}
+- (id)init;
+- (BOOL)providesExpiredSessionReports;
+- (void)setProvidesExpiredSessionReports:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetSegmentReport : NSObject {
+@public
+    id _segmentType;
+    id _trackReports;
+}
+- (id)init;
+- (id)segmentType;
+- (void)setSegmentType:(id)value;
+- (id)trackReports;
+- (void)setTrackReports:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetSegmentReportSampleInformation : NSObject {
+@public
+    BOOL _syncSample;
+    NSInteger _length;
+    NSInteger _offset;
+    NSInteger _presentationTimeStamp;
+}
+- (id)init;
+- (BOOL)syncSample;
+- (void)setSyncSample:(BOOL)value;
+- (NSInteger)length;
+- (void)setLength:(NSInteger)value;
+- (NSInteger)offset;
+- (void)setOffset:(NSInteger)value;
+- (NSInteger)presentationTimeStamp;
+- (void)setPresentationTimeStamp:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetSegmentTrackReport : NSObject {
+@public
+    id _mediaType;
+    id _firstVideoSampleInformation;
+    NSInteger _trackID;
+    NSInteger _duration;
+    NSInteger _earliestPresentationTimeStamp;
+}
+- (id)init;
+- (id)mediaType;
+- (void)setMediaType:(id)value;
+- (id)firstVideoSampleInformation;
+- (void)setFirstVideoSampleInformation:(id)value;
+- (NSInteger)trackID;
+- (void)setTrackID:(NSInteger)value;
+- (NSInteger)duration;
+- (void)setDuration:(NSInteger)value;
+- (NSInteger)earliestPresentationTimeStamp;
+- (void)setEarliestPresentationTimeStamp:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetTrackGroup : NSObject {
+@public
+    id _trackIDs;
+}
+- (id)init;
+- (id)trackIDs;
+- (void)setTrackIDs:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetTrackPlan : NSObject {
+@public
+    id _mediaType;
+    id _segmentConfigurations;
+    NSInteger _assemblyTrackID;
+}
+- (id)init;
+- (id)mediaType;
+- (void)setMediaType:(id)value;
+- (id)segmentConfigurations;
+- (void)setSegmentConfigurations:(id)value;
+- (NSInteger)assemblyTrackID;
+- (void)setAssemblyTrackID:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetTrackSegment : NSObject {
+@public
+    BOOL _empty;
+    id _timeMapping;
+}
+- (id)init;
+- (BOOL)empty;
+- (void)setEmpty:(BOOL)value;
+- (id)timeMapping;
+- (void)setTimeMapping:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetVariant : NSObject {
+@public
+    id _url;
+    id _audioAttributes;
+    id _videoAttributes;
+    NSInteger _averageBitRate;
+    NSInteger _peakBitRate;
+}
+- (id)init;
+- (id)url;
+- (void)setUrl:(id)value;
+- (id)audioAttributes;
+- (void)setAudioAttributes:(id)value;
+- (id)videoAttributes;
+- (void)setVideoAttributes:(id)value;
+- (NSInteger)averageBitRate;
+- (void)setAverageBitRate:(NSInteger)value;
+- (NSInteger)peakBitRate;
+- (void)setPeakBitRate:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetVariantAudioAttributes : NSObject {
+@public
+    id _formatIDs;
+    id _renditionSpecificAttributes;
+}
+- (id)init;
+- (id)formatIDs;
+- (void)setFormatIDs:(id)value;
+- (id)renditionSpecificAttributes;
+- (void)setRenditionSpecificAttributes:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetVariantAudioRenditionSpecificAttributes : NSObject {
+@public
+    NSInteger _channelCount;
+}
+- (id)init;
+- (NSInteger)channelCount;
+- (void)setChannelCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetVariantQualifier : NSObject {
+@public
+    id _predicate;
+    id _variant;
+    id _keyPath;
+}
+- (id)init;
+- (id)initWithPredicate:(id)predicate;
++ (id)assetVariantQualifierWithPredicate:(id)predicate;
+- (id)predicate;
+- (id)variant;
+- (void)setVariant:(id)value;
+- (id)keyPath;
+- (void)setKeyPath:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetVariantVideoAttributes : NSObject {
+@public
+    id _codecTypes;
+    id _presentationSize;
+    id _videoRange;
+    double _nominalFrameRate;
+}
+- (id)init;
+- (id)codecTypes;
+- (void)setCodecTypes:(id)value;
+- (id)presentationSize;
+- (void)setPresentationSize:(id)value;
+- (id)videoRange;
+- (void)setVideoRange:(id)value;
+- (double)nominalFrameRate;
+- (void)setNominalFrameRate:(double)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetWriterInput : NSObject {
+@public
+    id _mediaType;
+    id _outputSettings;
+    id _sourceFormatHint;
+    id _languageCode;
+    id _metadata;
+    id _transform;
+    BOOL _expectsMediaDataInRealTime;
+    BOOL _marksOutputTrackAsEnabled;
+    BOOL _readyForMoreMediaData;
+    BOOL _finished;
+    NSInteger _mediaTimeScale;
+    double _preferredVolume;
+}
+- (id)init;
+- (id)initWithMediaType:(id)mediaType;
+- (id)mediaType;
+- (id)outputSettings;
+- (void)setOutputSettings:(id)value;
+- (id)sourceFormatHint;
+- (void)setSourceFormatHint:(id)value;
+- (id)languageCode;
+- (void)setLanguageCode:(id)value;
+- (id)metadata;
+- (void)setMetadata:(id)value;
+- (id)transform;
+- (void)setTransform:(id)value;
+- (BOOL)expectsMediaDataInRealTime;
+- (void)setExpectsMediaDataInRealTime:(BOOL)value;
+- (BOOL)marksOutputTrackAsEnabled;
+- (void)setMarksOutputTrackAsEnabled:(BOOL)value;
+- (BOOL)readyForMoreMediaData;
+- (void)setReadyForMoreMediaData:(BOOL)value;
+- (BOOL)finished;
+- (void)setFinished:(BOOL)value;
+- (NSInteger)mediaTimeScale;
+- (void)setMediaTimeScale:(NSInteger)value;
+- (double)preferredVolume;
+- (void)setPreferredVolume:(double)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetWriterInputCaptionAdaptor : NSObject {
+@public
+    id _assetWriterInput;
+    NSInteger _appendedCaptionCount;
+}
+- (id)init;
+- (id)initWithAssetWriterInput:(id)assetWriterInput;
++ (id)assetWriterInputCaptionAdaptorWithAssetWriterInput:(id)assetWriterInput;
+- (id)assetWriterInput;
+- (NSInteger)appendedCaptionCount;
+- (void)setAppendedCaptionCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetWriterInputMetadataAdaptor : NSObject {
+@public
+    id _assetWriterInput;
+    NSInteger _appendedMetadataGroupCount;
+}
+- (id)init;
+- (id)initWithAssetWriterInput:(id)assetWriterInput;
++ (id)assetWriterInputMetadataAdaptorWithAssetWriterInput:(id)assetWriterInput;
+- (id)assetWriterInput;
+- (NSInteger)appendedMetadataGroupCount;
+- (void)setAppendedMetadataGroupCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetWriterInputPassDescription : NSObject {
+@public
+    id _sourceTimeRanges;
+}
+- (id)init;
+- (id)sourceTimeRanges;
+- (void)setSourceTimeRanges:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetWriterInputPixelBufferAdaptor : NSObject {
+@public
+    id _assetWriterInput;
+    id _sourcePixelBufferAttributes;
+    id _pixelBufferPool;
+    NSInteger _appendedPixelBufferCount;
+}
+- (id)init;
+- (id)initWithAssetWriterInput:(id)assetWriterInput;
+- (id)assetWriterInput;
+- (id)sourcePixelBufferAttributes;
+- (void)setSourcePixelBufferAttributes:(id)value;
+- (id)pixelBufferPool;
+- (void)setPixelBufferPool:(id)value;
+- (NSInteger)appendedPixelBufferCount;
+- (void)setAppendedPixelBufferCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetWriterInputTaggedPixelBufferGroupAdaptor : NSObject {
+@public
+    id _assetWriterInput;
+    id _sourcePixelBufferAttributes;
+    NSInteger _appendedTaggedBufferGroupCount;
+}
+- (id)init;
+- (id)initWithAssetWriterInput:(id)assetWriterInput;
+- (id)assetWriterInput;
+- (id)sourcePixelBufferAttributes;
+- (void)setSourcePixelBufferAttributes:(id)value;
+- (NSInteger)appendedTaggedBufferGroupCount;
+- (void)setAppendedTaggedBufferGroupCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetWritingPlanner : NSObject {
+@public
+    id _directoryForTemporaryFiles;
+    id _progress;
+    NSInteger _executedPlanCount;
+}
+- (id)init;
+- (id)initWithDirectoryForTemporaryFiles:(id)directoryForTemporaryFiles;
+- (id)directoryForTemporaryFiles;
+- (id)progress;
+- (void)setProgress:(id)value;
+- (NSInteger)executedPlanCount;
+- (void)setExecutedPlanCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetWritingPlannerProgress : NSObject {
+@public
+    double _overallProgress;
+    double _trackProgress;
+}
+- (id)init;
+- (double)overallProgress;
+- (void)setOverallProgress:(double)value;
+- (double)trackProgress;
+- (void)setTrackProgress:(double)value;
+- (NSString *)description;
+@end
+
+@interface AVAsynchronousCIImageFilteringRequest : NSObject {
+@public
+    NSInteger _compositionTime;
+    double _renderWidth;
+    double _renderHeight;
+    id _sourceImage;
+    id _finishedImage;
+    id _error;
+}
+- (id)init;
+- (NSInteger)compositionTime;
+- (void)setCompositionTime:(NSInteger)value;
+- (double)renderWidth;
+- (void)setRenderWidth:(double)value;
+- (double)renderHeight;
+- (void)setRenderHeight:(double)value;
+- (id)sourceImage;
+- (void)setSourceImage:(id)value;
+- (id)finishedImage;
+- (void)setFinishedImage:(id)value;
+- (id)error;
+- (void)setError:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAsynchronousVideoCompositionRequest : NSObject {
+@public
+    NSInteger _compositionTime;
+    id _renderContext;
+    id _videoCompositionInstruction;
+    id _sourceTrackIDs;
+    id _finishedPixelBuffer;
+    id _error;
+    BOOL _cancelled;
+}
+- (id)init;
+- (NSInteger)compositionTime;
+- (void)setCompositionTime:(NSInteger)value;
+- (id)renderContext;
+- (void)setRenderContext:(id)value;
+- (id)videoCompositionInstruction;
+- (void)setVideoCompositionInstruction:(id)value;
+- (id)sourceTrackIDs;
+- (void)setSourceTrackIDs:(id)value;
+- (id)finishedPixelBuffer;
+- (void)setFinishedPixelBuffer:(id)value;
+- (id)error;
+- (void)setError:(id)value;
+- (BOOL)cancelled;
+- (void)setCancelled:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVAudioMix : NSObject {
+@public
+    id _inputParameters;
+}
+- (id)init;
+- (id)inputParameters;
+- (void)setInputParameters:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAudioMixInputParameters : NSObject {
+@public
+    id _audioTapProcessor;
+    id _audioTimePitchAlgorithm;
+    NSInteger _trackID;
+    double _volumeRampStart;
+    double _volumeRampEnd;
+}
+- (id)init;
+- (id)audioTapProcessor;
+- (void)setAudioTapProcessor:(id)value;
+- (id)audioTimePitchAlgorithm;
+- (void)setAudioTimePitchAlgorithm:(id)value;
+- (NSInteger)trackID;
+- (void)setTrackID:(NSInteger)value;
+- (double)volumeRampStart;
+- (void)setVolumeRampStart:(double)value;
+- (double)volumeRampEnd;
+- (void)setVolumeRampEnd:(double)value;
+- (NSString *)description;
+@end
+
+@interface AVCameraCalibrationData : NSObject {
+@public
+    id _intrinsicMatrix;
+    id _extrinsicMatrix;
+    id _lensDistortionLookupTable;
+    id _inverseLensDistortionLookupTable;
+    id _lensDistortionCenter;
+    id _intrinsicMatrixReferenceDimensions;
+    double _pixelSize;
+}
+- (id)init;
+- (id)intrinsicMatrix;
+- (void)setIntrinsicMatrix:(id)value;
+- (id)extrinsicMatrix;
+- (void)setExtrinsicMatrix:(id)value;
+- (id)lensDistortionLookupTable;
+- (void)setLensDistortionLookupTable:(id)value;
+- (id)inverseLensDistortionLookupTable;
+- (void)setInverseLensDistortionLookupTable:(id)value;
+- (id)lensDistortionCenter;
+- (void)setLensDistortionCenter:(id)value;
+- (id)intrinsicMatrixReferenceDimensions;
+- (void)setIntrinsicMatrixReferenceDimensions:(id)value;
+- (double)pixelSize;
+- (void)setPixelSize:(double)value;
+- (NSString *)description;
+@end
+
+@interface AVCaption : NSObject {
+@public
+    id _text;
+    id _timeRange;
+    id _region;
+    id _animation;
+    NSInteger _textAlignment;
+}
+- (id)init;
+- (id)initWithText:(id)text;
+- (id)text;
+- (id)timeRange;
+- (void)setTimeRange:(id)value;
+- (id)region;
+- (void)setRegion:(id)value;
+- (id)animation;
+- (void)setAnimation:(id)value;
+- (NSInteger)textAlignment;
+- (void)setTextAlignment:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptionConversionAdjustment : NSObject {
+@public
+    NSInteger _adjustmentType;
+}
+- (id)init;
+- (NSInteger)adjustmentType;
+- (void)setAdjustmentType:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptionConversionValidator : NSObject {
+@public
+    id _captions;
+    id _timeRange;
+    id _conversionSettings;
+    id _warnings;
+    NSInteger _status;
+    BOOL _validating;
+}
+- (id)init;
+- (id)initWithCaptions:(id)captions;
+- (id)captions;
+- (id)timeRange;
+- (void)setTimeRange:(id)value;
+- (id)conversionSettings;
+- (void)setConversionSettings:(id)value;
+- (id)warnings;
+- (void)setWarnings:(id)value;
+- (NSInteger)status;
+- (void)setStatus:(NSInteger)value;
+- (BOOL)validating;
+- (void)setValidating:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptionConversionWarning : NSObject {
+@public
+    id _adjustment;
+    id _rangeOfCaptions;
+    NSInteger _warningType;
+}
+- (id)init;
+- (id)adjustment;
+- (void)setAdjustment:(id)value;
+- (id)rangeOfCaptions;
+- (void)setRangeOfCaptions:(id)value;
+- (NSInteger)warningType;
+- (void)setWarningType:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptionFormatConformer : NSObject {
+@public
+    id _conversionSettings;
+    id _conformedCaption;
+    BOOL _conformsCaptionsToTimeRange;
+}
+- (id)init;
+- (id)initWithConversionSettings:(id)conversionSettings;
+- (id)conversionSettings;
+- (id)conformedCaption;
+- (void)setConformedCaption:(id)value;
+- (BOOL)conformsCaptionsToTimeRange;
+- (void)setConformsCaptionsToTimeRange:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptionGroup : NSObject {
+@public
+    id _captions;
+    id _timeRange;
+}
+- (id)init;
+- (id)initWithCaptions:(id)captions;
+- (id)captions;
+- (id)timeRange;
+- (void)setTimeRange:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptionGrouper : NSObject {
+@public
+    NSInteger _addedCaptionCount;
+    BOOL _flushed;
+}
+- (id)init;
+- (NSInteger)addedCaptionCount;
+- (void)setAddedCaptionCount:(NSInteger)value;
+- (BOOL)flushed;
+- (void)setFlushed:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptionRegion : NSObject {
+@public
+    id _identifier;
+    id _origin;
+    id _size;
+    NSInteger _displayAlignment;
+    NSInteger _scroll;
+    NSInteger _writingMode;
+}
+- (id)init;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (id)origin;
+- (void)setOrigin:(id)value;
+- (id)size;
+- (void)setSize:(id)value;
+- (NSInteger)displayAlignment;
+- (void)setDisplayAlignment:(NSInteger)value;
+- (NSInteger)scroll;
+- (void)setScroll:(NSInteger)value;
+- (NSInteger)writingMode;
+- (void)setWritingMode:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptionRenderer : NSObject {
+@public
+    id _captions;
+    id _bounds;
+    NSInteger _renderedSceneCount;
+}
+- (id)init;
+- (id)captions;
+- (void)setCaptions:(id)value;
+- (id)bounds;
+- (void)setBounds:(id)value;
+- (NSInteger)renderedSceneCount;
+- (void)setRenderedSceneCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureAncillaryDataEncoder : NSObject {
+@public
+    id _currentUserDefinedAncillaryData;
+    BOOL _enabled;
+    NSInteger _userDefinedAncillaryDataSizeRemaining;
+}
+- (id)init;
+- (id)currentUserDefinedAncillaryData;
+- (void)setCurrentUserDefinedAncillaryData:(id)value;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (NSInteger)userDefinedAncillaryDataSizeRemaining;
+- (void)setUserDefinedAncillaryDataSizeRemaining:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureAudioChannel : NSObject {
+@public
+    BOOL _enabled;
+    double _volume;
+    double _averagePowerLevel;
+    double _peakHoldLevel;
+}
+- (id)init;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (double)volume;
+- (void)setVolume:(double)value;
+- (double)averagePowerLevel;
+- (void)setAveragePowerLevel:(double)value;
+- (double)peakHoldLevel;
+- (void)setPeakHoldLevel:(double)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureBracketedStillImageSettings : NSObject {
+@public
+    NSInteger _bracketedImageCount;
+    BOOL _enabled;
+    double _lensPosition;
+}
+- (id)init;
+- (NSInteger)bracketedImageCount;
+- (void)setBracketedImageCount:(NSInteger)value;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (double)lensPosition;
+- (void)setLensPosition:(double)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureConnection : NSObject {
+@public
+    BOOL _enabled;
+    BOOL _active;
+    NSInteger _videoOrientation;
+    BOOL _automaticallyAdjustsVideoMirroring;
+}
+- (id)init;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (BOOL)active;
+- (void)setActive:(BOOL)value;
+- (NSInteger)videoOrientation;
+- (void)setVideoOrientation:(NSInteger)value;
+- (BOOL)automaticallyAdjustsVideoMirroring;
+- (void)setAutomaticallyAdjustsVideoMirroring:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureControl : NSObject {
+@public
+    BOOL _enabled;
+    double _controlValue;
+    NSInteger _stepCount;
+}
+- (id)init;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (double)controlValue;
+- (void)setControlValue:(double)value;
+- (NSInteger)stepCount;
+- (void)setStepCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureDataOutputSynchronizer : NSObject {
+@public
+    id _dataOutputs;
+    id _delegate;
+    id _delegateCallbackQueue;
+}
+- (id)init;
+- (id)dataOutputs;
+- (void)setDataOutputs:(id)value;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (id)delegateCallbackQueue;
+- (void)setDelegateCallbackQueue:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureDeskViewApplication : NSObject {
+@public
+    BOOL _presented;
+    id _launchConfiguration;
+    NSInteger _presentCount;
+}
+- (id)init;
+- (BOOL)presented;
+- (void)setPresented:(BOOL)value;
+- (id)launchConfiguration;
+- (void)setLaunchConfiguration:(id)value;
+- (NSInteger)presentCount;
+- (void)setPresentCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureDeskViewApplicationLaunchConfiguration : NSObject {
+@public
+    id _mainWindowFrame;
+    BOOL _requiresSetUpModeCompletion;
+    NSInteger _launchCount;
+}
+- (id)init;
+- (id)mainWindowFrame;
+- (void)setMainWindowFrame:(id)value;
+- (BOOL)requiresSetUpModeCompletion;
+- (void)setRequiresSetUpModeCompletion:(BOOL)value;
+- (NSInteger)launchCount;
+- (void)setLaunchCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureDevice : NSObject {
+@public
+    BOOL _connected;
+    NSInteger _position;
+    id _localizedName;
+}
+- (id)init;
+- (BOOL)connected;
+- (void)setConnected:(BOOL)value;
+- (NSInteger)position;
+- (void)setPosition:(NSInteger)value;
+- (id)localizedName;
+- (void)setLocalizedName:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureDeviceDiscoverySession : NSObject {
+@public
+    id _devices;
+    id _supportedMultiCamDeviceSets;
+    NSInteger _discoveryCount;
+}
+- (id)init;
+- (id)devices;
+- (void)setDevices:(id)value;
+- (id)supportedMultiCamDeviceSets;
+- (void)setSupportedMultiCamDeviceSets:(id)value;
+- (NSInteger)discoveryCount;
+- (void)setDiscoveryCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureDeviceFormat : NSObject {
+@public
+    BOOL _multiCamSupported;
+    NSInteger _autoFocusSystem;
+    id _mediaType;
+}
+- (id)init;
+- (BOOL)multiCamSupported;
+- (void)setMultiCamSupported:(BOOL)value;
+- (NSInteger)autoFocusSystem;
+- (void)setAutoFocusSystem:(NSInteger)value;
+- (id)mediaType;
+- (void)setMediaType:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureDeviceInputSource : NSObject {
+@public
+    BOOL _enabled;
+    id _inputSourceID;
+    id _localizedName;
+}
+- (id)init;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (id)inputSourceID;
+- (void)setInputSourceID:(id)value;
+- (id)localizedName;
+- (void)setLocalizedName:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureExternalDisplayConfiguration : NSObject {
+@public
+    BOOL _bypassColorSpaceConversion;
+    BOOL _shouldMatchFrameRate;
+    id _preferredResolution;
+}
+- (id)init;
+- (BOOL)bypassColorSpaceConversion;
+- (void)setBypassColorSpaceConversion:(BOOL)value;
+- (BOOL)shouldMatchFrameRate;
+- (void)setShouldMatchFrameRate:(BOOL)value;
+- (id)preferredResolution;
+- (void)setPreferredResolution:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureExternalDisplayConfigurator : NSObject {
+@public
+    BOOL _active;
+    id _device;
+    id _previewLayer;
+}
+- (id)init;
+- (BOOL)active;
+- (void)setActive:(BOOL)value;
+- (id)device;
+- (void)setDevice:(id)value;
+- (id)previewLayer;
+- (void)setPreviewLayer:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureFraming : NSObject {
+@public
+    BOOL _enabled;
+    id _aspectRatio;
+    NSInteger _zoomFactor;
+}
+- (id)init;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (id)aspectRatio;
+- (void)setAspectRatio:(id)value;
+- (NSInteger)zoomFactor;
+- (void)setZoomFactor:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureInput : NSObject {
+@public
+    BOOL _enabled;
+    id _ports;
+    NSInteger _portCount;
+}
+- (id)init;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (id)ports;
+- (void)setPorts:(id)value;
+- (NSInteger)portCount;
+- (void)setPortCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureInputPort : NSObject {
+@public
+    BOOL _enabled;
+    id _mediaType;
+    id _formatDescription;
+}
+- (id)init;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (id)mediaType;
+- (void)setMediaType:(id)value;
+- (id)formatDescription;
+- (void)setFormatDescription:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureOutput : NSObject {
+@public
+    BOOL _deferredStartEnabled;
+    id _connections;
+    NSInteger _connectionCount;
+}
+- (id)init;
+- (BOOL)isDeferredStartEnabled;
+- (void)setDeferredStartEnabled:(BOOL)value;
+- (id)connections;
+- (void)setConnections:(id)value;
+- (NSInteger)connectionCount;
+- (void)setConnectionCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCapturePhoto : NSObject {
+@public
+    BOOL _constantColorFallbackPhoto;
+    id _depthData;
+    id _cameraCalibrationData;
+}
+- (id)init;
+- (BOOL)isConstantColorFallbackPhoto;
+- (void)setConstantColorFallbackPhoto:(BOOL)value;
+- (id)depthData;
+- (void)setDepthData:(id)value;
+- (id)cameraCalibrationData;
+- (void)setCameraCalibrationData:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCapturePhotoOutputReadinessCoordinator : NSObject {
+@public
+    BOOL _tracking;
+    id _delegate;
+    NSInteger _captureReadiness;
+}
+- (id)init;
+- (BOOL)tracking;
+- (void)setTracking:(BOOL)value;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (NSInteger)captureReadiness;
+- (void)setCaptureReadiness:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCapturePhotoSettings : NSObject {
+@public
+    BOOL _depthDataDeliveryEnabled;
+    BOOL _cameraCalibrationDataDeliveryEnabled;
+    id _embeddedThumbnailPhotoFormat;
+}
+- (id)init;
+- (BOOL)depthDataDeliveryEnabled;
+- (void)setDepthDataDeliveryEnabled:(BOOL)value;
+- (BOOL)cameraCalibrationDataDeliveryEnabled;
+- (void)setCameraCalibrationDataDeliveryEnabled:(BOOL)value;
+- (id)embeddedThumbnailPhotoFormat;
+- (void)setEmbeddedThumbnailPhotoFormat:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureReactionEffectState : NSObject {
+@public
+    id _reactionType;
+    NSInteger _startTime;
+    NSInteger _endTime;
+}
+- (id)init;
+- (id)reactionType;
+- (void)setReactionType:(id)value;
+- (NSInteger)startTime;
+- (void)setStartTime:(NSInteger)value;
+- (NSInteger)endTime;
+- (void)setEndTime:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureResolvedPhotoSettings : NSObject {
+@public
+    BOOL _flashEnabled;
+    NSInteger _expectedPhotoCount;
+    NSInteger _uniqueID;
+}
+- (id)init;
+- (BOOL)flashEnabled;
+- (void)setFlashEnabled:(BOOL)value;
+- (NSInteger)expectedPhotoCount;
+- (void)setExpectedPhotoCount:(NSInteger)value;
+- (NSInteger)uniqueID;
+- (void)setUniqueID:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureSession : NSObject {
+@public
+    BOOL _automaticallyConfiguresApplicationAudioSession;
+    id _sessionPreset;
+    id _connections;
+}
+- (id)init;
+- (BOOL)automaticallyConfiguresApplicationAudioSession;
+- (void)setAutomaticallyConfiguresApplicationAudioSession:(BOOL)value;
+- (id)sessionPreset;
+- (void)setSessionPreset:(id)value;
+- (id)connections;
+- (void)setConnections:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureSmartFramingMonitor : NSObject {
+@public
+    BOOL _monitoring;
+    id _enabledFramings;
+    id _recommendedFraming;
+}
+- (id)init;
+- (BOOL)monitoring;
+- (void)setMonitoring:(BOOL)value;
+- (id)enabledFramings;
+- (void)setEnabledFramings:(id)value;
+- (id)recommendedFraming;
+- (void)setRecommendedFraming:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureSpatialAudioMetadataSampleGenerator : NSObject {
+@public
+    id _timedMetadataSampleBufferFormatDescription;
+    NSInteger _sampleCount;
+    NSInteger _resetCount;
+}
+- (id)init;
+- (id)timedMetadataSampleBufferFormatDescription;
+- (void)setTimedMetadataSampleBufferFormatDescription:(id)value;
+- (NSInteger)sampleCount;
+- (void)setSampleCount:(NSInteger)value;
+- (NSInteger)resetCount;
+- (void)setResetCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureSynchronizedData : NSObject {
+@public
+    NSInteger _timestamp;
+    id _captureOutput;
+    BOOL _dropped;
+}
+- (id)init;
+- (NSInteger)timestamp;
+- (void)setTimestamp:(NSInteger)value;
+- (id)captureOutput;
+- (void)setCaptureOutput:(id)value;
+- (BOOL)dropped;
+- (void)setDropped:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureSynchronizedDataCollection : NSObject {
+@public
+    NSInteger _count;
+    id _items;
+    id _synchronizedData;
+}
+- (id)init;
+- (NSInteger)count;
+- (void)setCount:(NSInteger)value;
+- (id)items;
+- (void)setItems:(id)value;
+- (id)synchronizedData;
+- (void)setSynchronizedData:(id)value;
+- (NSString *)description;
+@end
+
 #endif
