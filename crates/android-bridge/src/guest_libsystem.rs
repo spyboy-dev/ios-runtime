@@ -7325,7 +7325,28 @@ pub mod libsys_fn {
     pub const STRNVISX: u32 = 2658;
     pub const STRSENVISX: u32 = 2659;
     pub const STRSNVIS: u32 = 2660;
-    pub const LAST: u32 = 2660;
+    // Next in registry order past
+    // strsnvis, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // strsnvisx,
+    // strsvis,
+    // strsvisx,
+    // strtof,
+    // strtofflags,
+    // strtold.
+    // Skipped already wired between
+    // them: strspn, strstr, strtod, strtoimax, strtok, strtok_r, strtol.
+    // Handlers follow next; nothing
+    // faked.
+    pub const STRSNVISX: u32 = 2661;
+    pub const STRSVIS: u32 = 2662;
+    pub const STRSVISX: u32 = 2663;
+    pub const STRTOF: u32 = 2664;
+    pub const STRTOFFLAGS: u32 = 2665;
+    pub const STRTOLD: u32 = 2666;
+    pub const LAST: u32 = 2666;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9400,6 +9421,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_strnvisx" => f::STRNVISX,
         "_strsenvisx" => f::STRSENVISX,
         "_strsnvis" => f::STRSNVIS,
+        "_strsnvisx" => f::STRSNVISX,
+        "_strsvis" => f::STRSVIS,
+        "_strsvisx" => f::STRSVISX,
+        "_strtof" => f::STRTOF,
+        "_strtofflags" => f::STRTOFFLAGS,
+        "_strtold" => f::STRTOLD,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
