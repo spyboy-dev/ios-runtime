@@ -58056,6 +58056,116 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+        f::PTHREAD_MUTEXATTR_GETPROTOCOL
+        | f::PTHREAD_MUTEXATTR_GETPSHARED
+        | f::PTHREAD_MUTEXATTR_GETTYPE
+        | f::PTHREAD_MUTEXATTR_SETPOLICY_NP
+        | f::PTHREAD_MUTEXATTR_SETPRIOCEILING
+        | f::PTHREAD_MUTEXATTR_SETPROTOCOL => {
+            // mutexattr is the 64-byte
+            // opaque our init zeroes, with
+            // policy at offset 8 and
+            // prioceiling at 12 (the
+            // getters above); protocol
+            // records at 16, pshared at
+            // 20, type at 24. A zeroed
+            // attr is the Darwin defaults:
+            // protocol PRIO_NONE (0),
+            // process-private (1, as
+            // condattr getpshared reads),
+            // type NORMAL/DEFAULT (0);
+            // stored nonzero fields read
+            // back as stored, so the
+            // setters below round-trip
+            // through getpolicy_np and
+            // getprioceiling above and
+            // getprotocol here. The
+            // setters validate as Darwin
+            // before any write: policy
+            // NONE (0) or FAIRSHARE (1),
+            // ceiling in the guest sched
+            // band 15..=47, protocol
+            // PRIO_NONE (0), PRIO_INHERIT
+            // (1) or PRIO_PROTECT (2).
+            // Recording a protocol in
+            // the attr invents no boost:
+            // mutex_init consumes no
+            // attr and no priority change
+            // ever happens on lock, so
+            // mutex get/setprioceiling
+            // stay EINVAL above. NULL
+            // attr, NULL out and any
+            // invalid value are EINVAL
+            // with the attr and outs
+            // untouched; policy NONE (0)
+            // stored here is
+            // indistinguishable from
+            // unset and reads back as
+            // the FAIRSHARE default,
+            // like guardsize 0.
+            let field = |core: &mut BridgeCore,
+                         off: u64| -> i32 {
+                i32::from_le_bytes(
+                    guest_bytes(core, x[0] + off, 4)
+                        .try_into()
+                        .unwrap_or([0; 4]))
+            };
+            match index {
+                f::PTHREAD_MUTEXATTR_GETPROTOCOL
+                | f::PTHREAD_MUTEXATTR_GETPSHARED
+                | f::PTHREAD_MUTEXATTR_GETTYPE => {
+                    if x[0] == 0 || x[1] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        let (off, default) =
+                            match index {
+                                f::PTHREAD_MUTEXATTR_GETPROTOCOL =>
+                                    (16, 0),
+                                f::PTHREAD_MUTEXATTR_GETPSHARED =>
+                                    (20, 1),
+                                _ => (24, 0),
+                            };
+                        let stored = field(core, off);
+                        let v = if stored == 0 {
+                            default
+                        } else {
+                            stored
+                        };
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                        ret(gate, 0);
+                    }
+                }
+                _ => {
+                    let value = x[1] as i32;
+                    let slot = match index {
+                        f::PTHREAD_MUTEXATTR_SETPOLICY_NP
+                            if [0, 1].contains(&value) =>
+                            Some(8),
+                        f::PTHREAD_MUTEXATTR_SETPRIOCEILING
+                            if (15..=47)
+                                .contains(&value) =>
+                            Some(12),
+                        f::PTHREAD_MUTEXATTR_SETPROTOCOL
+                            if [0, 1, 2]
+                                .contains(&value) =>
+                            Some(16),
+                        _ => None,
+                    };
+                    match slot {
+                        Some(off) if x[0] != 0 => {
+                            put_bytes(core,
+                                x[0] + off,
+                                &value.to_le_bytes());
+                            ret(gate, 0);
+                        }
+                        _ => ret_i64(gate,
+                                     i64::from(EINVAL)),
+                    }
+                }
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -96005,7 +96115,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96303,7 +96413,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96715,7 +96825,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97252,7 +97362,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97622,7 +97732,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -102093,7 +102203,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103936,7 +104046,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104296,7 +104406,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104711,7 +104821,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104832,7 +104942,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104930,7 +105040,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105115,7 +105225,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105239,7 +105349,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105361,7 +105471,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105494,7 +105604,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106156,7 +106266,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106714,7 +106824,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106822,7 +106932,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106918,7 +107028,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107082,7 +107192,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107391,7 +107501,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -107570,7 +107680,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -107730,7 +107840,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -107858,7 +107968,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -107969,7 +108079,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -108126,7 +108236,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -108484,7 +108594,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -108600,7 +108710,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -108752,7 +108862,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108861,7 +108971,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108998,7 +109108,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109091,7 +109201,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109211,7 +109321,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109347,7 +109457,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109481,7 +109591,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109619,7 +109729,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         // property_* were not already wired in
         // objc-runtime either.
         for symbol in ["_property_copyAttributeList",
@@ -109800,7 +109910,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         // Skipped between them: already wired in
         // objc-runtime.
         for symbol in [
@@ -110069,7 +110179,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         // Skipped between them: already wired.
         assert!(objc_runtime::direct::stub_for_symbol(
             "_protocol_getName").is_some());
@@ -110299,7 +110409,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         // Skipped before them: already wired.
         assert_eq!(
             libsys_fn_for_symbol("_pthread_attr_destroy"),
@@ -110431,7 +110541,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         // Skipped between them: already wired.
         for symbol in ["_pthread_attr_init",
                        "_pthread_attr_setdetachstate",
@@ -110633,7 +110743,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_attr_setstacksize"),
@@ -110867,7 +110977,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_create", f::PTHREAD_CREATE),
@@ -111030,7 +111140,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_join", f::PTHREAD_JOIN),
@@ -111211,6 +111321,160 @@ mod tests {
         for index in [
             f::PTHREAD_MUTEXATTR_GETPOLICY_NP,
             f::PTHREAD_MUTEXATTR_GETPRIOCEILING,
+        ] {
+            for x in [[0, out, 0, 0, 0, 0, 0, 0, 0],
+                      [mattr, 0, 0, 0, 0, 0, 0, 0, 0]] {
+                assert_eq!(call(&mut core, index, x),
+                    i64::from(EINVAL));
+            }
+        }
+        assert_eq!(core.read_u64(out).unwrap(), 0xaaaa);
+    }
+
+
+    #[test]
+    fn pthread_mutexattr_getprotocol_getpshared_gettype_setpolicy_setprioceiling_setprotocol_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_pthread_mutexattr_getprotocol",
+             f::PTHREAD_MUTEXATTR_GETPROTOCOL),
+            ("_pthread_mutexattr_getpshared",
+             f::PTHREAD_MUTEXATTR_GETPSHARED),
+            ("_pthread_mutexattr_gettype",
+             f::PTHREAD_MUTEXATTR_GETTYPE),
+            ("_pthread_mutexattr_setpolicy_np",
+             f::PTHREAD_MUTEXATTR_SETPOLICY_NP),
+            ("_pthread_mutexattr_setprioceiling",
+             f::PTHREAD_MUTEXATTR_SETPRIOCEILING),
+            ("_pthread_mutexattr_setprotocol",
+             f::PTHREAD_MUTEXATTR_SETPROTOCOL),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST,
+                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+        // Skipped between them: already wired.
+        assert_eq!(libsys_fn_for_symbol(
+            "_pthread_mutexattr_init"),
+            Some(f::PTHREAD_ATTR));
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let read32 = |core: &mut BridgeCore, at: u64| -> i32 {
+            i32::from_le_bytes(
+                guest_bytes(core, at, 4)
+                    .try_into().unwrap())
+        };
+        // Zeroed init attr is the Darwin
+        // defaults: protocol PRIO_NONE
+        // (0), process-private (1), type
+        // NORMAL (0).
+        let mattr = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::PTHREAD_ATTR,
+            [mattr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let out = core.data_alloc(16, 8);
+        for (index, want) in [
+            (f::PTHREAD_MUTEXATTR_GETPROTOCOL, 0),
+            (f::PTHREAD_MUTEXATTR_GETPSHARED, 1),
+            (f::PTHREAD_MUTEXATTR_GETTYPE, 0),
+        ] {
+            core.write_u64(out, 0xaaaa);
+            assert_eq!(call(&mut core, index,
+                [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(read32(&mut core, out), want);
+        }
+        // Stored nonzero fields at
+        // offsets 16/20/24 read back as
+        // stored.
+        put_bytes(&mut core, mattr + 16,
+                  &2i32.to_le_bytes());
+        put_bytes(&mut core, mattr + 20,
+                  &2i32.to_le_bytes());
+        put_bytes(&mut core, mattr + 24,
+                  &2i32.to_le_bytes());
+        for index in [
+            f::PTHREAD_MUTEXATTR_GETPROTOCOL,
+            f::PTHREAD_MUTEXATTR_GETPSHARED,
+            f::PTHREAD_MUTEXATTR_GETTYPE,
+        ] {
+            assert_eq!(call(&mut core, index,
+                [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(read32(&mut core, out), 2);
+        }
+        // Setters record into the fields
+        // the getters read and round-trip:
+        // setprotocol through
+        // getprotocol, setpolicy_np and
+        // setprioceiling through the
+        // 2539/2540 getters.
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_SETPROTOCOL,
+            [mattr, 1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_GETPROTOCOL,
+            [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 1);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_SETPOLICY_NP,
+            [mattr, 1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_GETPOLICY_NP,
+            [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 1);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_SETPRIOCEILING,
+            [mattr, 31, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING,
+            [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 31);
+        // Invalid values and NULL attr
+        // are EINVAL with the attr
+        // untouched: the recorded
+        // protocol/policy/ceiling still
+        // read back after every failure.
+        for (index, value) in [
+            (f::PTHREAD_MUTEXATTR_SETPOLICY_NP, 2u64),
+            (f::PTHREAD_MUTEXATTR_SETPOLICY_NP,
+             u64::MAX),
+            (f::PTHREAD_MUTEXATTR_SETPRIOCEILING, 14),
+            (f::PTHREAD_MUTEXATTR_SETPRIOCEILING, 48),
+            (f::PTHREAD_MUTEXATTR_SETPRIOCEILING, 0),
+            (f::PTHREAD_MUTEXATTR_SETPROTOCOL, 3),
+            (f::PTHREAD_MUTEXATTR_SETPROTOCOL,
+             u64::MAX),
+        ] {
+            assert_eq!(call(&mut core, index,
+                [mattr, value, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+            assert_eq!(call(&mut core, index,
+                [0, 1, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        assert_eq!(read32(&mut core, mattr + 8), 1);
+        assert_eq!(read32(&mut core, mattr + 12), 31);
+        assert_eq!(read32(&mut core, mattr + 16), 1);
+        // NULL attr/out on the getters is
+        // EINVAL with out untouched.
+        core.write_u64(out, 0xaaaa);
+        for index in [
+            f::PTHREAD_MUTEXATTR_GETPROTOCOL,
+            f::PTHREAD_MUTEXATTR_GETPSHARED,
+            f::PTHREAD_MUTEXATTR_GETTYPE,
         ] {
             for x in [[0, out, 0, 0, 0, 0, 0, 0, 0],
                       [mattr, 0, 0, 0, 0, 0, 0, 0, 0]] {
