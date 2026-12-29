@@ -68475,6 +68475,521 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+        f::WCSFTIME | f::WCSTOD
+        | f::WCSTOF | f::WCSTOLD
+        | f::WPRINTF | f::WSCANF => {
+            // wcsftime(s, maxsize, format,
+            // tm): strftime over a wide
+            // format, writing wchar units;
+            // returns wide chars excluding
+            // the NUL, 0 (nothing written)
+            // when the result plus NUL
+            // exceeds maxsize, NULL format/
+            // tm or NULL s with maxsize > 0
+            // 0/EFAULT, an invalid wide
+            // format 0/EILSEQ.
+            // wcstod/wcstof/wcstold(nptr,
+            // endptr): strtod/strtof/
+            // strtold over wide input;
+            // endptr counts wchar units,
+            // no conversion leaves it at
+            // nptr, overflow/underflow
+            // ERANGE with HUGE_VAL(F)/zero,
+            // wcstof narrows to float,
+            // wcstold long double is double
+            // on arm64 Darwin, NULL nptr
+            // 0/EFAULT, invalid wide input
+            // 0/EILSEQ.
+            // wprintf(format, ...): fwprintf
+            // on stdout with the variadic
+            // slots at gate.sp, wide-char
+            // count return, byte-oriented
+            // stdout -1/EINVAL, NULL format
+            // -1/EFAULT, invalid wide format
+            // or argument -1/EILSEQ.
+            // wscanf(format, ...): fwscanf
+            // on stdin, same wide
+            // fscanf_guest core; NULL format
+            // EOF/EFAULT, invalid wide
+            // format EOF/EILSEQ,
+            // byte-oriented stdin
+            // EOF/EINVAL.
+            match index {
+                f::WCSFTIME => {
+                    let max = x[1] as usize;
+                    let format = if x[2] == 0
+                        || x[3] == 0
+                        || (x[0] == 0 && max > 0)
+                    {
+                        Err(EFAULT)
+                    } else {
+                        read_wide_cstr(core, x[2])
+                            .ok_or(EILSEQ)
+                    };
+                    match format {
+                        Err(e) => {
+                            let mut state =
+                                cell.borrow_mut();
+                            state.libsys
+                                .set_errno(core, e);
+                            ret(gate, 0);
+                        }
+                        Ok(format) => {
+                            let tm =
+                                read_tm(core, x[3]);
+                            let days =
+                                days_from_civil(
+                                    tm[5] as i64
+                                        + 1900,
+                                    (tm[4] + 1)
+                                        as u32,
+                                    tm[3] as u32,
+                                );
+                            let epoch = days
+                                * 86400
+                                + tm[2] as i64
+                                    * 3600
+                                + tm[1] as i64
+                                    * 60
+                                + tm[0] as i64;
+                            let months = [
+                                "January",
+                                "February",
+                                "March",
+                                "April",
+                                "May",
+                                "June",
+                                "July",
+                                "August",
+                                "September",
+                                "October",
+                                "November",
+                                "December",
+                            ];
+                            let weekdays = [
+                                "Sunday",
+                                "Monday",
+                                "Tuesday",
+                                "Wednesday",
+                                "Thursday",
+                                "Friday",
+                                "Saturday",
+                            ];
+                            let month = months
+                                [tm[4]
+                                    .rem_euclid(12)
+                                    as usize];
+                            let weekday = weekdays
+                                [tm[6].rem_euclid(7)
+                                    as usize];
+                            let mut out =
+                                String::new();
+                            let mut chars =
+                                format.chars();
+                            while let Some(c) =
+                                chars.next()
+                            {
+                                if c != '%' {
+                                    out.push(c);
+                                    continue;
+                                }
+                                match chars.next() {
+                                    Some('Y') => out
+                                        .push_str(
+                                            &format!(
+                                                "{}",
+                                                tm[5]
+                                                    + 1900
+                                            ),
+                                        ),
+                                    Some('m') => out
+                                        .push_str(
+                                            &format!(
+                                                "{:02}",
+                                                tm[4]
+                                                    + 1
+                                            ),
+                                        ),
+                                    Some('d') => out
+                                        .push_str(
+                                            &format!(
+                                                "{:02}",
+                                                tm[3]
+                                            ),
+                                        ),
+                                    Some('e') => out
+                                        .push_str(
+                                            &format!(
+                                                "{:2}",
+                                                tm[3]
+                                            ),
+                                        ),
+                                    Some('H') => out
+                                        .push_str(
+                                            &format!(
+                                                "{:02}",
+                                                tm[2]
+                                            ),
+                                        ),
+                                    Some('M') => out
+                                        .push_str(
+                                            &format!(
+                                                "{:02}",
+                                                tm[1]
+                                            ),
+                                        ),
+                                    Some('S') => out
+                                        .push_str(
+                                            &format!(
+                                                "{:02}",
+                                                tm[0]
+                                            ),
+                                        ),
+                                    Some('F') => out
+                                        .push_str(
+                                            &format!(
+                                                "{}-{:02}-{:02}",
+                                                tm[5]
+                                                    + 1900,
+                                                tm[4]
+                                                    + 1,
+                                                tm[3]
+                                            ),
+                                        ),
+                                    Some('T') => out
+                                        .push_str(
+                                            &format!(
+                                                "{:02}:{:02}:{:02}",
+                                                tm[2],
+                                                tm[1],
+                                                tm[0]
+                                            ),
+                                        ),
+                                    Some('z') => out
+                                        .push_str(
+                                            "+0000",
+                                        ),
+                                    Some('Z') => out
+                                        .push_str(
+                                            "UTC",
+                                        ),
+                                    Some('a') => out
+                                        .push_str(
+                                            &weekday
+                                                [..3],
+                                        ),
+                                    Some('A') => out
+                                        .push_str(
+                                            weekday,
+                                        ),
+                                    Some('b')
+                                    | Some('h') => {
+                                        out.push_str(
+                                            &month[..3],
+                                        )
+                                    }
+                                    Some('B') => out
+                                        .push_str(
+                                            month,
+                                        ),
+                                    Some('j') => out
+                                        .push_str(
+                                            &format!(
+                                                "{:03}",
+                                                tm[7]
+                                                    + 1
+                                            ),
+                                        ),
+                                    Some('p') => out
+                                        .push_str(
+                                            if tm[2]
+                                                < 12
+                                            {
+                                                "AM"
+                                            } else {
+                                                "PM"
+                                            },
+                                        ),
+                                    Some('s') => out
+                                        .push_str(
+                                            &epoch
+                                                .to_string(),
+                                        ),
+                                    Some('%') => {
+                                        out.push('%')
+                                    }
+                                    Some(other) => {
+                                        out.push('%');
+                                        out.push(
+                                            other,
+                                        );
+                                    }
+                                    None => {
+                                        out.push('%')
+                                    }
+                                }
+                            }
+                            let units: Vec<char> =
+                                out.chars()
+                                    .collect();
+                            if units.len() >= max {
+                                ret(gate, 0);
+                            } else {
+                                for (i, ch) in
+                                    units
+                                        .iter()
+                                        .enumerate()
+                                {
+                                    put_bytes(
+                                        core,
+                                        x[0] + i
+                                            as u64
+                                            * 4,
+                                        &(*ch as u32)
+                                            .to_le_bytes(),
+                                    );
+                                }
+                                put_bytes(
+                                    core,
+                                    x[0]
+                                        + units.len()
+                                            as u64
+                                            * 4,
+                                    &0u32
+                                        .to_le_bytes(),
+                                );
+                                ret(
+                                    gate,
+                                    units.len()
+                                        as u64,
+                                );
+                            }
+                        }
+                    }
+                }
+                f::WCSTOD | f::WCSTOF
+                | f::WCSTOLD => {
+                    let mut state =
+                        cell.borrow_mut();
+                    let text = if x[0] == 0 {
+                        Err(EFAULT)
+                    } else {
+                        read_wide_cstr(core, x[0])
+                            .ok_or(EILSEQ)
+                    };
+                    match text {
+                        Err(e) => {
+                            if e == EILSEQ
+                                && x[1] != 0
+                            {
+                                core.write_u64(
+                                    x[1], x[0],
+                                );
+                            }
+                            state.libsys
+                                .set_errno(core, e);
+                            if index == f::WCSTOF {
+                                ret_f32(gate, 0.0);
+                            } else {
+                                ret_f64(gate, 0.0);
+                            }
+                        }
+                        Ok(text) => {
+                            let (value, consumed) =
+                                parse_float_prefix(
+                                    &text,
+                                );
+                            if x[1] != 0 {
+                                let units = text
+                                    [..consumed]
+                                    .chars()
+                                    .count()
+                                    as u64;
+                                core.write_u64(
+                                    x[1],
+                                    x[0] + units * 4,
+                                );
+                            }
+                            let literal = text
+                                [..consumed]
+                                .trim_start()
+                                .trim_start_matches(
+                                    ['+', '-'],
+                                )
+                                .to_lowercase();
+                            let nonzero = literal
+                                .chars()
+                                .take_while(
+                                    |c| *c != 'e',
+                                )
+                                .any(|c| {
+                                    ('1'..='9')
+                                        .contains(&c)
+                                });
+                            let range = consumed
+                                > 0
+                                && !literal
+                                    .starts_with(
+                                        "inf",
+                                    );
+                            if index == f::WCSTOF {
+                                let narrowed =
+                                    value as f32;
+                                if range
+                                    && (narrowed
+                                        .is_infinite()
+                                        || (narrowed
+                                            == 0.0
+                                            && nonzero))
+                                {
+                                    state.libsys
+                                        .set_errno(
+                                            core,
+                                            ERANGE,
+                                        );
+                                }
+                                ret_f32(
+                                    gate, narrowed,
+                                );
+                            } else {
+                                if range
+                                    && (value
+                                        .is_infinite()
+                                        || (value
+                                            == 0.0
+                                            && nonzero))
+                                {
+                                    state.libsys
+                                        .set_errno(
+                                            core,
+                                            ERANGE,
+                                        );
+                                }
+                                ret_f64(gate, value);
+                            }
+                        }
+                    }
+                }
+                f::WPRINTF => {
+                    let mut state =
+                        cell.borrow_mut();
+                    state.libsys.ensure_files(core);
+                    let stdout =
+                        state.libsys.stdout_file;
+                    let format = if x[0] == 0 {
+                        Err(EFAULT)
+                    } else {
+                        read_wide_cstr(core, x[0])
+                            .ok_or(EILSEQ)
+                    };
+                    let prepared =
+                        format.and_then(|fmt| {
+                            prepare_fwprintf(
+                                core, &fmt,
+                                gate.sp,
+                            )
+                        });
+                    match prepared {
+                        Err(e) => fail(
+                            core, &mut state,
+                            gate, e),
+                        Ok(_) if state.libsys
+                            .file_orientation
+                            .get(&stdout)
+                            == Some(&-1) =>
+                        {
+                            fail(core, &mut state,
+                                 gate, EINVAL)
+                        }
+                        Ok(fmt) => {
+                            state.libsys
+                                .file_orientation
+                                .entry(stdout)
+                                .or_insert(1);
+                            drop(state);
+                            let text =
+                                format_c_str(
+                                    core, &fmt,
+                                    gate.sp);
+                            let chars = text
+                                .chars().count()
+                                as i64;
+                            let mut state =
+                                cell.borrow_mut();
+                            match write_file_bytes_errno(
+                                &mut state, stdout,
+                                text.as_bytes(),
+                            ) {
+                                Ok(n) if n
+                                    == text.len() =>
+                                {
+                                    ret_i64(
+                                        gate, chars)
+                                }
+                                Ok(_) => fail(
+                                    core,
+                                    &mut state,
+                                    gate, EIO),
+                                Err(e) => fail(
+                                    core,
+                                    &mut state,
+                                    gate, e),
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    // WSCANF
+                    let mut state =
+                        cell.borrow_mut();
+                    state.libsys.ensure_files(core);
+                    let stdin =
+                        state.libsys.stdin_file;
+                    let format = if x[0] == 0 {
+                        Err(EFAULT)
+                    } else {
+                        read_wide_cstr(core, x[0])
+                            .ok_or(EILSEQ)
+                    };
+                    match format {
+                        Err(e) => fail(
+                            core, &mut state,
+                            gate, e),
+                        Ok(_) if state.libsys
+                            .file_orientation
+                            .get(&stdin)
+                            == Some(&-1) =>
+                        {
+                            fail(core, &mut state,
+                                 gate, EINVAL)
+                        }
+                        Ok(format) => {
+                            state.libsys
+                                .file_orientation
+                                .entry(stdin)
+                                .or_insert(1);
+                            let mut shifted =
+                                [0u64; 9];
+                            shifted[0] = stdin;
+                            shifted[1] = x[0];
+                            match fscanf_guest(
+                                &mut state, core,
+                                gate.sp, &shifted,
+                                &format, true,
+                            ) {
+                                Ok(value) =>
+                                    ret_i64(
+                                        gate, value),
+                                Err(e) => fail(
+                                    core,
+                                    &mut state,
+                                    gate, e),
+                            }
+                        }
+                    }
+                }
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -128444,8 +128959,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::WAITID);
-        assert_eq!(f::LAST, 2786);
+        assert!(f::LAST >= f::WAITID);
         // Skipped between them: already wired.
         for symbol in ["_vsyslog", "_vwarn", "_vwarnc",
                        "_vwarnx", "_wait", "_wait3",
@@ -128607,5 +129121,213 @@ mod tests {
                        -1);
             assert_eq!(errno(&mut core), 22); // EINVAL
         }
+    }
+    #[test]
+    fn wcsftime_wcstod_wcstof_wcstold_wprintf_wscanf_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_wcsftime", f::WCSFTIME),
+            ("_wcstod", f::WCSTOD),
+            ("_wcstof", f::WCSTOF),
+            ("_wcstold", f::WCSTOLD),
+            ("_wprintf", f::WPRINTF),
+            ("_wscanf", f::WSCANF),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::WSCANF);
+        assert_eq!(f::LAST, 2792);
+        // Skipped between them: already wired.
+        for symbol in ["_waitpid", "_warn", "_warnc",
+                       "_warnx", "_wcpcpy", "_wcpncpy",
+                       "_wcrtomb", "_wcscasecmp",
+                       "_wcscat", "_wcschr", "_wcscmp",
+                       "_wcscoll", "_wcscpy",
+                       "_wcscspn", "_wcsdup",
+                       "_wcslcat", "_wcslcpy",
+                       "_wcslen", "_wcsncasecmp",
+                       "_wcsncat", "_wcsncmp",
+                       "_wcsncpy", "_wcsnlen",
+                       "_wcsnrtombs", "_wcspbrk",
+                       "_wcsrchr", "_wcsrtombs",
+                       "_wcsspn", "_wcsstr",
+                       "_wcstoimax", "_wcstok",
+                       "_wcstol", "_wcstoll",
+                       "_wcstombs", "_wcstoul",
+                       "_wcstoull", "_wcstoumax",
+                       "_wcswidth", "_wcsxfrm",
+                       "_wctob", "_wctomb", "_wctrans",
+                       "_wctype", "_wcwidth",
+                       "_wmemchr", "_wmemcmp",
+                       "_wmemcpy", "_wmemmove",
+                       "_wmemset", "_wordexp",
+                       "_wordfree", "_write",
+                       "_writev"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call_sp = |core: &mut BridgeCore,
+                       index: u32, x: [u64; 9],
+                       sp: u64| -> (i64, u128) {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            (gate.x[0] as i64, gate.v[0])
+        };
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            call_sp(core, index, x, 0).0
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let out = core.data_alloc(8192, 8);
+        let wstr = |core: &mut BridgeCore, at: u64,
+                    text: &str| {
+            let mut bytes = Vec::new();
+            for ch in text.chars() {
+                bytes.extend_from_slice(
+                    &(ch as u32).to_le_bytes());
+            }
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            core.write_bytes(at, &bytes).unwrap();
+            at
+        };
+        // wcsftime: wide format and output,
+        // overflow 0 with buffer untouched,
+        // NULL format/tm 0/EFAULT.
+        let tm = out;
+        for (i, v) in [5i32, 4, 3, 30, 11, 126, 3, 363, 0]
+            .iter().enumerate()
+        {
+            core.write_bytes(
+                tm + i as u64 * 4,
+                &v.to_le_bytes()).unwrap();
+        }
+        let tfmt = wstr(&mut core, out + 256,
+                        "%Y-%m-%d %H:%M:%S %A %B %j %%");
+        let tbuf = out + 512;
+        let expect = "2026-12-30 03:04:05 Wednesday \
+                      December 364 %";
+        assert_eq!(call(&mut core, f::WCSFTIME,
+            [tbuf, 64, tfmt, tm, 0, 0, 0, 0, 0]),
+            expect.chars().count() as i64);
+        assert_eq!(read_wide_cstr(&core, tbuf).as_deref(),
+                   Some(expect));
+        core.write_bytes(tbuf, &[0xa5u8; 32]).unwrap();
+        assert_eq!(call(&mut core, f::WCSFTIME,
+            [tbuf, 5, tfmt, tm, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_bytes(tbuf, 32).unwrap(),
+                   vec![0xa5u8; 32]);
+        for x in [[tbuf, 64, 0, tm, 0, 0, 0, 0, 0],
+                  [tbuf, 64, tfmt, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::WCSFTIME, x), 0);
+            assert_eq!(errno(&mut core), 14); // EFAULT
+        }
+        // wcstod: value, endptr in wchar
+        // units, no conversion, overflow
+        // ERANGE, NULL 0/EFAULT.
+        let num = wstr(&mut core, out + 1024,
+                       "  -12.5e2xyz");
+        let endp = out + 1280;
+        let (_, v) = call_sp(&mut core, f::WCSTOD,
+            [num, endp, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(f64::from_bits(v as u64), -1250.0);
+        assert_eq!(core.read_u64(endp).unwrap(),
+                   num + 9 * 4);
+        let word = wstr(&mut core, out + 1536, "abc");
+        let (_, v) = call_sp(&mut core, f::WCSTOD,
+            [word, endp, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(f64::from_bits(v as u64), 0.0);
+        assert_eq!(core.read_u64(endp).unwrap(), word);
+        let big = wstr(&mut core, out + 1792, "1e999");
+        let (_, v) = call_sp(&mut core, f::WCSTOD,
+            [big, endp, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(f64::from_bits(v as u64),
+                   f64::INFINITY);
+        assert_eq!(errno(&mut core), 34); // ERANGE
+        let (_, v) = call_sp(&mut core, f::WCSTOD,
+            [0, endp, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(f64::from_bits(v as u64), 0.0);
+        assert_eq!(errno(&mut core), 14); // EFAULT
+        // wcstof narrows to float, float
+        // overflow ERANGE; wcstold is
+        // double on arm64 Darwin.
+        let fnum = wstr(&mut core, out + 2048, "1.5x");
+        let (_, v) = call_sp(&mut core, f::WCSTOF,
+            [fnum, endp, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(f32::from_bits(v as u32), 1.5f32);
+        assert_eq!(core.read_u64(endp).unwrap(),
+                   fnum + 3 * 4);
+        let fbig = wstr(&mut core, out + 2304, "3.5e38");
+        let (_, v) = call_sp(&mut core, f::WCSTOF,
+            [fbig, endp, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(f32::from_bits(v as u32),
+                   f32::INFINITY);
+        assert_eq!(errno(&mut core), 34); // ERANGE
+        let lnum = wstr(&mut core, out + 2560, "2.25;");
+        let (_, v) = call_sp(&mut core, f::WCSTOLD,
+            [lnum, endp, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(f64::from_bits(v as u64), 2.25);
+        assert_eq!(core.read_u64(endp).unwrap(),
+                   lnum + 4 * 4);
+        // wprintf: wide stdout through the
+        // variadic slots, NULL format
+        // -1/EFAULT, invalid %c -1/EILSEQ.
+        let wfmt = wstr(&mut core, out + 2816,
+                        "hi %s %d\n");
+        let wword = wstr(&mut core, out + 3072, "wide");
+        let va = out + 3328;
+        core.write_u64(va, wword);
+        core.write_u64(va + 8, 7);
+        assert_eq!(call_sp(&mut core, f::WPRINTF,
+            [wfmt, 0, 0, 0, 0, 0, 0, 0, 0], va).0, 10);
+        assert!(cell.borrow().log_lines.iter()
+            .any(|l| l.contains("hi wide 7")),
+            "{:?}", cell.borrow().log_lines);
+        assert_eq!(call_sp(&mut core, f::WPRINTF,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0], va).0, -1);
+        assert_eq!(errno(&mut core), 14); // EFAULT
+        let cfmt = wstr(&mut core, out + 3584, "%c");
+        core.write_u64(va, 0xd800);
+        assert_eq!(call_sp(&mut core, f::WPRINTF,
+            [cfmt, 0, 0, 0, 0, 0, 0, 0, 0], va).0, -1);
+        assert_eq!(errno(&mut core), 92); // EILSEQ
+        // wscanf: wide stdin through the
+        // variadic slots, %s stores wchar
+        // units, NULL format EOF/EFAULT.
+        {
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(&mut core);
+            let stdin = state.libsys.stdin_file;
+            state.libsys.file_pushback.insert(
+                stdin, b"9 wide tail".to_vec());
+        }
+        let sfmt = wstr(&mut core, out + 3840, "%d %s");
+        let int_slot = out + 4096;
+        let str_slot = out + 4352;
+        core.write_u64(va, int_slot);
+        core.write_u64(va + 8, str_slot);
+        assert_eq!(call_sp(&mut core, f::WSCANF,
+            [sfmt, 0, 0, 0, 0, 0, 0, 0, 0], va).0, 2);
+        assert_eq!(core.read_bytes(int_slot, 4).unwrap(),
+                   9i32.to_le_bytes());
+        assert_eq!(read_wide_cstr(&core, str_slot)
+                       .as_deref(),
+                   Some("wide"));
+        assert_eq!(call_sp(&mut core, f::WSCANF,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0], va).0, -1);
+        assert_eq!(errno(&mut core), 14); // EFAULT
     }
 }
