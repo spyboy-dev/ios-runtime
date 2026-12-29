@@ -1045,3 +1045,5 @@ build_one avmetricmediarendition GateAVMetricMediaRenditionApp com.example.gate.
 build_one avoutputsettingsassistant GateAVOutputSettingsAssistantApp com.example.gate.avoutputsettingsassistant arm64 "-framework AVFoundation"
 build_one avplannedsegmentconfiguration GateAVPlannedSegmentConfigurationApp com.example.gate.avplannedsegmentconfiguration arm64 "-framework AVFoundation"
 build_one avplannedsegmentwritingrequest GateAVPlannedSegmentWritingRequestApp com.example.gate.avplannedsegmentwritingrequest arm64 "-framework AVFoundation"
+build_one avplaybackcoordinationmedium GateAVPlaybackCoordinationMediumApp com.example.gate.avplaybackcoordinationmedium arm64 "-framework AVFoundation"
+build_one avplaybackcoordinator GateAVPlaybackCoordinatorApp com.example.gate.avplaybackcoordinator arm64 "-framework AVFoundation"

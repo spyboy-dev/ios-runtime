@@ -3175,6 +3175,47 @@ impl AVPlannedSegmentWritingRequest {
 }
 
 
+/// `AVPlaybackCoordinationMedium`: identifier handle and participants handle held real as set. No coordination medium is joined and no participant is contacted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlaybackCoordinationMedium {
+    identifier: u64,
+    participants: u64,
+}
+
+impl AVPlaybackCoordinationMedium {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_participants(&mut self, value: u64) { self.participants = value; }
+    pub fn participants(&self) -> u64 { self.participants }
+    pub fn description(&self) -> String {
+        format!("<AVPlaybackCoordinationMedium: identifier={} participants={}>", self.identifier, self.participants)
+    }
+}
+
+
+/// `AVPlaybackCoordinator`: delegate handle, participants handle and identifier handle held real as set. No playback is coordinated and no participant is contacted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlaybackCoordinator {
+    delegate: u64,
+    participants: u64,
+    identifier: u64,
+}
+
+impl AVPlaybackCoordinator {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn set_participants(&mut self, value: u64) { self.participants = value; }
+    pub fn participants(&self) -> u64 { self.participants }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn description(&self) -> String {
+        format!("<AVPlaybackCoordinator: delegate={} participants={} identifier={}>", self.delegate, self.participants, self.identifier)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -6177,5 +6218,37 @@ mod integration {
         other.set_assembly_track_id(0);
         assert_eq!(other.assembly_track_id(), 0);
         assert!(other.description().contains("AVPlannedSegmentWritingRequest"));
+    }
+    #[test]
+    fn playback_coordination_medium_and_playback_coordinator_hold_real_values() {
+        let mut subject = AVPlaybackCoordinationMedium::new();
+        assert_eq!(subject.identifier(), 0);
+        assert_eq!(subject.participants(), 0);
+        subject.set_identifier(11);
+        assert_eq!(subject.identifier(), 11);
+        subject.set_participants(22);
+        assert_eq!(subject.participants(), 22);
+        subject.set_identifier(0);
+        assert_eq!(subject.identifier(), 0);
+        subject.set_participants(0);
+        assert_eq!(subject.participants(), 0);
+        assert!(subject.description().contains("AVPlaybackCoordinationMedium"));
+        let mut other = AVPlaybackCoordinator::new();
+        assert_eq!(other.delegate(), 0);
+        assert_eq!(other.participants(), 0);
+        assert_eq!(other.identifier(), 0);
+        other.set_delegate(11);
+        assert_eq!(other.delegate(), 11);
+        other.set_participants(22);
+        assert_eq!(other.participants(), 22);
+        other.set_identifier(33);
+        assert_eq!(other.identifier(), 33);
+        other.set_delegate(0);
+        assert_eq!(other.delegate(), 0);
+        other.set_participants(0);
+        assert_eq!(other.participants(), 0);
+        other.set_identifier(0);
+        assert_eq!(other.identifier(), 0);
+        assert!(other.description().contains("AVPlaybackCoordinator"));
     }
 }

@@ -2874,3 +2874,39 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVPlannedSegmentWritingRequest: outputURL=%p progress=%p assemblyTrackID=%p>", _outputURL, _progress, _assemblyTrackID];
 }
 @end
+
+
+@implementation AVPlaybackCoordinationMedium
+// identifier handle and participants handle held real as set. No coordination medium is joined and no participant is contacted.
+- (id)init {
+    self = [super init];
+    if (self) { _identifier = nil; _participants = nil; }
+    return self;
+}
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (id)participants { return _participants; }
+- (void)setParticipants:(id)value { _participants = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlaybackCoordinationMedium: identifier=%p participants=%p>", _identifier, _participants];
+}
+@end
+
+
+@implementation AVPlaybackCoordinator
+// delegate handle, participants handle and identifier handle held real as set. No playback is coordinated and no participant is contacted.
+- (id)init {
+    self = [super init];
+    if (self) { _delegate = nil; _participants = nil; _identifier = nil; }
+    return self;
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (id)participants { return _participants; }
+- (void)setParticipants:(id)value { _participants = value; }
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlaybackCoordinator: delegate=%p participants=%p identifier=%p>", _delegate, _participants, _identifier];
+}
+@end
