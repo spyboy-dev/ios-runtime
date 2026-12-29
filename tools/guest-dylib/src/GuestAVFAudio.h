@@ -366,4 +366,58 @@
 - (NSString *)description;
 @end
 
+
+@interface AVAudioSessionRouteDescription : NSObject {
+@public
+    id _inputs;
+    id _outputs;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)inputs;
+- (void)setInputs:(id)value;
+- (id)outputs;
+- (void)setOutputs:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAudioTime : NSObject {
+@public
+    unsigned long long _hostTime;
+    long long _sampleTime;
+    double _sampleRate;
+    BOOL _hostTimeValid;
+    BOOL _sampleTimeValid;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithHostTime:(unsigned long long)hostTime;
+- (id)initWithSampleTime:(long long)sampleTime atRate:(double)sampleRate;
+- (id)initWithHostTime:(unsigned long long)hostTime sampleTime:(long long)sampleTime atRate:(double)sampleRate;
+- (id)initWithAudioTimeStamp:(id)timeStamp sampleRate:(double)sampleRate;
++ (id)timeWithHostTime:(unsigned long long)hostTime;
++ (id)timeWithSampleTime:(long long)sampleTime atRate:(double)sampleRate;
++ (id)timeWithHostTime:(unsigned long long)hostTime sampleTime:(long long)sampleTime atRate:(double)sampleRate;
++ (id)timeWithAudioTimeStamp:(id)timeStamp sampleRate:(double)sampleRate;
+- (unsigned long long)hostTime;
+- (void)setHostTime:(unsigned long long)value;
+- (long long)sampleTime;
+- (void)setSampleTime:(long long)value;
+- (double)sampleRate;
+- (void)setSampleRate:(double)value;
+- (BOOL)isHostTimeValid;
+- (BOOL)hostTimeValid;
+- (void)setHostTimeValid:(BOOL)value;
+- (BOOL)isSampleTimeValid;
+- (BOOL)sampleTimeValid;
+- (void)setSampleTimeValid:(BOOL)value;
+- (id)audioTimeStamp;
+- (id)extrapolateTimeFromAnchor:(id)anchor;
++ (unsigned long long)hostTimeForSeconds:(double)seconds;
+- (unsigned long long)hostTimeForSeconds:(double)seconds;
++ (double)secondsForHostTime:(unsigned long long)hostTime;
+- (double)secondsForHostTime:(unsigned long long)hostTime;
+- (NSString *)description;
+@end
+
 #endif

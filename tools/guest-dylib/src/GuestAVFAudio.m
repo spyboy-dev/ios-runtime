@@ -563,3 +563,77 @@
         @"<AVAudioSessionPortExtensionBluetoothMicrophone: farFieldCapture=%p>", _farFieldCapture];
 }
 @end
+
+@implementation AVAudioSessionRouteDescription
+// Values held real as set. No route is described or queried from hardware.
+- (id)init {
+    self = [super init];
+    if (self) { _inputs = nil; _outputs = nil; }
+    return self;
+}
+- (id)initWithCoder:(id)coder { (void)coder; return [self init]; }
+- (id)inputs { return _inputs; }
+- (void)setInputs:(id)value { _inputs = value; }
+- (id)outputs { return _outputs; }
+- (void)setOutputs:(id)value { _outputs = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAudioSessionRouteDescription: inputs=%p>", _inputs];
+}
+@end
+
+@implementation AVAudioTime
+// Values held real as set. No clock is queried; host-time seconds use nanosecond ticks.
+- (id)init {
+    self = [super init];
+    if (self) { _hostTime = 0; _sampleTime = 0; _sampleRate = 0; _hostTimeValid = NO; _sampleTimeValid = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder { (void)coder; return [self init]; }
+- (id)initWithHostTime:(unsigned long long)hostTime {
+    self = [self init]; if (self) { _hostTime = hostTime; _hostTimeValid = YES; } return self;
+}
+- (id)initWithSampleTime:(long long)sampleTime atRate:(double)sampleRate {
+    self = [self init]; if (self) { _sampleTime = sampleTime; _sampleRate = sampleRate; _sampleTimeValid = YES; } return self;
+}
+- (id)initWithHostTime:(unsigned long long)hostTime sampleTime:(long long)sampleTime atRate:(double)sampleRate {
+    self = [self init]; if (self) { _hostTime = hostTime; _sampleTime = sampleTime; _sampleRate = sampleRate; _hostTimeValid = YES; _sampleTimeValid = YES; } return self;
+}
+- (id)initWithAudioTimeStamp:(id)timeStamp sampleRate:(double)sampleRate {
+    self = [self init];
+    if (self && timeStamp) {
+        AVAudioTime *other = (AVAudioTime *)timeStamp;
+        _hostTime = other->_hostTime; _sampleTime = other->_sampleTime;
+        _hostTimeValid = other->_hostTimeValid; _sampleTimeValid = other->_sampleTimeValid;
+        _sampleRate = sampleRate;
+    }
+    return self;
+}
++ (id)timeWithHostTime:(unsigned long long)hostTime { return [[AVAudioTime alloc] initWithHostTime:hostTime]; }
++ (id)timeWithSampleTime:(long long)sampleTime atRate:(double)sampleRate { return [[AVAudioTime alloc] initWithSampleTime:sampleTime atRate:sampleRate]; }
++ (id)timeWithHostTime:(unsigned long long)hostTime sampleTime:(long long)sampleTime atRate:(double)sampleRate { return [[AVAudioTime alloc] initWithHostTime:hostTime sampleTime:sampleTime atRate:sampleRate]; }
++ (id)timeWithAudioTimeStamp:(id)timeStamp sampleRate:(double)sampleRate { return [[AVAudioTime alloc] initWithAudioTimeStamp:timeStamp sampleRate:sampleRate]; }
+- (unsigned long long)hostTime { return _hostTime; }
+- (void)setHostTime:(unsigned long long)value { _hostTime = value; _hostTimeValid = YES; }
+- (long long)sampleTime { return _sampleTime; }
+- (void)setSampleTime:(long long)value { _sampleTime = value; _sampleTimeValid = YES; }
+- (double)sampleRate { return _sampleRate; }
+- (void)setSampleRate:(double)value { _sampleRate = value; }
+- (BOOL)isHostTimeValid { return _hostTimeValid; }
+- (BOOL)hostTimeValid { return _hostTimeValid; }
+- (void)setHostTimeValid:(BOOL)value { _hostTimeValid = value; }
+- (BOOL)isSampleTimeValid { return _sampleTimeValid; }
+- (BOOL)sampleTimeValid { return _sampleTimeValid; }
+- (void)setSampleTimeValid:(BOOL)value { _sampleTimeValid = value; }
+- (id)audioTimeStamp { return self; }
+- (id)extrapolateTimeFromAnchor:(id)anchor {
+    (void)anchor;
+    return [[AVAudioTime alloc] initWithHostTime:_hostTime sampleTime:_sampleTime atRate:_sampleRate];
+}
++ (unsigned long long)hostTimeForSeconds:(double)seconds { return seconds <= 0 ? 0 : (unsigned long long)(seconds * 1000000000.0); }
+- (unsigned long long)hostTimeForSeconds:(double)seconds { return [AVAudioTime hostTimeForSeconds:seconds]; }
++ (double)secondsForHostTime:(unsigned long long)hostTime { return (double)hostTime / 1000000000.0; }
+- (double)secondsForHostTime:(unsigned long long)hostTime { return [AVAudioTime secondsForHostTime:hostTime]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAudioTime: hostTime=%llu sampleTime=%lld sampleRate=%f>", _hostTime, _sampleTime, _sampleRate];
+}
+@end

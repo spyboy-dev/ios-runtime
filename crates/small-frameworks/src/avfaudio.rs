@@ -450,6 +450,60 @@ impl AVAudioSessionPortExtensionBluetoothMicrophone {
     }
 }
 
+
+/// An `AVAudioSessionRouteDescription`: input and output port handles held real as set. No route is described or queried from hardware.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioSessionRouteDescription {
+    inputs: u64,
+    outputs: u64,
+}
+
+impl AVAudioSessionRouteDescription {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_inputs(&mut self, value: u64) { self.inputs = value; }
+    pub fn inputs(&self) -> u64 { self.inputs }
+    pub fn set_outputs(&mut self, value: u64) { self.outputs = value; }
+    pub fn outputs(&self) -> u64 { self.outputs }
+    pub fn description(&self) -> String {
+        format!("<AVAudioSessionRouteDescription: inputs={}>", self.inputs)
+    }
+}
+
+/// An `AVAudioTime`: host time, sample time, sample rate and host/sample validity flags held real as set. No clock is queried; host-time seconds use nanosecond ticks.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioTime {
+    host_time: u64,
+    sample_time: i64,
+    sample_rate: f64,
+    host_time_valid: bool,
+    sample_time_valid: bool,
+}
+
+impl AVAudioTime {
+    pub fn new() -> Self { Self::default() }
+    pub fn with_host_time(host_time: u64) -> Self { Self { host_time, host_time_valid: true, ..Self::default() } }
+    pub fn with_sample_time(sample_time: i64, sample_rate: f64) -> Self { Self { sample_time, sample_rate, sample_time_valid: true, ..Self::default() } }
+    pub fn with_host_time_sample_time(host_time: u64, sample_time: i64, sample_rate: f64) -> Self { Self { host_time, sample_time, sample_rate, host_time_valid: true, sample_time_valid: true } }
+    pub fn set_host_time(&mut self, value: u64) { self.host_time = value; self.host_time_valid = true; }
+    pub fn host_time(&self) -> u64 { self.host_time }
+    pub fn set_sample_time(&mut self, value: i64) { self.sample_time = value; self.sample_time_valid = true; }
+    pub fn sample_time(&self) -> i64 { self.sample_time }
+    pub fn set_sample_rate(&mut self, value: f64) { self.sample_rate = value; }
+    pub fn sample_rate(&self) -> f64 { self.sample_rate }
+    pub fn set_host_time_valid(&mut self, value: bool) { self.host_time_valid = value; }
+    pub fn host_time_valid(&self) -> bool { self.host_time_valid }
+    pub fn is_host_time_valid(&self) -> bool { self.host_time_valid }
+    pub fn set_sample_time_valid(&mut self, value: bool) { self.sample_time_valid = value; }
+    pub fn sample_time_valid(&self) -> bool { self.sample_time_valid }
+    pub fn is_sample_time_valid(&self) -> bool { self.sample_time_valid }
+    pub fn extrapolate_time_from_anchor(&self, _anchor: &Self) -> Self { self.clone() }
+    pub fn host_time_for_seconds(seconds: f64) -> u64 { if seconds <= 0.0 { 0 } else { (seconds * 1_000_000_000.0) as u64 } }
+    pub fn seconds_for_host_time(host_time: u64) -> f64 { host_time as f64 / 1_000_000_000.0 }
+    pub fn description(&self) -> String {
+        format!("<AVAudioTime: hostTime={} sampleTime={} sampleRate={}>", self.host_time, self.sample_time, self.sample_rate)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -774,5 +828,54 @@ mod tests {
         assert_eq!(other.far_field_capture(), 0);
         assert!(other.description().contains("AVAudioSessionPortExtensionBluetoothMicrophone"));
     }
+
+    #[test]
+    fn audio_session_route_description_and_audio_time_hold_real_values() {
+        let mut subject = AVAudioSessionRouteDescription::new();
+        assert_eq!(subject.inputs(), 0);
+        assert_eq!(subject.outputs(), 0);
+        subject.set_inputs(11);
+        assert_eq!(subject.inputs(), 11);
+        subject.set_outputs(21);
+        assert_eq!(subject.outputs(), 21);
+        subject.set_inputs(0);
+        assert_eq!(subject.inputs(), 0);
+        assert!(subject.description().contains("AVAudioSessionRouteDescription"));
+
+        let mut other = AVAudioTime::new();
+        assert_eq!(other.host_time(), 0);
+        assert_eq!(other.sample_time(), 0);
+        assert_eq!(other.sample_rate(), 0.0);
+        assert_eq!(other.host_time_valid(), false);
+        assert_eq!(other.is_host_time_valid(), false);
+        assert_eq!(other.sample_time_valid(), false);
+        assert_eq!(other.is_sample_time_valid(), false);
+        other.set_host_time(1_100_000_000);
+        assert_eq!(other.host_time(), 1_100_000_000);
+        assert_eq!(other.is_host_time_valid(), true);
+        other.set_sample_time(48_000);
+        assert_eq!(other.sample_time(), 48_000);
+        assert_eq!(other.is_sample_time_valid(), true);
+        other.set_sample_rate(48_000.0);
+        assert_eq!(other.sample_rate(), 48_000.0);
+        let by_host = AVAudioTime::with_host_time(2_000_000_000);
+        assert_eq!(by_host.host_time(), 2_000_000_000);
+        assert_eq!(by_host.is_sample_time_valid(), false);
+        let by_sample = AVAudioTime::with_sample_time(96_000, 48_000.0);
+        assert_eq!(by_sample.sample_time(), 96_000);
+        assert_eq!(by_sample.sample_rate(), 48_000.0);
+        assert_eq!(by_sample.is_host_time_valid(), false);
+        let both = AVAudioTime::with_host_time_sample_time(3_000_000_000, 144_000, 48_000.0);
+        assert_eq!(both.host_time(), 3_000_000_000);
+        assert_eq!(both.sample_time(), 144_000);
+        assert_eq!(both.extrapolate_time_from_anchor(&other), both);
+        assert_eq!(AVAudioTime::host_time_for_seconds(2.0), 2_000_000_000);
+        assert_eq!(AVAudioTime::host_time_for_seconds(-1.0), 0);
+        assert_eq!(AVAudioTime::seconds_for_host_time(2_000_000_000), 2.0);
+        other.set_host_time_valid(false);
+        assert_eq!(other.is_host_time_valid(), false);
+        assert!(other.description().contains("AVAudioTime"));
+    }
+
 
 }
