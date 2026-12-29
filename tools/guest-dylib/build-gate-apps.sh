@@ -1069,3 +1069,5 @@ build_one avroutedetector GateAVRouteDetectorApp com.example.gate.avroutedetecto
 build_one avsamplebufferaudiorenderer GateAVSampleBufferAudioRendererApp com.example.gate.avsamplebufferaudiorenderer arm64 "-framework AVFoundation"
 build_one avsamplebuffergenerator GateAVSampleBufferGeneratorApp com.example.gate.avsamplebuffergenerator arm64 "-framework AVFoundation"
 build_one avsamplebuffergeneratorbatch GateAVSampleBufferGeneratorBatchApp com.example.gate.avsamplebuffergeneratorbatch arm64 "-framework AVFoundation"
+build_one avsamplebufferrendersynchronizer GateAVSampleBufferRenderSynchronizerApp com.example.gate.avsamplebufferrendersynchronizer arm64 "-framework AVFoundation"
+build_one avsamplebufferrequest GateAVSampleBufferRequestApp com.example.gate.avsamplebufferrequest arm64 "-framework AVFoundation"

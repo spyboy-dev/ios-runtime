@@ -2570,4 +2570,38 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 @end
 
 
+@interface AVSampleBufferRenderSynchronizer : NSObject {
+@public
+    id _renderers;
+    id _rate;
+    id _timebase;
+}
+- (id)init;
+- (id)renderers;
+- (void)setRenderers:(id)value;
+- (id)rate;
+- (void)setRate:(id)value;
+- (id)timebase;
+- (void)setTimebase:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVSampleBufferRequest : NSObject {
+@public
+    id _startCursor;
+    id _limitCursor;
+    id _maxSampleCount;
+}
+- (id)init;
+- (id)startCursor;
+- (void)setStartCursor:(id)value;
+- (id)limitCursor;
+- (void)setLimitCursor:(id)value;
+- (id)maxSampleCount;
+- (void)setMaxSampleCount:(id)value;
+- (NSString *)description;
+@end
+
+
 #endif

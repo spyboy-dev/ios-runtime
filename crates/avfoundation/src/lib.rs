@@ -3700,6 +3700,50 @@ impl AVSampleBufferGeneratorBatch {
     }
 }
 
+
+/// `AVSampleBufferRenderSynchronizer`: renderers handle, rate handle, timebase handle held real as set. No renderer is synchronized and no rate is applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSampleBufferRenderSynchronizer {
+    renderers: u64,
+    rate: u64,
+    timebase: u64,
+}
+
+impl AVSampleBufferRenderSynchronizer {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_renderers(&mut self, value: u64) { self.renderers = value; }
+    pub fn renderers(&self) -> u64 { self.renderers }
+    pub fn set_rate(&mut self, value: u64) { self.rate = value; }
+    pub fn rate(&self) -> u64 { self.rate }
+    pub fn set_timebase(&mut self, value: u64) { self.timebase = value; }
+    pub fn timebase(&self) -> u64 { self.timebase }
+    pub fn description(&self) -> String {
+        format!("<AVSampleBufferRenderSynchronizer: renderers={} rate={} timebase={}>", self.renderers, self.rate, self.timebase)
+    }
+}
+
+
+/// `AVSampleBufferRequest`: start cursor handle, limit cursor handle, max sample count handle held real as set. No sample buffer is requested and no cursor is advanced.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSampleBufferRequest {
+    start_cursor: u64,
+    limit_cursor: u64,
+    max_sample_count: u64,
+}
+
+impl AVSampleBufferRequest {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_start_cursor(&mut self, value: u64) { self.start_cursor = value; }
+    pub fn start_cursor(&self) -> u64 { self.start_cursor }
+    pub fn set_limit_cursor(&mut self, value: u64) { self.limit_cursor = value; }
+    pub fn limit_cursor(&self) -> u64 { self.limit_cursor }
+    pub fn set_max_sample_count(&mut self, value: u64) { self.max_sample_count = value; }
+    pub fn max_sample_count(&self) -> u64 { self.max_sample_count }
+    pub fn description(&self) -> String {
+        format!("<AVSampleBufferRequest: startCursor={} limitCursor={} maxSampleCount={}>", self.start_cursor, self.limit_cursor, self.max_sample_count)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -7141,5 +7185,42 @@ mod integration {
         other.set_cancelled(0);
         assert_eq!(other.cancelled(), 0);
         assert!(other.description().contains("AVSampleBufferGeneratorBatch"));
+    }
+    #[test]
+    fn sample_buffer_render_synchronizer_and_sample_buffer_request_hold_real_values() {
+        let mut subject = AVSampleBufferRenderSynchronizer::new();
+        assert_eq!(subject.renderers(), 0);
+        assert_eq!(subject.rate(), 0);
+        assert_eq!(subject.timebase(), 0);
+        subject.set_renderers(11);
+        assert_eq!(subject.renderers(), 11);
+        subject.set_rate(22);
+        assert_eq!(subject.rate(), 22);
+        subject.set_timebase(33);
+        assert_eq!(subject.timebase(), 33);
+        subject.set_renderers(0);
+        assert_eq!(subject.renderers(), 0);
+        subject.set_rate(0);
+        assert_eq!(subject.rate(), 0);
+        subject.set_timebase(0);
+        assert_eq!(subject.timebase(), 0);
+        assert!(subject.description().contains("AVSampleBufferRenderSynchronizer"));
+        let mut other = AVSampleBufferRequest::new();
+        assert_eq!(other.start_cursor(), 0);
+        assert_eq!(other.limit_cursor(), 0);
+        assert_eq!(other.max_sample_count(), 0);
+        other.set_start_cursor(11);
+        assert_eq!(other.start_cursor(), 11);
+        other.set_limit_cursor(22);
+        assert_eq!(other.limit_cursor(), 22);
+        other.set_max_sample_count(33);
+        assert_eq!(other.max_sample_count(), 33);
+        other.set_start_cursor(0);
+        assert_eq!(other.start_cursor(), 0);
+        other.set_limit_cursor(0);
+        assert_eq!(other.limit_cursor(), 0);
+        other.set_max_sample_count(0);
+        assert_eq!(other.max_sample_count(), 0);
+        assert!(other.description().contains("AVSampleBufferRequest"));
     }
 }

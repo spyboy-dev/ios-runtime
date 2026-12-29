@@ -3328,3 +3328,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVSampleBufferGeneratorBatch: completionHandler=%p dataReadyCompletionHandler=%p cancelled=%p>", _completionHandler, _dataReadyCompletionHandler, _cancelled];
 }
 @end
+
+
+@implementation AVSampleBufferRenderSynchronizer
+// renderers handle, rate handle, timebase handle held real as set. No renderer is synchronized and no rate is applied.
+- (id)init {
+    self = [super init];
+    if (self) { _renderers = nil; _rate = nil; _timebase = nil; }
+    return self;
+}
+- (id)renderers { return _renderers; }
+- (void)setRenderers:(id)value { _renderers = value; }
+- (id)rate { return _rate; }
+- (void)setRate:(id)value { _rate = value; }
+- (id)timebase { return _timebase; }
+- (void)setTimebase:(id)value { _timebase = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSampleBufferRenderSynchronizer: renderers=%p rate=%p timebase=%p>", _renderers, _rate, _timebase];
+}
+@end
+
+
+@implementation AVSampleBufferRequest
+// start cursor handle, limit cursor handle, max sample count handle held real as set. No sample buffer is requested and no cursor is advanced.
+- (id)init {
+    self = [super init];
+    if (self) { _startCursor = nil; _limitCursor = nil; _maxSampleCount = nil; }
+    return self;
+}
+- (id)startCursor { return _startCursor; }
+- (void)setStartCursor:(id)value { _startCursor = value; }
+- (id)limitCursor { return _limitCursor; }
+- (void)setLimitCursor:(id)value { _limitCursor = value; }
+- (id)maxSampleCount { return _maxSampleCount; }
+- (void)setMaxSampleCount:(id)value { _maxSampleCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSampleBufferRequest: startCursor=%p limitCursor=%p maxSampleCount=%p>", _startCursor, _limitCursor, _maxSampleCount];
+}
+@end
