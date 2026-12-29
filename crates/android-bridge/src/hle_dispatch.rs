@@ -1596,6 +1596,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVCaptionGrouper" => "NSObject",
         "AVCaptionRegion" => "NSObject",
         "AVCaptionRenderer" => "NSObject",
+        "AVCaptureAncillaryDataEncoder" => "NSObject",
+        "AVCaptureAudioChannel" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

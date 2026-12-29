@@ -1790,6 +1790,51 @@ impl AVCaptionRenderer {
     }
 }
 
+/// `AVCaptureAncillaryDataEncoder`: current user defined ancillary data handle, enabled flag and ancillary data size remaining held real as set. No ancillary data is encoded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureAncillaryDataEncoder {
+    current_user_defined_ancillary_data: u64,
+    enabled: bool,
+    user_defined_ancillary_data_size_remaining: i64,
+}
+
+impl AVCaptureAncillaryDataEncoder {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_current_user_defined_ancillary_data(&mut self, value: u64) { self.current_user_defined_ancillary_data = value; }
+    pub fn current_user_defined_ancillary_data(&self) -> u64 { self.current_user_defined_ancillary_data }
+    pub fn set_enabled(&mut self, value: bool) { self.enabled = value; }
+    pub fn enabled(&self) -> bool { self.enabled }
+    pub fn set_user_defined_ancillary_data_size_remaining(&mut self, value: i64) { self.user_defined_ancillary_data_size_remaining = value; }
+    pub fn user_defined_ancillary_data_size_remaining(&self) -> i64 { self.user_defined_ancillary_data_size_remaining }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureAncillaryDataEncoder: currentUserDefinedAncillaryData={} enabled={} userDefinedAncillaryDataSizeRemaining={}>", self.current_user_defined_ancillary_data, self.enabled, self.user_defined_ancillary_data_size_remaining)
+    }
+}
+
+/// `AVCaptureAudioChannel`: enabled flag, volume, average power level and peak hold level held real as set. No audio is captured.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureAudioChannel {
+    enabled: bool,
+    volume: f64,
+    average_power_level: f64,
+    peak_hold_level: f64,
+}
+
+impl AVCaptureAudioChannel {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_enabled(&mut self, value: bool) { self.enabled = value; }
+    pub fn enabled(&self) -> bool { self.enabled }
+    pub fn set_volume(&mut self, value: f64) { self.volume = value; }
+    pub fn volume(&self) -> f64 { self.volume }
+    pub fn set_average_power_level(&mut self, value: f64) { self.average_power_level = value; }
+    pub fn average_power_level(&self) -> f64 { self.average_power_level }
+    pub fn set_peak_hold_level(&mut self, value: f64) { self.peak_hold_level = value; }
+    pub fn peak_hold_level(&self) -> f64 { self.peak_hold_level }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureAudioChannel: enabled={} volume={} averagePowerLevel={} peakHoldLevel={}>", self.enabled, self.volume, self.average_power_level, self.peak_hold_level)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -3580,5 +3625,48 @@ mod integration {
         other.set_rendered_scene_count(0);
         assert_eq!(other.rendered_scene_count(), 0);
         assert!(other.description().contains("AVCaptionRenderer"));
+    }
+
+    #[test]
+    fn capture_ancillary_data_encoder_and_capture_audio_channel_hold_real_values() {
+        let mut subject = AVCaptureAncillaryDataEncoder::new();
+        assert_eq!(subject.current_user_defined_ancillary_data(), 0);
+        assert!(!subject.enabled());
+        assert_eq!(subject.user_defined_ancillary_data_size_remaining(), 0);
+        subject.set_current_user_defined_ancillary_data(11);
+        assert_eq!(subject.current_user_defined_ancillary_data(), 11);
+        subject.set_enabled(true);
+        assert!(subject.enabled());
+        subject.set_user_defined_ancillary_data_size_remaining(4);
+        assert_eq!(subject.user_defined_ancillary_data_size_remaining(), 4);
+        subject.set_current_user_defined_ancillary_data(0);
+        assert_eq!(subject.current_user_defined_ancillary_data(), 0);
+        subject.set_enabled(false);
+        assert!(!subject.enabled());
+        subject.set_user_defined_ancillary_data_size_remaining(0);
+        assert_eq!(subject.user_defined_ancillary_data_size_remaining(), 0);
+        assert!(subject.description().contains("AVCaptureAncillaryDataEncoder"));
+        let mut other = AVCaptureAudioChannel::new();
+        assert!(!other.enabled());
+        assert_eq!(other.volume(), 0.0);
+        assert_eq!(other.average_power_level(), 0.0);
+        assert_eq!(other.peak_hold_level(), 0.0);
+        other.set_enabled(true);
+        assert!(other.enabled());
+        other.set_volume(21.0);
+        assert_eq!(other.volume(), 21.0);
+        other.set_average_power_level(31.0);
+        assert_eq!(other.average_power_level(), 31.0);
+        other.set_peak_hold_level(41.0);
+        assert_eq!(other.peak_hold_level(), 41.0);
+        other.set_enabled(false);
+        assert!(!other.enabled());
+        other.set_volume(0.0);
+        assert_eq!(other.volume(), 0.0);
+        other.set_average_power_level(0.0);
+        assert_eq!(other.average_power_level(), 0.0);
+        other.set_peak_hold_level(0.0);
+        assert_eq!(other.peak_hold_level(), 0.0);
+        assert!(other.description().contains("AVCaptureAudioChannel"));
     }
 }

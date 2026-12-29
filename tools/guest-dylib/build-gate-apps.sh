@@ -979,3 +979,5 @@ build_one avcaptiongroup GateAVCaptionGroupApp com.example.gate.avcaptiongroup a
 build_one avcaptiongrouper GateAVCaptionGrouperApp com.example.gate.avcaptiongrouper arm64 "-framework AVFoundation"
 build_one avcaptionregion GateAVCaptionRegionApp com.example.gate.avcaptionregion arm64 "-framework AVFoundation"
 build_one avcaptionrenderer GateAVCaptionRendererApp com.example.gate.avcaptionrenderer arm64 "-framework AVFoundation"
+build_one avcaptureancillarydataencoder GateAVCaptureAncillaryDataEncoderApp com.example.gate.avcaptureancillarydataencoder arm64 "-framework AVFoundation"
+build_one avcaptureaudiochannel GateAVCaptureAudioChannelApp com.example.gate.avcaptureaudiochannel arm64 "-framework AVFoundation"

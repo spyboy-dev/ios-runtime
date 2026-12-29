@@ -1657,3 +1657,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVCaptionRenderer: captions=%p bounds=%p renderedSceneCount=%ld>", _captions, _bounds, (long)_renderedSceneCount];
 }
 @end
+
+@implementation AVCaptureAncillaryDataEncoder
+// current user defined ancillary data handle, enabled flag and ancillary data size remaining held real as set. No ancillary data is encoded.
+- (id)init {
+    self = [super init];
+    if (self) { _currentUserDefinedAncillaryData = nil; _enabled = NO; _userDefinedAncillaryDataSizeRemaining = 0; }
+    return self;
+}
+- (id)currentUserDefinedAncillaryData { return _currentUserDefinedAncillaryData; }
+- (void)setCurrentUserDefinedAncillaryData:(id)value { _currentUserDefinedAncillaryData = value; }
+- (BOOL)enabled { return _enabled; }
+- (void)setEnabled:(BOOL)value { _enabled = value; }
+- (NSInteger)userDefinedAncillaryDataSizeRemaining { return _userDefinedAncillaryDataSizeRemaining; }
+- (void)setUserDefinedAncillaryDataSizeRemaining:(NSInteger)value { _userDefinedAncillaryDataSizeRemaining = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureAncillaryDataEncoder: currentUserDefinedAncillaryData=%p enabled=%d userDefinedAncillaryDataSizeRemaining=%ld>", _currentUserDefinedAncillaryData, (int)_enabled, (long)_userDefinedAncillaryDataSizeRemaining];
+}
+@end
+
+@implementation AVCaptureAudioChannel
+// enabled flag, volume, average power level and peak hold level held real as set. No audio is captured.
+- (id)init {
+    self = [super init];
+    if (self) { _enabled = NO; _volume = 0; _averagePowerLevel = 0; _peakHoldLevel = 0; }
+    return self;
+}
+- (BOOL)enabled { return _enabled; }
+- (void)setEnabled:(BOOL)value { _enabled = value; }
+- (double)volume { return _volume; }
+- (void)setVolume:(double)value { _volume = value; }
+- (double)averagePowerLevel { return _averagePowerLevel; }
+- (void)setAveragePowerLevel:(double)value { _averagePowerLevel = value; }
+- (double)peakHoldLevel { return _peakHoldLevel; }
+- (void)setPeakHoldLevel:(double)value { _peakHoldLevel = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureAudioChannel: enabled=%d volume=%f averagePowerLevel=%f peakHoldLevel=%f>", (int)_enabled, _volume, _averagePowerLevel, _peakHoldLevel];
+}
+@end

@@ -1136,4 +1136,39 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCaptureAncillaryDataEncoder : NSObject {
+@public
+    id _currentUserDefinedAncillaryData;
+    BOOL _enabled;
+    NSInteger _userDefinedAncillaryDataSizeRemaining;
+}
+- (id)init;
+- (id)currentUserDefinedAncillaryData;
+- (void)setCurrentUserDefinedAncillaryData:(id)value;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (NSInteger)userDefinedAncillaryDataSizeRemaining;
+- (void)setUserDefinedAncillaryDataSizeRemaining:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureAudioChannel : NSObject {
+@public
+    BOOL _enabled;
+    double _volume;
+    double _averagePowerLevel;
+    double _peakHoldLevel;
+}
+- (id)init;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (double)volume;
+- (void)setVolume:(double)value;
+- (double)averagePowerLevel;
+- (void)setAveragePowerLevel:(double)value;
+- (double)peakHoldLevel;
+- (void)setPeakHoldLevel:(double)value;
+- (NSString *)description;
+@end
+
 #endif
