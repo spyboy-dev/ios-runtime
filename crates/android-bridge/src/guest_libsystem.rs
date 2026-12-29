@@ -7480,7 +7480,27 @@ pub mod libsys_fn {
     pub const TASK_POLICY_GET: u32 = 2700;
     pub const TASK_POLICY_SET: u32 = 2701;
     pub const TASK_PURGABLE_INFO: u32 = 2702;
-    pub const LAST: u32 = 2702;
+    // Next in registry order past
+    // task_purgable_info, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // task_register_dyld_get_process_state,
+    // task_register_dyld_image_infos,
+    // task_register_dyld_set_dyld_state,
+    // task_register_dyld_shared_cache_image_info,
+    // task_resume2, task_sample.
+    // Skipped already wired between
+    // them: task_resume.
+    // Handlers follow next; nothing
+    // faked.
+    pub const TASK_REGISTER_DYLD_GET_PROCESS_STATE: u32 = 2703;
+    pub const TASK_REGISTER_DYLD_IMAGE_INFOS: u32 = 2704;
+    pub const TASK_REGISTER_DYLD_SET_DYLD_STATE: u32 = 2705;
+    pub const TASK_REGISTER_DYLD_SHARED_CACHE_IMAGE_INFO: u32 = 2706;
+    pub const TASK_RESUME2: u32 = 2707;
+    pub const TASK_SAMPLE: u32 = 2708;
+    pub const LAST: u32 = 2708;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9612,6 +9632,16 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_task_policy_set" => f::TASK_POLICY_SET,
         "_task_purgable_info" =>
             f::TASK_PURGABLE_INFO,
+        "_task_register_dyld_get_process_state" =>
+            f::TASK_REGISTER_DYLD_GET_PROCESS_STATE,
+        "_task_register_dyld_image_infos" =>
+            f::TASK_REGISTER_DYLD_IMAGE_INFOS,
+        "_task_register_dyld_set_dyld_state" =>
+            f::TASK_REGISTER_DYLD_SET_DYLD_STATE,
+        "_task_register_dyld_shared_cache_image_info" =>
+            f::TASK_REGISTER_DYLD_SHARED_CACHE_IMAGE_INFO,
+        "_task_resume2" => f::TASK_RESUME2,
+        "_task_sample" => f::TASK_SAMPLE,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
