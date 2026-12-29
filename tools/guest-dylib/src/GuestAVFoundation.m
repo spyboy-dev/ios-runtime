@@ -575,3 +575,26 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
 }
 
 @end
+
+@implementation AVAssetCache
+// Values held real as set; queries record their argument and return the held handle. No media is downloaded or cached.
+- (id)init {
+    self = [super init];
+    if (self) { _playableOffline = NO; _presentationLanguages = nil; _presentationSettings = nil; _selectionOptions = nil; _lastQuery = nil; }
+    return self;
+}
+- (BOOL)isPlayableOffline { return _playableOffline; }
+- (BOOL)playableOffline { return _playableOffline; }
+- (void)setPlayableOffline:(BOOL)value { _playableOffline = value; }
+- (void)setPresentationLanguages:(id)value { _presentationLanguages = value; }
+- (id)mediaPresentationLanguagesFor:(id)query { _lastQuery = query; return _presentationLanguages; }
+- (void)setPresentationSettings:(id)value { _presentationSettings = value; }
+- (id)mediaPresentationSettingsFor:(id)query { _lastQuery = query; return _presentationSettings; }
+- (void)setSelectionOptions:(id)value { _selectionOptions = value; }
+- (id)mediaSelectionOptionsIn:(id)query { _lastQuery = query; return _selectionOptions; }
+- (id)mediaSelectionOptionsInMediaSelectionGroup:(id)query { _lastQuery = query; return _selectionOptions; }
+- (id)lastQuery { return _lastQuery; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetCache: playableOffline=%d>", _playableOffline];
+}
+@end
