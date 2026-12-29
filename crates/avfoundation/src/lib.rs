@@ -1703,6 +1703,42 @@ impl AVCaptionFormatConformer {
     }
 }
 
+/// `AVCaptionGroup`: captions and time range handles held real as set. No caption is grouped.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptionGroup {
+    captions: u64,
+    time_range: u64,
+}
+
+impl AVCaptionGroup {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_with_captions(captions: u64) -> Self { Self { captions, ..Self::default() } }
+    pub fn captions(&self) -> u64 { self.captions }
+    pub fn set_time_range(&mut self, value: u64) { self.time_range = value; }
+    pub fn time_range(&self) -> u64 { self.time_range }
+    pub fn description(&self) -> String {
+        format!("<AVCaptionGroup: captions={} timeRange={}>", self.captions, self.time_range)
+    }
+}
+
+/// `AVCaptionGrouper`: added caption count and flushed flag held real as set. No caption is grouped.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptionGrouper {
+    added_caption_count: i64,
+    flushed: bool,
+}
+
+impl AVCaptionGrouper {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_added_caption_count(&mut self, value: i64) { self.added_caption_count = value; }
+    pub fn added_caption_count(&self) -> i64 { self.added_caption_count }
+    pub fn set_flushed(&mut self, value: bool) { self.flushed = value; }
+    pub fn flushed(&self) -> bool { self.flushed }
+    pub fn description(&self) -> String {
+        format!("<AVCaptionGrouper: addedCaptionCount={} flushed={}>", self.added_caption_count, self.flushed)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -3416,5 +3452,29 @@ mod integration {
         other.set_conforms_captions_to_time_range(false);
         assert!(!other.conforms_captions_to_time_range());
         assert!(other.description().contains("AVCaptionFormatConformer"));
+    }
+
+    #[test]
+    fn caption_group_and_caption_grouper_hold_real_values() {
+        let mut subject = AVCaptionGroup::new_with_captions(11);
+        assert_eq!(subject.captions(), 11);
+        assert_eq!(subject.time_range(), 0);
+        subject.set_time_range(21);
+        assert_eq!(subject.time_range(), 21);
+        subject.set_time_range(0);
+        assert_eq!(subject.time_range(), 0);
+        assert!(subject.description().contains("AVCaptionGroup"));
+        let mut other = AVCaptionGrouper::new();
+        assert_eq!(other.added_caption_count(), 0);
+        assert!(!other.flushed());
+        other.set_added_caption_count(2);
+        assert_eq!(other.added_caption_count(), 2);
+        other.set_flushed(true);
+        assert!(other.flushed());
+        other.set_added_caption_count(0);
+        assert_eq!(other.added_caption_count(), 0);
+        other.set_flushed(false);
+        assert!(!other.flushed());
+        assert!(other.description().contains("AVCaptionGrouper"));
     }
 }

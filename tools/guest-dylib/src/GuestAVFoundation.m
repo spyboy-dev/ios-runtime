@@ -1579,3 +1579,39 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVCaptionFormatConformer: conversionSettings=%p conformedCaption=%p conformsCaptionsToTimeRange=%d>", _conversionSettings, _conformedCaption, (int)_conformsCaptionsToTimeRange];
 }
 @end
+
+@implementation AVCaptionGroup
+// captions and time range handles held real as set. No caption is grouped.
+- (id)init {
+    self = [super init];
+    if (self) { _captions = nil; _timeRange = nil; }
+    return self;
+}
+- (id)initWithCaptions:(id)captions {
+    self = [self init];
+    if (self) { _captions = captions; }
+    return self;
+}
+- (id)captions { return _captions; }
+- (id)timeRange { return _timeRange; }
+- (void)setTimeRange:(id)value { _timeRange = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptionGroup: captions=%p timeRange=%p>", _captions, _timeRange];
+}
+@end
+
+@implementation AVCaptionGrouper
+// added caption count and flushed flag held real as set. No caption is grouped.
+- (id)init {
+    self = [super init];
+    if (self) { _addedCaptionCount = 0; _flushed = NO; }
+    return self;
+}
+- (NSInteger)addedCaptionCount { return _addedCaptionCount; }
+- (void)setAddedCaptionCount:(NSInteger)value { _addedCaptionCount = value; }
+- (BOOL)flushed { return _flushed; }
+- (void)setFlushed:(BOOL)value { _flushed = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptionGrouper: addedCaptionCount=%ld flushed=%d>", (long)_addedCaptionCount, (int)_flushed];
+}
+@end

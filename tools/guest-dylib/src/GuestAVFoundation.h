@@ -1069,4 +1069,30 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCaptionGroup : NSObject {
+@public
+    id _captions;
+    id _timeRange;
+}
+- (id)init;
+- (id)initWithCaptions:(id)captions;
+- (id)captions;
+- (id)timeRange;
+- (void)setTimeRange:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptionGrouper : NSObject {
+@public
+    NSInteger _addedCaptionCount;
+    BOOL _flushed;
+}
+- (id)init;
+- (NSInteger)addedCaptionCount;
+- (void)setAddedCaptionCount:(NSInteger)value;
+- (BOOL)flushed;
+- (void)setFlushed:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif

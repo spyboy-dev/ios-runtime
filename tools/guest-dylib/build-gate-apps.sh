@@ -975,3 +975,5 @@ build_one avcaptionconversionadjustment GateAVCaptionConversionAdjustmentApp com
 build_one avcaptionconversionvalidator GateAVCaptionConversionValidatorApp com.example.gate.avcaptionconversionvalidator arm64 "-framework AVFoundation"
 build_one avcaptionconversionwarning GateAVCaptionConversionWarningApp com.example.gate.avcaptionconversionwarning arm64 "-framework AVFoundation"
 build_one avcaptionformatconformer GateAVCaptionFormatConformerApp com.example.gate.avcaptionformatconformer arm64 "-framework AVFoundation"
+build_one avcaptiongroup GateAVCaptionGroupApp com.example.gate.avcaptiongroup arm64 "-framework AVFoundation"
+build_one avcaptiongrouper GateAVCaptionGrouperApp com.example.gate.avcaptiongrouper arm64 "-framework AVFoundation"
