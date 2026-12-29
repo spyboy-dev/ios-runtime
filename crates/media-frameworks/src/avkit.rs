@@ -434,6 +434,42 @@ impl AVInterfaceAlbumArtwork {
     }
 }
 
+/// `AVInterfaceMediaSelectionOptionSource`: display name handle, identifier handle held real as set. No option is selected and no media is played.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVInterfaceMediaSelectionOptionSource {
+    display_name: u64,
+    identifier: u64,
+}
+
+impl AVInterfaceMediaSelectionOptionSource {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_display_name(&mut self, value: u64) { self.display_name = value; }
+    pub fn display_name(&self) -> u64 { self.display_name }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn description(&self) -> String {
+        format!("<AVInterfaceMediaSelectionOptionSource: displayName={} identifier={}>", self.display_name, self.identifier)
+    }
+}
+
+/// `AVInterfaceMetadata`: title handle, subtitle handle held real as set. No metadata is presented and no artwork is loaded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVInterfaceMetadata {
+    title: u64,
+    subtitle: u64,
+}
+
+impl AVInterfaceMetadata {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_title(&mut self, value: u64) { self.title = value; }
+    pub fn title(&self) -> u64 { self.title }
+    pub fn set_subtitle(&mut self, value: u64) { self.subtitle = value; }
+    pub fn subtitle(&self) -> u64 { self.subtitle }
+    pub fn description(&self) -> String {
+        format!("<AVInterfaceMetadata: title={} subtitle={}>", self.title, self.subtitle)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -708,4 +744,33 @@ mod tests {
         assert_eq!(other.content_type(), 0);
         assert!(other.description().contains("AVInterfaceAlbumArtwork"));
     }
+
+    #[test]
+    fn interface_media_selection_option_source_and_interface_metadata_hold_real_values() {
+        let mut subject = AVInterfaceMediaSelectionOptionSource::new();
+        assert_eq!(subject.display_name(), 0);
+        assert_eq!(subject.identifier(), 0);
+        subject.set_display_name(11);
+        assert_eq!(subject.display_name(), 11);
+        subject.set_identifier(22);
+        assert_eq!(subject.identifier(), 22);
+        subject.set_display_name(0);
+        assert_eq!(subject.display_name(), 0);
+        subject.set_identifier(0);
+        assert_eq!(subject.identifier(), 0);
+        assert!(subject.description().contains("AVInterfaceMediaSelectionOptionSource"));
+        let mut other = AVInterfaceMetadata::new();
+        assert_eq!(other.title(), 0);
+        assert_eq!(other.subtitle(), 0);
+        other.set_title(11);
+        assert_eq!(other.title(), 11);
+        other.set_subtitle(22);
+        assert_eq!(other.subtitle(), 22);
+        other.set_title(0);
+        assert_eq!(other.title(), 0);
+        other.set_subtitle(0);
+        assert_eq!(other.subtitle(), 0);
+        assert!(other.description().contains("AVInterfaceMetadata"));
+    }
+
 }

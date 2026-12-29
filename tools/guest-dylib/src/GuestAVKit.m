@@ -179,3 +179,35 @@
     return [NSString stringWithFormat:@"<AVInterfaceAlbumArtwork: url=%p contentType=%p>", _url, _contentType];
 }
 @end
+
+@implementation AVInterfaceMediaSelectionOptionSource
+// display name handle, identifier handle held real as set. No option is selected and no media is played.
+- (id)init {
+    self = [super init];
+    if (self) { _displayName = nil; _identifier = nil; }
+    return self;
+}
+- (id)displayName { return _displayName; }
+- (void)setDisplayName:(id)value { _displayName = value; }
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVInterfaceMediaSelectionOptionSource: displayName=%p identifier=%p>", _displayName, _identifier];
+}
+@end
+
+@implementation AVInterfaceMetadata
+// title handle, subtitle handle held real as set. No metadata is presented and no artwork is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _title = nil; _subtitle = nil; }
+    return self;
+}
+- (id)title { return _title; }
+- (void)setTitle:(id)value { _title = value; }
+- (id)subtitle { return _subtitle; }
+- (void)setSubtitle:(id)value { _subtitle = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVInterfaceMetadata: title=%p subtitle=%p>", _title, _subtitle];
+}
+@end

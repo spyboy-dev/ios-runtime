@@ -151,4 +151,30 @@
 - (NSString *)description;
 @end
 
+@interface AVInterfaceMediaSelectionOptionSource : NSObject {
+@public
+    id _displayName;
+    id _identifier;
+}
+- (id)init;
+- (id)displayName;
+- (void)setDisplayName:(id)value;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVInterfaceMetadata : NSObject {
+@public
+    id _title;
+    id _subtitle;
+}
+- (id)init;
+- (id)title;
+- (void)setTitle:(id)value;
+- (id)subtitle;
+- (void)setSubtitle:(id)value;
+- (NSString *)description;
+@end
+
 #endif
