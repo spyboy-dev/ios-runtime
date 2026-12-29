@@ -7544,7 +7544,31 @@ pub mod libsys_fn {
     pub const TASK_SET_STATE: u32 = 2718;
     pub const TASK_SUSPEND2: u32 = 2719;
     pub const TASK_SWAP_EXCEPTION_PORTS: u32 = 2720;
-    pub const LAST: u32 = 2720;
+    // Next in registry order past
+    // task_swap_exception_ports,
+    // re-verified registry-only and
+    // unwired (not in guest_libsystem,
+    // not in objc-runtime direct):
+    // task_test_async_upcall_
+    // propagation, task_test_sync_
+    // upcall, task_unregister_dyld_
+    // image_infos, task_zone_info,
+    // tgammal, thread_convert_
+    // thread_state. Skipped already
+    // wired between them: task_swap_
+    // mach_voucher, task_terminate,
+    // task_threads, task_wire,
+    // tcdrain..tgammaf, thread_
+    // abort..thread_assign_default.
+    // Handlers follow next; nothing
+    // faked.
+    pub const TASK_TEST_ASYNC_UPCALL_PROPAGATION: u32 = 2721;
+    pub const TASK_TEST_SYNC_UPCALL: u32 = 2722;
+    pub const TASK_UNREGISTER_DYLD_IMAGE_INFOS: u32 = 2723;
+    pub const TASK_ZONE_INFO: u32 = 2724;
+    pub const TGAMMAL: u32 = 2725;
+    pub const THREAD_CONVERT_THREAD_STATE: u32 = 2726;
+    pub const LAST: u32 = 2726;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9706,6 +9730,16 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_task_suspend2" => f::TASK_SUSPEND2,
         "_task_swap_exception_ports" =>
             f::TASK_SWAP_EXCEPTION_PORTS,
+        "_task_test_async_upcall_propagation" =>
+            f::TASK_TEST_ASYNC_UPCALL_PROPAGATION,
+        "_task_test_sync_upcall" =>
+            f::TASK_TEST_SYNC_UPCALL,
+        "_task_unregister_dyld_image_infos" =>
+            f::TASK_UNREGISTER_DYLD_IMAGE_INFOS,
+        "_task_zone_info" => f::TASK_ZONE_INFO,
+        "_tgammal" => f::TGAMMAL,
+        "_thread_convert_thread_state" =>
+            f::THREAD_CONVERT_THREAD_STATE,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
