@@ -2323,3 +2323,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
 }
 @end
 
+
+@implementation AVContinuityDevice
+// connection identifier handle, connected flag and video devices handle held real as set. No continuity device is connected.
+- (id)init {
+    self = [super init];
+    if (self) { _connectionID = nil; _isConnected = NO; _videoDevices = nil; }
+    return self;
+}
+- (id)connectionID { return _connectionID; }
+- (void)setConnectionID:(id)value { _connectionID = value; }
+- (BOOL)isConnected { return _isConnected; }
+- (void)setIsConnected:(BOOL)value { _isConnected = value; }
+- (id)videoDevices { return _videoDevices; }
+- (void)setVideoDevices:(id)value { _videoDevices = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVContinuityDevice: connectionID=%p isConnected=%d videoDevices=%p>", _connectionID, (int)_isConnected, _videoDevices];
+}
+@end
+
+
+@implementation AVCoordinatedPlaybackParticipant
+// identifier handle, ready to play flag and suspension reasons handle held real as set. No coordinated playback participant is joined.
+- (id)init {
+    self = [super init];
+    if (self) { _identifier = nil; _readyToPlay = NO; _suspensionReasons = nil; }
+    return self;
+}
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (BOOL)readyToPlay { return _readyToPlay; }
+- (void)setReadyToPlay:(BOOL)value { _readyToPlay = value; }
+- (id)suspensionReasons { return _suspensionReasons; }
+- (void)setSuspensionReasons:(id)value { _suspensionReasons = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCoordinatedPlaybackParticipant: identifier=%p readyToPlay=%d suspensionReasons=%p>", _identifier, (int)_readyToPlay, _suspensionReasons];
+}
+@end
+

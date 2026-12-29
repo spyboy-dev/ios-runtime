@@ -1718,4 +1718,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVContinuityDevice : NSObject {
+@public
+    id _connectionID;
+    BOOL _isConnected;
+    id _videoDevices;
+}
+- (id)init;
+- (id)connectionID;
+- (void)setConnectionID:(id)value;
+- (BOOL)isConnected;
+- (void)setIsConnected:(BOOL)value;
+- (id)videoDevices;
+- (void)setVideoDevices:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCoordinatedPlaybackParticipant : NSObject {
+@public
+    id _identifier;
+    BOOL _readyToPlay;
+    id _suspensionReasons;
+}
+- (id)init;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (BOOL)readyToPlay;
+- (void)setReadyToPlay:(BOOL)value;
+- (id)suspensionReasons;
+- (void)setSuspensionReasons:(id)value;
+- (NSString *)description;
+@end
+
 #endif

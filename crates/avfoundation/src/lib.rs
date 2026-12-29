@@ -2544,6 +2544,50 @@ impl AVContentKeySpecifier {
 }
 
 
+/// `AVContinuityDevice`: connection identifier handle, connected flag and video devices handle held real as set. No continuity device is connected.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVContinuityDevice {
+    connection_id: u64,
+    is_connected: bool,
+    video_devices: u64,
+}
+
+impl AVContinuityDevice {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_connection_id(&mut self, value: u64) { self.connection_id = value; }
+    pub fn connection_id(&self) -> u64 { self.connection_id }
+    pub fn set_is_connected(&mut self, value: bool) { self.is_connected = value; }
+    pub fn is_connected(&self) -> bool { self.is_connected }
+    pub fn set_video_devices(&mut self, value: u64) { self.video_devices = value; }
+    pub fn video_devices(&self) -> u64 { self.video_devices }
+    pub fn description(&self) -> String {
+        format!("<AVContinuityDevice: connectionID={} isConnected={} videoDevices={}>", self.connection_id, self.is_connected, self.video_devices)
+    }
+}
+
+
+/// `AVCoordinatedPlaybackParticipant`: identifier handle, ready to play flag and suspension reasons handle held real as set. No coordinated playback participant is joined.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCoordinatedPlaybackParticipant {
+    identifier: u64,
+    ready_to_play: bool,
+    suspension_reasons: u64,
+}
+
+impl AVCoordinatedPlaybackParticipant {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_ready_to_play(&mut self, value: bool) { self.ready_to_play = value; }
+    pub fn ready_to_play(&self) -> bool { self.ready_to_play }
+    pub fn set_suspension_reasons(&mut self, value: u64) { self.suspension_reasons = value; }
+    pub fn suspension_reasons(&self) -> u64 { self.suspension_reasons }
+    pub fn description(&self) -> String {
+        format!("<AVCoordinatedPlaybackParticipant: identifier={} readyToPlay={} suspensionReasons={}>", self.identifier, self.ready_to_play, self.suspension_reasons)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -5036,5 +5080,42 @@ mod integration {
         other.set_persistent(false);
         assert!(!other.persistent());
         assert!(other.description().contains("AVContentKeySpecifier"));
+    }
+    #[test]
+    fn continuity_device_and_coordinated_playback_participant_hold_real_values() {
+        let mut subject = AVContinuityDevice::new();
+        assert_eq!(subject.connection_id(), 0);
+        assert!(!subject.is_connected());
+        assert_eq!(subject.video_devices(), 0);
+        subject.set_connection_id(11);
+        assert_eq!(subject.connection_id(), 11);
+        subject.set_is_connected(true);
+        assert!(subject.is_connected());
+        subject.set_video_devices(21);
+        assert_eq!(subject.video_devices(), 21);
+        subject.set_connection_id(0);
+        assert_eq!(subject.connection_id(), 0);
+        subject.set_is_connected(false);
+        assert!(!subject.is_connected());
+        subject.set_video_devices(0);
+        assert_eq!(subject.video_devices(), 0);
+        assert!(subject.description().contains("AVContinuityDevice"));
+        let mut other = AVCoordinatedPlaybackParticipant::new();
+        assert_eq!(other.identifier(), 0);
+        assert!(!other.ready_to_play());
+        assert_eq!(other.suspension_reasons(), 0);
+        other.set_identifier(31);
+        assert_eq!(other.identifier(), 31);
+        other.set_ready_to_play(true);
+        assert!(other.ready_to_play());
+        other.set_suspension_reasons(41);
+        assert_eq!(other.suspension_reasons(), 41);
+        other.set_identifier(0);
+        assert_eq!(other.identifier(), 0);
+        other.set_ready_to_play(false);
+        assert!(!other.ready_to_play());
+        other.set_suspension_reasons(0);
+        assert_eq!(other.suspension_reasons(), 0);
+        assert!(other.description().contains("AVCoordinatedPlaybackParticipant"));
     }
 }
