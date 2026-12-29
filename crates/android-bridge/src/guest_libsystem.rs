@@ -6985,7 +6985,33 @@ pub mod libsys_fn {
     pub const REGNEXEC: u32 = 2574;
     pub const REGWCOMP: u32 = 2575;
     pub const REGWEXEC: u32 = 2576;
-    pub const LAST: u32 = 2576;
+    // Next in registry order past
+    // regwexec, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // regwncomp,
+    // regwnexec,
+    // remainderl,
+    // remquol,
+    // revoke,
+    // rintl.
+    // Skipped already wired between
+    // them: remainder, remove,
+    // removexattr, remque, remquo,
+    // rename, renameat,
+    // renameatx_np, renamex_np,
+    // rewind, rewinddir, rindex,
+    // rint, rintf.
+    // Handlers follow next; nothing
+    // faked.
+    pub const REGWNCOMP: u32 = 2577;
+    pub const REGWNEXEC: u32 = 2578;
+    pub const REMAINDERL: u32 = 2579;
+    pub const REMQUOL: u32 = 2580;
+    pub const REVOKE: u32 = 2581;
+    pub const RINTL: u32 = 2582;
+    pub const LAST: u32 = 2582;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8976,6 +9002,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_regnexec" => f::REGNEXEC,
         "_regwcomp" => f::REGWCOMP,
         "_regwexec" => f::REGWEXEC,
+        "_regwncomp" => f::REGWNCOMP,
+        "_regwnexec" => f::REGWNEXEC,
+        "_remainderl" => f::REMAINDERL,
+        "_remquol" => f::REMQUOL,
+        "_revoke" => f::REVOKE,
+        "_rintl" => f::RINTL,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
