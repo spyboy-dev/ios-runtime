@@ -2434,4 +2434,38 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+
+@interface AVPlayerVideoOutput : NSObject {
+@public
+    id _specification;
+    id _sample;
+    id _taggedBuffers;
+}
+- (id)init;
+- (id)specification;
+- (void)setSpecification:(id)value;
+- (id)sample;
+- (void)setSample:(id)value;
+- (id)taggedBuffers;
+- (void)setTaggedBuffers:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVPortraitEffectsMatte : NSObject {
+@public
+    id _mattingImage;
+    id _pixelFormatType;
+    id _exifOrientation;
+}
+- (id)init;
+- (id)mattingImage;
+- (void)setMattingImage:(id)value;
+- (id)pixelFormatType;
+- (void)setPixelFormatType:(id)value;
+- (id)exifOrientation;
+- (void)setExifOrientation:(id)value;
+- (NSString *)description;
+@end
+
 #endif

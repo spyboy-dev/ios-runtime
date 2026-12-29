@@ -3176,3 +3176,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVPlayerMediaSelectionCriteria: preferredLanguages=%p preferredMediaCharacteristics=%p principalMediaCharacteristics=%p>", _preferredLanguages, _preferredMediaCharacteristics, _principalMediaCharacteristics];
 }
 @end
+
+
+@implementation AVPlayerVideoOutput
+// specification handle, sample handle, tagged buffers handle held real as set. No video output is produced and no sample is copied.
+- (id)init {
+    self = [super init];
+    if (self) { _specification = nil; _sample = nil; _taggedBuffers = nil; }
+    return self;
+}
+- (id)specification { return _specification; }
+- (void)setSpecification:(id)value { _specification = value; }
+- (id)sample { return _sample; }
+- (void)setSample:(id)value { _sample = value; }
+- (id)taggedBuffers { return _taggedBuffers; }
+- (void)setTaggedBuffers:(id)value { _taggedBuffers = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerVideoOutput: specification=%p sample=%p taggedBuffers=%p>", _specification, _sample, _taggedBuffers];
+}
+@end
+
+
+@implementation AVPortraitEffectsMatte
+// matting image handle, pixel format type handle, exif orientation handle held real as set. No matte is generated and no image is matted.
+- (id)init {
+    self = [super init];
+    if (self) { _mattingImage = nil; _pixelFormatType = nil; _exifOrientation = nil; }
+    return self;
+}
+- (id)mattingImage { return _mattingImage; }
+- (void)setMattingImage:(id)value { _mattingImage = value; }
+- (id)pixelFormatType { return _pixelFormatType; }
+- (void)setPixelFormatType:(id)value { _pixelFormatType = value; }
+- (id)exifOrientation { return _exifOrientation; }
+- (void)setExifOrientation:(id)value { _exifOrientation = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPortraitEffectsMatte: mattingImage=%p pixelFormatType=%p exifOrientation=%p>", _mattingImage, _pixelFormatType, _exifOrientation];
+}
+@end

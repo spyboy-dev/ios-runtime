@@ -3524,6 +3524,50 @@ impl AVPlayerMediaSelectionCriteria {
     }
 }
 
+
+/// `AVPlayerVideoOutput`: specification handle, sample handle, tagged buffers handle held real as set. No video output is produced and no sample is copied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerVideoOutput {
+    specification: u64,
+    sample: u64,
+    tagged_buffers: u64,
+}
+
+impl AVPlayerVideoOutput {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_specification(&mut self, value: u64) { self.specification = value; }
+    pub fn specification(&self) -> u64 { self.specification }
+    pub fn set_sample(&mut self, value: u64) { self.sample = value; }
+    pub fn sample(&self) -> u64 { self.sample }
+    pub fn set_tagged_buffers(&mut self, value: u64) { self.tagged_buffers = value; }
+    pub fn tagged_buffers(&self) -> u64 { self.tagged_buffers }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerVideoOutput: specification={} sample={} taggedBuffers={}>", self.specification, self.sample, self.tagged_buffers)
+    }
+}
+
+
+/// `AVPortraitEffectsMatte`: matting image handle, pixel format type handle, exif orientation handle held real as set. No matte is generated and no image is matted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPortraitEffectsMatte {
+    matting_image: u64,
+    pixel_format_type: u64,
+    exif_orientation: u64,
+}
+
+impl AVPortraitEffectsMatte {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_matting_image(&mut self, value: u64) { self.matting_image = value; }
+    pub fn matting_image(&self) -> u64 { self.matting_image }
+    pub fn set_pixel_format_type(&mut self, value: u64) { self.pixel_format_type = value; }
+    pub fn pixel_format_type(&self) -> u64 { self.pixel_format_type }
+    pub fn set_exif_orientation(&mut self, value: u64) { self.exif_orientation = value; }
+    pub fn exif_orientation(&self) -> u64 { self.exif_orientation }
+    pub fn description(&self) -> String {
+        format!("<AVPortraitEffectsMatte: mattingImage={} pixelFormatType={} exifOrientation={}>", self.matting_image, self.pixel_format_type, self.exif_orientation)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -6817,5 +6861,42 @@ mod integration {
         other.set_principal_media_characteristics(0);
         assert_eq!(other.principal_media_characteristics(), 0);
         assert!(other.description().contains("AVPlayerMediaSelectionCriteria"));
+    }
+    #[test]
+    fn player_video_output_and_portrait_effects_matte_hold_real_values() {
+        let mut subject = AVPlayerVideoOutput::new();
+        assert_eq!(subject.specification(), 0);
+        assert_eq!(subject.sample(), 0);
+        assert_eq!(subject.tagged_buffers(), 0);
+        subject.set_specification(11);
+        assert_eq!(subject.specification(), 11);
+        subject.set_sample(22);
+        assert_eq!(subject.sample(), 22);
+        subject.set_tagged_buffers(33);
+        assert_eq!(subject.tagged_buffers(), 33);
+        subject.set_specification(0);
+        assert_eq!(subject.specification(), 0);
+        subject.set_sample(0);
+        assert_eq!(subject.sample(), 0);
+        subject.set_tagged_buffers(0);
+        assert_eq!(subject.tagged_buffers(), 0);
+        assert!(subject.description().contains("AVPlayerVideoOutput"));
+        let mut other = AVPortraitEffectsMatte::new();
+        assert_eq!(other.matting_image(), 0);
+        assert_eq!(other.pixel_format_type(), 0);
+        assert_eq!(other.exif_orientation(), 0);
+        other.set_matting_image(11);
+        assert_eq!(other.matting_image(), 11);
+        other.set_pixel_format_type(22);
+        assert_eq!(other.pixel_format_type(), 22);
+        other.set_exif_orientation(33);
+        assert_eq!(other.exif_orientation(), 33);
+        other.set_matting_image(0);
+        assert_eq!(other.matting_image(), 0);
+        other.set_pixel_format_type(0);
+        assert_eq!(other.pixel_format_type(), 0);
+        other.set_exif_orientation(0);
+        assert_eq!(other.exif_orientation(), 0);
+        assert!(other.description().contains("AVPortraitEffectsMatte"));
     }
 }
