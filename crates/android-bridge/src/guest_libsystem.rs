@@ -7367,7 +7367,28 @@ pub mod libsys_fn {
     pub const SWAPCONTEXT: u32 = 2670;
     pub const SWAPON: u32 = 2671;
     pub const SWPRINTF: u32 = 2672;
-    pub const LAST: u32 = 2672;
+    // Next in registry order past
+    // swprintf, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // swscanf,
+    // swtch,
+    // swtch_pri,
+    // sxprintf,
+    // sxprintf_exec,
+    // sync_volume_np.
+    // Skipped already wired between
+    // them: symlink, symlinkat, sync.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SWSCANF: u32 = 2673;
+    pub const SWTCH: u32 = 2674;
+    pub const SWTCH_PRI: u32 = 2675;
+    pub const SXPRINTF: u32 = 2676;
+    pub const SXPRINTF_EXEC: u32 = 2677;
+    pub const SYNC_VOLUME_NP: u32 = 2678;
+    pub const LAST: u32 = 2678;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9454,6 +9475,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_swapcontext" => f::SWAPCONTEXT,
         "_swapon" => f::SWAPON,
         "_swprintf" => f::SWPRINTF,
+        "_swscanf" => f::SWSCANF,
+        "_swtch" => f::SWTCH,
+        "_swtch_pri" => f::SWTCH_PRI,
+        "_sxprintf" => f::SXPRINTF,
+        "_sxprintf_exec" => f::SXPRINTF_EXEC,
+        "_sync_volume_np" => f::SYNC_VOLUME_NP,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
