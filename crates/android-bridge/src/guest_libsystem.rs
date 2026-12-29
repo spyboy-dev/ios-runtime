@@ -7192,7 +7192,29 @@ pub mod libsys_fn {
     pub const SETSGROUPS_NP: u32 = 2622;
     pub const SETSOURCEFILTER: u32 = 2623;
     pub const SETVBUF: u32 = 2624;
-    pub const LAST: u32 = 2624;
+    // Next in registry order past
+    // setvbuf, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // setwgroups_np,
+    // shmat,
+    // shmctl,
+    // shmdt,
+    // shmget,
+    // shmsys.
+    // Skipped already wired between
+    // them: setxattr, shm_open,
+    // shm_unlink.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SETWGROUPS_NP: u32 = 2625;
+    pub const SHMAT: u32 = 2626;
+    pub const SHMCTL: u32 = 2627;
+    pub const SHMDT: u32 = 2628;
+    pub const SHMGET: u32 = 2629;
+    pub const SHMSYS: u32 = 2630;
+    pub const LAST: u32 = 2630;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9231,6 +9253,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_setsgroups_np" => f::SETSGROUPS_NP,
         "_setsourcefilter" => f::SETSOURCEFILTER,
         "_setvbuf" => f::SETVBUF,
+        "_setwgroups_np" => f::SETWGROUPS_NP,
+        "_shmat" => f::SHMAT,
+        "_shmctl" => f::SHMCTL,
+        "_shmdt" => f::SHMDT,
+        "_shmget" => f::SHMGET,
+        "_shmsys" => f::SHMSYS,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
