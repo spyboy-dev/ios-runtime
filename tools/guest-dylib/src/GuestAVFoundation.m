@@ -781,3 +781,48 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAssetImageGenerator: asset=%p generationRequests=%ld>", _asset, (long)_generationRequests];
 }
 @end
+
+@implementation AVAssetPlaybackAssistant
+// asset and playback configuration options handles and load request count held real as set. No playback is configured.
+- (id)init {
+    self = [super init];
+    if (self) { _asset = nil; _configurationOptions = nil; _loadRequestCount = 0; }
+    return self;
+}
+- (id)initWithAsset:(id)asset {
+    self = [self init];
+    if (self) { _asset = asset; }
+    return self;
+}
++ (id)assetPlaybackAssistantWithAsset:(id)asset { return [[AVAssetPlaybackAssistant alloc] initWithAsset:asset]; }
+- (id)asset { return _asset; }
+- (id)configurationOptions { return _configurationOptions; }
+- (void)setConfigurationOptions:(id)value { _configurationOptions = value; }
+- (NSInteger)loadRequestCount { return _loadRequestCount; }
+- (void)setLoadRequestCount:(NSInteger)value { _loadRequestCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetPlaybackAssistant: asset=%p configurationOptions=%p loadRequestCount=%ld>", _asset, _configurationOptions, (long)_loadRequestCount];
+}
+@end
+
+@implementation AVAssetReaderOutput
+// media type handle, always-copies-sample-data, supports-random-access and configuration-final flags and sample buffer count held real as set. No sample is read.
+- (id)init {
+    self = [super init];
+    if (self) { _mediaType = nil; _alwaysCopiesSampleData = NO; _supportsRandomAccess = NO; _configurationFinal = NO; _sampleBufferCount = 0; }
+    return self;
+}
+- (id)mediaType { return _mediaType; }
+- (void)setMediaType:(id)value { _mediaType = value; }
+- (BOOL)alwaysCopiesSampleData { return _alwaysCopiesSampleData; }
+- (void)setAlwaysCopiesSampleData:(BOOL)value { _alwaysCopiesSampleData = value; }
+- (BOOL)supportsRandomAccess { return _supportsRandomAccess; }
+- (void)setSupportsRandomAccess:(BOOL)value { _supportsRandomAccess = value; }
+- (BOOL)configurationFinal { return _configurationFinal; }
+- (void)setConfigurationFinal:(BOOL)value { _configurationFinal = value; }
+- (NSInteger)sampleBufferCount { return _sampleBufferCount; }
+- (void)setSampleBufferCount:(NSInteger)value { _sampleBufferCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetReaderOutput: mediaType=%p alwaysCopiesSampleData=%d supportsRandomAccess=%d configurationFinal=%d sampleBufferCount=%ld>", _mediaType, (int)_alwaysCopiesSampleData, (int)_supportsRandomAccess, (int)_configurationFinal, (long)_sampleBufferCount];
+}
+@end

@@ -815,6 +815,55 @@ impl AVAssetImageGenerator {
     }
 }
 
+/// `AVAssetPlaybackAssistant`: asset and playback configuration options handles and load request count held real as set. No playback is configured.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetPlaybackAssistant {
+    asset: u64,
+    configuration_options: u64,
+    load_request_count: i64,
+}
+
+impl AVAssetPlaybackAssistant {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_with_asset(asset: u64) -> Self { Self { asset, ..Self::default() } }
+    pub fn asset_playback_assistant_with_asset(asset: u64) -> Self { Self::new_with_asset(asset) }
+    pub fn asset(&self) -> u64 { self.asset }
+    pub fn set_configuration_options(&mut self, value: u64) { self.configuration_options = value; }
+    pub fn configuration_options(&self) -> u64 { self.configuration_options }
+    pub fn set_load_request_count(&mut self, value: i64) { self.load_request_count = value; }
+    pub fn load_request_count(&self) -> i64 { self.load_request_count }
+    pub fn description(&self) -> String {
+        format!("<AVAssetPlaybackAssistant: asset={} configurationOptions={} loadRequestCount={}>", self.asset, self.configuration_options, self.load_request_count)
+    }
+}
+
+/// `AVAssetReaderOutput`: media type handle, always-copies-sample-data, supports-random-access and configuration-final flags and sample buffer count held real as set. No sample is read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetReaderOutput {
+    media_type: u64,
+    always_copies_sample_data: bool,
+    supports_random_access: bool,
+    configuration_final: bool,
+    sample_buffer_count: i64,
+}
+
+impl AVAssetReaderOutput {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_media_type(&mut self, value: u64) { self.media_type = value; }
+    pub fn media_type(&self) -> u64 { self.media_type }
+    pub fn set_always_copies_sample_data(&mut self, value: bool) { self.always_copies_sample_data = value; }
+    pub fn always_copies_sample_data(&self) -> bool { self.always_copies_sample_data }
+    pub fn set_supports_random_access(&mut self, value: bool) { self.supports_random_access = value; }
+    pub fn supports_random_access(&self) -> bool { self.supports_random_access }
+    pub fn set_configuration_final(&mut self, value: bool) { self.configuration_final = value; }
+    pub fn configuration_final(&self) -> bool { self.configuration_final }
+    pub fn set_sample_buffer_count(&mut self, value: i64) { self.sample_buffer_count = value; }
+    pub fn sample_buffer_count(&self) -> i64 { self.sample_buffer_count }
+    pub fn description(&self) -> String {
+        format!("<AVAssetReaderOutput: mediaType={} alwaysCopiesSampleData={} supportsRandomAccess={} configurationFinal={} sampleBufferCount={}>", self.media_type, self.always_copies_sample_data, self.supports_random_access, self.configuration_final, self.sample_buffer_count)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -1706,5 +1755,51 @@ mod integration {
         assert_eq!(generator.aperture_mode(), 0);
         assert_eq!(generator.maximum_size(), (0.0, 0.0));
         assert!(generator.description().contains("AVAssetImageGenerator"));
+    }
+
+    #[test]
+    fn asset_playback_assistant_and_asset_reader_output_hold_real_values() {
+        let mut subject = AVAssetPlaybackAssistant::new_with_asset(11);
+        assert_eq!(subject.asset(), 11);
+        assert_eq!(subject.configuration_options(), 0);
+        assert_eq!(subject.load_request_count(), 0);
+        subject.set_configuration_options(21);
+        assert_eq!(subject.configuration_options(), 21);
+        subject.set_load_request_count(4);
+        assert_eq!(subject.load_request_count(), 4);
+        let made0 = AVAssetPlaybackAssistant::asset_playback_assistant_with_asset(61);
+        assert_eq!(made0.asset(), 61);
+        subject.set_configuration_options(0);
+        assert_eq!(subject.configuration_options(), 0);
+        subject.set_load_request_count(0);
+        assert_eq!(subject.load_request_count(), 0);
+        assert!(subject.description().contains("AVAssetPlaybackAssistant"));
+        let mut other = AVAssetReaderOutput::new();
+        assert_eq!(other.media_type(), 0);
+        assert!(!other.always_copies_sample_data());
+        assert!(!other.supports_random_access());
+        assert!(!other.configuration_final());
+        assert_eq!(other.sample_buffer_count(), 0);
+        other.set_media_type(11);
+        assert_eq!(other.media_type(), 11);
+        other.set_always_copies_sample_data(true);
+        assert!(other.always_copies_sample_data());
+        other.set_supports_random_access(true);
+        assert!(other.supports_random_access());
+        other.set_configuration_final(true);
+        assert!(other.configuration_final());
+        other.set_sample_buffer_count(6);
+        assert_eq!(other.sample_buffer_count(), 6);
+        other.set_media_type(0);
+        assert_eq!(other.media_type(), 0);
+        other.set_always_copies_sample_data(false);
+        assert!(!other.always_copies_sample_data());
+        other.set_supports_random_access(false);
+        assert!(!other.supports_random_access());
+        other.set_configuration_final(false);
+        assert!(!other.configuration_final());
+        other.set_sample_buffer_count(0);
+        assert_eq!(other.sample_buffer_count(), 0);
+        assert!(other.description().contains("AVAssetReaderOutput"));
     }
 }

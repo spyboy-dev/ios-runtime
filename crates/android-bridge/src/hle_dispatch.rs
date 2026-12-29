@@ -1554,6 +1554,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVAssetDownloadStorageManager" => "NSObject",
         "AVAssetExportSessionResumptionState" => "NSObject",
         "AVAssetImageGenerator" => "NSObject",
+        "AVAssetPlaybackAssistant" => "NSObject",
+        "AVAssetReaderOutput" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

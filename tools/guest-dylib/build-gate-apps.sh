@@ -937,3 +937,5 @@ build_one avassetdownloadstoragemanagementpolicy GateAVAssetDownloadStorageManag
 build_one avassetdownloadstoragemanager GateAVAssetDownloadStorageManagerApp com.example.gate.avassetdownloadstoragemanager arm64 "-framework AVFoundation"
 build_one avassetexportsessionresumptionstate GateAVAssetExportSessionResumptionStateApp com.example.gate.avassetexportsessionresumptionstate arm64 "-framework AVFoundation"
 build_one avassetimagegenerator GateAVAssetImageGeneratorApp com.example.gate.avassetimagegenerator arm64 "-framework AVFoundation"
+build_one avassetplaybackassistant GateAVAssetPlaybackAssistantApp com.example.gate.avassetplaybackassistant arm64 "-framework AVFoundation"
+build_one avassetreaderoutput GateAVAssetReaderOutputApp com.example.gate.avassetreaderoutput arm64 "-framework AVFoundation"

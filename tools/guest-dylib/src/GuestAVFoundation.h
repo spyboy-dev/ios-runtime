@@ -371,4 +371,43 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVAssetPlaybackAssistant : NSObject {
+@public
+    id _asset;
+    id _configurationOptions;
+    NSInteger _loadRequestCount;
+}
+- (id)init;
+- (id)initWithAsset:(id)asset;
++ (id)assetPlaybackAssistantWithAsset:(id)asset;
+- (id)asset;
+- (id)configurationOptions;
+- (void)setConfigurationOptions:(id)value;
+- (NSInteger)loadRequestCount;
+- (void)setLoadRequestCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetReaderOutput : NSObject {
+@public
+    id _mediaType;
+    BOOL _alwaysCopiesSampleData;
+    BOOL _supportsRandomAccess;
+    BOOL _configurationFinal;
+    NSInteger _sampleBufferCount;
+}
+- (id)init;
+- (id)mediaType;
+- (void)setMediaType:(id)value;
+- (BOOL)alwaysCopiesSampleData;
+- (void)setAlwaysCopiesSampleData:(BOOL)value;
+- (BOOL)supportsRandomAccess;
+- (void)setSupportsRandomAccess:(BOOL)value;
+- (BOOL)configurationFinal;
+- (void)setConfigurationFinal:(BOOL)value;
+- (NSInteger)sampleBufferCount;
+- (void)setSampleBufferCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif
