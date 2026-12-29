@@ -2323,3 +2323,263 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
 }
 @end
 
+
+@implementation AVContinuityDevice
+// connection identifier handle, connected flag and video devices handle held real as set. No continuity device is connected.
+- (id)init {
+    self = [super init];
+    if (self) { _connectionID = nil; _isConnected = NO; _videoDevices = nil; }
+    return self;
+}
+- (id)connectionID { return _connectionID; }
+- (void)setConnectionID:(id)value { _connectionID = value; }
+- (BOOL)isConnected { return _isConnected; }
+- (void)setIsConnected:(BOOL)value { _isConnected = value; }
+- (id)videoDevices { return _videoDevices; }
+- (void)setVideoDevices:(id)value { _videoDevices = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVContinuityDevice: connectionID=%p isConnected=%d videoDevices=%p>", _connectionID, (int)_isConnected, _videoDevices];
+}
+@end
+
+
+@implementation AVCoordinatedPlaybackParticipant
+// identifier handle, ready to play flag and suspension reasons handle held real as set. No coordinated playback participant is joined.
+- (id)init {
+    self = [super init];
+    if (self) { _identifier = nil; _readyToPlay = NO; _suspensionReasons = nil; }
+    return self;
+}
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (BOOL)readyToPlay { return _readyToPlay; }
+- (void)setReadyToPlay:(BOOL)value { _readyToPlay = value; }
+- (id)suspensionReasons { return _suspensionReasons; }
+- (void)setSuspensionReasons:(id)value { _suspensionReasons = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCoordinatedPlaybackParticipant: identifier=%p readyToPlay=%d suspensionReasons=%p>", _identifier, (int)_readyToPlay, _suspensionReasons];
+}
+@end
+
+
+@implementation AVCoordinatedPlaybackSuspension
+// begin date handle, ended flag and reason handle held real as set. No coordinated playback suspension is active.
+- (id)init {
+    self = [super init];
+    if (self) { _beginDate = nil; _ended = NO; _reason = nil; }
+    return self;
+}
+- (id)beginDate { return _beginDate; }
+- (void)setBeginDate:(id)value { _beginDate = value; }
+- (BOOL)ended { return _ended; }
+- (void)setEnded:(BOOL)value { _ended = value; }
+- (id)reason { return _reason; }
+- (void)setReason:(id)value { _reason = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCoordinatedPlaybackSuspension: beginDate=%p ended=%d reason=%p>", _beginDate, (int)_ended, _reason];
+}
+@end
+
+
+@implementation AVCustomMediaSelectionScheme
+// available languages handle, offer language selection flag and selectors handle held real as set. No custom media selection scheme is applied.
+- (id)init {
+    self = [super init];
+    if (self) { _availableLanguages = nil; _shouldOfferLanguageSelection = NO; _selectors = nil; }
+    return self;
+}
+- (id)availableLanguages { return _availableLanguages; }
+- (void)setAvailableLanguages:(id)value { _availableLanguages = value; }
+- (BOOL)shouldOfferLanguageSelection { return _shouldOfferLanguageSelection; }
+- (void)setShouldOfferLanguageSelection:(BOOL)value { _shouldOfferLanguageSelection = value; }
+- (id)selectors { return _selectors; }
+- (void)setSelectors:(id)value { _selectors = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCustomMediaSelectionScheme: availableLanguages=%p shouldOfferLanguageSelection=%d selectors=%p>", _availableLanguages, (int)_shouldOfferLanguageSelection, _selectors];
+}
+@end
+
+
+@implementation AVDelegatingPlaybackCoordinatorPlaybackControlCommand
+// expected current item identifier handle and originator handle held real as set. No delegating playback control command is issued.
+- (id)init {
+    self = [super init];
+    if (self) { _expectedCurrentItemIdentifier = nil; _originator = nil; }
+    return self;
+}
+- (id)expectedCurrentItemIdentifier { return _expectedCurrentItemIdentifier; }
+- (void)setExpectedCurrentItemIdentifier:(id)value { _expectedCurrentItemIdentifier = value; }
+- (id)originator { return _originator; }
+- (void)setOriginator:(id)value { _originator = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVDelegatingPlaybackCoordinatorPlaybackControlCommand: expectedCurrentItemIdentifier=%p originator=%p>", _expectedCurrentItemIdentifier, _originator];
+}
+@end
+
+
+@implementation AVDepthData
+// available depth data types handle, depth data filtered flag and camera calibration data handle held real as set. No depth data is captured.
+- (id)init {
+    self = [super init];
+    if (self) { _availableDepthDataTypes = nil; _depthDataFiltered = NO; _cameraCalibrationData = nil; }
+    return self;
+}
+- (id)availableDepthDataTypes { return _availableDepthDataTypes; }
+- (void)setAvailableDepthDataTypes:(id)value { _availableDepthDataTypes = value; }
+- (BOOL)isDepthDataFiltered { return _depthDataFiltered; }
+- (void)setDepthDataFiltered:(BOOL)value { _depthDataFiltered = value; }
+- (id)cameraCalibrationData { return _cameraCalibrationData; }
+- (void)setCameraCalibrationData:(id)value { _cameraCalibrationData = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVDepthData: availableDepthDataTypes=%p depthDataFiltered=%d cameraCalibrationData=%p>", _availableDepthDataTypes, (int)_depthDataFiltered, _cameraCalibrationData];
+}
+@end
+
+
+@implementation AVDisplayCriteria
+// refresh rate and format description handle held real as set. No display mode is switched.
+- (id)init {
+    self = [super init];
+    if (self) { _refreshRate = 0; _formatDescription = nil; }
+    return self;
+}
+- (double)refreshRate { return _refreshRate; }
+- (void)setRefreshRate:(double)value { _refreshRate = value; }
+- (id)formatDescription { return _formatDescription; }
+- (void)setFormatDescription:(id)value { _formatDescription = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVDisplayCriteria: refreshRate=%f formatDescription=%p>", _refreshRate, _formatDescription];
+}
+@end
+
+
+@implementation AVExternalStorageDevice
+// display name handle, connected flag and uuid handle held real as set. No external storage device is accessed.
+- (id)init {
+    self = [super init];
+    if (self) { _displayName = nil; _connected = NO; _uuid = nil; }
+    return self;
+}
+- (id)displayName { return _displayName; }
+- (void)setDisplayName:(id)value { _displayName = value; }
+- (BOOL)isConnected { return _connected; }
+- (void)setConnected:(BOOL)value { _connected = value; }
+- (id)uuid { return _uuid; }
+- (void)setUuid:(id)value { _uuid = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVExternalStorageDevice: displayName=%p connected=%d uuid=%p>", _displayName, (int)_connected, _uuid];
+}
+@end
+
+
+@implementation AVExternalStorageDeviceDiscoverySession
+// external storage devices handle, supported flag and shared handle held real as set. No external storage device discovery is run.
+- (id)init {
+    self = [super init];
+    if (self) { _externalStorageDevices = nil; _supported = NO; _shared = nil; }
+    return self;
+}
+- (id)externalStorageDevices { return _externalStorageDevices; }
+- (void)setExternalStorageDevices:(id)value { _externalStorageDevices = value; }
+- (BOOL)isSupported { return _supported; }
+- (void)setSupported:(BOOL)value { _supported = value; }
+- (id)shared { return _shared; }
+- (void)setShared:(id)value { _shared = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVExternalStorageDeviceDiscoverySession: externalStorageDevices=%p supported=%d shared=%p>", _externalStorageDevices, (int)_supported, _shared];
+}
+@end
+
+
+@implementation AVExternalSyncDevice
+// uuid handle, vendor id and status held real as set. No external sync device is accessed and no clock is synchronized.
+- (id)init {
+    self = [super init];
+    if (self) { _uuid = nil; _vendorID = 0; _status = 0; }
+    return self;
+}
+- (id)uuid { return _uuid; }
+- (void)setUuid:(id)value { _uuid = value; }
+- (NSInteger)vendorID { return _vendorID; }
+- (void)setVendorID:(NSInteger)value { _vendorID = value; }
+- (NSInteger)status { return _status; }
+- (void)setStatus:(NSInteger)value { _status = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVExternalSyncDevice: uuid=%p vendorID=%ld status=%ld>", _uuid, (long)_vendorID, (long)_status];
+}
+@end
+
+
+@implementation AVFragmentedAssetMinder
+// assets handle and minding interval held real as set. No fragmented asset is minded and no asset is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _assets = nil; _mindingInterval = 0; }
+    return self;
+}
+- (id)assets { return _assets; }
+- (void)setAssets:(id)value { _assets = value; }
+- (double)mindingInterval { return _mindingInterval; }
+- (void)setMindingInterval:(double)value { _mindingInterval = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVFragmentedAssetMinder: assets=%p mindingInterval=%f>", _assets, _mindingInterval];
+}
+@end
+
+
+@implementation AVFrameRateRange
+// minimum frame rate and maximum frame rate held real as set. No frame rate is applied to any capture device.
+- (id)init {
+    self = [super init];
+    if (self) { _minFrameRate = 0; _maxFrameRate = 0; }
+    return self;
+}
+- (double)minFrameRate { return _minFrameRate; }
+- (void)setMinFrameRate:(double)value { _minFrameRate = value; }
+- (double)maxFrameRate { return _maxFrameRate; }
+- (void)setMaxFrameRate:(double)value { _maxFrameRate = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVFrameRateRange: minFrameRate=%f maxFrameRate=%f>", _minFrameRate, _maxFrameRate];
+}
+@end
+
+
+
+@implementation AVMediaDataStorage
+// url handle and options handle held real as set. No media data is stored and no file is opened.
+- (id)init {
+    self = [super init];
+    if (self) { _url = nil; _options = nil; }
+    return self;
+}
+- (id)url { return _url; }
+- (void)setUrl:(id)value { _url = value; }
+- (id)options { return _options; }
+- (void)setOptions:(id)value { _options = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMediaDataStorage: url=%p options=%p>", _url, _options];
+}
+@end
+
+
+@implementation AVMediaExtensionProperties
+// containing bundle name, containing bundle url, extension identifier, extension name and extension url handles held real as set. No media extension is loaded and no bundle is read.
+- (id)init {
+    self = [super init];
+    if (self) { _containingBundleName = nil; _containingBundleURL = nil; _extensionIdentifier = nil; _extensionName = nil; _extensionURL = nil; }
+    return self;
+}
+- (id)containingBundleName { return _containingBundleName; }
+- (void)setContainingBundleName:(id)value { _containingBundleName = value; }
+- (id)containingBundleURL { return _containingBundleURL; }
+- (void)setContainingBundleURL:(id)value { _containingBundleURL = value; }
+- (id)extensionIdentifier { return _extensionIdentifier; }
+- (void)setExtensionIdentifier:(id)value { _extensionIdentifier = value; }
+- (id)extensionName { return _extensionName; }
+- (void)setExtensionName:(id)value { _extensionName = value; }
+- (id)extensionURL { return _extensionURL; }
+- (void)setExtensionURL:(id)value { _extensionURL = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMediaExtensionProperties: containingBundleName=%p containingBundleURL=%p extensionIdentifier=%p extensionName=%p extensionURL=%p>", _containingBundleName, _containingBundleURL, _extensionIdentifier, _extensionName, _extensionURL];
+}
+@end

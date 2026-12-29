@@ -1718,4 +1718,220 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVContinuityDevice : NSObject {
+@public
+    id _connectionID;
+    BOOL _isConnected;
+    id _videoDevices;
+}
+- (id)init;
+- (id)connectionID;
+- (void)setConnectionID:(id)value;
+- (BOOL)isConnected;
+- (void)setIsConnected:(BOOL)value;
+- (id)videoDevices;
+- (void)setVideoDevices:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCoordinatedPlaybackParticipant : NSObject {
+@public
+    id _identifier;
+    BOOL _readyToPlay;
+    id _suspensionReasons;
+}
+- (id)init;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (BOOL)readyToPlay;
+- (void)setReadyToPlay:(BOOL)value;
+- (id)suspensionReasons;
+- (void)setSuspensionReasons:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCoordinatedPlaybackSuspension : NSObject {
+@public
+    id _beginDate;
+    BOOL _ended;
+    id _reason;
+}
+- (id)init;
+- (id)beginDate;
+- (void)setBeginDate:(id)value;
+- (BOOL)ended;
+- (void)setEnded:(BOOL)value;
+- (id)reason;
+- (void)setReason:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCustomMediaSelectionScheme : NSObject {
+@public
+    id _availableLanguages;
+    BOOL _shouldOfferLanguageSelection;
+    id _selectors;
+}
+- (id)init;
+- (id)availableLanguages;
+- (void)setAvailableLanguages:(id)value;
+- (BOOL)shouldOfferLanguageSelection;
+- (void)setShouldOfferLanguageSelection:(BOOL)value;
+- (id)selectors;
+- (void)setSelectors:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVDelegatingPlaybackCoordinatorPlaybackControlCommand : NSObject {
+@public
+    id _expectedCurrentItemIdentifier;
+    id _originator;
+}
+- (id)init;
+- (id)expectedCurrentItemIdentifier;
+- (void)setExpectedCurrentItemIdentifier:(id)value;
+- (id)originator;
+- (void)setOriginator:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVDepthData : NSObject {
+@public
+    id _availableDepthDataTypes;
+    BOOL _depthDataFiltered;
+    id _cameraCalibrationData;
+}
+- (id)init;
+- (id)availableDepthDataTypes;
+- (void)setAvailableDepthDataTypes:(id)value;
+- (BOOL)isDepthDataFiltered;
+- (void)setDepthDataFiltered:(BOOL)value;
+- (id)cameraCalibrationData;
+- (void)setCameraCalibrationData:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVDisplayCriteria : NSObject {
+@public
+    double _refreshRate;
+    id _formatDescription;
+}
+- (id)init;
+- (double)refreshRate;
+- (void)setRefreshRate:(double)value;
+- (id)formatDescription;
+- (void)setFormatDescription:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVExternalStorageDevice : NSObject {
+@public
+    id _displayName;
+    BOOL _connected;
+    id _uuid;
+}
+- (id)init;
+- (id)displayName;
+- (void)setDisplayName:(id)value;
+- (BOOL)isConnected;
+- (void)setConnected:(BOOL)value;
+- (id)uuid;
+- (void)setUuid:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVExternalStorageDeviceDiscoverySession : NSObject {
+@public
+    id _externalStorageDevices;
+    BOOL _supported;
+    id _shared;
+}
+- (id)init;
+- (id)externalStorageDevices;
+- (void)setExternalStorageDevices:(id)value;
+- (BOOL)isSupported;
+- (void)setSupported:(BOOL)value;
+- (id)shared;
+- (void)setShared:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVExternalSyncDevice : NSObject {
+@public
+    id _uuid;
+    NSInteger _vendorID;
+    NSInteger _status;
+}
+- (id)init;
+- (id)uuid;
+- (void)setUuid:(id)value;
+- (NSInteger)vendorID;
+- (void)setVendorID:(NSInteger)value;
+- (NSInteger)status;
+- (void)setStatus:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVFragmentedAssetMinder : NSObject {
+@public
+    id _assets;
+    double _mindingInterval;
+}
+- (id)init;
+- (id)assets;
+- (void)setAssets:(id)value;
+- (double)mindingInterval;
+- (void)setMindingInterval:(double)value;
+- (NSString *)description;
+@end
+
+@interface AVFrameRateRange : NSObject {
+@public
+    double _minFrameRate;
+    double _maxFrameRate;
+}
+- (id)init;
+- (double)minFrameRate;
+- (void)setMinFrameRate:(double)value;
+- (double)maxFrameRate;
+- (void)setMaxFrameRate:(double)value;
+- (NSString *)description;
+@end
+
+@interface AVMediaDataStorage : NSObject {
+@public
+    id _url;
+    id _options;
+}
+- (id)init;
+- (id)url;
+- (void)setUrl:(id)value;
+- (id)options;
+- (void)setOptions:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVMediaExtensionProperties : NSObject {
+@public
+    id _containingBundleName;
+    id _containingBundleURL;
+    id _extensionIdentifier;
+    id _extensionName;
+    id _extensionURL;
+}
+- (id)init;
+- (id)containingBundleName;
+- (void)setContainingBundleName:(id)value;
+- (id)containingBundleURL;
+- (void)setContainingBundleURL:(id)value;
+- (id)extensionIdentifier;
+- (void)setExtensionIdentifier:(id)value;
+- (id)extensionName;
+- (void)setExtensionName:(id)value;
+- (id)extensionURL;
+- (void)setExtensionURL:(id)value;
+- (NSString *)description;
+@end
+
 #endif

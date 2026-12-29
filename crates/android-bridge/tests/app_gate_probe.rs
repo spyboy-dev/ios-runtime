@@ -39199,6 +39199,623 @@ fn app_gate() {
     }
 
 
+
+    // Swatch red/green/blue.
+    {
+        let path = fixture("gate-avcontinuitydevice-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-avcontinuitydevice SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-avcontinuitydevice", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!("label {label:?} missing: {:?}", s.ui_stats().label_texts));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") { return Ok(()); }
+                    let (w, h, rgba) = s.render_frame(780, 1688).ok_or("gate-avcontinuitydevice render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok { return Err(format!("swatch want {want} got {px:?}")); }
+                    Ok(())
+                };
+                expect(s, "AVContinuityDevice Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Run") { return Err("tap Run not delivered".into()); }
+                expect(s, "Run Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Edges") { return Err("tap Edges not delivered".into()); }
+                expect(s, "Edges Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
+    // Swatch red/green/blue.
+    {
+        let path = fixture("gate-avcoordinatedplaybackparticipant-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-avcoordinatedplaybackparticipant SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-avcoordinatedplaybackparticipant", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!("label {label:?} missing: {:?}", s.ui_stats().label_texts));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") { return Ok(()); }
+                    let (w, h, rgba) = s.render_frame(780, 1688).ok_or("gate-avcoordinatedplaybackparticipant render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok { return Err(format!("swatch want {want} got {px:?}")); }
+                    Ok(())
+                };
+                expect(s, "AVCoordinatedPlaybackParticipant Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Run") { return Err("tap Run not delivered".into()); }
+                expect(s, "Run Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Edges") { return Err("tap Edges not delivered".into()); }
+                expect(s, "Edges Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
+    // Swatch red/green/blue.
+    {
+        let path = fixture("gate-avcoordinatedplaybacksuspension-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-avcoordinatedplaybacksuspension SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-avcoordinatedplaybacksuspension", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!("label {label:?} missing: {:?}", s.ui_stats().label_texts));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") { return Ok(()); }
+                    let (w, h, rgba) = s.render_frame(780, 1688).ok_or("gate-avcoordinatedplaybacksuspension render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok { return Err(format!("swatch want {want} got {px:?}")); }
+                    Ok(())
+                };
+                expect(s, "AVCoordinatedPlaybackSuspension Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Run") { return Err("tap Run not delivered".into()); }
+                expect(s, "Run Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Edges") { return Err("tap Edges not delivered".into()); }
+                expect(s, "Edges Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
+    // Swatch red/green/blue.
+    {
+        let path = fixture("gate-avcustommediaselectionscheme-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-avcustommediaselectionscheme SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-avcustommediaselectionscheme", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!("label {label:?} missing: {:?}", s.ui_stats().label_texts));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") { return Ok(()); }
+                    let (w, h, rgba) = s.render_frame(780, 1688).ok_or("gate-avcustommediaselectionscheme render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok { return Err(format!("swatch want {want} got {px:?}")); }
+                    Ok(())
+                };
+                expect(s, "AVCustomMediaSelectionScheme Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Run") { return Err("tap Run not delivered".into()); }
+                expect(s, "Run Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Edges") { return Err("tap Edges not delivered".into()); }
+                expect(s, "Edges Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
+    // Swatch red/green/blue.
+    {
+        let path = fixture("gate-avdelegatingplaybackcoordinatorplaybackcontrolcommand-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-avdelegatingplaybackcoordinatorplaybackcontrolcommand SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-avdelegatingplaybackcoordinatorplaybackcontrolcommand", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!("label {label:?} missing: {:?}", s.ui_stats().label_texts));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") { return Ok(()); }
+                    let (w, h, rgba) = s.render_frame(780, 1688).ok_or("gate-avdelegatingplaybackcoordinatorplaybackcontrolcommand render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok { return Err(format!("swatch want {want} got {px:?}")); }
+                    Ok(())
+                };
+                expect(s, "AVDelegatingPlaybackCoordinatorPlaybackControlCommand Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Run") { return Err("tap Run not delivered".into()); }
+                expect(s, "Run Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Edges") { return Err("tap Edges not delivered".into()); }
+                expect(s, "Edges Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
+    // Swatch red/green/blue.
+    {
+        let path = fixture("gate-avdepthdata-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-avdepthdata SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-avdepthdata", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!("label {label:?} missing: {:?}", s.ui_stats().label_texts));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") { return Ok(()); }
+                    let (w, h, rgba) = s.render_frame(780, 1688).ok_or("gate-avdepthdata render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok { return Err(format!("swatch want {want} got {px:?}")); }
+                    Ok(())
+                };
+                expect(s, "AVDepthData Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Run") { return Err("tap Run not delivered".into()); }
+                expect(s, "Run Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Edges") { return Err("tap Edges not delivered".into()); }
+                expect(s, "Edges Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
+
+    // Swatch red/green/blue.
+    {
+        let path = fixture("gate-avdisplaycriteria-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-avdisplaycriteria SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-avdisplaycriteria", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!("label {label:?} missing: {:?}", s.ui_stats().label_texts));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") { return Ok(()); }
+                    let (w, h, rgba) = s.render_frame(780, 1688).ok_or("gate-avdisplaycriteria render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok { return Err(format!("swatch want {want} got {px:?}")); }
+                    Ok(())
+                };
+                expect(s, "AVDisplayCriteria Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Run") { return Err("tap Run not delivered".into()); }
+                expect(s, "Run Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Edges") { return Err("tap Edges not delivered".into()); }
+                expect(s, "Edges Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
+
+    // Swatch red/green/blue.
+    {
+        let path = fixture("gate-avexternalstoragedevice-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-avexternalstoragedevice SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-avexternalstoragedevice", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!("label {label:?} missing: {:?}", s.ui_stats().label_texts));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") { return Ok(()); }
+                    let (w, h, rgba) = s.render_frame(780, 1688).ok_or("gate-avexternalstoragedevice render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok { return Err(format!("swatch want {want} got {px:?}")); }
+                    Ok(())
+                };
+                expect(s, "AVExternalStorageDevice Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Run") { return Err("tap Run not delivered".into()); }
+                expect(s, "Run Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Edges") { return Err("tap Edges not delivered".into()); }
+                expect(s, "Edges Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
+
+
+    // Swatch red/green/blue.
+    {
+        let path = fixture("gate-avexternalstoragedevicediscoverysession-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-avexternalstoragedevicediscoverysession SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-avexternalstoragedevicediscoverysession", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!("label {label:?} missing: {:?}", s.ui_stats().label_texts));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") { return Ok(()); }
+                    let (w, h, rgba) = s.render_frame(780, 1688).ok_or("gate-avexternalstoragedevicediscoverysession render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok { return Err(format!("swatch want {want} got {px:?}")); }
+                    Ok(())
+                };
+                expect(s, "AVExternalStorageDeviceDiscoverySession Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Run") { return Err("tap Run not delivered".into()); }
+                expect(s, "Run Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Edges") { return Err("tap Edges not delivered".into()); }
+                expect(s, "Edges Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
+
+
+    // Swatch red/green/blue.
+    {
+        let path = fixture("gate-avexternalsyncdevice-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-avexternalsyncdevice SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-avexternalsyncdevice", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!("label {label:?} missing: {:?}", s.ui_stats().label_texts));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") { return Ok(()); }
+                    let (w, h, rgba) = s.render_frame(780, 1688).ok_or("gate-avexternalsyncdevice render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok { return Err(format!("swatch want {want} got {px:?}")); }
+                    Ok(())
+                };
+                expect(s, "AVExternalSyncDevice Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Run") { return Err("tap Run not delivered".into()); }
+                expect(s, "Run Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Edges") { return Err("tap Edges not delivered".into()); }
+                expect(s, "Edges Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
+
+
+
+
+    // Swatch red/green/blue.
+    {
+        let path = fixture("gate-avfragmentedassetminder-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-avfragmentedassetminder SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-avfragmentedassetminder", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!("label {label:?} missing: {:?}", s.ui_stats().label_texts));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") { return Ok(()); }
+                    let (w, h, rgba) = s.render_frame(780, 1688).ok_or("gate-avfragmentedassetminder render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok { return Err(format!("swatch want {want} got {px:?}")); }
+                    Ok(())
+                };
+                expect(s, "AVFragmentedAssetMinder Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Run") { return Err("tap Run not delivered".into()); }
+                expect(s, "Run Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Edges") { return Err("tap Edges not delivered".into()); }
+                expect(s, "Edges Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
+
+
+    // Swatch red/green/blue.
+    {
+        let path = fixture("gate-avframeraterange-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-avframeraterange SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-avframeraterange", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!("label {label:?} missing: {:?}", s.ui_stats().label_texts));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") { return Ok(()); }
+                    let (w, h, rgba) = s.render_frame(780, 1688).ok_or("gate-avframeraterange render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok { return Err(format!("swatch want {want} got {px:?}")); }
+                    Ok(())
+                };
+                expect(s, "AVFrameRateRange Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Run") { return Err("tap Run not delivered".into()); }
+                expect(s, "Run Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Edges") { return Err("tap Edges not delivered".into()); }
+                expect(s, "Edges Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
+
+
+    // Swatch red/green/blue.
+    {
+        let path = fixture("gate-avmediadatastorage-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-avmediadatastorage SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-avmediadatastorage", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!("label {label:?} missing: {:?}", s.ui_stats().label_texts));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") { return Ok(()); }
+                    let (w, h, rgba) = s.render_frame(780, 1688).ok_or("gate-avmediadatastorage render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok { return Err(format!("swatch want {want} got {px:?}")); }
+                    Ok(())
+                };
+                expect(s, "AVMediaDataStorage Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Run") { return Err("tap Run not delivered".into()); }
+                expect(s, "Run Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Edges") { return Err("tap Edges not delivered".into()); }
+                expect(s, "Edges Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
+    // Swatch red/green/blue.
+    {
+        let path = fixture("gate-avmediaextensionproperties-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-avmediaextensionproperties SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-avmediaextensionproperties", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!("label {label:?} missing: {:?}", s.ui_stats().label_texts));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") { return Ok(()); }
+                    let (w, h, rgba) = s.render_frame(780, 1688).ok_or("gate-avmediaextensionproperties render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok { return Err(format!("swatch want {want} got {px:?}")); }
+                    Ok(())
+                };
+                expect(s, "AVMediaExtensionProperties Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Run") { return Err("tap Run not delivered".into()); }
+                expect(s, "Run Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Edges") { return Err("tap Edges not delivered".into()); }
+                expect(s, "Edges Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
     println!("=== APP GATE ===");
     let mut failed = Vec::new();
     let (mut hard_total, mut hard_pass, mut wide_total, mut wide_pass) = (0, 0, 0, 0);

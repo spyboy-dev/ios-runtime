@@ -2544,6 +2544,302 @@ impl AVContentKeySpecifier {
 }
 
 
+/// `AVContinuityDevice`: connection identifier handle, connected flag and video devices handle held real as set. No continuity device is connected.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVContinuityDevice {
+    connection_id: u64,
+    is_connected: bool,
+    video_devices: u64,
+}
+
+impl AVContinuityDevice {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_connection_id(&mut self, value: u64) { self.connection_id = value; }
+    pub fn connection_id(&self) -> u64 { self.connection_id }
+    pub fn set_is_connected(&mut self, value: bool) { self.is_connected = value; }
+    pub fn is_connected(&self) -> bool { self.is_connected }
+    pub fn set_video_devices(&mut self, value: u64) { self.video_devices = value; }
+    pub fn video_devices(&self) -> u64 { self.video_devices }
+    pub fn description(&self) -> String {
+        format!("<AVContinuityDevice: connectionID={} isConnected={} videoDevices={}>", self.connection_id, self.is_connected, self.video_devices)
+    }
+}
+
+
+/// `AVCoordinatedPlaybackParticipant`: identifier handle, ready to play flag and suspension reasons handle held real as set. No coordinated playback participant is joined.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCoordinatedPlaybackParticipant {
+    identifier: u64,
+    ready_to_play: bool,
+    suspension_reasons: u64,
+}
+
+impl AVCoordinatedPlaybackParticipant {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_ready_to_play(&mut self, value: bool) { self.ready_to_play = value; }
+    pub fn ready_to_play(&self) -> bool { self.ready_to_play }
+    pub fn set_suspension_reasons(&mut self, value: u64) { self.suspension_reasons = value; }
+    pub fn suspension_reasons(&self) -> u64 { self.suspension_reasons }
+    pub fn description(&self) -> String {
+        format!("<AVCoordinatedPlaybackParticipant: identifier={} readyToPlay={} suspensionReasons={}>", self.identifier, self.ready_to_play, self.suspension_reasons)
+    }
+}
+
+
+/// `AVCoordinatedPlaybackSuspension`: begin date handle, ended flag and reason handle held real as set. No coordinated playback suspension is active.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCoordinatedPlaybackSuspension {
+    begin_date: u64,
+    ended: bool,
+    reason: u64,
+}
+
+impl AVCoordinatedPlaybackSuspension {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_begin_date(&mut self, value: u64) { self.begin_date = value; }
+    pub fn begin_date(&self) -> u64 { self.begin_date }
+    pub fn set_ended(&mut self, value: bool) { self.ended = value; }
+    pub fn ended(&self) -> bool { self.ended }
+    pub fn set_reason(&mut self, value: u64) { self.reason = value; }
+    pub fn reason(&self) -> u64 { self.reason }
+    pub fn description(&self) -> String {
+        format!("<AVCoordinatedPlaybackSuspension: beginDate={} ended={} reason={}>", self.begin_date, self.ended, self.reason)
+    }
+}
+
+
+/// `AVCustomMediaSelectionScheme`: available languages handle, offer language selection flag and selectors handle held real as set. No custom media selection scheme is applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCustomMediaSelectionScheme {
+    available_languages: u64,
+    should_offer_language_selection: bool,
+    selectors: u64,
+}
+
+impl AVCustomMediaSelectionScheme {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_available_languages(&mut self, value: u64) { self.available_languages = value; }
+    pub fn available_languages(&self) -> u64 { self.available_languages }
+    pub fn set_should_offer_language_selection(&mut self, value: bool) { self.should_offer_language_selection = value; }
+    pub fn should_offer_language_selection(&self) -> bool { self.should_offer_language_selection }
+    pub fn set_selectors(&mut self, value: u64) { self.selectors = value; }
+    pub fn selectors(&self) -> u64 { self.selectors }
+    pub fn description(&self) -> String {
+        format!("<AVCustomMediaSelectionScheme: availableLanguages={} shouldOfferLanguageSelection={} selectors={}>", self.available_languages, self.should_offer_language_selection, self.selectors)
+    }
+}
+
+
+/// `AVDelegatingPlaybackCoordinatorPlaybackControlCommand`: expected current item identifier handle and originator handle held real as set. No delegating playback control command is issued.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVDelegatingPlaybackCoordinatorPlaybackControlCommand {
+    expected_current_item_identifier: u64,
+    originator: u64,
+}
+
+impl AVDelegatingPlaybackCoordinatorPlaybackControlCommand {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_expected_current_item_identifier(&mut self, value: u64) { self.expected_current_item_identifier = value; }
+    pub fn expected_current_item_identifier(&self) -> u64 { self.expected_current_item_identifier }
+    pub fn set_originator(&mut self, value: u64) { self.originator = value; }
+    pub fn originator(&self) -> u64 { self.originator }
+    pub fn description(&self) -> String {
+        format!("<AVDelegatingPlaybackCoordinatorPlaybackControlCommand: expectedCurrentItemIdentifier={} originator={}>", self.expected_current_item_identifier, self.originator)
+    }
+}
+
+
+/// `AVDepthData`: available depth data types handle, depth data filtered flag and camera calibration data handle held real as set. No depth data is captured.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVDepthData {
+    available_depth_data_types: u64,
+    depth_data_filtered: bool,
+    camera_calibration_data: u64,
+}
+
+impl AVDepthData {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_available_depth_data_types(&mut self, value: u64) { self.available_depth_data_types = value; }
+    pub fn available_depth_data_types(&self) -> u64 { self.available_depth_data_types }
+    pub fn set_depth_data_filtered(&mut self, value: bool) { self.depth_data_filtered = value; }
+    pub fn is_depth_data_filtered(&self) -> bool { self.depth_data_filtered }
+    pub fn set_camera_calibration_data(&mut self, value: u64) { self.camera_calibration_data = value; }
+    pub fn camera_calibration_data(&self) -> u64 { self.camera_calibration_data }
+    pub fn description(&self) -> String {
+        format!("<AVDepthData: availableDepthDataTypes={} depthDataFiltered={} cameraCalibrationData={}>", self.available_depth_data_types, self.depth_data_filtered, self.camera_calibration_data)
+    }
+}
+
+/// `AVDisplayCriteria`: refresh rate and format description handle held real as set. No display mode is switched.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVDisplayCriteria {
+    refresh_rate: f64,
+    format_description: u64,
+}
+
+impl AVDisplayCriteria {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_refresh_rate(&mut self, value: f64) { self.refresh_rate = value; }
+    pub fn refresh_rate(&self) -> f64 { self.refresh_rate }
+    pub fn set_format_description(&mut self, value: u64) { self.format_description = value; }
+    pub fn format_description(&self) -> u64 { self.format_description }
+    pub fn description(&self) -> String {
+        format!("<AVDisplayCriteria: refreshRate={} formatDescription={}>", self.refresh_rate, self.format_description)
+    }
+}
+
+
+/// `AVExternalStorageDevice`: display name handle, connected flag and uuid handle held real as set. No external storage device is accessed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVExternalStorageDevice {
+    display_name: u64,
+    connected: bool,
+    uuid: u64,
+}
+
+impl AVExternalStorageDevice {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_display_name(&mut self, value: u64) { self.display_name = value; }
+    pub fn display_name(&self) -> u64 { self.display_name }
+    pub fn set_connected(&mut self, value: bool) { self.connected = value; }
+    pub fn is_connected(&self) -> bool { self.connected }
+    pub fn set_uuid(&mut self, value: u64) { self.uuid = value; }
+    pub fn uuid(&self) -> u64 { self.uuid }
+    pub fn description(&self) -> String {
+        format!("<AVExternalStorageDevice: displayName={} connected={} uuid={}>", self.display_name, self.connected, self.uuid)
+    }
+}
+
+
+/// `AVExternalStorageDeviceDiscoverySession`: external storage devices handle, supported flag and shared handle held real as set. No external storage device discovery is run.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVExternalStorageDeviceDiscoverySession {
+    external_storage_devices: u64,
+    supported: bool,
+    shared: u64,
+}
+
+impl AVExternalStorageDeviceDiscoverySession {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_external_storage_devices(&mut self, value: u64) { self.external_storage_devices = value; }
+    pub fn external_storage_devices(&self) -> u64 { self.external_storage_devices }
+    pub fn set_supported(&mut self, value: bool) { self.supported = value; }
+    pub fn is_supported(&self) -> bool { self.supported }
+    pub fn set_shared(&mut self, value: u64) { self.shared = value; }
+    pub fn shared(&self) -> u64 { self.shared }
+    pub fn description(&self) -> String {
+        format!("<AVExternalStorageDeviceDiscoverySession: externalStorageDevices={} supported={} shared={}>", self.external_storage_devices, self.supported, self.shared)
+    }
+}
+
+
+/// `AVExternalSyncDevice`: uuid handle, vendor id and status held real as set. No external sync device is accessed and no clock is synchronized.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVExternalSyncDevice {
+    uuid: u64,
+    vendor_id: i64,
+    status: i64,
+}
+
+impl AVExternalSyncDevice {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_uuid(&mut self, value: u64) { self.uuid = value; }
+    pub fn uuid(&self) -> u64 { self.uuid }
+    pub fn set_vendor_id(&mut self, value: i64) { self.vendor_id = value; }
+    pub fn vendor_id(&self) -> i64 { self.vendor_id }
+    pub fn set_status(&mut self, value: i64) { self.status = value; }
+    pub fn status(&self) -> i64 { self.status }
+    pub fn description(&self) -> String {
+        format!("<AVExternalSyncDevice: uuid={} vendorID={} status={}>", self.uuid, self.vendor_id, self.status)
+    }
+}
+
+
+/// `AVFragmentedAssetMinder`: assets handle and minding interval held real as set. No fragmented asset is minded and no asset is loaded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVFragmentedAssetMinder {
+    assets: u64,
+    minding_interval: f64,
+}
+
+impl AVFragmentedAssetMinder {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_assets(&mut self, value: u64) { self.assets = value; }
+    pub fn assets(&self) -> u64 { self.assets }
+    pub fn set_minding_interval(&mut self, value: f64) { self.minding_interval = value; }
+    pub fn minding_interval(&self) -> f64 { self.minding_interval }
+    pub fn description(&self) -> String {
+        format!("<AVFragmentedAssetMinder: assets={} mindingInterval={}>", self.assets, self.minding_interval)
+    }
+}
+
+
+/// `AVFrameRateRange`: minimum frame rate and maximum frame rate held real as set. No frame rate is applied to any capture device.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVFrameRateRange {
+    min_frame_rate: f64,
+    max_frame_rate: f64,
+}
+
+impl AVFrameRateRange {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_min_frame_rate(&mut self, value: f64) { self.min_frame_rate = value; }
+    pub fn min_frame_rate(&self) -> f64 { self.min_frame_rate }
+    pub fn set_max_frame_rate(&mut self, value: f64) { self.max_frame_rate = value; }
+    pub fn max_frame_rate(&self) -> f64 { self.max_frame_rate }
+    pub fn description(&self) -> String {
+        format!("<AVFrameRateRange: minFrameRate={} maxFrameRate={}>", self.min_frame_rate, self.max_frame_rate)
+    }
+}
+
+/// `AVMediaDataStorage`: url handle and options handle held real as set. No media data is stored and no file is opened.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMediaDataStorage {
+    url: u64,
+    options: u64,
+}
+
+impl AVMediaDataStorage {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_url(&mut self, value: u64) { self.url = value; }
+    pub fn url(&self) -> u64 { self.url }
+    pub fn set_options(&mut self, value: u64) { self.options = value; }
+    pub fn options(&self) -> u64 { self.options }
+    pub fn description(&self) -> String {
+        format!("<AVMediaDataStorage: url={} options={}>", self.url, self.options)
+    }
+}
+
+
+/// `AVMediaExtensionProperties`: containing bundle name, containing bundle url, extension identifier, extension name and extension url handles held real as set. No media extension is loaded and no bundle is read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMediaExtensionProperties {
+    containing_bundle_name: u64,
+    containing_bundle_url: u64,
+    extension_identifier: u64,
+    extension_name: u64,
+    extension_url: u64,
+}
+
+impl AVMediaExtensionProperties {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_containing_bundle_name(&mut self, value: u64) { self.containing_bundle_name = value; }
+    pub fn containing_bundle_name(&self) -> u64 { self.containing_bundle_name }
+    pub fn set_containing_bundle_url(&mut self, value: u64) { self.containing_bundle_url = value; }
+    pub fn containing_bundle_url(&self) -> u64 { self.containing_bundle_url }
+    pub fn set_extension_identifier(&mut self, value: u64) { self.extension_identifier = value; }
+    pub fn extension_identifier(&self) -> u64 { self.extension_identifier }
+    pub fn set_extension_name(&mut self, value: u64) { self.extension_name = value; }
+    pub fn extension_name(&self) -> u64 { self.extension_name }
+    pub fn set_extension_url(&mut self, value: u64) { self.extension_url = value; }
+    pub fn extension_url(&self) -> u64 { self.extension_url }
+    pub fn description(&self) -> String {
+        format!("<AVMediaExtensionProperties: containingBundleName={} containingBundleURL={} extensionIdentifier={} extensionName={} extensionURL={}>", self.containing_bundle_name, self.containing_bundle_url, self.extension_identifier, self.extension_name, self.extension_url)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -5036,5 +5332,249 @@ mod integration {
         other.set_persistent(false);
         assert!(!other.persistent());
         assert!(other.description().contains("AVContentKeySpecifier"));
+    }
+    #[test]
+    fn continuity_device_and_coordinated_playback_participant_hold_real_values() {
+        let mut subject = AVContinuityDevice::new();
+        assert_eq!(subject.connection_id(), 0);
+        assert!(!subject.is_connected());
+        assert_eq!(subject.video_devices(), 0);
+        subject.set_connection_id(11);
+        assert_eq!(subject.connection_id(), 11);
+        subject.set_is_connected(true);
+        assert!(subject.is_connected());
+        subject.set_video_devices(21);
+        assert_eq!(subject.video_devices(), 21);
+        subject.set_connection_id(0);
+        assert_eq!(subject.connection_id(), 0);
+        subject.set_is_connected(false);
+        assert!(!subject.is_connected());
+        subject.set_video_devices(0);
+        assert_eq!(subject.video_devices(), 0);
+        assert!(subject.description().contains("AVContinuityDevice"));
+        let mut other = AVCoordinatedPlaybackParticipant::new();
+        assert_eq!(other.identifier(), 0);
+        assert!(!other.ready_to_play());
+        assert_eq!(other.suspension_reasons(), 0);
+        other.set_identifier(31);
+        assert_eq!(other.identifier(), 31);
+        other.set_ready_to_play(true);
+        assert!(other.ready_to_play());
+        other.set_suspension_reasons(41);
+        assert_eq!(other.suspension_reasons(), 41);
+        other.set_identifier(0);
+        assert_eq!(other.identifier(), 0);
+        other.set_ready_to_play(false);
+        assert!(!other.ready_to_play());
+        other.set_suspension_reasons(0);
+        assert_eq!(other.suspension_reasons(), 0);
+        assert!(other.description().contains("AVCoordinatedPlaybackParticipant"));
+    }
+    #[test]
+    fn coordinated_playback_suspension_and_custom_media_selection_scheme_hold_real_values() {
+        let mut subject = AVCoordinatedPlaybackSuspension::new();
+        assert_eq!(subject.begin_date(), 0);
+        assert!(!subject.ended());
+        assert_eq!(subject.reason(), 0);
+        subject.set_begin_date(11);
+        assert_eq!(subject.begin_date(), 11);
+        subject.set_ended(true);
+        assert!(subject.ended());
+        subject.set_reason(21);
+        assert_eq!(subject.reason(), 21);
+        subject.set_begin_date(0);
+        assert_eq!(subject.begin_date(), 0);
+        subject.set_ended(false);
+        assert!(!subject.ended());
+        subject.set_reason(0);
+        assert_eq!(subject.reason(), 0);
+        assert!(subject.description().contains("AVCoordinatedPlaybackSuspension"));
+        let mut other = AVCustomMediaSelectionScheme::new();
+        assert_eq!(other.available_languages(), 0);
+        assert!(!other.should_offer_language_selection());
+        assert_eq!(other.selectors(), 0);
+        other.set_available_languages(31);
+        assert_eq!(other.available_languages(), 31);
+        other.set_should_offer_language_selection(true);
+        assert!(other.should_offer_language_selection());
+        other.set_selectors(41);
+        assert_eq!(other.selectors(), 41);
+        other.set_available_languages(0);
+        assert_eq!(other.available_languages(), 0);
+        other.set_should_offer_language_selection(false);
+        assert!(!other.should_offer_language_selection());
+        other.set_selectors(0);
+        assert_eq!(other.selectors(), 0);
+        assert!(other.description().contains("AVCustomMediaSelectionScheme"));
+    }
+    #[test]
+    fn delegating_playback_coordinator_playback_control_command_and_depth_data_hold_real_values() {
+        let mut subject = AVDelegatingPlaybackCoordinatorPlaybackControlCommand::new();
+        assert_eq!(subject.expected_current_item_identifier(), 0);
+        assert_eq!(subject.originator(), 0);
+        subject.set_expected_current_item_identifier(11);
+        assert_eq!(subject.expected_current_item_identifier(), 11);
+        subject.set_originator(21);
+        assert_eq!(subject.originator(), 21);
+        subject.set_expected_current_item_identifier(0);
+        assert_eq!(subject.expected_current_item_identifier(), 0);
+        subject.set_originator(0);
+        assert_eq!(subject.originator(), 0);
+        assert!(subject.description().contains("AVDelegatingPlaybackCoordinatorPlaybackControlCommand"));
+        let mut other = AVDepthData::new();
+        assert_eq!(other.available_depth_data_types(), 0);
+        assert!(!other.is_depth_data_filtered());
+        assert_eq!(other.camera_calibration_data(), 0);
+        other.set_available_depth_data_types(31);
+        assert_eq!(other.available_depth_data_types(), 31);
+        other.set_depth_data_filtered(true);
+        assert!(other.is_depth_data_filtered());
+        other.set_camera_calibration_data(41);
+        assert_eq!(other.camera_calibration_data(), 41);
+        other.set_available_depth_data_types(0);
+        assert_eq!(other.available_depth_data_types(), 0);
+        other.set_depth_data_filtered(false);
+        assert!(!other.is_depth_data_filtered());
+        other.set_camera_calibration_data(0);
+        assert_eq!(other.camera_calibration_data(), 0);
+        assert!(other.description().contains("AVDepthData"));
+    }
+    #[test]
+    fn display_criteria_and_external_storage_device_hold_real_values() {
+        let mut subject = AVDisplayCriteria::new();
+        assert_eq!(subject.refresh_rate(), 0.0);
+        assert_eq!(subject.format_description(), 0);
+        subject.set_refresh_rate(59.94);
+        assert_eq!(subject.refresh_rate(), 59.94);
+        subject.set_format_description(21);
+        assert_eq!(subject.format_description(), 21);
+        subject.set_refresh_rate(0.0);
+        assert_eq!(subject.refresh_rate(), 0.0);
+        subject.set_format_description(0);
+        assert_eq!(subject.format_description(), 0);
+        assert!(subject.description().contains("AVDisplayCriteria"));
+        let mut other = AVExternalStorageDevice::new();
+        assert_eq!(other.display_name(), 0);
+        assert!(!other.is_connected());
+        assert_eq!(other.uuid(), 0);
+        other.set_display_name(31);
+        assert_eq!(other.display_name(), 31);
+        other.set_connected(true);
+        assert!(other.is_connected());
+        other.set_uuid(41);
+        assert_eq!(other.uuid(), 41);
+        other.set_display_name(0);
+        assert_eq!(other.display_name(), 0);
+        other.set_connected(false);
+        assert!(!other.is_connected());
+        other.set_uuid(0);
+        assert_eq!(other.uuid(), 0);
+        assert!(other.description().contains("AVExternalStorageDevice"));
+    }
+    #[test]
+    fn external_storage_device_discovery_session_and_external_sync_device_hold_real_values() {
+        let mut subject = AVExternalStorageDeviceDiscoverySession::new();
+        assert_eq!(subject.external_storage_devices(), 0);
+        assert!(!subject.is_supported());
+        assert_eq!(subject.shared(), 0);
+        subject.set_external_storage_devices(11);
+        assert_eq!(subject.external_storage_devices(), 11);
+        subject.set_supported(true);
+        assert!(subject.is_supported());
+        subject.set_shared(21);
+        assert_eq!(subject.shared(), 21);
+        subject.set_external_storage_devices(0);
+        assert_eq!(subject.external_storage_devices(), 0);
+        subject.set_supported(false);
+        assert!(!subject.is_supported());
+        subject.set_shared(0);
+        assert_eq!(subject.shared(), 0);
+        assert!(subject.description().contains("AVExternalStorageDeviceDiscoverySession"));
+        let mut other = AVExternalSyncDevice::new();
+        assert_eq!(other.uuid(), 0);
+        assert_eq!(other.vendor_id(), 0);
+        assert_eq!(other.status(), 0);
+        other.set_uuid(31);
+        assert_eq!(other.uuid(), 31);
+        other.set_vendor_id(41);
+        assert_eq!(other.vendor_id(), 41);
+        other.set_status(2);
+        assert_eq!(other.status(), 2);
+        other.set_uuid(0);
+        assert_eq!(other.uuid(), 0);
+        other.set_vendor_id(0);
+        assert_eq!(other.vendor_id(), 0);
+        other.set_status(0);
+        assert_eq!(other.status(), 0);
+        assert!(other.description().contains("AVExternalSyncDevice"));
+    }
+    #[test]
+    fn fragmented_asset_minder_and_frame_rate_range_hold_real_values() {
+        let mut subject = AVFragmentedAssetMinder::new();
+        assert_eq!(subject.assets(), 0);
+        assert_eq!(subject.minding_interval(), 0.0);
+        subject.set_assets(11);
+        assert_eq!(subject.assets(), 11);
+        subject.set_minding_interval(2.5);
+        assert_eq!(subject.minding_interval(), 2.5);
+        subject.set_assets(0);
+        assert_eq!(subject.assets(), 0);
+        subject.set_minding_interval(0.0);
+        assert_eq!(subject.minding_interval(), 0.0);
+        assert!(subject.description().contains("AVFragmentedAssetMinder"));
+        let mut other = AVFrameRateRange::new();
+        assert_eq!(other.min_frame_rate(), 0.0);
+        assert_eq!(other.max_frame_rate(), 0.0);
+        other.set_min_frame_rate(24.0);
+        assert_eq!(other.min_frame_rate(), 24.0);
+        other.set_max_frame_rate(60.0);
+        assert_eq!(other.max_frame_rate(), 60.0);
+        other.set_min_frame_rate(0.0);
+        assert_eq!(other.min_frame_rate(), 0.0);
+        other.set_max_frame_rate(0.0);
+        assert_eq!(other.max_frame_rate(), 0.0);
+        assert!(other.description().contains("AVFrameRateRange"));
+    }
+    #[test]
+    fn media_data_storage_and_media_extension_properties_hold_real_values() {
+        let mut subject = AVMediaDataStorage::new();
+        assert_eq!(subject.url(), 0);
+        assert_eq!(subject.options(), 0);
+        subject.set_url(11);
+        assert_eq!(subject.url(), 11);
+        subject.set_options(22);
+        assert_eq!(subject.options(), 22);
+        subject.set_url(0);
+        assert_eq!(subject.url(), 0);
+        subject.set_options(0);
+        assert_eq!(subject.options(), 0);
+        assert!(subject.description().contains("AVMediaDataStorage"));
+        let mut other = AVMediaExtensionProperties::new();
+        assert_eq!(other.containing_bundle_name(), 0);
+        assert_eq!(other.containing_bundle_url(), 0);
+        assert_eq!(other.extension_identifier(), 0);
+        assert_eq!(other.extension_name(), 0);
+        assert_eq!(other.extension_url(), 0);
+        other.set_containing_bundle_name(11);
+        assert_eq!(other.containing_bundle_name(), 11);
+        other.set_containing_bundle_url(22);
+        assert_eq!(other.containing_bundle_url(), 22);
+        other.set_extension_identifier(33);
+        assert_eq!(other.extension_identifier(), 33);
+        other.set_extension_name(44);
+        assert_eq!(other.extension_name(), 44);
+        other.set_extension_url(55);
+        assert_eq!(other.extension_url(), 55);
+        other.set_containing_bundle_name(0);
+        assert_eq!(other.containing_bundle_name(), 0);
+        other.set_containing_bundle_url(0);
+        assert_eq!(other.containing_bundle_url(), 0);
+        other.set_extension_identifier(0);
+        assert_eq!(other.extension_identifier(), 0);
+        other.set_extension_name(0);
+        assert_eq!(other.extension_name(), 0);
+        other.set_extension_url(0);
+        assert_eq!(other.extension_url(), 0);
+        assert!(other.description().contains("AVMediaExtensionProperties"));
     }
 }
