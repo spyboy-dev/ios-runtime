@@ -870,3 +870,47 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAssetReaderOutputMetadataAdaptor: assetReaderTrackOutput=%p timedMetadataGroupCount=%ld>", _assetReaderTrackOutput, (long)_timedMetadataGroupCount];
 }
 @end
+
+@implementation AVAssetResourceLoader
+// delegate and delegate queue handles and preloads-eligible-content-keys and sends-client-data flags held real as set. No resource is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _delegate = nil; _delegateQueue = nil; _preloadsEligibleContentKeys = NO; _sendsCommonMediaClientDataAsHTTPHeaders = NO; }
+    return self;
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (id)delegateQueue { return _delegateQueue; }
+- (void)setDelegateQueue:(id)value { _delegateQueue = value; }
+- (BOOL)preloadsEligibleContentKeys { return _preloadsEligibleContentKeys; }
+- (void)setPreloadsEligibleContentKeys:(BOOL)value { _preloadsEligibleContentKeys = value; }
+- (BOOL)sendsCommonMediaClientDataAsHTTPHeaders { return _sendsCommonMediaClientDataAsHTTPHeaders; }
+- (void)setSendsCommonMediaClientDataAsHTTPHeaders:(BOOL)value { _sendsCommonMediaClientDataAsHTTPHeaders = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetResourceLoader: delegate=%p delegateQueue=%p preloadsEligibleContentKeys=%d sendsCommonMediaClientDataAsHTTPHeaders=%d>", _delegate, _delegateQueue, (int)_preloadsEligibleContentKeys, (int)_sendsCommonMediaClientDataAsHTTPHeaders];
+}
+@end
+
+@implementation AVAssetResourceLoadingContentInformationRequest
+// content type, allowed content types and renewal date handles, content length and byte-range and entire-length flags held real as set. No resource is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _contentType = nil; _allowedContentTypes = nil; _renewalDate = nil; _contentLength = 0; _byteRangeAccessSupported = NO; _entireLengthAvailableOnDemand = NO; }
+    return self;
+}
+- (id)contentType { return _contentType; }
+- (void)setContentType:(id)value { _contentType = value; }
+- (id)allowedContentTypes { return _allowedContentTypes; }
+- (void)setAllowedContentTypes:(id)value { _allowedContentTypes = value; }
+- (id)renewalDate { return _renewalDate; }
+- (void)setRenewalDate:(id)value { _renewalDate = value; }
+- (NSInteger)contentLength { return _contentLength; }
+- (void)setContentLength:(NSInteger)value { _contentLength = value; }
+- (BOOL)byteRangeAccessSupported { return _byteRangeAccessSupported; }
+- (void)setByteRangeAccessSupported:(BOOL)value { _byteRangeAccessSupported = value; }
+- (BOOL)entireLengthAvailableOnDemand { return _entireLengthAvailableOnDemand; }
+- (void)setEntireLengthAvailableOnDemand:(BOOL)value { _entireLengthAvailableOnDemand = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetResourceLoadingContentInformationRequest: contentType=%p allowedContentTypes=%p renewalDate=%p contentLength=%ld byteRangeAccessSupported=%d entireLengthAvailableOnDemand=%d>", _contentType, _allowedContentTypes, _renewalDate, (long)_contentLength, (int)_byteRangeAccessSupported, (int)_entireLengthAvailableOnDemand];
+}
+@end

@@ -905,6 +905,60 @@ impl AVAssetReaderOutputMetadataAdaptor {
     }
 }
 
+/// `AVAssetResourceLoader`: delegate and delegate queue handles and preloads-eligible-content-keys and sends-client-data flags held real as set. No resource is loaded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetResourceLoader {
+    delegate: u64,
+    delegate_queue: u64,
+    preloads_eligible_content_keys: bool,
+    sends_common_media_client_data_as_http_headers: bool,
+}
+
+impl AVAssetResourceLoader {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn set_delegate_queue(&mut self, value: u64) { self.delegate_queue = value; }
+    pub fn delegate_queue(&self) -> u64 { self.delegate_queue }
+    pub fn set_preloads_eligible_content_keys(&mut self, value: bool) { self.preloads_eligible_content_keys = value; }
+    pub fn preloads_eligible_content_keys(&self) -> bool { self.preloads_eligible_content_keys }
+    pub fn set_sends_common_media_client_data_as_http_headers(&mut self, value: bool) { self.sends_common_media_client_data_as_http_headers = value; }
+    pub fn sends_common_media_client_data_as_http_headers(&self) -> bool { self.sends_common_media_client_data_as_http_headers }
+    pub fn description(&self) -> String {
+        format!("<AVAssetResourceLoader: delegate={} delegateQueue={} preloadsEligibleContentKeys={} sendsCommonMediaClientDataAsHTTPHeaders={}>", self.delegate, self.delegate_queue, self.preloads_eligible_content_keys, self.sends_common_media_client_data_as_http_headers)
+    }
+}
+
+/// `AVAssetResourceLoadingContentInformationRequest`: content type, allowed content types and renewal date handles, content length and byte-range and entire-length flags held real as set. No resource is loaded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetResourceLoadingContentInformationRequest {
+    content_type: u64,
+    allowed_content_types: u64,
+    renewal_date: u64,
+    content_length: i64,
+    byte_range_access_supported: bool,
+    entire_length_available_on_demand: bool,
+}
+
+impl AVAssetResourceLoadingContentInformationRequest {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_content_type(&mut self, value: u64) { self.content_type = value; }
+    pub fn content_type(&self) -> u64 { self.content_type }
+    pub fn set_allowed_content_types(&mut self, value: u64) { self.allowed_content_types = value; }
+    pub fn allowed_content_types(&self) -> u64 { self.allowed_content_types }
+    pub fn set_renewal_date(&mut self, value: u64) { self.renewal_date = value; }
+    pub fn renewal_date(&self) -> u64 { self.renewal_date }
+    pub fn set_content_length(&mut self, value: i64) { self.content_length = value; }
+    pub fn content_length(&self) -> i64 { self.content_length }
+    pub fn set_byte_range_access_supported(&mut self, value: bool) { self.byte_range_access_supported = value; }
+    pub fn byte_range_access_supported(&self) -> bool { self.byte_range_access_supported }
+    pub fn set_entire_length_available_on_demand(&mut self, value: bool) { self.entire_length_available_on_demand = value; }
+    pub fn entire_length_available_on_demand(&self) -> bool { self.entire_length_available_on_demand }
+    pub fn description(&self) -> String {
+        format!("<AVAssetResourceLoadingContentInformationRequest: contentType={} allowedContentTypes={} renewalDate={} contentLength={} byteRangeAccessSupported={} entireLengthAvailableOnDemand={}>", self.content_type, self.allowed_content_types, self.renewal_date, self.content_length, self.byte_range_access_supported, self.entire_length_available_on_demand)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -1871,5 +1925,63 @@ mod integration {
         other.set_timed_metadata_group_count(0);
         assert_eq!(other.timed_metadata_group_count(), 0);
         assert!(other.description().contains("AVAssetReaderOutputMetadataAdaptor"));
+    }
+
+    #[test]
+    fn asset_resource_loader_and_asset_resource_loading_content_information_request_hold_real_values() {
+        let mut subject = AVAssetResourceLoader::new();
+        assert_eq!(subject.delegate(), 0);
+        assert_eq!(subject.delegate_queue(), 0);
+        assert!(!subject.preloads_eligible_content_keys());
+        assert!(!subject.sends_common_media_client_data_as_http_headers());
+        subject.set_delegate(11);
+        assert_eq!(subject.delegate(), 11);
+        subject.set_delegate_queue(21);
+        assert_eq!(subject.delegate_queue(), 21);
+        subject.set_preloads_eligible_content_keys(true);
+        assert!(subject.preloads_eligible_content_keys());
+        subject.set_sends_common_media_client_data_as_http_headers(true);
+        assert!(subject.sends_common_media_client_data_as_http_headers());
+        subject.set_delegate(0);
+        assert_eq!(subject.delegate(), 0);
+        subject.set_delegate_queue(0);
+        assert_eq!(subject.delegate_queue(), 0);
+        subject.set_preloads_eligible_content_keys(false);
+        assert!(!subject.preloads_eligible_content_keys());
+        subject.set_sends_common_media_client_data_as_http_headers(false);
+        assert!(!subject.sends_common_media_client_data_as_http_headers());
+        assert!(subject.description().contains("AVAssetResourceLoader"));
+        let mut other = AVAssetResourceLoadingContentInformationRequest::new();
+        assert_eq!(other.content_type(), 0);
+        assert_eq!(other.allowed_content_types(), 0);
+        assert_eq!(other.renewal_date(), 0);
+        assert_eq!(other.content_length(), 0);
+        assert!(!other.byte_range_access_supported());
+        assert!(!other.entire_length_available_on_demand());
+        other.set_content_type(11);
+        assert_eq!(other.content_type(), 11);
+        other.set_allowed_content_types(21);
+        assert_eq!(other.allowed_content_types(), 21);
+        other.set_renewal_date(31);
+        assert_eq!(other.renewal_date(), 31);
+        other.set_content_length(5);
+        assert_eq!(other.content_length(), 5);
+        other.set_byte_range_access_supported(true);
+        assert!(other.byte_range_access_supported());
+        other.set_entire_length_available_on_demand(true);
+        assert!(other.entire_length_available_on_demand());
+        other.set_content_type(0);
+        assert_eq!(other.content_type(), 0);
+        other.set_allowed_content_types(0);
+        assert_eq!(other.allowed_content_types(), 0);
+        other.set_renewal_date(0);
+        assert_eq!(other.renewal_date(), 0);
+        other.set_content_length(0);
+        assert_eq!(other.content_length(), 0);
+        other.set_byte_range_access_supported(false);
+        assert!(!other.byte_range_access_supported());
+        other.set_entire_length_available_on_demand(false);
+        assert!(!other.entire_length_available_on_demand());
+        assert!(other.description().contains("AVAssetResourceLoadingContentInformationRequest"));
     }
 }

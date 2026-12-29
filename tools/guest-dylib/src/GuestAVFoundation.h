@@ -441,4 +441,48 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVAssetResourceLoader : NSObject {
+@public
+    id _delegate;
+    id _delegateQueue;
+    BOOL _preloadsEligibleContentKeys;
+    BOOL _sendsCommonMediaClientDataAsHTTPHeaders;
+}
+- (id)init;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (id)delegateQueue;
+- (void)setDelegateQueue:(id)value;
+- (BOOL)preloadsEligibleContentKeys;
+- (void)setPreloadsEligibleContentKeys:(BOOL)value;
+- (BOOL)sendsCommonMediaClientDataAsHTTPHeaders;
+- (void)setSendsCommonMediaClientDataAsHTTPHeaders:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetResourceLoadingContentInformationRequest : NSObject {
+@public
+    id _contentType;
+    id _allowedContentTypes;
+    id _renewalDate;
+    NSInteger _contentLength;
+    BOOL _byteRangeAccessSupported;
+    BOOL _entireLengthAvailableOnDemand;
+}
+- (id)init;
+- (id)contentType;
+- (void)setContentType:(id)value;
+- (id)allowedContentTypes;
+- (void)setAllowedContentTypes:(id)value;
+- (id)renewalDate;
+- (void)setRenewalDate:(id)value;
+- (NSInteger)contentLength;
+- (void)setContentLength:(NSInteger)value;
+- (BOOL)byteRangeAccessSupported;
+- (void)setByteRangeAccessSupported:(BOOL)value;
+- (BOOL)entireLengthAvailableOnDemand;
+- (void)setEntireLengthAvailableOnDemand:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif
