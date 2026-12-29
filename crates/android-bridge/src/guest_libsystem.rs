@@ -57035,6 +57035,152 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+        f::PROTOCOL_GET_PROPERTY => {
+            // protocol_getProperty(proto,
+            // name, isRequired, isInstance):
+            // own properties added through
+            // protocol_addProperty first,
+            // then adopted protocols. The
+            // objc_property_t {name,
+            // attributes} handle is
+            // arena-backed like
+            // copyPropertyList's. No match
+            // (unknown protocol, empty or
+            // absent name, wrong
+            // required/instance) is NULL,
+            // never an invented property.
+            let name = read_cstr_lossy(core, x[1]);
+            let found = if name.is_empty() {
+                None
+            } else {
+                core.protocol_property_of(
+                    x[0], &name,
+                    x[2] != 0, x[3] != 0)
+            };
+            match found {
+                Some((name, attrs)) => {
+                    let namep = core
+                        .data_alloc(name.len() + 1, 1);
+                    put_bytes(core, namep,
+                        name.as_bytes());
+                    put_bytes(
+                        core,
+                        namep + name.len() as u64,
+                        &[0]);
+                    let attrp = core
+                        .data_alloc(attrs.len() + 1, 1);
+                    put_bytes(core, attrp,
+                        attrs.as_bytes());
+                    put_bytes(
+                        core,
+                        attrp + attrs.len() as u64,
+                        &[0]);
+                    let prop = core.data_alloc(16, 8);
+                    core.write_u64(prop, namep);
+                    core.write_u64(prop + 8, attrp);
+                    ret(gate, prop);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::PROTOCOL_IS_EQUAL => {
+            // protocol_isEqual(proto, other):
+            // identical addresses (both NULL
+            // included, as objc4) or known
+            // protocols sharing a name.
+            let eq = core.protocol_is_equal(x[0], x[1]);
+            ret(gate, u64::from(eq));
+        }
+        f::PSELECT => {
+            // pselect(nfds, readfds,
+            // writefds, errorfds, timeout,
+            // sigmask): readiness snapshot
+            // with select's fd semantics; no
+            // blocking wait and no signal
+            // mask is installed (stated
+            // limit, same as select here).
+            // Negative nfds or an invalid
+            // timespec (negative sec, nsec
+            // outside 0..1e9) is -1/EINVAL
+            // with the sets untouched.
+            let nfds_raw = x[0] as i32;
+            let timeout_bad = if x[4] == 0 {
+                false
+            } else {
+                let sec = core.read_u64(x[4])
+                    .unwrap_or(0) as i64;
+                let nsec = core.read_u64(x[4] + 8)
+                    .unwrap_or(0) as i64;
+                sec < 0 || !(0..1_000_000_000)
+                    .contains(&nsec)
+            };
+            if nfds_raw < 0 || timeout_bad {
+                let mut state = cell.borrow_mut();
+                fail(core, &mut state, gate, EINVAL);
+            } else {
+                let mut state = cell.borrow_mut();
+                let nfds = nfds_raw.clamp(0, 1024);
+                let read_set =
+                    |core: &BridgeCore, ptr: u64|
+                     -> [u8; 128] {
+                        let mut set = [0u8; 128];
+                        if ptr != 0 {
+                            if let Ok(b) =
+                                core.read_bytes(ptr, 128)
+                            {
+                                set.copy_from_slice(&b);
+                            }
+                        }
+                        set
+                    };
+                let in_set =
+                    |set: &[u8; 128], fd: i32| -> bool {
+                        fd >= 0
+                            && (set[(fd / 8) as usize]
+                                >> (fd % 8)) & 1 == 1
+                    };
+                let rset = read_set(core, x[1]);
+                let wset = read_set(core, x[2]);
+                let eset = read_set(core, x[3]);
+                let mut rout = [0u8; 128];
+                let mut wout = [0u8; 128];
+                let mut eout = [0u8; 128];
+                let mut ready = 0i64;
+                for fd in 0..nfds {
+                    if in_set(&rset, fd)
+                        && fd_readable(&state, fd, 0).0
+                    {
+                        rout[(fd / 8) as usize] |=
+                            1 << (fd % 8);
+                        ready += 1;
+                    }
+                    if in_set(&wset, fd)
+                        && fd_writable(&state, fd, 0)
+                    {
+                        wout[(fd / 8) as usize] |=
+                            1 << (fd % 8);
+                        ready += 1;
+                    }
+                    if in_set(&eset, fd)
+                        && fd_exception(&state, fd)
+                    {
+                        eout[(fd / 8) as usize] |=
+                            1 << (fd % 8);
+                        ready += 1;
+                    }
+                }
+                if x[1] != 0 {
+                    put_bytes(core, x[1], &rout);
+                }
+                if x[2] != 0 {
+                    put_bytes(core, x[2], &wout);
+                }
+                if x[3] != 0 {
+                    put_bytes(core, x[3], &eout);
+                }
+                ret_i64(gate, ready);
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -60729,16 +60875,25 @@ fn call_libsys_fn_tail(
         }
         f::QSORT_R | f::HEAPSORT | f::MERGESORT
         | f::HEAPSORT_B | f::MERGESORT_B
-        | f::QSORT_B => {
+        | f::QSORT_B | f::PSORT | f::PSORT_B
+        | f::PSORT_R => {
             // See QSORT_R: thunk only for qsort_r,
             // compar position shifts with it. The
             // _b forms take a compar block, called
             // invoke(block, a, b); qsort_b is void
             // like qsort_r, heapsort_b/mergesort_b
             // answer -1/EINVAL like heapsort.
+            // psort/psort_b/psort_r are the
+            // parallel forms of qsort/qsort_b/
+            // qsort_r with identical argument
+            // shapes and void returns; sorted
+            // serially here, unstable as a
+            // parallel sort may be.
             let (base, nmemb, size) =
                 (x[0], x[1] as usize, x[2] as usize);
-            let (thunk, compar) = if index == f::QSORT_R {
+            let (thunk, compar) = if index == f::QSORT_R
+                || index == f::PSORT_R
+            {
                 (Some(x[3]), x[4])
             } else {
                 (None, x[3])
@@ -60746,7 +60901,7 @@ fn call_libsys_fn_tail(
             let block_cb = matches!(
                 index,
                 f::HEAPSORT_B | f::MERGESORT_B
-                    | f::QSORT_B
+                    | f::QSORT_B | f::PSORT_B
             );
             let total = nmemb.checked_mul(size);
             if nmemb > 1
@@ -60759,6 +60914,9 @@ fn call_libsys_fn_tail(
             {
                 if index == f::QSORT_R
                     || index == f::QSORT_B
+                    || index == f::PSORT
+                    || index == f::PSORT_B
+                    || index == f::PSORT_R
                 {
                     ret(gate, 0);
                 } else {
@@ -60806,6 +60964,9 @@ fn call_libsys_fn_tail(
                     if index == f::HEAPSORT
                         || index == f::HEAPSORT_B
                         || index == f::QSORT_B
+                        || index == f::PSORT
+                        || index == f::PSORT_B
+                        || index == f::PSORT_R
                     {
                         indices.sort_unstable_by(&mut cmp);
                     } else {
@@ -94969,7 +95130,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
+                   f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -95267,7 +95428,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
+                   f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -95679,7 +95840,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
+                   f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96216,7 +96377,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
+                   f::PSORT_R);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96586,7 +96747,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
+                   f::PSORT_R);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -101057,7 +101218,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
+                   f::PSORT_R);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -102900,7 +103061,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
+                   f::PSORT_R);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103260,7 +103421,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
+                   f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103675,7 +103836,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
+                   f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103796,7 +103957,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROTOCOL_GET_METHOD_DESCRIPTION);
+            f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103894,7 +104055,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
+                   f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104079,7 +104240,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
+                   f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104203,7 +104364,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
+                   f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104325,7 +104486,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
+                   f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104458,7 +104619,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
+                   f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105120,7 +105281,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROTOCOL_GET_METHOD_DESCRIPTION);
+            f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105678,7 +105839,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROTOCOL_GET_METHOD_DESCRIPTION);
+            f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105786,7 +105947,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROTOCOL_GET_METHOD_DESCRIPTION);
+            f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105882,7 +106043,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROTOCOL_GET_METHOD_DESCRIPTION);
+            f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106046,7 +106207,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROTOCOL_GET_METHOD_DESCRIPTION);
+            f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106355,7 +106516,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROTOCOL_GET_METHOD_DESCRIPTION);
+            f::PSORT_R);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -106534,7 +106695,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROTOCOL_GET_METHOD_DESCRIPTION);
+            f::PSORT_R);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -106694,7 +106855,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROTOCOL_GET_METHOD_DESCRIPTION);
+            f::PSORT_R);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -106822,7 +106983,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROTOCOL_GET_METHOD_DESCRIPTION);
+            f::PSORT_R);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -106933,7 +107094,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROTOCOL_GET_METHOD_DESCRIPTION);
+            f::PSORT_R);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -107090,7 +107251,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROTOCOL_GET_METHOD_DESCRIPTION);
+            f::PSORT_R);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -107448,7 +107609,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PROTOCOL_GET_METHOD_DESCRIPTION);
+        assert_eq!(f::LAST, f::PSORT_R);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -107564,7 +107725,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PROTOCOL_GET_METHOD_DESCRIPTION);
+        assert_eq!(f::LAST, f::PSORT_R);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -107716,7 +107877,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
+                   f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107825,7 +107986,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PROTOCOL_GET_METHOD_DESCRIPTION);
+        assert_eq!(f::LAST, f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107962,7 +108123,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PROTOCOL_GET_METHOD_DESCRIPTION);
+        assert_eq!(f::LAST, f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108055,7 +108216,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
+                   f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108175,7 +108336,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PROTOCOL_GET_METHOD_DESCRIPTION);
+        assert_eq!(f::LAST, f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108311,7 +108472,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PROTOCOL_GET_METHOD_DESCRIPTION);
+        assert_eq!(f::LAST, f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108445,7 +108606,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
+                   f::PSORT_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108583,7 +108744,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PROTOCOL_GET_METHOD_DESCRIPTION);
+        assert_eq!(f::LAST, f::PSORT_R);
         // property_* were not already wired in
         // objc-runtime either.
         for symbol in ["_property_copyAttributeList",
@@ -108764,7 +108925,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
+                   f::PSORT_R);
         // Skipped between them: already wired in
         // objc-runtime.
         for symbol in [
@@ -109011,6 +109172,231 @@ mod tests {
                 f::PROTOCOL_GET_METHOD_DESCRIPTION,
                 [bad, sel, 1, 1, 0, 0, 0, 0, 0]),
                 (0, 0));
+        }
+    }
+
+    #[test]
+    fn protocol_get_property_is_equal_pselect_psort_psort_b_psort_r_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_protocol_getProperty",
+             f::PROTOCOL_GET_PROPERTY),
+            ("_protocol_isEqual",
+             f::PROTOCOL_IS_EQUAL),
+            ("_pselect", f::PSELECT),
+            ("_psort", f::PSORT),
+            ("_psort_b", f::PSORT_B),
+            ("_psort_r", f::PSORT_R),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::PSORT_R);
+        // Skipped between them: already wired.
+        assert!(objc_runtime::direct::stub_for_symbol(
+            "_protocol_getName").is_some());
+        assert_eq!(libsys_fn_for_symbol("_psignal"),
+                   Some(f::PSIGNAL));
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        // Parent/child protocols with properties.
+        let parent = core.allocate_protocol("ZZPropParent");
+        assert_ne!(parent, 0);
+        core.register_protocol(parent);
+        let child = core.allocate_protocol("ZZPropChild");
+        assert_ne!(child, 0);
+        core.register_protocol(child);
+        core.protocol_add_protocol(child, parent);
+        core.protocol_add_property(
+            parent, "inherited", "T@,N", true, true);
+        core.protocol_add_property(
+            child, "own", "Tq,N", true, true);
+        core.protocol_add_property(
+            child, "opt", "Ti,N", false, true);
+        // getProperty: own and inherited hits
+        // round-trip name/attributes.
+        for (proto, name, required, instance, attrs) in [
+            (child, "own", 1u64, 1u64, "Tq,N"),
+            (child, "inherited", 1, 1, "T@,N"),
+            (child, "opt", 0, 1, "Ti,N"),
+        ] {
+            let namep = write_bytes_nul(
+                &mut core, name.as_bytes());
+            let prop = call(&mut core,
+                f::PROTOCOL_GET_PROPERTY,
+                [proto, namep, required, instance,
+                 0, 0, 0, 0, 0]) as u64;
+            assert_ne!(prop, 0, "{name}");
+            assert_eq!(read_cstr_lossy(&core,
+                core.read_u64(prop).unwrap()), name);
+            assert_eq!(read_cstr_lossy(&core,
+                core.read_u64(prop + 8).unwrap()),
+                attrs);
+        }
+        // Misses are NULL: wrong required,
+        // absent name, empty/NULL name,
+        // unknown/NULL protocol.
+        let ownp = write_bytes_nul(&mut core, b"own");
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_GET_PROPERTY,
+            [child, ownp, 0, 1, 0, 0, 0, 0, 0]), 0);
+        let absentp =
+            write_bytes_nul(&mut core, b"absent");
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_GET_PROPERTY,
+            [child, absentp, 1, 1, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_GET_PROPERTY,
+            [child, 0, 1, 1, 0, 0, 0, 0, 0]), 0);
+        for bad in [0u64, 0x7777] {
+            assert_eq!(call(&mut core,
+                f::PROTOCOL_GET_PROPERTY,
+                [bad, ownp, 1, 1, 0, 0, 0, 0, 0]), 0);
+        }
+        // isEqual: self, both NULL, distinct
+        // known, known vs unknown/NULL.
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_IS_EQUAL,
+            [child, child, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_IS_EQUAL,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_IS_EQUAL,
+            [child, parent, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_IS_EQUAL,
+            [child, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_IS_EQUAL,
+            [0x7777, 0x8888, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // pselect: no fds, zero/invalid
+        // timeout, negative nfds, writable
+        // stdout, unknown fd cleared.
+        cell.borrow_mut().libsys.fds
+            .insert(1, Fd::Stdout);
+        assert_eq!(call(&mut core, f::PSELECT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let timeout = core.data_alloc(16, 8);
+        core.write_u64(timeout, 0);
+        core.write_u64(timeout + 8, 0);
+        let wset = core.data_alloc(128, 8);
+        core.write_u64(wset, 0b10);
+        assert_eq!(call(&mut core, f::PSELECT,
+            [2, 0, wset, 0, timeout, 0, 0, 0, 0]), 1);
+        assert_eq!(core.read_u64(wset).unwrap(), 0b10);
+        let rset = core.data_alloc(128, 8);
+        core.write_u64(rset + 12, 1 << 3);
+        assert_eq!(call(&mut core, f::PSELECT,
+            [100, rset, 0, 0, timeout, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(rset + 12).unwrap(), 0);
+        core.write_u64(timeout + 8, 1_000_000_000);
+        core.write_u64(wset, 0b10);
+        assert_eq!(call(&mut core, f::PSELECT,
+            [2, 0, wset, 0, timeout, 0, 0, 0, 0]), -1);
+        assert_eq!(cell.borrow_mut().libsys
+                       .errno_value(&mut core), EINVAL);
+        assert_eq!(core.read_u64(wset).unwrap(), 0b10);
+        assert_eq!(call(&mut core, f::PSELECT,
+            [u64::MAX, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(cell.borrow_mut().libsys
+                       .errno_value(&mut core), EINVAL);
+        // psort family: invalid args are void
+        // no-ops, array untouched; nmemb <= 1
+        // needs no compar.
+        let base = core.data_alloc(64, 8);
+        let reset = |core: &mut BridgeCore| {
+            for (i, v) in [30u64, 10, 20]
+                .iter().enumerate()
+            {
+                core.write_u64(
+                    base + (i * 8) as u64, *v);
+            }
+        };
+        let sorted = |core: &BridgeCore| -> Vec<u64> {
+            (0..3).map(|i| core.read_u64(
+                base + (i * 8) as u64).unwrap())
+                .collect()
+        };
+        reset(&mut core);
+        for index in [f::PSORT, f::PSORT_B] {
+            call(&mut core, index,
+                 [base, 1, 8, 0, 0, 0, 0, 0, 0]);
+            call(&mut core, index,
+                 [base, 3, 8, 0, 0, 0, 0, 0, 0]);
+            call(&mut core, index,
+                 [0, 3, 8, 0x1234, 0, 0, 0, 0, 0]);
+            call(&mut core, index,
+                 [base, 3, 0, 0x1234, 0, 0, 0, 0, 0]);
+        }
+        call(&mut core, f::PSORT_R,
+             [base, 1, 8, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::PSORT_R,
+             [base, 3, 8, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(sorted(&core), vec![30, 10, 20]);
+        // Guest compars sort where guest code
+        // can run (x86_64 host propagates
+        // UnsupportedHost, same as qsort_b).
+        // psort: ldr x2,[x0]; ldr x3,[x1];
+        // sub x0,x2,x3; ret. psort_b/psort_r
+        // compar takes (block/thunk, a, b):
+        // ldr x3,[x1]; ldr x4,[x2];
+        // sub x0,x3,x4; ret.
+        let mk = |core: &mut BridgeCore,
+                  words: &[u32]| -> u64 {
+            let addr =
+                core.data_alloc(4 * words.len(), 8);
+            for (i, w) in words.iter().enumerate() {
+                core.write_bytes(
+                    addr + (i * 4) as u64,
+                    &w.to_le_bytes(),
+                ).unwrap();
+            }
+            addr
+        };
+        let cmp2 = mk(&mut core,
+            &[0xf940_0002, 0xf940_0023,
+              0xcb03_0040, 0xd65f_03c0]);
+        let cmp3 = mk(&mut core,
+            &[0xf940_0023, 0xf940_0044,
+              0xcb04_0060, 0xd65f_03c0]);
+        let block = core.data_alloc(32, 8);
+        core.write_u64(block + 16, cmp3);
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::PSORT as u64,
+            x: [base, 3, 8, cmp2, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: 0, lr: 0,
+        };
+        if call_libsys_fn(&cell, &mut core,
+                          f::PSORT, &mut gate).is_ok() {
+            assert_eq!(sorted(&core),
+                       vec![10, 20, 30]);
+            reset(&mut core);
+            call(&mut core, f::PSORT_B,
+                 [base, 3, 8, block, 0, 0, 0, 0, 0]);
+            assert_eq!(sorted(&core),
+                       vec![10, 20, 30]);
+            reset(&mut core);
+            call(&mut core, f::PSORT_R,
+                 [base, 3, 8, 0xbeef, cmp3,
+                  0, 0, 0, 0]);
+            assert_eq!(sorted(&core),
+                       vec![10, 20, 30]);
         }
     }
 

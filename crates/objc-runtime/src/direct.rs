@@ -5478,6 +5478,81 @@ impl BridgeCore {
         )
     }
 
+    /// protocol_getProperty lookup: own
+    /// records first, then adopted protocols
+    /// recursively (cycle-guarded). Returns
+    /// (name, attribute string) matching
+    /// (required, instance). None for an
+    /// unknown protocol or no such property.
+    pub fn protocol_property_of(
+        &self,
+        addr: u64,
+        name: &str,
+        required: bool,
+        instance: bool,
+    ) -> Option<(String, String)> {
+        let proto = self.protocol_names.get(&addr)?;
+        self.protocol_property_named(
+            proto, name, required, instance, 0,
+        )
+    }
+
+    fn protocol_property_named(
+        &self,
+        proto: &str,
+        name: &str,
+        required: bool,
+        instance: bool,
+        depth: usize,
+    ) -> Option<(String, String)> {
+        if depth > 16 {
+            return None;
+        }
+        if let Some(list) =
+            self.protocol_properties.get(proto)
+        {
+            if let Some((n, a, _, _)) =
+                list.iter().find(|(n, _, r, i)| {
+                    n == name && *r == required
+                        && *i == instance
+                })
+            {
+                return Some((n.clone(), a.clone()));
+            }
+        }
+        let parents =
+            self.protocol_parents.get(proto)?.clone();
+        parents.iter().find_map(|parent| {
+            self.protocol_property_named(
+                parent, name, required, instance,
+                depth + 1,
+            )
+        })
+    }
+
+    /// protocol_isEqual: identical addresses
+    /// are equal (including both NULL, as
+    /// objc4); otherwise both must be known
+    /// protocols with the same name. An
+    /// unknown address is never equal to a
+    /// different one.
+    pub fn protocol_is_equal(
+        &self,
+        addr: u64,
+        other: u64,
+    ) -> bool {
+        if addr == other {
+            return true;
+        }
+        match (
+            self.protocol_names.get(&addr),
+            self.protocol_names.get(&other),
+        ) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        }
+    }
+
     /// class_addProtocol.
     pub fn class_add_protocol(&mut self, addr: u64, proto: u64) -> bool {
         let (Some(class), Some(name)) = (
