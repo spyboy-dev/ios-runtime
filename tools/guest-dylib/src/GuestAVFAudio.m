@@ -269,7 +269,7 @@
 - (void)setConnectionPoint:(id)value { _connectionPoint = value; }
 - (NSString *)description {
     return [NSString stringWithFormat:
-        @"<AVAudioMixingDestination: connectionPoint=%@>", _connectionPoint];
+        @"<AVAudioMixingDestination: connectionPoint=%p>", _connectionPoint];
 }
 @end
 

@@ -4,6 +4,8 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+Guest AVFAudio fix: AVAudioMixingDestination description printed its connectionPoint object, so a self-referential connection point recursed in description and the gate fixture never reached Run Done. Description now prints the pointer. Guest AVFAudio rebuilt.
+
 Selector completion round 4 (verify/coverage-jump): 25,324 registry selectors across the remaining families dispatch as the last fallback after guest IMPs, hand-written routing, and rounds 1-3. Read-only getters answer stored values or typed defaults, write-only setters store per receiver, query methods record arguments and answer typed defaults (identity questions compare against the receiver and recorded arguments), and non-factory class methods vend host objects with stable singletons for shared/default/current/main/standard/system names. Delegate/data-source protocol classes, struct-valued selectors, underscore/private selectors, NSObject basics, and non-trailing block handlers stay excluded. This is property storage plus typed defaults, not framework logic; real implementations still win wherever they exist. Registry audit on this branch: 47.1% host / 47.7% guest-adjusted, up 11.4 points from the v0.277.0 main re-audit at 35.7% host / 36.3% guest-adjusted.
 
 ## v0.259.0 (2026-12-26)
