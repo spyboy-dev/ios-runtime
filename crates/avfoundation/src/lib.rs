@@ -1451,6 +1451,69 @@ impl AVAssetWritingPlannerProgress {
     }
 }
 
+/// `AVAsynchronousCIImageFilteringRequest`: composition time, render width and height, source image, finished image and error handles held real as set. No image is filtered.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAsynchronousCIImageFilteringRequest {
+    composition_time: i64,
+    render_width: f64,
+    render_height: f64,
+    source_image: u64,
+    finished_image: u64,
+    error: u64,
+}
+
+impl AVAsynchronousCIImageFilteringRequest {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_composition_time(&mut self, value: i64) { self.composition_time = value; }
+    pub fn composition_time(&self) -> i64 { self.composition_time }
+    pub fn set_render_width(&mut self, value: f64) { self.render_width = value; }
+    pub fn render_width(&self) -> f64 { self.render_width }
+    pub fn set_render_height(&mut self, value: f64) { self.render_height = value; }
+    pub fn render_height(&self) -> f64 { self.render_height }
+    pub fn set_source_image(&mut self, value: u64) { self.source_image = value; }
+    pub fn source_image(&self) -> u64 { self.source_image }
+    pub fn set_finished_image(&mut self, value: u64) { self.finished_image = value; }
+    pub fn finished_image(&self) -> u64 { self.finished_image }
+    pub fn set_error(&mut self, value: u64) { self.error = value; }
+    pub fn error(&self) -> u64 { self.error }
+    pub fn description(&self) -> String {
+        format!("<AVAsynchronousCIImageFilteringRequest: compositionTime={} renderWidth={} renderHeight={} sourceImage={} finishedImage={} error={}>", self.composition_time, self.render_width, self.render_height, self.source_image, self.finished_image, self.error)
+    }
+}
+
+/// `AVAsynchronousVideoCompositionRequest`: composition time, render context, video composition instruction, source track IDs, finished pixel buffer and error handles and cancelled flag held real as set. No frame is composed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAsynchronousVideoCompositionRequest {
+    composition_time: i64,
+    render_context: u64,
+    video_composition_instruction: u64,
+    source_track_i_ds: u64,
+    finished_pixel_buffer: u64,
+    error: u64,
+    cancelled: bool,
+}
+
+impl AVAsynchronousVideoCompositionRequest {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_composition_time(&mut self, value: i64) { self.composition_time = value; }
+    pub fn composition_time(&self) -> i64 { self.composition_time }
+    pub fn set_render_context(&mut self, value: u64) { self.render_context = value; }
+    pub fn render_context(&self) -> u64 { self.render_context }
+    pub fn set_video_composition_instruction(&mut self, value: u64) { self.video_composition_instruction = value; }
+    pub fn video_composition_instruction(&self) -> u64 { self.video_composition_instruction }
+    pub fn set_source_track_i_ds(&mut self, value: u64) { self.source_track_i_ds = value; }
+    pub fn source_track_i_ds(&self) -> u64 { self.source_track_i_ds }
+    pub fn set_finished_pixel_buffer(&mut self, value: u64) { self.finished_pixel_buffer = value; }
+    pub fn finished_pixel_buffer(&self) -> u64 { self.finished_pixel_buffer }
+    pub fn set_error(&mut self, value: u64) { self.error = value; }
+    pub fn error(&self) -> u64 { self.error }
+    pub fn set_cancelled(&mut self, value: bool) { self.cancelled = value; }
+    pub fn cancelled(&self) -> bool { self.cancelled }
+    pub fn description(&self) -> String {
+        format!("<AVAsynchronousVideoCompositionRequest: compositionTime={} renderContext={} videoCompositionInstruction={} sourceTrackIDs={} finishedPixelBuffer={} error={} cancelled={}>", self.composition_time, self.render_context, self.video_composition_instruction, self.source_track_i_ds, self.finished_pixel_buffer, self.error, self.cancelled)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -2916,5 +2979,78 @@ mod integration {
         other.set_track_progress(0.0);
         assert_eq!(other.track_progress(), 0.0);
         assert!(other.description().contains("AVAssetWritingPlannerProgress"));
+    }
+
+    #[test]
+    fn asynchronous_ci_image_filtering_request_and_asynchronous_video_composition_request_hold_real_values() {
+        let mut subject = AVAsynchronousCIImageFilteringRequest::new();
+        assert_eq!(subject.composition_time(), 0);
+        assert_eq!(subject.render_width(), 0.0);
+        assert_eq!(subject.render_height(), 0.0);
+        assert_eq!(subject.source_image(), 0);
+        assert_eq!(subject.finished_image(), 0);
+        assert_eq!(subject.error(), 0);
+        subject.set_composition_time(2);
+        assert_eq!(subject.composition_time(), 2);
+        subject.set_render_width(21.0);
+        assert_eq!(subject.render_width(), 21.0);
+        subject.set_render_height(31.0);
+        assert_eq!(subject.render_height(), 31.0);
+        subject.set_source_image(41);
+        assert_eq!(subject.source_image(), 41);
+        subject.set_finished_image(51);
+        assert_eq!(subject.finished_image(), 51);
+        subject.set_error(61);
+        assert_eq!(subject.error(), 61);
+        subject.set_composition_time(0);
+        assert_eq!(subject.composition_time(), 0);
+        subject.set_render_width(0.0);
+        assert_eq!(subject.render_width(), 0.0);
+        subject.set_render_height(0.0);
+        assert_eq!(subject.render_height(), 0.0);
+        subject.set_source_image(0);
+        assert_eq!(subject.source_image(), 0);
+        subject.set_finished_image(0);
+        assert_eq!(subject.finished_image(), 0);
+        subject.set_error(0);
+        assert_eq!(subject.error(), 0);
+        assert!(subject.description().contains("AVAsynchronousCIImageFilteringRequest"));
+        let mut other = AVAsynchronousVideoCompositionRequest::new();
+        assert_eq!(other.composition_time(), 0);
+        assert_eq!(other.render_context(), 0);
+        assert_eq!(other.video_composition_instruction(), 0);
+        assert_eq!(other.source_track_i_ds(), 0);
+        assert_eq!(other.finished_pixel_buffer(), 0);
+        assert_eq!(other.error(), 0);
+        assert!(!other.cancelled());
+        other.set_composition_time(2);
+        assert_eq!(other.composition_time(), 2);
+        other.set_render_context(21);
+        assert_eq!(other.render_context(), 21);
+        other.set_video_composition_instruction(31);
+        assert_eq!(other.video_composition_instruction(), 31);
+        other.set_source_track_i_ds(41);
+        assert_eq!(other.source_track_i_ds(), 41);
+        other.set_finished_pixel_buffer(51);
+        assert_eq!(other.finished_pixel_buffer(), 51);
+        other.set_error(61);
+        assert_eq!(other.error(), 61);
+        other.set_cancelled(true);
+        assert!(other.cancelled());
+        other.set_composition_time(0);
+        assert_eq!(other.composition_time(), 0);
+        other.set_render_context(0);
+        assert_eq!(other.render_context(), 0);
+        other.set_video_composition_instruction(0);
+        assert_eq!(other.video_composition_instruction(), 0);
+        other.set_source_track_i_ds(0);
+        assert_eq!(other.source_track_i_ds(), 0);
+        other.set_finished_pixel_buffer(0);
+        assert_eq!(other.finished_pixel_buffer(), 0);
+        other.set_error(0);
+        assert_eq!(other.error(), 0);
+        other.set_cancelled(false);
+        assert!(!other.cancelled());
+        assert!(other.description().contains("AVAsynchronousVideoCompositionRequest"));
     }
 }

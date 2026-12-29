@@ -1582,6 +1582,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVAssetWriterInputTaggedPixelBufferGroupAdaptor" => "NSObject",
         "AVAssetWritingPlanner" => "NSObject",
         "AVAssetWritingPlannerProgress" => "NSObject",
+        "AVAsynchronousCIImageFilteringRequest" => "NSObject",
+        "AVAsynchronousVideoCompositionRequest" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

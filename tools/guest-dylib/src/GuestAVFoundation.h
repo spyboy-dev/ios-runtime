@@ -867,4 +867,57 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVAsynchronousCIImageFilteringRequest : NSObject {
+@public
+    NSInteger _compositionTime;
+    double _renderWidth;
+    double _renderHeight;
+    id _sourceImage;
+    id _finishedImage;
+    id _error;
+}
+- (id)init;
+- (NSInteger)compositionTime;
+- (void)setCompositionTime:(NSInteger)value;
+- (double)renderWidth;
+- (void)setRenderWidth:(double)value;
+- (double)renderHeight;
+- (void)setRenderHeight:(double)value;
+- (id)sourceImage;
+- (void)setSourceImage:(id)value;
+- (id)finishedImage;
+- (void)setFinishedImage:(id)value;
+- (id)error;
+- (void)setError:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAsynchronousVideoCompositionRequest : NSObject {
+@public
+    NSInteger _compositionTime;
+    id _renderContext;
+    id _videoCompositionInstruction;
+    id _sourceTrackIDs;
+    id _finishedPixelBuffer;
+    id _error;
+    BOOL _cancelled;
+}
+- (id)init;
+- (NSInteger)compositionTime;
+- (void)setCompositionTime:(NSInteger)value;
+- (id)renderContext;
+- (void)setRenderContext:(id)value;
+- (id)videoCompositionInstruction;
+- (void)setVideoCompositionInstruction:(id)value;
+- (id)sourceTrackIDs;
+- (void)setSourceTrackIDs:(id)value;
+- (id)finishedPixelBuffer;
+- (void)setFinishedPixelBuffer:(id)value;
+- (id)error;
+- (void)setError:(id)value;
+- (BOOL)cancelled;
+- (void)setCancelled:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif

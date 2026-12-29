@@ -1359,3 +1359,53 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAssetWritingPlannerProgress: overallProgress=%f trackProgress=%f>", _overallProgress, _trackProgress];
 }
 @end
+
+@implementation AVAsynchronousCIImageFilteringRequest
+// composition time, render width and height, source image, finished image and error handles held real as set. No image is filtered.
+- (id)init {
+    self = [super init];
+    if (self) { _compositionTime = 0; _renderWidth = 0; _renderHeight = 0; _sourceImage = nil; _finishedImage = nil; _error = nil; }
+    return self;
+}
+- (NSInteger)compositionTime { return _compositionTime; }
+- (void)setCompositionTime:(NSInteger)value { _compositionTime = value; }
+- (double)renderWidth { return _renderWidth; }
+- (void)setRenderWidth:(double)value { _renderWidth = value; }
+- (double)renderHeight { return _renderHeight; }
+- (void)setRenderHeight:(double)value { _renderHeight = value; }
+- (id)sourceImage { return _sourceImage; }
+- (void)setSourceImage:(id)value { _sourceImage = value; }
+- (id)finishedImage { return _finishedImage; }
+- (void)setFinishedImage:(id)value { _finishedImage = value; }
+- (id)error { return _error; }
+- (void)setError:(id)value { _error = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAsynchronousCIImageFilteringRequest: compositionTime=%ld renderWidth=%f renderHeight=%f sourceImage=%p finishedImage=%p error=%p>", (long)_compositionTime, _renderWidth, _renderHeight, _sourceImage, _finishedImage, _error];
+}
+@end
+
+@implementation AVAsynchronousVideoCompositionRequest
+// composition time, render context, video composition instruction, source track IDs, finished pixel buffer and error handles and cancelled flag held real as set. No frame is composed.
+- (id)init {
+    self = [super init];
+    if (self) { _compositionTime = 0; _renderContext = nil; _videoCompositionInstruction = nil; _sourceTrackIDs = nil; _finishedPixelBuffer = nil; _error = nil; _cancelled = NO; }
+    return self;
+}
+- (NSInteger)compositionTime { return _compositionTime; }
+- (void)setCompositionTime:(NSInteger)value { _compositionTime = value; }
+- (id)renderContext { return _renderContext; }
+- (void)setRenderContext:(id)value { _renderContext = value; }
+- (id)videoCompositionInstruction { return _videoCompositionInstruction; }
+- (void)setVideoCompositionInstruction:(id)value { _videoCompositionInstruction = value; }
+- (id)sourceTrackIDs { return _sourceTrackIDs; }
+- (void)setSourceTrackIDs:(id)value { _sourceTrackIDs = value; }
+- (id)finishedPixelBuffer { return _finishedPixelBuffer; }
+- (void)setFinishedPixelBuffer:(id)value { _finishedPixelBuffer = value; }
+- (id)error { return _error; }
+- (void)setError:(id)value { _error = value; }
+- (BOOL)cancelled { return _cancelled; }
+- (void)setCancelled:(BOOL)value { _cancelled = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAsynchronousVideoCompositionRequest: compositionTime=%ld renderContext=%p videoCompositionInstruction=%p sourceTrackIDs=%p finishedPixelBuffer=%p error=%p cancelled=%d>", (long)_compositionTime, _renderContext, _videoCompositionInstruction, _sourceTrackIDs, _finishedPixelBuffer, _error, (int)_cancelled];
+}
+@end
