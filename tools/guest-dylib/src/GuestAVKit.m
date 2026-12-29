@@ -115,3 +115,35 @@
     return [NSString stringWithFormat:@"<AVContentProposal: title=%p url=%p>", _title, _url];
 }
 @end
+
+@implementation AVDisplayManager
+// preferred display criteria handle, display criteria matching enabled handle held real as set. No display mode is switched and no criteria are applied.
+- (id)init {
+    self = [super init];
+    if (self) { _preferredDisplayCriteria = nil; _isDisplayCriteriaMatchingEnabled = nil; }
+    return self;
+}
+- (id)preferredDisplayCriteria { return _preferredDisplayCriteria; }
+- (void)setPreferredDisplayCriteria:(id)value { _preferredDisplayCriteria = value; }
+- (id)isDisplayCriteriaMatchingEnabled { return _isDisplayCriteriaMatchingEnabled; }
+- (void)setIsDisplayCriteriaMatchingEnabled:(id)value { _isDisplayCriteriaMatchingEnabled = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVDisplayManager: preferredDisplayCriteria=%p isDisplayCriteriaMatchingEnabled=%p>", _preferredDisplayCriteria, _isDisplayCriteriaMatchingEnabled];
+}
+@end
+
+@implementation AVGroupExperienceCoordinator
+// session handle, group experience handle held real as set. No session is coordinated and no group experience is started.
+- (id)init {
+    self = [super init];
+    if (self) { _session = nil; _groupExperience = nil; }
+    return self;
+}
+- (id)session { return _session; }
+- (void)setSession:(id)value { _session = value; }
+- (id)groupExperience { return _groupExperience; }
+- (void)setGroupExperience:(id)value { _groupExperience = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVGroupExperienceCoordinator: session=%p groupExperience=%p>", _session, _groupExperience];
+}
+@end

@@ -362,6 +362,42 @@ impl AVContentProposal {
     }
 }
 
+/// `AVDisplayManager`: preferred display criteria handle, display criteria matching enabled handle held real as set. No display mode is switched and no criteria are applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVDisplayManager {
+    preferred_display_criteria: u64,
+    is_display_criteria_matching_enabled: u64,
+}
+
+impl AVDisplayManager {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_preferred_display_criteria(&mut self, value: u64) { self.preferred_display_criteria = value; }
+    pub fn preferred_display_criteria(&self) -> u64 { self.preferred_display_criteria }
+    pub fn set_is_display_criteria_matching_enabled(&mut self, value: u64) { self.is_display_criteria_matching_enabled = value; }
+    pub fn is_display_criteria_matching_enabled(&self) -> u64 { self.is_display_criteria_matching_enabled }
+    pub fn description(&self) -> String {
+        format!("<AVDisplayManager: preferredDisplayCriteria={} isDisplayCriteriaMatchingEnabled={}>", self.preferred_display_criteria, self.is_display_criteria_matching_enabled)
+    }
+}
+
+/// `AVGroupExperienceCoordinator`: session handle, group experience handle held real as set. No session is coordinated and no group experience is started.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVGroupExperienceCoordinator {
+    session: u64,
+    group_experience: u64,
+}
+
+impl AVGroupExperienceCoordinator {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_session(&mut self, value: u64) { self.session = value; }
+    pub fn session(&self) -> u64 { self.session }
+    pub fn set_group_experience(&mut self, value: u64) { self.group_experience = value; }
+    pub fn group_experience(&self) -> u64 { self.group_experience }
+    pub fn description(&self) -> String {
+        format!("<AVGroupExperienceCoordinator: session={} groupExperience={}>", self.session, self.group_experience)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,5 +615,33 @@ mod tests {
         other.set_url(0);
         assert_eq!(other.url(), 0);
         assert!(other.description().contains("AVContentProposal"));
+    }
+
+    #[test]
+    fn display_manager_and_group_experience_coordinator_hold_real_values() {
+        let mut subject = AVDisplayManager::new();
+        assert_eq!(subject.preferred_display_criteria(), 0);
+        assert_eq!(subject.is_display_criteria_matching_enabled(), 0);
+        subject.set_preferred_display_criteria(11);
+        assert_eq!(subject.preferred_display_criteria(), 11);
+        subject.set_is_display_criteria_matching_enabled(22);
+        assert_eq!(subject.is_display_criteria_matching_enabled(), 22);
+        subject.set_preferred_display_criteria(0);
+        assert_eq!(subject.preferred_display_criteria(), 0);
+        subject.set_is_display_criteria_matching_enabled(0);
+        assert_eq!(subject.is_display_criteria_matching_enabled(), 0);
+        assert!(subject.description().contains("AVDisplayManager"));
+        let mut other = AVGroupExperienceCoordinator::new();
+        assert_eq!(other.session(), 0);
+        assert_eq!(other.group_experience(), 0);
+        other.set_session(11);
+        assert_eq!(other.session(), 11);
+        other.set_group_experience(22);
+        assert_eq!(other.group_experience(), 22);
+        other.set_session(0);
+        assert_eq!(other.session(), 0);
+        other.set_group_experience(0);
+        assert_eq!(other.group_experience(), 0);
+        assert!(other.description().contains("AVGroupExperienceCoordinator"));
     }
 }

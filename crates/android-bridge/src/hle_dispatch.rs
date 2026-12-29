@@ -1708,6 +1708,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVCaptureEventInteraction" => "NSObject",
         "AVCaptureEventSound" => "NSObject",
         "AVContentProposal" => "NSObject",
+        "AVDisplayManager" => "NSObject",
+        "AVGroupExperienceCoordinator" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

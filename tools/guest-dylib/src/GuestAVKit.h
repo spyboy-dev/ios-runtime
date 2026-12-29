@@ -99,4 +99,30 @@
 - (NSString *)description;
 @end
 
+@interface AVDisplayManager : NSObject {
+@public
+    id _preferredDisplayCriteria;
+    id _isDisplayCriteriaMatchingEnabled;
+}
+- (id)init;
+- (id)preferredDisplayCriteria;
+- (void)setPreferredDisplayCriteria:(id)value;
+- (id)isDisplayCriteriaMatchingEnabled;
+- (void)setIsDisplayCriteriaMatchingEnabled:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVGroupExperienceCoordinator : NSObject {
+@public
+    id _session;
+    id _groupExperience;
+}
+- (id)init;
+- (id)session;
+- (void)setSession:(id)value;
+- (id)groupExperience;
+- (void)setGroupExperience:(id)value;
+- (NSString *)description;
+@end
+
 #endif
