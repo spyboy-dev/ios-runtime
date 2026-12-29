@@ -1039,3 +1039,5 @@ build_one avmetadataitem GateAVMetadataItemApp com.example.gate.avmetadataitem a
 build_one avmetadataitemfilter GateAVMetadataItemFilterApp com.example.gate.avmetadataitemfilter arm64 "-framework AVFoundation"
 build_one avmetadataitemvaluerequest GateAVMetadataItemValueRequestApp com.example.gate.avmetadataitemvaluerequest arm64 "-framework AVFoundation"
 build_one avmetadataobject GateAVMetadataObjectApp com.example.gate.avmetadataobject arm64 "-framework AVFoundation"
+build_one avmetricevent GateAVMetricEventApp com.example.gate.avmetricevent arm64 "-framework AVFoundation"
+build_one avmetriceventstream GateAVMetricEventStreamApp com.example.gate.avmetriceventstream arm64 "-framework AVFoundation"

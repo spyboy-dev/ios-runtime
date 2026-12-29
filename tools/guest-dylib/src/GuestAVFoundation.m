@@ -2765,3 +2765,40 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
 }
 @end
 
+
+@implementation AVMetricEvent
+// date handle, media time handle and session id handle held real as set. No metric event is recorded and no session is tracked.
+- (id)init {
+    self = [super init];
+    if (self) { _date = nil; _mediaTime = nil; _sessionID = nil; }
+    return self;
+}
+- (id)date { return _date; }
+- (void)setDate:(id)value { _date = value; }
+- (id)mediaTime { return _mediaTime; }
+- (void)setMediaTime:(id)value { _mediaTime = value; }
+- (id)sessionID { return _sessionID; }
+- (void)setSessionID:(id)value { _sessionID = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMetricEvent: date=%p mediaTime=%p sessionID=%p>", _date, _mediaTime, _sessionID];
+}
+@end
+
+
+@implementation AVMetricEventStream
+// publisher handle, subscriber handle and queue handle held real as set. No metric event is published and no subscription is delivered.
+- (id)init {
+    self = [super init];
+    if (self) { _publisher = nil; _subscriber = nil; _queue = nil; }
+    return self;
+}
+- (id)publisher { return _publisher; }
+- (void)setPublisher:(id)value { _publisher = value; }
+- (id)subscriber { return _subscriber; }
+- (void)setSubscriber:(id)value { _subscriber = value; }
+- (id)queue { return _queue; }
+- (void)setQueue:(id)value { _queue = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMetricEventStream: publisher=%p subscriber=%p queue=%p>", _publisher, _subscriber, _queue];
+}
+@end

@@ -2083,4 +2083,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVMetricEvent : NSObject {
+@public
+    id _date;
+    id _mediaTime;
+    id _sessionID;
+}
+- (id)init;
+- (id)date;
+- (void)setDate:(id)value;
+- (id)mediaTime;
+- (void)setMediaTime:(id)value;
+- (id)sessionID;
+- (void)setSessionID:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVMetricEventStream : NSObject {
+@public
+    id _publisher;
+    id _subscriber;
+    id _queue;
+}
+- (id)init;
+- (id)publisher;
+- (void)setPublisher:(id)value;
+- (id)subscriber;
+- (void)setSubscriber:(id)value;
+- (id)queue;
+- (void)setQueue:(id)value;
+- (NSString *)description;
+@end
+
 #endif

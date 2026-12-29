@@ -3049,6 +3049,50 @@ impl AVMetadataObject {
 }
 
 
+/// `AVMetricEvent`: date handle, media time handle and session id handle held real as set. No metric event is recorded and no session is tracked.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMetricEvent {
+    date: u64,
+    media_time: u64,
+    session_id: u64,
+}
+
+impl AVMetricEvent {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_date(&mut self, value: u64) { self.date = value; }
+    pub fn date(&self) -> u64 { self.date }
+    pub fn set_media_time(&mut self, value: u64) { self.media_time = value; }
+    pub fn media_time(&self) -> u64 { self.media_time }
+    pub fn set_session_id(&mut self, value: u64) { self.session_id = value; }
+    pub fn session_id(&self) -> u64 { self.session_id }
+    pub fn description(&self) -> String {
+        format!("<AVMetricEvent: date={} mediaTime={} sessionID={}>", self.date, self.media_time, self.session_id)
+    }
+}
+
+
+/// `AVMetricEventStream`: publisher handle, subscriber handle and queue handle held real as set. No metric event is published and no subscription is delivered.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMetricEventStream {
+    publisher: u64,
+    subscriber: u64,
+    queue: u64,
+}
+
+impl AVMetricEventStream {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_publisher(&mut self, value: u64) { self.publisher = value; }
+    pub fn publisher(&self) -> u64 { self.publisher }
+    pub fn set_subscriber(&mut self, value: u64) { self.subscriber = value; }
+    pub fn subscriber(&self) -> u64 { self.subscriber }
+    pub fn set_queue(&mut self, value: u64) { self.queue = value; }
+    pub fn queue(&self) -> u64 { self.queue }
+    pub fn description(&self) -> String {
+        format!("<AVMetricEventStream: publisher={} subscriber={} queue={}>", self.publisher, self.subscriber, self.queue)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -5950,5 +5994,42 @@ mod integration {
         other.set_time(0);
         assert_eq!(other.time(), 0);
         assert!(other.description().contains("AVMetadataObject"));
+    }
+    #[test]
+    fn metric_event_and_metric_event_stream_hold_real_values() {
+        let mut subject = AVMetricEvent::new();
+        assert_eq!(subject.date(), 0);
+        assert_eq!(subject.media_time(), 0);
+        assert_eq!(subject.session_id(), 0);
+        subject.set_date(11);
+        assert_eq!(subject.date(), 11);
+        subject.set_media_time(22);
+        assert_eq!(subject.media_time(), 22);
+        subject.set_session_id(33);
+        assert_eq!(subject.session_id(), 33);
+        subject.set_date(0);
+        assert_eq!(subject.date(), 0);
+        subject.set_media_time(0);
+        assert_eq!(subject.media_time(), 0);
+        subject.set_session_id(0);
+        assert_eq!(subject.session_id(), 0);
+        assert!(subject.description().contains("AVMetricEvent"));
+        let mut other = AVMetricEventStream::new();
+        assert_eq!(other.publisher(), 0);
+        assert_eq!(other.subscriber(), 0);
+        assert_eq!(other.queue(), 0);
+        other.set_publisher(11);
+        assert_eq!(other.publisher(), 11);
+        other.set_subscriber(22);
+        assert_eq!(other.subscriber(), 22);
+        other.set_queue(33);
+        assert_eq!(other.queue(), 33);
+        other.set_publisher(0);
+        assert_eq!(other.publisher(), 0);
+        other.set_subscriber(0);
+        assert_eq!(other.subscriber(), 0);
+        other.set_queue(0);
+        assert_eq!(other.queue(), 0);
+        assert!(other.description().contains("AVMetricEventStream"));
     }
 }
