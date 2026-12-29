@@ -7806,7 +7806,27 @@ pub mod libsys_fn {
     pub const WCSTOLD: u32 = 2790;
     pub const WPRINTF: u32 = 2791;
     pub const WSCANF: u32 = 2792;
-    pub const LAST: u32 = 2792;
+    // Next in registry order past
+    // wscanf, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // xattr_flags_from_name,
+    // xattr_intent_with_flags,
+    // xattr_name_with_flags,
+    // xattr_name_without_flags,
+    // xprintf, xprintf_exec.
+    // Skipped already wired between
+    // them: wtmpxname.
+    // Handlers follow next; nothing
+    // faked.
+    pub const XATTR_FLAGS_FROM_NAME: u32 = 2793;
+    pub const XATTR_INTENT_WITH_FLAGS: u32 = 2794;
+    pub const XATTR_NAME_WITH_FLAGS: u32 = 2795;
+    pub const XATTR_NAME_WITHOUT_FLAGS: u32 = 2796;
+    pub const XPRINTF: u32 = 2797;
+    pub const XPRINTF_EXEC: u32 = 2798;
+    pub const LAST: u32 = 2798;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -10059,6 +10079,16 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_wcstold" => f::WCSTOLD,
         "_wprintf" => f::WPRINTF,
         "_wscanf" => f::WSCANF,
+        "_xattr_flags_from_name" =>
+            f::XATTR_FLAGS_FROM_NAME,
+        "_xattr_intent_with_flags" =>
+            f::XATTR_INTENT_WITH_FLAGS,
+        "_xattr_name_with_flags" =>
+            f::XATTR_NAME_WITH_FLAGS,
+        "_xattr_name_without_flags" =>
+            f::XATTR_NAME_WITHOUT_FLAGS,
+        "_xprintf" => f::XPRINTF,
+        "_xprintf_exec" => f::XPRINTF_EXEC,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
