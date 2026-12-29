@@ -931,3 +931,5 @@ build_one avspeechsynthesismarker GateAVSpeechSynthesisMarkerApp com.example.gat
 build_one avspeechsynthesisproviderrequest GateAVSpeechSynthesisProviderRequestApp com.example.gate.avspeechsynthesisproviderrequest arm64 "-framework AVFAudio"
 build_one avspeechsynthesisprovidervoice GateAVSpeechSynthesisProviderVoiceApp com.example.gate.avspeechsynthesisprovidervoice arm64 "-framework AVFAudio"
 build_one avassetcache GateAVAssetCacheApp com.example.gate.avassetcache arm64 "-framework AVFoundation"
+build_one avassetdownloadconfiguration GateAVAssetDownloadConfigurationApp com.example.gate.avassetdownloadconfiguration arm64 "-framework AVFoundation"
+build_one avassetdownloadcontentconfiguration GateAVAssetDownloadContentConfigurationApp com.example.gate.avassetdownloadcontentconfiguration arm64 "-framework AVFoundation"

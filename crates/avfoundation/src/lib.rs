@@ -621,6 +621,72 @@ impl AVAssetCache {
     }
 }
 
+
+/// `AVAssetDownloadConfiguration`: asset/title/artwork/auxiliary/primary content handles, optimize and interstitial flags, and interstitial criteria/characteristic handles held real as set. No media is downloaded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetDownloadConfiguration {
+    asset: u64,
+    title: u64,
+    artwork_data: u64,
+    auxiliary_content_configurations: u64,
+    primary_content_configuration: u64,
+    optimizes_auxiliary: bool,
+    downloads_interstitial: bool,
+    interstitial_criteria: u64,
+    interstitial_characteristic: u64,
+}
+
+impl AVAssetDownloadConfiguration {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_with_asset(asset: u64, title: u64) -> Self {
+        Self { asset, title, ..Self::default() }
+    }
+    pub fn download_configuration_with_asset(asset: u64, title: u64) -> Self {
+        Self::new_with_asset(asset, title)
+    }
+    pub fn set_asset(&mut self, value: u64) { self.asset = value; }
+    pub fn asset(&self) -> u64 { self.asset }
+    pub fn set_title(&mut self, value: u64) { self.title = value; }
+    pub fn title(&self) -> u64 { self.title }
+    pub fn set_artwork_data(&mut self, value: u64) { self.artwork_data = value; }
+    pub fn artwork_data(&self) -> u64 { self.artwork_data }
+    pub fn set_auxiliary_content_configurations(&mut self, value: u64) { self.auxiliary_content_configurations = value; }
+    pub fn auxiliary_content_configurations(&self) -> u64 { self.auxiliary_content_configurations }
+    pub fn set_primary_content_configuration(&mut self, value: u64) { self.primary_content_configuration = value; }
+    pub fn primary_content_configuration(&self) -> u64 { self.primary_content_configuration }
+    pub fn set_optimizes_auxiliary_content_configurations(&mut self, value: bool) { self.optimizes_auxiliary = value; }
+    pub fn optimizes_auxiliary_content_configurations(&self) -> bool { self.optimizes_auxiliary }
+    pub fn set_downloads_interstitial_assets(&mut self, value: bool) { self.downloads_interstitial = value; }
+    pub fn downloads_interstitial_assets(&self) -> bool { self.downloads_interstitial }
+    pub fn set_interstitial_media_selection_criteria(&mut self, criteria: u64, characteristic: u64) {
+        self.interstitial_criteria = criteria;
+        self.interstitial_characteristic = characteristic;
+    }
+    pub fn interstitial_criteria(&self) -> u64 { self.interstitial_criteria }
+    pub fn interstitial_characteristic(&self) -> u64 { self.interstitial_characteristic }
+    pub fn description(&self) -> String {
+        format!("<AVAssetDownloadConfiguration: asset={} title={}>", self.asset, self.title)
+    }
+}
+
+/// `AVAssetDownloadContentConfiguration`: media selection and variant qualifier handles held real as set. No media is downloaded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetDownloadContentConfiguration {
+    media_selections: u64,
+    variant_qualifiers: u64,
+}
+
+impl AVAssetDownloadContentConfiguration {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_media_selections(&mut self, value: u64) { self.media_selections = value; }
+    pub fn media_selections(&self) -> u64 { self.media_selections }
+    pub fn set_variant_qualifiers(&mut self, value: u64) { self.variant_qualifiers = value; }
+    pub fn variant_qualifiers(&self) -> u64 { self.variant_qualifiers }
+    pub fn description(&self) -> String {
+        format!("<AVAssetDownloadContentConfiguration: mediaSelections={}>", self.media_selections)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -1361,5 +1427,59 @@ mod integration {
         subject.set_presentation_languages(0);
         assert_eq!(subject.media_presentation_languages_for(0), 0);
         assert!(subject.description().contains("AVAssetCache"));
+    }
+
+    #[test]
+    fn asset_download_configuration_and_asset_download_content_configuration_hold_real_values() {
+        let mut subject = AVAssetDownloadConfiguration::new();
+        assert_eq!(subject.asset(), 0);
+        assert_eq!(subject.title(), 0);
+        assert_eq!(subject.artwork_data(), 0);
+        assert_eq!(subject.auxiliary_content_configurations(), 0);
+        assert_eq!(subject.primary_content_configuration(), 0);
+        assert!(!subject.optimizes_auxiliary_content_configurations());
+        assert!(!subject.downloads_interstitial_assets());
+        assert_eq!(subject.interstitial_criteria(), 0);
+        assert_eq!(subject.interstitial_characteristic(), 0);
+        subject.set_asset(11);
+        assert_eq!(subject.asset(), 11);
+        subject.set_title(21);
+        assert_eq!(subject.title(), 21);
+        subject.set_artwork_data(31);
+        assert_eq!(subject.artwork_data(), 31);
+        subject.set_auxiliary_content_configurations(41);
+        assert_eq!(subject.auxiliary_content_configurations(), 41);
+        subject.set_primary_content_configuration(51);
+        assert_eq!(subject.primary_content_configuration(), 51);
+        subject.set_optimizes_auxiliary_content_configurations(true);
+        assert!(subject.optimizes_auxiliary_content_configurations());
+        subject.set_downloads_interstitial_assets(true);
+        assert!(subject.downloads_interstitial_assets());
+        subject.set_interstitial_media_selection_criteria(61, 71);
+        assert_eq!(subject.interstitial_criteria(), 61);
+        assert_eq!(subject.interstitial_characteristic(), 71);
+        let made = AVAssetDownloadConfiguration::new_with_asset(81, 91);
+        assert_eq!(made.asset(), 81);
+        assert_eq!(made.title(), 91);
+        let factory = AVAssetDownloadConfiguration::download_configuration_with_asset(101, 111);
+        assert_eq!(factory.asset(), 101);
+        assert_eq!(factory.title(), 111);
+        subject.set_asset(0);
+        assert_eq!(subject.asset(), 0);
+        subject.set_optimizes_auxiliary_content_configurations(false);
+        assert!(!subject.optimizes_auxiliary_content_configurations());
+        assert!(subject.description().contains("AVAssetDownloadConfiguration"));
+        let mut other = AVAssetDownloadContentConfiguration::new();
+        assert_eq!(other.media_selections(), 0);
+        assert_eq!(other.variant_qualifiers(), 0);
+        other.set_media_selections(121);
+        assert_eq!(other.media_selections(), 121);
+        other.set_variant_qualifiers(131);
+        assert_eq!(other.variant_qualifiers(), 131);
+        other.set_media_selections(0);
+        assert_eq!(other.media_selections(), 0);
+        other.set_variant_qualifiers(0);
+        assert_eq!(other.variant_qualifiers(), 0);
+        assert!(other.description().contains("AVAssetDownloadContentConfiguration"));
     }
 }

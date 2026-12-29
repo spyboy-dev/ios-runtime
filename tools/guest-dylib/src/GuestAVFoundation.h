@@ -229,4 +229,52 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVAssetDownloadConfiguration : NSObject {
+@public
+    id _asset;
+    id _title;
+    id _artworkData;
+    id _auxiliaryContentConfigurations;
+    id _primaryContentConfiguration;
+    BOOL _optimizesAuxiliary;
+    BOOL _downloadsInterstitial;
+    id _interstitialCriteria;
+    id _interstitialCharacteristic;
+}
+- (id)init;
+- (id)initWithAsset:(id)asset title:(id)title;
++ (id)downloadConfigurationWithAsset:(id)asset title:(id)title;
+- (id)asset;
+- (void)setAsset:(id)value;
+- (id)title;
+- (void)setTitle:(id)value;
+- (id)artworkData;
+- (void)setArtworkData:(id)value;
+- (id)auxiliaryContentConfigurations;
+- (void)setAuxiliaryContentConfigurations:(id)value;
+- (id)primaryContentConfiguration;
+- (void)setPrimaryContentConfiguration:(id)value;
+- (BOOL)optimizesAuxiliaryContentConfigurations;
+- (void)setOptimizesAuxiliaryContentConfigurations:(BOOL)value;
+- (BOOL)downloadsInterstitialAssets;
+- (void)setDownloadsInterstitialAssets:(BOOL)value;
+- (void)setInterstitialMediaSelectionCriteria:(id)criteria forMediaCharacteristic:(id)characteristic;
+- (id)interstitialCriteria;
+- (id)interstitialCharacteristic;
+- (NSString *)description;
+@end
+
+@interface AVAssetDownloadContentConfiguration : NSObject {
+@public
+    id _mediaSelections;
+    id _variantQualifiers;
+}
+- (id)init;
+- (id)mediaSelections;
+- (void)setMediaSelections:(id)value;
+- (id)variantQualifiers;
+- (void)setVariantQualifiers:(id)value;
+- (NSString *)description;
+@end
+
 #endif

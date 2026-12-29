@@ -598,3 +598,56 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAssetCache: playableOffline=%d>", _playableOffline];
 }
 @end
+
+@implementation AVAssetDownloadConfiguration
+// Values held real as set. No media is downloaded.
+- (id)init {
+    self = [super init];
+    if (self) { _asset = nil; _title = nil; _artworkData = nil; _auxiliaryContentConfigurations = nil; _primaryContentConfiguration = nil; _optimizesAuxiliary = NO; _downloadsInterstitial = NO; _interstitialCriteria = nil; _interstitialCharacteristic = nil; }
+    return self;
+}
+- (id)initWithAsset:(id)asset title:(id)title {
+    self = [self init];
+    if (self) { _asset = asset; _title = title; }
+    return self;
+}
++ (id)downloadConfigurationWithAsset:(id)asset title:(id)title {
+    return [[self alloc] initWithAsset:asset title:title];
+}
+- (id)asset { return _asset; }
+- (void)setAsset:(id)value { _asset = value; }
+- (id)title { return _title; }
+- (void)setTitle:(id)value { _title = value; }
+- (id)artworkData { return _artworkData; }
+- (void)setArtworkData:(id)value { _artworkData = value; }
+- (id)auxiliaryContentConfigurations { return _auxiliaryContentConfigurations; }
+- (void)setAuxiliaryContentConfigurations:(id)value { _auxiliaryContentConfigurations = value; }
+- (id)primaryContentConfiguration { return _primaryContentConfiguration; }
+- (void)setPrimaryContentConfiguration:(id)value { _primaryContentConfiguration = value; }
+- (BOOL)optimizesAuxiliaryContentConfigurations { return _optimizesAuxiliary; }
+- (void)setOptimizesAuxiliaryContentConfigurations:(BOOL)value { _optimizesAuxiliary = value; }
+- (BOOL)downloadsInterstitialAssets { return _downloadsInterstitial; }
+- (void)setDownloadsInterstitialAssets:(BOOL)value { _downloadsInterstitial = value; }
+- (void)setInterstitialMediaSelectionCriteria:(id)criteria forMediaCharacteristic:(id)characteristic { _interstitialCriteria = criteria; _interstitialCharacteristic = characteristic; }
+- (id)interstitialCriteria { return _interstitialCriteria; }
+- (id)interstitialCharacteristic { return _interstitialCharacteristic; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetDownloadConfiguration: asset=%p title=%p>", _asset, _title];
+}
+@end
+
+@implementation AVAssetDownloadContentConfiguration
+// Values held real as set. No media is downloaded.
+- (id)init {
+    self = [super init];
+    if (self) { _mediaSelections = nil; _variantQualifiers = nil; }
+    return self;
+}
+- (id)mediaSelections { return _mediaSelections; }
+- (void)setMediaSelections:(id)value { _mediaSelections = value; }
+- (id)variantQualifiers { return _variantQualifiers; }
+- (void)setVariantQualifiers:(id)value { _variantQualifiers = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetDownloadContentConfiguration: mediaSelections=%p>", _mediaSelections];
+}
+@end

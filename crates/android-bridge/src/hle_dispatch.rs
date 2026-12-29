@@ -1548,6 +1548,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVSpeechSynthesisProviderRequest" => "NSObject",
         "AVSpeechSynthesisProviderVoice" => "NSObject",
         "AVAssetCache" => "NSObject",
+        "AVAssetDownloadConfiguration" => "NSObject",
+        "AVAssetDownloadContentConfiguration" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",
