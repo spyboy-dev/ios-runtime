@@ -10858,6 +10858,15 @@ pub struct LibSysState {
     /// that, recorded like cancel_state.
     cancel_type: i32,
     semaphores: HashMap<u64, i64>,
+    /// SysV semaphore sets (semget/semop/
+    /// semctl): semid -> values, key ->
+    /// semid for named sets, the next
+    /// semid to mint, and the pid of the
+    /// last semop per set for GETPID.
+    sysv_sems: HashMap<i32, Vec<i32>>,
+    sysv_sem_keys: HashMap<i32, i32>,
+    sysv_sem_next: i32,
+    sysv_sem_lastpid: HashMap<i32, i32>,
     /// POSIX named semaphores: the round5 shared world
     /// (name map and objects) plus this process's open
     /// handles, guest `sem_t` address -> semaphore id.
@@ -11633,6 +11642,10 @@ impl LibSysState {
             cancel_state: 0,
             cancel_type: 0,
             semaphores: HashMap::new(),
+            sysv_sems: HashMap::new(),
+            sysv_sem_keys: HashMap::new(),
+            sysv_sem_next: 1,
+            sysv_sem_lastpid: HashMap::new(),
             posix_sem_world: Rc::new(RefCell::new(
                 darwin_kernel::round5::NamedSemWorld5::new(),
             )),
@@ -60371,6 +60384,344 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+        f::SEM_GETVALUE | f::SEM_INIT
+        | f::SEMCTL | f::SEMGET | f::SEMOP
+        | f::SEMSYS => {
+            // sem_init/sem_getvalue: Darwin
+            // does not implement unnamed
+            // POSIX semaphores (named ones
+            // are SEM_OPEN), so -1 ENOSYS;
+            // NULL pieces EINVAL first and
+            // *value untouched.
+            // semget/semop/semctl: real SysV
+            // semaphore sets in guest state.
+            // semget(key, nsems, semflg)
+            // mints or finds a set (key 0 is
+            // IPC_PRIVATE), values starting
+            // at zero; IPC_CREAT 0o1000 with
+            // IPC_EXCL 0o2000 on an existing
+            // key is EEXIST, asking for more
+            // semaphores than an existing
+            // set holds or creating with
+            // nsems outside 1..=250 EINVAL.
+            // semop(id, sops, nsops) applies
+            // the 6-byte sembuf array
+            // atomically on a copy: a step
+            // that would block (decrement
+            // past zero, wait-for-zero on a
+            // nonzero value) answers EAGAIN
+            // with nothing applied, since
+            // the single guest thread is the
+            // only actor that could ever
+            // post and blocking it would
+            // deadlock; overflow past
+            // SEMVMX 32767 is ERANGE.
+            // semctl(id, semnum, cmd, arg):
+            // GETVAL/SETVAL/GETALL/SETALL
+            // move real values, GETPID the
+            // last semop pid, GETNCNT and
+            // GETZCNT zero (nothing ever
+            // waits here), IPC_RMID removes
+            // the set; IPC_STAT/IPC_SET and
+            // the info commands are ENOTSUP,
+            // the semid_ds layout is not
+            // modelled. semsys is the
+            // internal dispatcher behind
+            // them, not a guest entry: ENOSYS.
+            const IPC_CREAT: i32 = 0o1000;
+            const IPC_EXCL: i32 = 0o2000;
+            let mut state = cell.borrow_mut();
+            match index {
+                f::SEM_GETVALUE => {
+                    if x[0] == 0 || x[1] == 0 {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                    } else {
+                        fail(core, &mut state, gate,
+                             ENOSYS);
+                    }
+                }
+                f::SEM_INIT => {
+                    if x[0] == 0 {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                    } else {
+                        fail(core, &mut state, gate,
+                             ENOSYS);
+                    }
+                }
+                f::SEMSYS => {
+                    fail(core, &mut state, gate,
+                         ENOSYS);
+                }
+                f::SEMGET => {
+                    let key = x[0] as i32;
+                    let nsems = x[1] as i32;
+                    let semflg = x[2] as i32;
+                    let existing = if key == 0 {
+                        None
+                    } else {
+                        state.libsys.sysv_sem_keys
+                            .get(&key).copied()
+                    };
+                    match existing {
+                        Some(id) => {
+                            let have = state.libsys
+                                .sysv_sems.get(&id)
+                                .map(|v| v.len())
+                                .unwrap_or(0) as i32;
+                            if semflg & IPC_CREAT != 0
+                                && semflg & IPC_EXCL != 0
+                            {
+                                fail(core, &mut state,
+                                     gate, EEXIST);
+                            } else if nsems > have {
+                                fail(core, &mut state,
+                                     gate, EINVAL);
+                            } else {
+                                ret_i64(gate, id as i64);
+                            }
+                        }
+                        None => {
+                            if !(1..=250).contains(&nsems)
+                            {
+                                fail(core, &mut state,
+                                     gate, EINVAL);
+                            } else {
+                                let id = state.libsys
+                                    .sysv_sem_next;
+                                state.libsys
+                                    .sysv_sem_next += 1;
+                                state.libsys.sysv_sems
+                                    .insert(
+                                        id,
+                                        vec![0;
+                                             nsems as usize]);
+                                if key != 0 {
+                                    state.libsys
+                                        .sysv_sem_keys
+                                        .insert(key, id);
+                                }
+                                ret_i64(gate, id as i64);
+                            }
+                        }
+                    }
+                }
+                f::SEMOP => {
+                    let id = x[0] as i32;
+                    let nsops = x[2] as i32;
+                    if nsops < 0 {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                    } else if nsops == 0 {
+                        ret_i64(gate, 0);
+                    } else if x[1] == 0 {
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                    } else if !state.libsys
+                        .sysv_sems.contains_key(&id)
+                    {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                    } else {
+                        let mut values = state.libsys
+                            .sysv_sems[&id].clone();
+                        let mut outcome = Ok(());
+                        for i in 0..nsops as u64 {
+                            let at = x[1] + i * 6;
+                            let num = u16::from_le_bytes(
+                                guest_bytes(core, at, 2)
+                                    .try_into()
+                                    .unwrap_or([0; 2]))
+                                as usize;
+                            let op = i16::from_le_bytes(
+                                guest_bytes(core, at + 2, 2)
+                                    .try_into()
+                                    .unwrap_or([0; 2]))
+                                as i32;
+                            if num >= values.len() {
+                                outcome = Err(EINVAL);
+                                break;
+                            }
+                            if op > 0 {
+                                if values[num] + op > 32767
+                                {
+                                    outcome = Err(ERANGE);
+                                    break;
+                                }
+                                values[num] += op;
+                            } else if op < 0 {
+                                if values[num] + op < 0 {
+                                    outcome = Err(EAGAIN);
+                                    break;
+                                }
+                                values[num] += op;
+                            } else if values[num] != 0 {
+                                outcome = Err(EAGAIN);
+                                break;
+                            }
+                        }
+                        match outcome {
+                            Ok(()) => {
+                                state.libsys.sysv_sems
+                                    .insert(id, values);
+                                state.libsys
+                                    .sysv_sem_lastpid
+                                    .insert(id, 1);
+                                ret_i64(gate, 0);
+                            }
+                            Err(e) => fail(
+                                core, &mut state,
+                                gate, e),
+                        }
+                    }
+                }
+                _ => {
+                    // SEMCTL
+                    let id = x[0] as i32;
+                    let semnum = x[1] as i32;
+                    let cmd = x[2] as i32;
+                    if !state.libsys
+                        .sysv_sems.contains_key(&id)
+                    {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                    } else {
+                        match cmd {
+                            0 => {
+                                // IPC_RMID
+                                state.libsys.sysv_sems
+                                    .remove(&id);
+                                state.libsys
+                                    .sysv_sem_lastpid
+                                    .remove(&id);
+                                state.libsys
+                                    .sysv_sem_keys
+                                    .retain(|_, v| {
+                                        *v != id
+                                    });
+                                ret_i64(gate, 0);
+                            }
+                            3 | 9 => {
+                                // GETNCNT / GETZCNT
+                                ret_i64(gate, 0);
+                            }
+                            4 => {
+                                // GETPID
+                                let pid = state.libsys
+                                    .sysv_sem_lastpid
+                                    .get(&id)
+                                    .copied()
+                                    .unwrap_or(0);
+                                ret_i64(gate, pid as i64);
+                            }
+                            5 => {
+                                // GETVAL
+                                match state.libsys
+                                    .sysv_sems[&id]
+                                    .get(semnum as usize)
+                                {
+                                    Some(v) => ret_i64(
+                                        gate, *v as i64),
+                                    None => fail(
+                                        core, &mut state,
+                                        gate, EINVAL),
+                                }
+                            }
+                            6 => {
+                                // GETALL
+                                if x[3] == 0 {
+                                    fail(core, &mut state,
+                                         gate, EFAULT);
+                                } else {
+                                    let values = state
+                                        .libsys
+                                        .sysv_sems[&id]
+                                        .clone();
+                                    for (i, v) in values
+                                        .iter().enumerate()
+                                    {
+                                        put_bytes(
+                                            core,
+                                            x[3] + i as u64
+                                                * 2,
+                                            &(*v as u16)
+                                                .to_le_bytes());
+                                    }
+                                    ret_i64(gate, 0);
+                                }
+                            }
+                            7 => {
+                                // SETVAL
+                                let value = x[3] as i32;
+                                if !(0..=32767)
+                                    .contains(&value)
+                                {
+                                    fail(core, &mut state,
+                                         gate, ERANGE);
+                                } else if semnum < 0
+                                    || semnum as usize
+                                        >= state.libsys
+                                            .sysv_sems[&id]
+                                            .len()
+                                {
+                                    fail(core, &mut state,
+                                         gate, EINVAL);
+                                } else {
+                                    state.libsys
+                                        .sysv_sems
+                                        .get_mut(&id)
+                                        .unwrap()
+                                        [semnum as usize]
+                                        = value;
+                                    ret_i64(gate, 0);
+                                }
+                            }
+                            8 => {
+                                // SETALL
+                                if x[3] == 0 {
+                                    fail(core, &mut state,
+                                         gate, EFAULT);
+                                } else {
+                                    let count = state
+                                        .libsys
+                                        .sysv_sems[&id]
+                                        .len();
+                                    let mut values =
+                                        Vec::new();
+                                    for i in 0..count {
+                                        values.push(
+                                            u16::from_le_bytes(
+                                                guest_bytes(
+                                                    core,
+                                                    x[3] + i
+                                                        as u64
+                                                        * 2,
+                                                    2)
+                                                .try_into()
+                                                .unwrap_or(
+                                                    [0; 2]))
+                                                as i32);
+                                    }
+                                    state.libsys
+                                        .sysv_sems
+                                        .insert(id, values);
+                                    ret_i64(gate, 0);
+                                }
+                            }
+                            1 | 2 | 10 | 11 | 12 => {
+                                fail(core, &mut state,
+                                     gate, ENOTSUP);
+                            }
+                            _ => {
+                                fail(core, &mut state,
+                                     gate, EINVAL);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -98320,7 +98671,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98618,7 +98969,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99030,7 +99381,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99567,7 +99918,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99937,7 +100288,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104408,7 +104759,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -106251,7 +106602,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -106611,7 +106962,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107026,7 +107377,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107147,7 +107498,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SEM_DESTROY);
+            f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107245,7 +107596,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107430,7 +107781,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107554,7 +107905,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107676,7 +108027,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107809,7 +108160,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -108471,7 +108822,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SEM_DESTROY);
+            f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -109029,7 +109380,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SEM_DESTROY);
+            f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -109137,7 +109488,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SEM_DESTROY);
+            f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -109233,7 +109584,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SEM_DESTROY);
+            f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -109397,7 +109748,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SEM_DESTROY);
+            f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -109706,7 +110057,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SEM_DESTROY);
+            f::SEMSYS);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -109885,7 +110236,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SEM_DESTROY);
+            f::SEMSYS);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -110045,7 +110396,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SEM_DESTROY);
+            f::SEMSYS);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -110173,7 +110524,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SEM_DESTROY);
+            f::SEMSYS);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -110284,7 +110635,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SEM_DESTROY);
+            f::SEMSYS);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -110441,7 +110792,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::SEM_DESTROY);
+            f::SEMSYS);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -110799,7 +111150,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::SEM_DESTROY);
+        assert_eq!(f::LAST, f::SEMSYS);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -110915,7 +111266,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::SEM_DESTROY);
+        assert_eq!(f::LAST, f::SEMSYS);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -111067,7 +111418,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -111176,7 +111527,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::SEM_DESTROY);
+        assert_eq!(f::LAST, f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -111313,7 +111664,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::SEM_DESTROY);
+        assert_eq!(f::LAST, f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -111406,7 +111757,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -111526,7 +111877,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::SEM_DESTROY);
+        assert_eq!(f::LAST, f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -111662,7 +112013,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::SEM_DESTROY);
+        assert_eq!(f::LAST, f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -111796,7 +112147,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -111934,7 +112285,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::SEM_DESTROY);
+        assert_eq!(f::LAST, f::SEMSYS);
         // property_* were not already wired in
         // objc-runtime either.
         for symbol in ["_property_copyAttributeList",
@@ -112115,7 +112466,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         // Skipped between them: already wired in
         // objc-runtime.
         for symbol in [
@@ -112384,7 +112735,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SEM_DESTROY);
+        assert_eq!(f::LAST, f::SEMSYS);
         // Skipped between them: already wired.
         assert!(objc_runtime::direct::stub_for_symbol(
             "_protocol_getName").is_some());
@@ -112614,7 +112965,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         // Skipped before them: already wired.
         assert_eq!(
             libsys_fn_for_symbol("_pthread_attr_destroy"),
@@ -112746,7 +113097,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         // Skipped between them: already wired.
         for symbol in ["_pthread_attr_init",
                        "_pthread_attr_setdetachstate",
@@ -112948,7 +113299,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_attr_setstacksize"),
@@ -113182,7 +113533,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_create", f::PTHREAD_CREATE),
@@ -113345,7 +113696,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_join", f::PTHREAD_JOIN),
@@ -113561,7 +113912,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_mutexattr_init"),
@@ -113715,7 +114066,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::SEM_DESTROY);
+                   f::SEMSYS);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_mutexattr_settype", f::PTHREAD_ATTR),
@@ -113926,7 +114277,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SEM_DESTROY);
+        assert_eq!(f::LAST, f::SEMSYS);
         // Skipped between them: already wired.
         for symbol in ["_pthread_setconcurrency",
                        "_pthread_setname_np",
@@ -114089,7 +114440,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SEM_DESTROY);
+        assert_eq!(f::LAST, f::SEMSYS);
         // Skipped between them: already wired.
         for symbol in ["_qsort", "_qsort_b", "_qsort_r",
                        "_querylocale", "_quotactl",
@@ -114310,7 +114661,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SEM_DESTROY);
+        assert_eq!(f::LAST, f::SEMSYS);
         for symbol in ["_read", "_readdir", "_readlink",
                        "_readlinkat", "_readv", "_realloc",
                        "_reallocf", "_realpath"] {
@@ -114522,7 +114873,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SEM_DESTROY);
+        assert_eq!(f::LAST, f::SEMSYS);
         for symbol in ["_recv", "_recvfrom", "_recvmsg",
                        "_regerror", "_regexec", "_regfree"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -114659,7 +115010,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SEM_DESTROY);
+        assert_eq!(f::LAST, f::SEMSYS);
         for symbol in ["_remainder", "_remove",
                        "_removexattr", "_remque",
                        "_remquo", "_rename", "_rewind",
@@ -114825,7 +115176,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SEM_DESTROY);
+        assert_eq!(f::LAST, f::SEMSYS);
         for symbol in ["_rmdir", "_round", "_roundf",
                        "_rpmatch", "_sbrk"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -114929,7 +115280,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SEM_DESTROY);
+        assert_eq!(f::LAST, f::SEMSYS);
         // Skipped between them: already wired.
         assert!(libsys_fn_for_symbol("_sbrk").is_some());
         let mut core = BridgeCore::new().unwrap();
@@ -115072,7 +115423,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::SEM_DESTROY);
+        assert_eq!(f::LAST, f::SEMSYS);
         // Skipped between them: already wired
         // in the bridge or objc-runtime.
         for symbol in ["_scalbn", "_scalbnf", "_scandir",
@@ -115225,6 +115576,169 @@ mod tests {
         assert_eq!(call(&mut core, f::SEM_DESTROY,
             [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
         assert_eq!(errno(&mut core), EINVAL);
+    }
+
+
+    #[test]
+    fn sem_getvalue_sem_init_semctl_semget_semop_semsys_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_sem_getvalue", f::SEM_GETVALUE),
+            ("_sem_init", f::SEM_INIT),
+            ("_semctl", f::SEMCTL),
+            ("_semget", f::SEMGET),
+            ("_semop", f::SEMOP),
+            ("_semsys", f::SEMSYS),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::SEMSYS);
+        // Skipped between them: already wired.
+        for symbol in ["_sem_open", "_sem_post",
+                       "_sem_trywait", "_sem_unlink",
+                       "_sem_wait", "_semaphore_create",
+                       "_semaphore_signal",
+                       "_semaphore_wait"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // Unnamed POSIX semaphores: ENOSYS on
+        // Darwin, NULL pieces EINVAL, the
+        // value out-parameter untouched.
+        let sem = core.data_alloc(32, 8);
+        let value = core.data_alloc(8, 8);
+        put_bytes(&mut core, value, &77i32.to_le_bytes());
+        assert_eq!(call(&mut core, f::SEM_INIT,
+            [sem, 0, 1, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOSYS);
+        assert_eq!(call(&mut core, f::SEM_INIT,
+            [0, 0, 1, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::SEM_GETVALUE,
+            [sem, value, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOSYS);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&core, value, 4).try_into().unwrap()),
+            77);
+        assert_eq!(call(&mut core, f::SEMSYS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOSYS);
+        // SysV set lifecycle: create by key,
+        // find it again, EXCL conflict,
+        // values through semctl and semop.
+        let id = call(&mut core, f::SEMGET,
+            [4242, 3, 0o1000 | 0o600, 0, 0, 0, 0, 0, 0]);
+        assert!(id > 0);
+        assert_eq!(call(&mut core, f::SEMGET,
+            [4242, 3, 0, 0, 0, 0, 0, 0, 0]), id);
+        assert_eq!(call(&mut core, f::SEMGET,
+            [4242, 3, 0o1000 | 0o2000, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EEXIST);
+        assert_eq!(call(&mut core, f::SEMGET,
+            [4242, 4, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::SEMGET,
+            [0, 0, 0o1000, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // GETVAL starts at zero, SETVAL and
+        // GETALL/SETALL move real values.
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 1, 5, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 1, 7, 9, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 1, 5, 0, 0, 0, 0, 0, 0]), 9);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 1, 7, 40000, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ERANGE);
+        let array = core.data_alloc(16, 8);
+        put_bytes(&mut core, array, &5u16.to_le_bytes());
+        put_bytes(&mut core, array + 2, &6u16.to_le_bytes());
+        put_bytes(&mut core, array + 4, &7u16.to_le_bytes());
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 8, array, 0, 0, 0, 0, 0]), 0);
+        let out = core.data_alloc(16, 8);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 6, out, 0, 0, 0, 0, 0]), 0);
+        for (i, want) in [(0u64, 5u16), (1, 6), (2, 7)] {
+            assert_eq!(u16::from_le_bytes(
+                guest_bytes(&core, out + i * 2, 2)
+                    .try_into().unwrap()), want);
+        }
+        // semop applies atomically: +2 on
+        // sem 0 and -3 on sem 1 land, a
+        // would-block step applies nothing.
+        let sops = core.data_alloc(32, 8);
+        let put_op = |core: &mut BridgeCore, at: u64,
+                      num: u16, op: i16| {
+            put_bytes(core, at, &num.to_le_bytes());
+            put_bytes(core, at + 2, &op.to_le_bytes());
+            put_bytes(core, at + 4, &0i16.to_le_bytes());
+        };
+        put_op(&mut core, sops, 0, 2);
+        put_op(&mut core, sops + 6, 1, -3);
+        assert_eq!(call(&mut core, f::SEMOP,
+            [id as u64, sops, 2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 5, 0, 0, 0, 0, 0, 0]), 7);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 1, 5, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 4, 0, 0, 0, 0, 0, 0]), 1);
+        put_op(&mut core, sops, 0, 1);
+        put_op(&mut core, sops + 6, 1, -99);
+        assert_eq!(call(&mut core, f::SEMOP,
+            [id as u64, sops, 2, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EAGAIN);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 5, 0, 0, 0, 0, 0, 0]), 7);
+        put_op(&mut core, sops, 9, 1);
+        assert_eq!(call(&mut core, f::SEMOP,
+            [id as u64, sops, 1, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::SEMOP,
+            [9999, sops, 1, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // Waiter counts are zero, stat is
+        // honestly ENOTSUP, RMID removes.
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 3, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 9, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 2, out, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 5, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // The key is free again after RMID.
+        let id2 = call(&mut core, f::SEMGET,
+            [4242, 1, 0o1000 | 0o2000, 0, 0, 0, 0, 0, 0]);
+        assert!(id2 > 0 && id2 != id);
     }
 
 }
