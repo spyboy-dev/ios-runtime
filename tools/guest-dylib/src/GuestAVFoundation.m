@@ -2209,3 +2209,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
 }
 @end
 
+
+@implementation AVCompositionTrackFormatDescriptionReplacement
+// source track ID, format description handle and enabled flag held real as set. No format description replacement is applied.
+- (id)init {
+    self = [super init];
+    if (self) { _sourceTrackID = 0; _formatDescription = nil; _enabled = NO; }
+    return self;
+}
+- (NSInteger)sourceTrackID { return _sourceTrackID; }
+- (void)setSourceTrackID:(NSInteger)value { _sourceTrackID = value; }
+- (id)formatDescription { return _formatDescription; }
+- (void)setFormatDescription:(id)value { _formatDescription = value; }
+- (BOOL)enabled { return _enabled; }
+- (void)setEnabled:(BOOL)value { _enabled = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCompositionTrackFormatDescriptionReplacement: sourceTrackID=%ld formatDescription=%p enabled=%d>", (long)_sourceTrackID, _formatDescription, (int)_enabled];
+}
+@end
+
+
+@implementation AVContentKey
+// identifier handle, key data handle and persistent flag held real as set. No content key is issued.
+- (id)init {
+    self = [super init];
+    if (self) { _identifier = nil; _keyData = nil; _persistent = NO; }
+    return self;
+}
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (id)keyData { return _keyData; }
+- (void)setKeyData:(id)value { _keyData = value; }
+- (BOOL)persistent { return _persistent; }
+- (void)setPersistent:(BOOL)value { _persistent = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVContentKey: identifier=%p keyData=%p persistent=%d>", _identifier, _keyData, (int)_persistent];
+}
+@end
+

@@ -1626,6 +1626,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVCaptureSynchronizedDataCollection" => "NSObject",
         "AVCaptureSystemPressureState" => "NSObject",
         "AVCaptureTimecodeGenerator" => "NSObject",
+        "AVCompositionTrackFormatDescriptionReplacement" => "NSObject",
+        "AVContentKey" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

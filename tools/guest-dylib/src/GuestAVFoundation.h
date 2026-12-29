@@ -1622,4 +1622,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCompositionTrackFormatDescriptionReplacement : NSObject {
+@public
+    NSInteger _sourceTrackID;
+    id _formatDescription;
+    BOOL _enabled;
+}
+- (id)init;
+- (NSInteger)sourceTrackID;
+- (void)setSourceTrackID:(NSInteger)value;
+- (id)formatDescription;
+- (void)setFormatDescription:(id)value;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVContentKey : NSObject {
+@public
+    id _identifier;
+    id _keyData;
+    BOOL _persistent;
+}
+- (id)init;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (id)keyData;
+- (void)setKeyData:(id)value;
+- (BOOL)persistent;
+- (void)setPersistent:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif
