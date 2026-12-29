@@ -1634,6 +1634,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVContentKeySpecifier" => "NSObject",
         "AVContinuityDevice" => "NSObject",
         "AVCoordinatedPlaybackParticipant" => "NSObject",
+        "AVCoordinatedPlaybackSuspension" => "NSObject",
+        "AVCustomMediaSelectionScheme" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

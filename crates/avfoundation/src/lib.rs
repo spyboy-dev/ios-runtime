@@ -2588,6 +2588,50 @@ impl AVCoordinatedPlaybackParticipant {
 }
 
 
+/// `AVCoordinatedPlaybackSuspension`: begin date handle, ended flag and reason handle held real as set. No coordinated playback suspension is active.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCoordinatedPlaybackSuspension {
+    begin_date: u64,
+    ended: bool,
+    reason: u64,
+}
+
+impl AVCoordinatedPlaybackSuspension {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_begin_date(&mut self, value: u64) { self.begin_date = value; }
+    pub fn begin_date(&self) -> u64 { self.begin_date }
+    pub fn set_ended(&mut self, value: bool) { self.ended = value; }
+    pub fn ended(&self) -> bool { self.ended }
+    pub fn set_reason(&mut self, value: u64) { self.reason = value; }
+    pub fn reason(&self) -> u64 { self.reason }
+    pub fn description(&self) -> String {
+        format!("<AVCoordinatedPlaybackSuspension: beginDate={} ended={} reason={}>", self.begin_date, self.ended, self.reason)
+    }
+}
+
+
+/// `AVCustomMediaSelectionScheme`: available languages handle, offer language selection flag and selectors handle held real as set. No custom media selection scheme is applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCustomMediaSelectionScheme {
+    available_languages: u64,
+    should_offer_language_selection: bool,
+    selectors: u64,
+}
+
+impl AVCustomMediaSelectionScheme {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_available_languages(&mut self, value: u64) { self.available_languages = value; }
+    pub fn available_languages(&self) -> u64 { self.available_languages }
+    pub fn set_should_offer_language_selection(&mut self, value: bool) { self.should_offer_language_selection = value; }
+    pub fn should_offer_language_selection(&self) -> bool { self.should_offer_language_selection }
+    pub fn set_selectors(&mut self, value: u64) { self.selectors = value; }
+    pub fn selectors(&self) -> u64 { self.selectors }
+    pub fn description(&self) -> String {
+        format!("<AVCustomMediaSelectionScheme: availableLanguages={} shouldOfferLanguageSelection={} selectors={}>", self.available_languages, self.should_offer_language_selection, self.selectors)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -5117,5 +5161,42 @@ mod integration {
         other.set_suspension_reasons(0);
         assert_eq!(other.suspension_reasons(), 0);
         assert!(other.description().contains("AVCoordinatedPlaybackParticipant"));
+    }
+    #[test]
+    fn coordinated_playback_suspension_and_custom_media_selection_scheme_hold_real_values() {
+        let mut subject = AVCoordinatedPlaybackSuspension::new();
+        assert_eq!(subject.begin_date(), 0);
+        assert!(!subject.ended());
+        assert_eq!(subject.reason(), 0);
+        subject.set_begin_date(11);
+        assert_eq!(subject.begin_date(), 11);
+        subject.set_ended(true);
+        assert!(subject.ended());
+        subject.set_reason(21);
+        assert_eq!(subject.reason(), 21);
+        subject.set_begin_date(0);
+        assert_eq!(subject.begin_date(), 0);
+        subject.set_ended(false);
+        assert!(!subject.ended());
+        subject.set_reason(0);
+        assert_eq!(subject.reason(), 0);
+        assert!(subject.description().contains("AVCoordinatedPlaybackSuspension"));
+        let mut other = AVCustomMediaSelectionScheme::new();
+        assert_eq!(other.available_languages(), 0);
+        assert!(!other.should_offer_language_selection());
+        assert_eq!(other.selectors(), 0);
+        other.set_available_languages(31);
+        assert_eq!(other.available_languages(), 31);
+        other.set_should_offer_language_selection(true);
+        assert!(other.should_offer_language_selection());
+        other.set_selectors(41);
+        assert_eq!(other.selectors(), 41);
+        other.set_available_languages(0);
+        assert_eq!(other.available_languages(), 0);
+        other.set_should_offer_language_selection(false);
+        assert!(!other.should_offer_language_selection());
+        other.set_selectors(0);
+        assert_eq!(other.selectors(), 0);
+        assert!(other.description().contains("AVCustomMediaSelectionScheme"));
     }
 }

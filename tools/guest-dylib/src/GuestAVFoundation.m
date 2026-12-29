@@ -2361,3 +2361,40 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
 }
 @end
 
+
+@implementation AVCoordinatedPlaybackSuspension
+// begin date handle, ended flag and reason handle held real as set. No coordinated playback suspension is active.
+- (id)init {
+    self = [super init];
+    if (self) { _beginDate = nil; _ended = NO; _reason = nil; }
+    return self;
+}
+- (id)beginDate { return _beginDate; }
+- (void)setBeginDate:(id)value { _beginDate = value; }
+- (BOOL)ended { return _ended; }
+- (void)setEnded:(BOOL)value { _ended = value; }
+- (id)reason { return _reason; }
+- (void)setReason:(id)value { _reason = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCoordinatedPlaybackSuspension: beginDate=%p ended=%d reason=%p>", _beginDate, (int)_ended, _reason];
+}
+@end
+
+
+@implementation AVCustomMediaSelectionScheme
+// available languages handle, offer language selection flag and selectors handle held real as set. No custom media selection scheme is applied.
+- (id)init {
+    self = [super init];
+    if (self) { _availableLanguages = nil; _shouldOfferLanguageSelection = NO; _selectors = nil; }
+    return self;
+}
+- (id)availableLanguages { return _availableLanguages; }
+- (void)setAvailableLanguages:(id)value { _availableLanguages = value; }
+- (BOOL)shouldOfferLanguageSelection { return _shouldOfferLanguageSelection; }
+- (void)setShouldOfferLanguageSelection:(BOOL)value { _shouldOfferLanguageSelection = value; }
+- (id)selectors { return _selectors; }
+- (void)setSelectors:(id)value { _selectors = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCustomMediaSelectionScheme: availableLanguages=%p shouldOfferLanguageSelection=%d selectors=%p>", _availableLanguages, (int)_shouldOfferLanguageSelection, _selectors];
+}
+@end

@@ -1750,4 +1750,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCoordinatedPlaybackSuspension : NSObject {
+@public
+    id _beginDate;
+    BOOL _ended;
+    id _reason;
+}
+- (id)init;
+- (id)beginDate;
+- (void)setBeginDate:(id)value;
+- (BOOL)ended;
+- (void)setEnded:(BOOL)value;
+- (id)reason;
+- (void)setReason:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCustomMediaSelectionScheme : NSObject {
+@public
+    id _availableLanguages;
+    BOOL _shouldOfferLanguageSelection;
+    id _selectors;
+}
+- (id)init;
+- (id)availableLanguages;
+- (void)setAvailableLanguages:(id)value;
+- (BOOL)shouldOfferLanguageSelection;
+- (void)setShouldOfferLanguageSelection:(BOOL)value;
+- (id)selectors;
+- (void)setSelectors:(id)value;
+- (NSString *)description;
+@end
+
 #endif

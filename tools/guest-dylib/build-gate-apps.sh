@@ -1017,3 +1017,5 @@ build_one avcontentkeysession GateAVContentKeySessionApp com.example.gate.avcont
 build_one avcontentkeyspecifier GateAVContentKeySpecifierApp com.example.gate.avcontentkeyspecifier arm64 "-framework AVFoundation"
 build_one avcontinuitydevice GateAVContinuityDeviceApp com.example.gate.avcontinuitydevice arm64 "-framework AVFoundation"
 build_one avcoordinatedplaybackparticipant GateAVCoordinatedPlaybackParticipantApp com.example.gate.avcoordinatedplaybackparticipant arm64 "-framework AVFoundation"
+build_one avcoordinatedplaybacksuspension GateAVCoordinatedPlaybackSuspensionApp com.example.gate.avcoordinatedplaybacksuspension arm64 "-framework AVFoundation"
+build_one avcustommediaselectionscheme GateAVCustomMediaSelectionSchemeApp com.example.gate.avcustommediaselectionscheme arm64 "-framework AVFoundation"
