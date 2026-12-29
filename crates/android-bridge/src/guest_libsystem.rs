@@ -65589,6 +65589,186 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::TASK_TEST_ASYNC_UPCALL_PROPAGATION
+        | f::TASK_TEST_SYNC_UPCALL
+        | f::TASK_UNREGISTER_DYLD_IMAGE_INFOS
+        | f::TASK_ZONE_INFO
+        | f::TGAMMAL
+        | f::THREAD_CONVERT_THREAD_STATE => {
+            // Modelled task registry, guest
+            // task/thread only, outs
+            // untouched on error (the
+            // needed-count word of convert
+            // is the one exception, as in
+            // thread_get_state).
+            // test_async_upcall_propagation
+            // (task, port, &propagated) and
+            // test_sync_upcall(task, port):
+            // no upcall mechanism is
+            // modelled here, so a valid
+            // task and allocated port are
+            // honestly KERN_NOT_SUPPORTED
+            // (46), never a fabricated
+            // propagation result; a NULL
+            // port or out is 4 and an
+            // unknown port name is KERN_
+            // INVALID_NAME (15).
+            // unregister_dyld_image_infos
+            // (task, array, count) is the
+            // inverse of register: the
+            // array must be readable at 40
+            // bytes an entry and the count
+            // may not exceed the recorded
+            // dyld_image_count, else 4 and
+            // nothing changes; success
+            // drops the recorded count by
+            // that many (the initial count
+            // stands).
+            // task_zone_info(task, &names,
+            // &name_count, &info,
+            // &info_count): no kernel zones
+            // are modelled here, so 46
+            // with every out untouched,
+            // never fabricated zone rows.
+            // tgammal(x): long double is
+            // double on arm64 Darwin, so
+            // the same Lanczos gamma as
+            // tgamma, returned in d0.
+            // thread_convert_thread_state
+            // (thread, direction, flavor,
+            // in_state, in_count,
+            // out_state, &out_count):
+            // direction 1 (to self) or 2
+            // (from self), flavors
+            // ARM_THREAD_STATE64 (6, 68
+            // words) and ARM_EXCEPTION_
+            // STATE64 (7, 4 words). No
+            // pointer-authentication
+            // conversion is modelled, so
+            // the state copies verbatim
+            // either way; a short out
+            // capacity writes the needed
+            // count and is 4.
+            if index == f::TGAMMAL {
+                let a = arg_f64(gate, 0);
+                let (lg, sign) = lgamma_lanczos(a);
+                ret_f64(gate, sign as f64 * lg.exp());
+            } else {
+                let task_ok = x[0] as u32
+                    == darwin_kernel::mach_ipc::TASK_SELF_PORT;
+                let kr: u32 = match index {
+                    f::TASK_TEST_ASYNC_UPCALL_PROPAGATION
+                    | f::TASK_TEST_SYNC_UPCALL => {
+                        let port = x[1] as u32;
+                        if port == 0
+                            || (index
+                                == f::TASK_TEST_ASYNC_UPCALL_PROPAGATION
+                                && (x[2] == 0
+                                    || core.read_bytes(x[2], 4)
+                                        .is_err()))
+                        {
+                            4
+                        } else if !task_ok {
+                            16
+                        } else if cell.borrow().libsys.mach_ipc
+                            .port_type(port).is_err()
+                        {
+                            15 // KERN_INVALID_NAME
+                        } else {
+                            46 // KERN_NOT_SUPPORTED
+                        }
+                    }
+                    f::TASK_UNREGISTER_DYLD_IMAGE_INFOS => {
+                        let count = x[2] as u32;
+                        if !task_ok {
+                            16
+                        } else if count > 4096
+                            || (count > 0 && (x[1] == 0
+                                || core.read_bytes(
+                                    x[1],
+                                    count as usize * 40)
+                                    .is_err()))
+                        {
+                            4
+                        } else {
+                            let mut state = cell.borrow_mut();
+                            if count
+                                > state.libsys.dyld_image_count
+                            {
+                                4 // more than registered
+                            } else {
+                                state.libsys.dyld_image_count -=
+                                    count;
+                                0
+                            }
+                        }
+                    }
+                    f::TASK_ZONE_INFO => {
+                        if x[1] == 0 || x[2] == 0
+                            || x[3] == 0 || x[4] == 0
+                            || core.read_bytes(x[1], 8).is_err()
+                            || core.read_bytes(x[2], 4).is_err()
+                            || core.read_bytes(x[3], 8).is_err()
+                            || core.read_bytes(x[4], 4).is_err()
+                        {
+                            4
+                        } else if !task_ok {
+                            16
+                        } else {
+                            46 // KERN_NOT_SUPPORTED
+                        }
+                    }
+                    _ => {
+                        // THREAD_CONVERT_THREAD_STATE
+                        let (direction, flavor) =
+                            (x[1] as u32, x[2] as u32);
+                        let need: u32 = match flavor {
+                            6 => 68, // ARM_THREAD_STATE64
+                            7 => 4,  // ARM_EXCEPTION_STATE64
+                            _ => 0,
+                        };
+                        if x[0] as u32
+                            != darwin_kernel::mach_ipc::
+                                THREAD_SELF_PORT
+                            || !(1..=2).contains(&direction)
+                            || need == 0
+                            || x[3] == 0 || x[5] == 0
+                            || x[6] == 0
+                            || (x[4] as u32) < need
+                            || core.read_bytes(x[6], 4).is_err()
+                        {
+                            4
+                        } else {
+                            let cap = u32::from_le_bytes(
+                                guest_bytes(core, x[6], 4)
+                                    .try_into()
+                                    .unwrap_or([0; 4]));
+                            if cap < need {
+                                put_bytes(core, x[6],
+                                          &need.to_le_bytes());
+                                4
+                            } else {
+                                let bytes = guest_bytes(
+                                    core, x[3],
+                                    (need * 4) as usize);
+                                if bytes.len() as u32
+                                    != need * 4
+                                {
+                                    4
+                                } else {
+                                    put_bytes(core, x[5],
+                                              &bytes);
+                                    put_bytes(core, x[6],
+                                        &need.to_le_bytes());
+                                    0
+                                }
+                            }
+                        }
+                    }
+                };
+                ret(gate, u64::from(kr));
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -81916,7 +82096,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -82167,7 +82347,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -82376,7 +82556,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -82544,7 +82724,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -82663,7 +82843,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -82810,7 +82990,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -82894,7 +83074,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -83577,7 +83757,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -83692,7 +83872,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::SEMAPHORE_TIMEDWAIT_SIGNAL));
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -83778,7 +83958,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -83855,7 +84035,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::CLOCK_GETTIME_NSEC_NP));
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -83914,7 +84094,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -84196,7 +84376,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -84246,7 +84426,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -84322,7 +84502,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -84402,7 +84582,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -84487,7 +84667,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -84544,7 +84724,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -84588,7 +84768,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -84628,7 +84808,7 @@ mod tests {
                    Some(libsys_fn::MINHERIT));
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::MINHERIT));
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -84689,7 +84869,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -84753,7 +84933,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -84838,7 +85018,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -84901,7 +85081,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -85024,7 +85204,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -85161,7 +85341,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -85305,7 +85485,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -85439,7 +85619,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -85980,7 +86160,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -86168,7 +86348,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -86272,7 +86452,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -86461,7 +86641,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -86600,7 +86780,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -86906,7 +87086,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -87118,7 +87298,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -87233,7 +87413,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::GETHOSTUUID));
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -87342,7 +87522,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let root = std::env::temp_dir().join(format!(
             "ios-runtime-mkfifo-test-{}",
             std::process::id()
@@ -87499,7 +87679,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -87586,7 +87766,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -87699,7 +87879,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -87862,7 +88042,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -87986,7 +88166,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -88099,7 +88279,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -88302,7 +88482,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -88580,7 +88760,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -88797,7 +88977,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -89098,7 +89278,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -89424,7 +89604,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -89923,7 +90103,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -90297,7 +90477,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -90467,7 +90647,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -90693,7 +90873,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -91388,7 +91568,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -91576,7 +91756,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -91876,7 +92056,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -93786,7 +93966,7 @@ mod tests {
             libsys_fn_for_symbol("_mach_msg_destroy"),
             Some(libsys_fn::MACH_MSG_DESTROY)
         );
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -93868,7 +94048,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -93935,7 +94115,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -94016,7 +94196,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -94164,7 +94344,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -94270,7 +94450,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, c: i64| -> i64 {
@@ -94353,7 +94533,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -94483,7 +94663,7 @@ mod tests {
             assert!((libsys_fn::FIRST..=libsys_fn::LAST)
                 .contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -94596,7 +94776,7 @@ mod tests {
             assert!((libsys_fn::FIRST..=libsys_fn::LAST)
                 .contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -94727,7 +94907,7 @@ mod tests {
             assert!((libsys_fn::FIRST..=libsys_fn::LAST)
                 .contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -94845,7 +95025,7 @@ mod tests {
             assert!((libsys_fn::FIRST..=libsys_fn::LAST)
                 .contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -102077,7 +102257,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102439,7 +102619,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -102826,7 +103006,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -103183,7 +103363,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -103330,7 +103510,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103537,7 +103717,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103834,7 +104014,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104245,7 +104425,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104538,7 +104718,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104781,7 +104961,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104930,7 +105110,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -105150,7 +105330,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -105420,7 +105600,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -105693,7 +105873,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -105970,7 +106150,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -106258,7 +106438,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -106609,7 +106789,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -107047,7 +107227,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -107365,7 +107545,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -107639,7 +107819,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -107941,7 +108121,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -108305,7 +108485,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -108597,7 +108777,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -108877,7 +109057,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -109117,7 +109297,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -109399,7 +109579,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -109620,7 +109800,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -109849,7 +110029,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -110059,7 +110239,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -110292,7 +110472,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -110491,7 +110671,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -110597,7 +110777,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -110677,7 +110857,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -110775,7 +110955,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -110917,7 +111097,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -111096,7 +111276,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -111201,7 +111381,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -111304,7 +111484,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -111462,7 +111642,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -111662,7 +111842,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -111821,7 +112001,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -111937,7 +112117,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -112065,7 +112245,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -112153,7 +112333,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -112235,7 +112415,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -112355,7 +112535,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -112452,7 +112632,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -112542,7 +112722,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -112636,7 +112816,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -112759,7 +112939,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -112880,7 +113060,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -113012,7 +113192,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -113114,7 +113294,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -113220,7 +113400,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -113312,7 +113492,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -113435,7 +113615,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -113540,7 +113720,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -113673,7 +113853,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -113866,7 +114046,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114074,7 +114254,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114230,7 +114410,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114337,7 +114517,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114432,7 +114612,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114595,7 +114775,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114903,7 +115083,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -115081,7 +115261,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -115240,7 +115420,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -115367,7 +115547,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -115477,7 +115657,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -115633,7 +115813,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -115783,7 +115963,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Already wired between them,
         // skipped here.
         for symbol in ["_open", "_open_dprotected_np",
@@ -115991,7 +116171,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -116107,7 +116287,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -116258,7 +116438,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -116367,7 +116547,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -116504,7 +116684,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -116596,7 +116776,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -116716,7 +116896,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -116852,7 +117032,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -116985,7 +117165,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -117123,7 +117303,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // property_* were not already wired in
         // objc-runtime either.
         for symbol in ["_property_copyAttributeList",
@@ -117303,7 +117483,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped between them: already wired in
         // objc-runtime.
         for symbol in [
@@ -117572,7 +117752,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped between them: already wired.
         assert!(objc_runtime::direct::stub_for_symbol(
             "_protocol_getName").is_some());
@@ -117801,7 +117981,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped before them: already wired.
         assert_eq!(
             libsys_fn_for_symbol("_pthread_attr_destroy"),
@@ -117932,7 +118112,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped between them: already wired.
         for symbol in ["_pthread_attr_init",
                        "_pthread_attr_setdetachstate",
@@ -118133,7 +118313,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_attr_setstacksize"),
@@ -118366,7 +118546,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_create", f::PTHREAD_CREATE),
@@ -118528,7 +118708,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_join", f::PTHREAD_JOIN),
@@ -118743,7 +118923,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_mutexattr_init"),
@@ -118896,7 +119076,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_mutexattr_settype", f::PTHREAD_ATTR),
@@ -119107,7 +119287,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped between them: already wired.
         for symbol in ["_pthread_setconcurrency",
                        "_pthread_setname_np",
@@ -119270,7 +119450,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped between them: already wired.
         for symbol in ["_qsort", "_qsort_b", "_qsort_r",
                        "_querylocale", "_quotactl",
@@ -119491,7 +119671,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         for symbol in ["_read", "_readdir", "_readlink",
                        "_readlinkat", "_readv", "_realloc",
                        "_reallocf", "_realpath"] {
@@ -119703,7 +119883,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         for symbol in ["_recv", "_recvfrom", "_recvmsg",
                        "_regerror", "_regexec", "_regfree"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -119840,7 +120020,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         for symbol in ["_remainder", "_remove",
                        "_removexattr", "_remque",
                        "_remquo", "_rename", "_rewind",
@@ -120006,7 +120186,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         for symbol in ["_rmdir", "_round", "_roundf",
                        "_rpmatch", "_sbrk"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -120110,7 +120290,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped between them: already wired.
         assert!(libsys_fn_for_symbol("_sbrk").is_some());
         let mut core = BridgeCore::new().unwrap();
@@ -120253,7 +120433,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped between them: already wired
         // in the bridge or objc-runtime.
         for symbol in ["_scalbn", "_scalbnf", "_scandir",
@@ -120426,7 +120606,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped between them: already wired.
         for symbol in ["_sem_open", "_sem_post",
                        "_sem_trywait", "_sem_unlink",
@@ -120589,7 +120769,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped between them: already wired.
         for symbol in ["_send", "_sendmsg", "_sendto",
                        "_setattrlist", "_setdomainname",
@@ -120746,7 +120926,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         for symbol in ["_setgroups", "_sethostent",
                        "_sethostid", "_sethostname",
                        "_setitimer"] {
@@ -120865,7 +121045,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         for symbol in ["_setlocale", "_setlogin",
                        "_setnetent", "_setpgid",
                        "_setpriority", "_setprotoent",
@@ -120991,7 +121171,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         for symbol in ["_setxattr", "_shm_open",
                        "_shm_unlink"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -121109,7 +121289,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         for symbol in ["_shutdown", "_sigaction",
                        "_sigaddset", "_sigblock",
                        "_sigemptyset", "_sighold",
@@ -121241,7 +121421,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         for symbol in ["_sigsetmask", "_sin", "_sinf",
                        "_sinh", "_sinhf"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -121382,7 +121562,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         for symbol in ["_sleep", "_snprintf", "_socket"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
                     "{symbol}");
@@ -121511,7 +121691,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         for symbol in ["_socketpair", "_sqrt", "_sqrtf",
                        "_srand", "_srandomdev", "_stat",
                        "_statfs"] {
@@ -121636,7 +121816,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         for symbol in ["_strcasecmp", "_strdup",
                        "_strerror", "_strftime",
                        "_strlen", "_strnunvis",
@@ -121758,7 +121938,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         for symbol in ["_strspn", "_strstr",
                        "_strtod", "_strtoimax",
                        "_strtok", "_strtok_r",
@@ -121901,7 +122081,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         for symbol in ["_strtoll", "_strtonum",
                        "_strtoq", "_strtoul",
                        "_strtoull", "_strtoumax",
@@ -122080,7 +122260,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         for symbol in ["_symlink", "_symlinkat",
                        "_sync"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -122259,7 +122439,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         for symbol in ["_sysconf", "_sysctl",
                        "_sysctlbyname", "_syslog",
                        "_tan", "_tanf", "_tanh",
@@ -122480,7 +122660,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         for symbol in ["_task_for_pid",
                        "_task_get_assignment"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -122670,7 +122850,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped between them: already wired.
         for symbol in ["_task_get_exception_ports",
                        "_task_get_mach_voucher",
@@ -122894,7 +123074,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped between them: already wired.
         for symbol in ["_task_name_for_pid",
                        "_task_policy"] {
@@ -123080,7 +123260,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped between them: already wired.
         assert!(libsys_fn_for_symbol("_task_resume")
             .is_some());
@@ -123227,7 +123407,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped between them: already wired.
         for symbol in ["_task_self_trap",
                        "_task_set_exception_ports",
@@ -123400,7 +123580,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::TASK_SWAP_EXCEPTION_PORTS);
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
         // Skipped between them: already wired.
         assert!(libsys_fn_for_symbol("_task_suspend")
             .is_some());
@@ -123645,5 +123825,212 @@ mod tests {
              flavors, 0, 0]), 0);
         assert_eq!(u64::from(read32(&core, ports)),
                    new_port);
+    }
+
+    #[test]
+    fn task_test_upcall_unregister_zone_tgammal_convert_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_task_test_async_upcall_propagation",
+             f::TASK_TEST_ASYNC_UPCALL_PROPAGATION),
+            ("_task_test_sync_upcall",
+             f::TASK_TEST_SYNC_UPCALL),
+            ("_task_unregister_dyld_image_infos",
+             f::TASK_UNREGISTER_DYLD_IMAGE_INFOS),
+            ("_task_zone_info", f::TASK_ZONE_INFO),
+            ("_tgammal", f::TGAMMAL),
+            ("_thread_convert_thread_state",
+             f::THREAD_CONVERT_THREAD_STATE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::THREAD_CONVERT_THREAD_STATE);
+        // Skipped between them: already wired.
+        for symbol in [
+            "_task_swap_mach_voucher", "_task_terminate",
+            "_task_threads", "_task_wire", "_tcdrain",
+            "_tgamma", "_tgammaf", "_thread_abort",
+            "_thread_assign_default",
+        ] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let read32 = |core: &BridgeCore, at: u64| -> u32 {
+            u32::from_le_bytes(
+                core.read_bytes(at, 4).unwrap()
+                    .try_into().unwrap())
+        };
+        let task = 1u64; // TASK_SELF_PORT
+        let thread = 2u64; // THREAD_SELF_PORT
+        let out = core.data_alloc(4096, 8);
+        // Upcall tests: valid port is 46,
+        // out untouched; errors exact.
+        assert_eq!(call(&mut core, f::MACH_PORT_ALLOCATE,
+            [task, 1, out, 0, 0, 0, 0, 0, 0]), 0);
+        let port = u64::from(read32(&core, out));
+        core.write_u64(out + 16, 0xdead);
+        assert_eq!(call(&mut core,
+            f::TASK_TEST_ASYNC_UPCALL_PROPAGATION,
+            [task, port, out + 16, 0, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(core.read_u64(out + 16).unwrap(), 0xdead);
+        assert_eq!(call(&mut core, f::TASK_TEST_SYNC_UPCALL,
+            [task, port, 0, 0, 0, 0, 0, 0, 0]), 46);
+        for (index, x, want) in [
+            (f::TASK_TEST_ASYNC_UPCALL_PROPAGATION,
+             [task, 0, out + 16, 0, 0, 0, 0, 0, 0], 4),
+            (f::TASK_TEST_ASYNC_UPCALL_PROPAGATION,
+             [task, port, 0, 0, 0, 0, 0, 0, 0], 4),
+            (f::TASK_TEST_ASYNC_UPCALL_PROPAGATION,
+             [task, 9999, out + 16, 0, 0, 0, 0, 0, 0], 15),
+            (f::TASK_TEST_ASYNC_UPCALL_PROPAGATION,
+             [9999, port, out + 16, 0, 0, 0, 0, 0, 0], 16),
+            (f::TASK_TEST_SYNC_UPCALL,
+             [task, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+            (f::TASK_TEST_SYNC_UPCALL,
+             [task, 9999, 0, 0, 0, 0, 0, 0, 0], 15),
+            (f::TASK_TEST_SYNC_UPCALL,
+             [9999, port, 0, 0, 0, 0, 0, 0, 0], 16),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
+        assert_eq!(core.read_u64(out + 16).unwrap(), 0xdead);
+        // Unregister: register 3 initial,
+        // drop 2, over-drop refused.
+        let infos = out + 128;
+        assert_eq!(call(&mut core,
+            f::TASK_REGISTER_DYLD_IMAGE_INFOS,
+            [task, infos, 3, 1, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::TASK_UNREGISTER_DYLD_IMAGE_INFOS,
+            [task, infos, 2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys.dyld_image_count, 1);
+        assert_eq!(cell.borrow().libsys
+            .dyld_initial_image_count, 3);
+        for (x, want) in [
+            ([task, infos, 2, 0, 0, 0, 0, 0, 0], 4),
+            ([task, 0, 1, 0, 0, 0, 0, 0, 0], 4),
+            ([task, infos, 4097, 0, 0, 0, 0, 0, 0], 4),
+            ([9999, infos, 1, 0, 0, 0, 0, 0, 0], 16),
+        ] {
+            assert_eq!(call(&mut core,
+                f::TASK_UNREGISTER_DYLD_IMAGE_INFOS, x), want);
+        }
+        assert_eq!(cell.borrow().libsys.dyld_image_count, 1);
+        assert_eq!(call(&mut core,
+            f::TASK_UNREGISTER_DYLD_IMAGE_INFOS,
+            [task, infos, 1, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys.dyld_image_count, 0);
+        // Zone info: 46, outs untouched.
+        for off in [256u64, 272, 288, 304] {
+            core.write_u64(out + off, 0xdead);
+        }
+        assert_eq!(call(&mut core, f::TASK_ZONE_INFO,
+            [task, out + 256, out + 272, out + 288,
+             out + 304, 0, 0, 0, 0]), 46);
+        for (x, want) in [
+            ([task, 0, out + 272, out + 288, out + 304,
+              0, 0, 0, 0], 4),
+            ([task, out + 256, 0, out + 288, out + 304,
+              0, 0, 0, 0], 4),
+            ([9999, out + 256, out + 272, out + 288,
+              out + 304, 0, 0, 0, 0], 16),
+        ] {
+            assert_eq!(call(&mut core, f::TASK_ZONE_INFO, x),
+                       want);
+        }
+        for off in [256u64, 272, 288, 304] {
+            assert_eq!(core.read_u64(out + off).unwrap(),
+                       0xdead);
+        }
+        // tgammal: Gamma(5)=24,
+        // Gamma(1/2)=sqrt(pi),
+        // Gamma(-1/2)=-2 sqrt(pi).
+        let gamma = |core: &mut BridgeCore, a: f64| -> f64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: f::TGAMMAL as u64, x: [0; 9],
+                _pad: 0,
+                v: [a.to_bits() as u128, 0, 0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, f::TGAMMAL, &mut gate)
+                .unwrap();
+            f64::from_bits(gate.v[0] as u64)
+        };
+        assert!((gamma(&mut core, 5.0) - 24.0).abs() < 1e-9);
+        assert!((gamma(&mut core, 0.5)
+            - std::f64::consts::PI.sqrt()).abs() < 1e-12);
+        assert!((gamma(&mut core, -0.5)
+            + 2.0 * std::f64::consts::PI.sqrt()).abs() < 1e-12);
+        assert!(gamma(&mut core, f64::NAN).is_nan());
+        // Convert: verbatim both ways,
+        // short cap writes needed.
+        let in_state = out + 512;
+        let out_state = out + 1024;
+        let countp = out + 1536;
+        let mut bytes = [0u8; 68 * 4];
+        for (i, b) in bytes.iter_mut().enumerate() {
+            *b = (i % 241) as u8;
+        }
+        core.write_bytes(in_state, &bytes).unwrap();
+        for direction in [1u64, 2] {
+            core.write_u64(countp, 68);
+            assert_eq!(call(&mut core,
+                f::THREAD_CONVERT_THREAD_STATE,
+                [thread, direction, 6, in_state, 68,
+                 out_state, countp, 0, 0]), 0);
+            assert_eq!(core.read_bytes(out_state, 68 * 4)
+                .unwrap(), bytes.to_vec());
+            assert_eq!(read32(&core, countp), 68);
+        }
+        core.write_u64(out_state, 0xdead);
+        core.write_u64(countp, 4);
+        assert_eq!(call(&mut core,
+            f::THREAD_CONVERT_THREAD_STATE,
+            [thread, 1, 6, in_state, 68, out_state,
+             countp, 0, 0]), 4);
+        assert_eq!(read32(&core, countp), 68);
+        assert_eq!(core.read_u64(out_state).unwrap(), 0xdead);
+        core.write_u64(countp, 68);
+        for (x, want) in [
+            ([9999, 1, 6, in_state, 68, out_state,
+              countp, 0, 0], 4),
+            ([thread, 0, 6, in_state, 68, out_state,
+              countp, 0, 0], 4),
+            ([thread, 3, 6, in_state, 68, out_state,
+              countp, 0, 0], 4),
+            ([thread, 1, 99, in_state, 68, out_state,
+              countp, 0, 0], 4),
+            ([thread, 1, 6, 0, 68, out_state,
+              countp, 0, 0], 4),
+            ([thread, 1, 6, in_state, 67, out_state,
+              countp, 0, 0], 4),
+            ([thread, 1, 6, in_state, 68, 0,
+              countp, 0, 0], 4),
+            ([thread, 1, 6, in_state, 68, out_state,
+              0, 0, 0], 4),
+        ] {
+            assert_eq!(call(&mut core,
+                f::THREAD_CONVERT_THREAD_STATE, x), want);
+        }
+        assert_eq!(core.read_u64(out_state).unwrap(), 0xdead);
     }
 }
