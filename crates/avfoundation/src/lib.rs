@@ -2500,6 +2500,50 @@ impl AVContentKeyResponse {
 }
 
 
+/// `AVContentKeySession`: identifier handle, delegate handle and active flag held real as set. No content key session is opened.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVContentKeySession {
+    identifier: u64,
+    delegate: u64,
+    active: bool,
+}
+
+impl AVContentKeySession {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn set_active(&mut self, value: bool) { self.active = value; }
+    pub fn active(&self) -> bool { self.active }
+    pub fn description(&self) -> String {
+        format!("<AVContentKeySession: identifier={} delegate={} active={}>", self.identifier, self.delegate, self.active)
+    }
+}
+
+
+/// `AVContentKeySpecifier`: identifier handle, key system and persistent flag held real as set. No content key specifier is resolved.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVContentKeySpecifier {
+    identifier: u64,
+    key_system: i64,
+    persistent: bool,
+}
+
+impl AVContentKeySpecifier {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_key_system(&mut self, value: i64) { self.key_system = value; }
+    pub fn key_system(&self) -> i64 { self.key_system }
+    pub fn set_persistent(&mut self, value: bool) { self.persistent = value; }
+    pub fn persistent(&self) -> bool { self.persistent }
+    pub fn description(&self) -> String {
+        format!("<AVContentKeySpecifier: identifier={} keySystem={} persistent={}>", self.identifier, self.key_system, self.persistent)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -4955,5 +4999,42 @@ mod integration {
         other.set_persistent(false);
         assert!(!other.persistent());
         assert!(other.description().contains("AVContentKeyResponse"));
+    }
+    #[test]
+    fn content_key_session_and_content_key_specifier_hold_real_values() {
+        let mut subject = AVContentKeySession::new();
+        assert_eq!(subject.identifier(), 0);
+        assert_eq!(subject.delegate(), 0);
+        assert!(!subject.active());
+        subject.set_identifier(11);
+        assert_eq!(subject.identifier(), 11);
+        subject.set_delegate(21);
+        assert_eq!(subject.delegate(), 21);
+        subject.set_active(true);
+        assert!(subject.active());
+        subject.set_identifier(0);
+        assert_eq!(subject.identifier(), 0);
+        subject.set_delegate(0);
+        assert_eq!(subject.delegate(), 0);
+        subject.set_active(false);
+        assert!(!subject.active());
+        assert!(subject.description().contains("AVContentKeySession"));
+        let mut other = AVContentKeySpecifier::new();
+        assert_eq!(other.identifier(), 0);
+        assert_eq!(other.key_system(), 0);
+        assert!(!other.persistent());
+        other.set_identifier(31);
+        assert_eq!(other.identifier(), 31);
+        other.set_key_system(41);
+        assert_eq!(other.key_system(), 41);
+        other.set_persistent(true);
+        assert!(other.persistent());
+        other.set_identifier(0);
+        assert_eq!(other.identifier(), 0);
+        other.set_key_system(0);
+        assert_eq!(other.key_system(), 0);
+        other.set_persistent(false);
+        assert!(!other.persistent());
+        assert!(other.description().contains("AVContentKeySpecifier"));
     }
 }

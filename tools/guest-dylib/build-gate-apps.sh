@@ -1013,3 +1013,5 @@ build_one avcompositiontrackformatdescriptionreplacement GateAVCompositionTrackF
 build_one avcontentkey GateAVContentKeyApp com.example.gate.avcontentkey arm64 "-framework AVFoundation"
 build_one avcontentkeyrequest GateAVContentKeyRequestApp com.example.gate.avcontentkeyrequest arm64 "-framework AVFoundation"
 build_one avcontentkeyresponse GateAVContentKeyResponseApp com.example.gate.avcontentkeyresponse arm64 "-framework AVFoundation"
+build_one avcontentkeysession GateAVContentKeySessionApp com.example.gate.avcontentkeysession arm64 "-framework AVFoundation"
+build_one avcontentkeyspecifier GateAVContentKeySpecifierApp com.example.gate.avcontentkeyspecifier arm64 "-framework AVFoundation"

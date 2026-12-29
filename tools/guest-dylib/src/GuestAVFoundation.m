@@ -2285,3 +2285,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
 }
 @end
 
+
+@implementation AVContentKeySession
+// identifier handle, delegate handle and active flag held real as set. No content key session is opened.
+- (id)init {
+    self = [super init];
+    if (self) { _identifier = nil; _delegate = nil; _active = NO; }
+    return self;
+}
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (BOOL)active { return _active; }
+- (void)setActive:(BOOL)value { _active = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVContentKeySession: identifier=%p delegate=%p active=%d>", _identifier, _delegate, (int)_active];
+}
+@end
+
+
+@implementation AVContentKeySpecifier
+// identifier handle, key system and persistent flag held real as set. No content key specifier is resolved.
+- (id)init {
+    self = [super init];
+    if (self) { _identifier = nil; _keySystem = 0; _persistent = NO; }
+    return self;
+}
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (NSInteger)keySystem { return _keySystem; }
+- (void)setKeySystem:(NSInteger)value { _keySystem = value; }
+- (BOOL)persistent { return _persistent; }
+- (void)setPersistent:(BOOL)value { _persistent = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVContentKeySpecifier: identifier=%p keySystem=%ld persistent=%d>", _identifier, (long)_keySystem, (int)_persistent];
+}
+@end
+

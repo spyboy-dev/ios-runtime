@@ -1686,4 +1686,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVContentKeySession : NSObject {
+@public
+    id _identifier;
+    id _delegate;
+    BOOL _active;
+}
+- (id)init;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (BOOL)active;
+- (void)setActive:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVContentKeySpecifier : NSObject {
+@public
+    id _identifier;
+    NSInteger _keySystem;
+    BOOL _persistent;
+}
+- (id)init;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (NSInteger)keySystem;
+- (void)setKeySystem:(NSInteger)value;
+- (BOOL)persistent;
+- (void)setPersistent:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif
