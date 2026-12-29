@@ -6833,7 +6833,30 @@ pub mod libsys_fn {
     pub const PTHREAD_MUTEX_SETPRIOCEILING: u32 = 2538;
     pub const PTHREAD_MUTEXATTR_GETPOLICY_NP: u32 = 2539;
     pub const PTHREAD_MUTEXATTR_GETPRIOCEILING: u32 = 2540;
-    pub const LAST: u32 = 2540;
+    // Next in registry order past
+    // pthread_mutexattr_getprioceiling,
+    // re-verified registry-only and
+    // unwired (not in
+    // guest_libsystem, not in
+    // objc-runtime direct):
+    // pthread_mutexattr_getprotocol,
+    // pthread_mutexattr_getpshared,
+    // pthread_mutexattr_gettype,
+    // pthread_mutexattr_setpolicy_np,
+    // pthread_mutexattr_setprioceiling,
+    // pthread_mutexattr_setprotocol.
+    // Skipped already wired between
+    // them: pthread_mutexattr_init
+    // (PTHREAD_ATTR alias).
+    // Handlers follow next; nothing
+    // faked.
+    pub const PTHREAD_MUTEXATTR_GETPROTOCOL: u32 = 2541;
+    pub const PTHREAD_MUTEXATTR_GETPSHARED: u32 = 2542;
+    pub const PTHREAD_MUTEXATTR_GETTYPE: u32 = 2543;
+    pub const PTHREAD_MUTEXATTR_SETPOLICY_NP: u32 = 2544;
+    pub const PTHREAD_MUTEXATTR_SETPRIOCEILING: u32 = 2545;
+    pub const PTHREAD_MUTEXATTR_SETPROTOCOL: u32 = 2546;
+    pub const LAST: u32 = 2546;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8769,6 +8792,18 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::PTHREAD_MUTEXATTR_GETPOLICY_NP,
         "_pthread_mutexattr_getprioceiling" =>
             f::PTHREAD_MUTEXATTR_GETPRIOCEILING,
+        "_pthread_mutexattr_getprotocol" =>
+            f::PTHREAD_MUTEXATTR_GETPROTOCOL,
+        "_pthread_mutexattr_getpshared" =>
+            f::PTHREAD_MUTEXATTR_GETPSHARED,
+        "_pthread_mutexattr_gettype" =>
+            f::PTHREAD_MUTEXATTR_GETTYPE,
+        "_pthread_mutexattr_setpolicy_np" =>
+            f::PTHREAD_MUTEXATTR_SETPOLICY_NP,
+        "_pthread_mutexattr_setprioceiling" =>
+            f::PTHREAD_MUTEXATTR_SETPRIOCEILING,
+        "_pthread_mutexattr_setprotocol" =>
+            f::PTHREAD_MUTEXATTR_SETPROTOCOL,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
