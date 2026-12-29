@@ -277,4 +277,37 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVAssetDownloadStorageManagementPolicy : NSObject {
+@public
+    id _expirationDate;
+    NSInteger _priority;
+}
+- (id)init;
+- (id)initWithExpirationDate:(id)expirationDate priority:(NSInteger)priority;
+- (id)expirationDate;
+- (void)setExpirationDate:(id)value;
+- (NSInteger)priority;
+- (void)setPriority:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetDownloadStorageManager : NSObject {
+@public
+    id _urlKeys[16];
+    id _urlPolicies[16];
+    id _assetKeys[16];
+    id _assetPolicies[16];
+}
+- (id)init;
++ (id)sharedDownloadStorageManager;
++ (id)shared;
+- (void)setStorageManagementPolicy:(id)policy forURL:(id)url;
+- (id)storageManagementPolicyForURL:(id)url;
+- (void)setStorageManagementPolicy:(id)policy for:(id)asset;
+- (id)storageManagementPolicyFor:(id)asset;
+- (NSInteger)urlPolicyCount;
+- (NSInteger)assetPolicyCount;
+- (NSString *)description;
+@end
+
 #endif

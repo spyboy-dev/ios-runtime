@@ -687,6 +687,64 @@ impl AVAssetDownloadContentConfiguration {
     }
 }
 
+/// `AVAssetDownloadStorageManagementPolicy`: expiration date handle and priority held real as set. No media is downloaded or evicted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetDownloadStorageManagementPolicy {
+    expiration_date: u64,
+    priority: i64,
+}
+
+impl AVAssetDownloadStorageManagementPolicy {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_with_expiration_date(expiration_date: u64, priority: i64) -> Self {
+        Self { expiration_date, priority }
+    }
+    pub fn set_expiration_date(&mut self, value: u64) { self.expiration_date = value; }
+    pub fn expiration_date(&self) -> u64 { self.expiration_date }
+    pub fn set_priority(&mut self, value: i64) { self.priority = value; }
+    pub fn priority(&self) -> i64 { self.priority }
+    pub fn description(&self) -> String {
+        format!("<AVAssetDownloadStorageManagementPolicy: expirationDate={} priority={}>", self.expiration_date, self.priority)
+    }
+}
+
+/// `AVAssetDownloadStorageManager`: storage management policies held real per URL handle and per asset handle; setting a zero policy removes it. No media is downloaded or evicted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetDownloadStorageManager {
+    url_policies: Vec<(u64, u64)>,
+    asset_policies: Vec<(u64, u64)>,
+}
+
+impl AVAssetDownloadStorageManager {
+    pub fn new() -> Self { Self::default() }
+    pub fn shared_download_storage_manager() -> Self { Self::default() }
+    pub fn shared() -> Self { Self::shared_download_storage_manager() }
+    fn set_policy(map: &mut Vec<(u64, u64)>, policy: u64, key: u64) {
+        map.retain(|(k, _)| *k != key);
+        if policy != 0 { map.push((key, policy)); }
+    }
+    fn policy(map: &[(u64, u64)], key: u64) -> u64 {
+        map.iter().find(|(k, _)| *k == key).map(|(_, v)| *v).unwrap_or(0)
+    }
+    pub fn set_storage_management_policy_for_url(&mut self, policy: u64, url: u64) {
+        Self::set_policy(&mut self.url_policies, policy, url);
+    }
+    pub fn storage_management_policy_for_url(&self, url: u64) -> u64 {
+        Self::policy(&self.url_policies, url)
+    }
+    pub fn set_storage_management_policy_for(&mut self, policy: u64, asset: u64) {
+        Self::set_policy(&mut self.asset_policies, policy, asset);
+    }
+    pub fn storage_management_policy_for(&self, asset: u64) -> u64 {
+        Self::policy(&self.asset_policies, asset)
+    }
+    pub fn url_policy_count(&self) -> usize { self.url_policies.len() }
+    pub fn asset_policy_count(&self) -> usize { self.asset_policies.len() }
+    pub fn description(&self) -> String {
+        format!("<AVAssetDownloadStorageManager: urlPolicies={} assetPolicies={}>", self.url_policies.len(), self.asset_policies.len())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -1481,5 +1539,47 @@ mod integration {
         other.set_variant_qualifiers(0);
         assert_eq!(other.variant_qualifiers(), 0);
         assert!(other.description().contains("AVAssetDownloadContentConfiguration"));
+    }
+
+    #[test]
+    fn asset_download_storage_management_policy_and_asset_download_storage_manager_hold_real_values() {
+        let mut subject = AVAssetDownloadStorageManagementPolicy::new();
+        assert_eq!(subject.expiration_date(), 0);
+        assert_eq!(subject.priority(), 0);
+        subject.set_expiration_date(11);
+        assert_eq!(subject.expiration_date(), 11);
+        subject.set_priority(2);
+        assert_eq!(subject.priority(), 2);
+        let made = AVAssetDownloadStorageManagementPolicy::new_with_expiration_date(21, 1);
+        assert_eq!(made.expiration_date(), 21);
+        assert_eq!(made.priority(), 1);
+        subject.set_expiration_date(0);
+        assert_eq!(subject.expiration_date(), 0);
+        subject.set_priority(0);
+        assert_eq!(subject.priority(), 0);
+        assert!(subject.description().contains("AVAssetDownloadStorageManagementPolicy"));
+        let mut manager = AVAssetDownloadStorageManager::new();
+        assert_eq!(manager.storage_management_policy_for_url(31), 0);
+        assert_eq!(manager.storage_management_policy_for(41), 0);
+        assert_eq!(manager.url_policy_count(), 0);
+        assert_eq!(manager.asset_policy_count(), 0);
+        manager.set_storage_management_policy_for_url(51, 31);
+        assert_eq!(manager.storage_management_policy_for_url(31), 51);
+        manager.set_storage_management_policy_for_url(61, 31);
+        assert_eq!(manager.storage_management_policy_for_url(31), 61);
+        assert_eq!(manager.url_policy_count(), 1);
+        manager.set_storage_management_policy_for(71, 41);
+        assert_eq!(manager.storage_management_policy_for(41), 71);
+        assert_eq!(manager.asset_policy_count(), 1);
+        assert_eq!(manager.storage_management_policy_for_url(999), 0);
+        manager.set_storage_management_policy_for_url(0, 31);
+        assert_eq!(manager.storage_management_policy_for_url(31), 0);
+        assert_eq!(manager.url_policy_count(), 0);
+        manager.set_storage_management_policy_for(0, 41);
+        assert_eq!(manager.storage_management_policy_for(41), 0);
+        assert_eq!(manager.asset_policy_count(), 0);
+        let shared = AVAssetDownloadStorageManager::shared_download_storage_manager();
+        assert_eq!(shared.url_policy_count(), 0);
+        assert!(manager.description().contains("AVAssetDownloadStorageManager"));
     }
 }

@@ -651,3 +651,67 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAssetDownloadContentConfiguration: mediaSelections=%p>", _mediaSelections];
 }
 @end
+
+@implementation AVAssetDownloadStorageManagementPolicy
+// Values held real as set. No media is downloaded or evicted.
+- (id)init {
+    self = [super init];
+    if (self) { _expirationDate = nil; _priority = 0; }
+    return self;
+}
+- (id)initWithExpirationDate:(id)expirationDate priority:(NSInteger)priority {
+    self = [self init];
+    if (self) { _expirationDate = expirationDate; _priority = priority; }
+    return self;
+}
+- (id)expirationDate { return _expirationDate; }
+- (void)setExpirationDate:(id)value { _expirationDate = value; }
+- (NSInteger)priority { return _priority; }
+- (void)setPriority:(NSInteger)value { _priority = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetDownloadStorageManagementPolicy: expirationDate=%p priority=%ld>", _expirationDate, (long)_priority];
+}
+@end
+
+@implementation AVAssetDownloadStorageManager
+// Policies held real per URL/asset handle; a nil policy removes it. No media is downloaded or evicted.
+- (id)init {
+    self = [super init];
+    if (self) {
+        for (int i = 0; i < 16; i++) { _urlKeys[i] = nil; _urlPolicies[i] = nil; _assetKeys[i] = nil; _assetPolicies[i] = nil; }
+    }
+    return self;
+}
++ (id)sharedDownloadStorageManager {
+    static AVAssetDownloadStorageManager *instance = nil;
+    if (!instance) { instance = [[AVAssetDownloadStorageManager alloc] init]; }
+    return instance;
+}
++ (id)shared { return [self sharedDownloadStorageManager]; }
+- (void)setPolicy:(id)policy forKey:(id)key keys:(id *)keys policies:(id *)policies {
+    int freeSlot = -1;
+    for (int i = 0; i < 16; i++) {
+        if (keys[i] == key) { policies[i] = policy; if (!policy) { keys[i] = nil; } return; }
+        if (!keys[i] && freeSlot < 0) { freeSlot = i; }
+    }
+    if (policy && freeSlot >= 0) { keys[freeSlot] = key; policies[freeSlot] = policy; }
+}
+- (id)policyForKey:(id)key keys:(id *)keys policies:(id *)policies {
+    for (int i = 0; i < 16; i++) { if (keys[i] == key) { return policies[i]; } }
+    return nil;
+}
+- (NSInteger)countKeys:(id *)keys {
+    NSInteger n = 0;
+    for (int i = 0; i < 16; i++) { if (keys[i]) { n++; } }
+    return n;
+}
+- (void)setStorageManagementPolicy:(id)policy forURL:(id)url { [self setPolicy:policy forKey:url keys:_urlKeys policies:_urlPolicies]; }
+- (id)storageManagementPolicyForURL:(id)url { return [self policyForKey:url keys:_urlKeys policies:_urlPolicies]; }
+- (void)setStorageManagementPolicy:(id)policy for:(id)asset { [self setPolicy:policy forKey:asset keys:_assetKeys policies:_assetPolicies]; }
+- (id)storageManagementPolicyFor:(id)asset { return [self policyForKey:asset keys:_assetKeys policies:_assetPolicies]; }
+- (NSInteger)urlPolicyCount { return [self countKeys:_urlKeys]; }
+- (NSInteger)assetPolicyCount { return [self countKeys:_assetPolicies]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetDownloadStorageManager: urlPolicies=%ld assetPolicies=%ld>", (long)[self urlPolicyCount], (long)[self assetPolicyCount]];
+}
+@end
