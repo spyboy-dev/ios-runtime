@@ -7500,7 +7500,31 @@ pub mod libsys_fn {
     pub const TASK_REGISTER_DYLD_SHARED_CACHE_IMAGE_INFO: u32 = 2706;
     pub const TASK_RESUME2: u32 = 2707;
     pub const TASK_SAMPLE: u32 = 2708;
-    pub const LAST: u32 = 2708;
+    // Next in registry order past
+    // task_sample, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // task_set_corpse_forking_behavior,
+    // task_set_emulation,
+    // task_set_emulation_vector,
+    // task_set_exc_guard_behavior,
+    // task_set_phys_footprint_limit,
+    // task_set_policy.
+    // Skipped already wired between
+    // them: task_self_trap,
+    // task_set_exception_ports,
+    // task_set_info,
+    // task_set_mach_voucher.
+    // Handlers follow next; nothing
+    // faked.
+    pub const TASK_SET_CORPSE_FORKING_BEHAVIOR: u32 = 2709;
+    pub const TASK_SET_EMULATION: u32 = 2710;
+    pub const TASK_SET_EMULATION_VECTOR: u32 = 2711;
+    pub const TASK_SET_EXC_GUARD_BEHAVIOR: u32 = 2712;
+    pub const TASK_SET_PHYS_FOOTPRINT_LIMIT: u32 = 2713;
+    pub const TASK_SET_POLICY: u32 = 2714;
+    pub const LAST: u32 = 2714;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9642,6 +9666,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::TASK_REGISTER_DYLD_SHARED_CACHE_IMAGE_INFO,
         "_task_resume2" => f::TASK_RESUME2,
         "_task_sample" => f::TASK_SAMPLE,
+        "_task_set_corpse_forking_behavior" =>
+            f::TASK_SET_CORPSE_FORKING_BEHAVIOR,
+        "_task_set_emulation" =>
+            f::TASK_SET_EMULATION,
+        "_task_set_emulation_vector" =>
+            f::TASK_SET_EMULATION_VECTOR,
+        "_task_set_exc_guard_behavior" =>
+            f::TASK_SET_EXC_GUARD_BEHAVIOR,
+        "_task_set_phys_footprint_limit" =>
+            f::TASK_SET_PHYS_FOOTPRINT_LIMIT,
+        "_task_set_policy" => f::TASK_SET_POLICY,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
