@@ -6940,7 +6940,30 @@ pub mod libsys_fn {
     pub const RB_TREE_FIND_NODE_LEQ: u32 = 2562;
     pub const RB_TREE_INSERT_NODE: u32 = 2563;
     pub const RB_TREE_ITERATE: u32 = 2564;
-    pub const LAST: u32 = 2564;
+    // Next in registry order past
+    // rb_tree_iterate, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // rb_tree_remove_node,
+    // rcmd,
+    // rcmd_af,
+    // readdir_r,
+    // readpassphrase,
+    // reboot.
+    // Skipped already wired between
+    // them: read, readdir, readlink,
+    // readlinkat, readv, realloc,
+    // reallocf, realpath.
+    // Handlers follow next; nothing
+    // faked.
+    pub const RB_TREE_REMOVE_NODE: u32 = 2565;
+    pub const RCMD: u32 = 2566;
+    pub const RCMD_AF: u32 = 2567;
+    pub const READDIR_R: u32 = 2568;
+    pub const READPASSPHRASE: u32 = 2569;
+    pub const REBOOT: u32 = 2570;
+    pub const LAST: u32 = 2570;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8919,6 +8942,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_rb_tree_insert_node" =>
             f::RB_TREE_INSERT_NODE,
         "_rb_tree_iterate" => f::RB_TREE_ITERATE,
+        "_rb_tree_remove_node" => f::RB_TREE_REMOVE_NODE,
+        "_rcmd" => f::RCMD,
+        "_rcmd_af" => f::RCMD_AF,
+        "_readdir_r" => f::READDIR_R,
+        "_readpassphrase" => f::READPASSPHRASE,
+        "_reboot" => f::REBOOT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
