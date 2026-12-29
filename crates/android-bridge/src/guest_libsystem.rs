@@ -6856,7 +6856,36 @@ pub mod libsys_fn {
     pub const PTHREAD_MUTEXATTR_SETPOLICY_NP: u32 = 2544;
     pub const PTHREAD_MUTEXATTR_SETPRIOCEILING: u32 = 2545;
     pub const PTHREAD_MUTEXATTR_SETPROTOCOL: u32 = 2546;
-    pub const LAST: u32 = 2546;
+    // Next in registry order past
+    // pthread_mutexattr_setprotocol,
+    // re-verified registry-only and
+    // unwired (not in
+    // guest_libsystem, not in
+    // objc-runtime direct):
+    // pthread_mutexattr_setpshared,
+    // pthread_rwlock_tryrdlock,
+    // pthread_rwlock_trywrlock,
+    // pthread_rwlockattr_getpshared,
+    // pthread_rwlockattr_setpshared,
+    // pthread_setcancelstate.
+    // Skipped already wired between
+    // them: pthread_mutexattr_settype
+    // (PTHREAD_ATTR alias),
+    // pthread_once,
+    // pthread_rwlock_destroy/init/
+    // rdlock/unlock/wrlock,
+    // pthread_rwlockattr_destroy/init
+    // (PTHREAD_ATTR alias),
+    // pthread_self.
+    // Handlers follow next; nothing
+    // faked.
+    pub const PTHREAD_MUTEXATTR_SETPSHARED: u32 = 2547;
+    pub const PTHREAD_RWLOCK_TRYRDLOCK: u32 = 2548;
+    pub const PTHREAD_RWLOCK_TRYWRLOCK: u32 = 2549;
+    pub const PTHREAD_RWLOCKATTR_GETPSHARED: u32 = 2550;
+    pub const PTHREAD_RWLOCKATTR_SETPSHARED: u32 = 2551;
+    pub const PTHREAD_SETCANCELSTATE: u32 = 2552;
+    pub const LAST: u32 = 2552;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8804,6 +8833,18 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::PTHREAD_MUTEXATTR_SETPRIOCEILING,
         "_pthread_mutexattr_setprotocol" =>
             f::PTHREAD_MUTEXATTR_SETPROTOCOL,
+        "_pthread_mutexattr_setpshared" =>
+            f::PTHREAD_MUTEXATTR_SETPSHARED,
+        "_pthread_rwlock_tryrdlock" =>
+            f::PTHREAD_RWLOCK_TRYRDLOCK,
+        "_pthread_rwlock_trywrlock" =>
+            f::PTHREAD_RWLOCK_TRYWRLOCK,
+        "_pthread_rwlockattr_getpshared" =>
+            f::PTHREAD_RWLOCKATTR_GETPSHARED,
+        "_pthread_rwlockattr_setpshared" =>
+            f::PTHREAD_RWLOCKATTR_SETPSHARED,
+        "_pthread_setcancelstate" =>
+            f::PTHREAD_SETCANCELSTATE,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
