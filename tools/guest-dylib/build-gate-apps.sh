@@ -1029,3 +1029,5 @@ build_one avfragmentedassetminder GateAVFragmentedAssetMinderApp com.example.gat
 build_one avframeraterange GateAVFrameRateRangeApp com.example.gate.avframeraterange arm64 "-framework AVFoundation"
 build_one avmediadatastorage GateAVMediaDataStorageApp com.example.gate.avmediadatastorage arm64 "-framework AVFoundation"
 build_one avmediaextensionproperties GateAVMediaExtensionPropertiesApp com.example.gate.avmediaextensionproperties arm64 "-framework AVFoundation"
+build_one avmediapresentationselector GateAVMediaPresentationSelectorApp com.example.gate.avmediapresentationselector arm64 "-framework AVFoundation"
+build_one avmediapresentationsetting GateAVMediaPresentationSettingApp com.example.gate.avmediapresentationsetting arm64 "-framework AVFoundation"

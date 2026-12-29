@@ -2583,3 +2583,40 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVMediaExtensionProperties: containingBundleName=%p containingBundleURL=%p extensionIdentifier=%p extensionName=%p extensionURL=%p>", _containingBundleName, _containingBundleURL, _extensionIdentifier, _extensionName, _extensionURL];
 }
 @end
+
+
+
+@implementation AVMediaPresentationSelector
+// identifier handle, settings handle and display name handle held real as set. No media presentation is selected and no locale is resolved.
+- (id)init {
+    self = [super init];
+    if (self) { _identifier = nil; _settings = nil; _displayName = nil; }
+    return self;
+}
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (id)settings { return _settings; }
+- (void)setSettings:(id)value { _settings = value; }
+- (void)setDisplayName:(id)value { _displayName = value; }
+- (id)displayNameForLocaleIdentifier:(id)value { (void)value; return _displayName; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMediaPresentationSelector: identifier=%p settings=%p displayName=%p>", _identifier, _settings, _displayName];
+}
+@end
+
+
+@implementation AVMediaPresentationSetting
+// media characteristic handle and display name handle held real as set. No media presentation setting is applied and no locale is resolved.
+- (id)init {
+    self = [super init];
+    if (self) { _mediaCharacteristic = nil; _displayName = nil; }
+    return self;
+}
+- (id)mediaCharacteristic { return _mediaCharacteristic; }
+- (void)setMediaCharacteristic:(id)value { _mediaCharacteristic = value; }
+- (void)setDisplayName:(id)value { _displayName = value; }
+- (id)displayNameForLocaleIdentifier:(id)value { (void)value; return _displayName; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMediaPresentationSetting: mediaCharacteristic=%p displayName=%p>", _mediaCharacteristic, _displayName];
+}
+@end

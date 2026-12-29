@@ -1934,4 +1934,33 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVMediaPresentationSelector : NSObject {
+@public
+    id _identifier;
+    id _settings;
+    id _displayName;
+}
+- (id)init;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (id)settings;
+- (void)setSettings:(id)value;
+- (void)setDisplayName:(id)value;
+- (id)displayNameForLocaleIdentifier:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVMediaPresentationSetting : NSObject {
+@public
+    id _mediaCharacteristic;
+    id _displayName;
+}
+- (id)init;
+- (id)mediaCharacteristic;
+- (void)setMediaCharacteristic:(id)value;
+- (void)setDisplayName:(id)value;
+- (id)displayNameForLocaleIdentifier:(id)value;
+- (NSString *)description;
+@end
+
 #endif

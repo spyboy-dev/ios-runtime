@@ -2840,6 +2840,46 @@ impl AVMediaExtensionProperties {
     }
 }
 
+/// `AVMediaPresentationSelector`: identifier handle, settings handle and display name handle held real as set. No media presentation is selected and no locale is resolved.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMediaPresentationSelector {
+    identifier: u64,
+    settings: u64,
+    display_name: u64,
+}
+
+impl AVMediaPresentationSelector {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_settings(&mut self, value: u64) { self.settings = value; }
+    pub fn settings(&self) -> u64 { self.settings }
+    pub fn set_display_name(&mut self, value: u64) { self.display_name = value; }
+    pub fn display_name_for_locale_identifier(&self, _locale_identifier: u64) -> u64 { self.display_name }
+    pub fn description(&self) -> String {
+        format!("<AVMediaPresentationSelector: identifier={} settings={} displayName={}>", self.identifier, self.settings, self.display_name)
+    }
+}
+
+
+/// `AVMediaPresentationSetting`: media characteristic handle and display name handle held real as set. No media presentation setting is applied and no locale is resolved.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMediaPresentationSetting {
+    media_characteristic: u64,
+    display_name: u64,
+}
+
+impl AVMediaPresentationSetting {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_media_characteristic(&mut self, value: u64) { self.media_characteristic = value; }
+    pub fn media_characteristic(&self) -> u64 { self.media_characteristic }
+    pub fn set_display_name(&mut self, value: u64) { self.display_name = value; }
+    pub fn display_name_for_locale_identifier(&self, _locale_identifier: u64) -> u64 { self.display_name }
+    pub fn description(&self) -> String {
+        format!("<AVMediaPresentationSetting: mediaCharacteristic={} displayName={}>", self.media_characteristic, self.display_name)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -5576,5 +5616,37 @@ mod integration {
         other.set_extension_url(0);
         assert_eq!(other.extension_url(), 0);
         assert!(other.description().contains("AVMediaExtensionProperties"));
+    }
+    #[test]
+    fn media_presentation_selector_and_media_presentation_setting_hold_real_values() {
+        let mut subject = AVMediaPresentationSelector::new();
+        assert_eq!(subject.identifier(), 0);
+        assert_eq!(subject.settings(), 0);
+        assert_eq!(subject.display_name_for_locale_identifier(99), 0);
+        subject.set_identifier(11);
+        assert_eq!(subject.identifier(), 11);
+        subject.set_settings(22);
+        assert_eq!(subject.settings(), 22);
+        subject.set_display_name(33);
+        assert_eq!(subject.display_name_for_locale_identifier(99), 33);
+        subject.set_identifier(0);
+        assert_eq!(subject.identifier(), 0);
+        subject.set_settings(0);
+        assert_eq!(subject.settings(), 0);
+        subject.set_display_name(0);
+        assert_eq!(subject.display_name_for_locale_identifier(99), 0);
+        assert!(subject.description().contains("AVMediaPresentationSelector"));
+        let mut other = AVMediaPresentationSetting::new();
+        assert_eq!(other.media_characteristic(), 0);
+        assert_eq!(other.display_name_for_locale_identifier(99), 0);
+        other.set_media_characteristic(11);
+        assert_eq!(other.media_characteristic(), 11);
+        other.set_display_name(22);
+        assert_eq!(other.display_name_for_locale_identifier(99), 22);
+        other.set_media_characteristic(0);
+        assert_eq!(other.media_characteristic(), 0);
+        other.set_display_name(0);
+        assert_eq!(other.display_name_for_locale_identifier(99), 0);
+        assert!(other.description().contains("AVMediaPresentationSetting"));
     }
 }
