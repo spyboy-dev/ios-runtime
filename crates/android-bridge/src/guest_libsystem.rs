@@ -60052,6 +60052,110 @@ fn call_libsys_fn_tail(
                 _ => ret_i64(gate, -1),
             }
         }
+        f::SANDBOX_FREE_ERROR | f::SANDBOX_INIT
+        | f::SCALB | f::SCALBLN | f::SCALBLNF
+        | f::SCALBLNL => {
+            // sandbox_init(profile, flags,
+            // &errorbuf): apply a named or
+            // path sandbox profile to this
+            // process. The guest already runs
+            // inside the runtime sandbox and
+            // cannot stack a kernel profile
+            // from inside it, so every call
+            // fails -1: EINVAL for a NULL
+            // profile, ENOTSUP otherwise,
+            // with a heap error string in
+            // *errorbuf when one is given.
+            // sandbox_free_error(errorbuf)
+            // frees that string; NULL is a
+            // no-op, as free(NULL) is.
+            // scalb(x, y): x * 2^y, y a
+            // double. scalbln/scalblnf/
+            // scalblnl(x, n): x * 2^n, n a
+            // long, float and long double
+            // (double on arm64 Darwin)
+            // forms. Zero, infinite and NaN
+            // x pass through with sign;
+            // overflow answers infinity and
+            // underflow signed zero through
+            // the exp2 scaling.
+            match index {
+                f::SANDBOX_FREE_ERROR => {
+                    if x[0] != 0 {
+                        let mut state =
+                            cell.borrow_mut();
+                        state.libsys
+                            .heap_free_block(x[0]);
+                    }
+                    ret(gate, 0);
+                }
+                f::SANDBOX_INIT => {
+                    let mut state = cell.borrow_mut();
+                    let (errno, message) = if x[0] == 0 {
+                        (EINVAL,
+                         "sandbox_init: NULL profile")
+                    } else {
+                        (ENOTSUP,
+                         "sandbox_init: cannot apply a sandbox profile from inside the guest")
+                    };
+                    if x[2] != 0 {
+                        let addr = state.libsys
+                            .heap_alloc(
+                                core,
+                                message.len() as u64 + 1,
+                                8);
+                        if addr != 0 {
+                            write_cstr(core, addr,
+                                       message,
+                                       message.len() + 1);
+                        }
+                        core.write_u64(x[2], addr);
+                    }
+                    fail(core, &mut state, gate,
+                         errno);
+                }
+                f::SCALBLNF => {
+                    let a = arg_f32(gate, 0);
+                    let n = (x[1] as i64)
+                        .clamp(-10000, 10000);
+                    let value = if a == 0.0
+                        || !a.is_finite()
+                    {
+                        a
+                    } else {
+                        a * (n as f32).exp2()
+                    };
+                    ret_f32(gate, value);
+                }
+                _ => {
+                    let a = arg_f64(gate, 0);
+                    let y = if index == f::SCALB {
+                        arg_f64(gate, 1)
+                    } else {
+                        (x[1] as i64)
+                            .clamp(-10000, 10000) as f64
+                    };
+                    let value = if a == 0.0
+                        || !a.is_finite() || y.is_nan()
+                    {
+                        if y.is_nan() && a.is_finite()
+                            && a != 0.0
+                        {
+                            f64::NAN
+                        } else {
+                            a
+                        }
+                    } else if y > 2100.0 {
+                        f64::INFINITY.copysign(a)
+                    } else if y < -2200.0 {
+                        0.0f64.copysign(a)
+                    } else {
+                        a * y.exp2()
+                    };
+                    ret_f64(gate, value);
+                }
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -98001,7 +98105,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98299,7 +98403,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98711,7 +98815,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -99248,7 +99352,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99618,7 +99722,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104089,7 +104193,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -105932,7 +106036,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -106292,7 +106396,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106707,7 +106811,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106828,7 +106932,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RUSEROK);
+            f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106926,7 +107030,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107111,7 +107215,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107235,7 +107339,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107357,7 +107461,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107490,7 +107594,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -108152,7 +108256,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RUSEROK);
+            f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -108710,7 +108814,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RUSEROK);
+            f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -108818,7 +108922,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RUSEROK);
+            f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -108914,7 +109018,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RUSEROK);
+            f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -109078,7 +109182,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RUSEROK);
+            f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -109387,7 +109491,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RUSEROK);
+            f::SCALBLNL);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -109566,7 +109670,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RUSEROK);
+            f::SCALBLNL);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -109726,7 +109830,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RUSEROK);
+            f::SCALBLNL);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -109854,7 +109958,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RUSEROK);
+            f::SCALBLNL);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -109965,7 +110069,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RUSEROK);
+            f::SCALBLNL);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -110122,7 +110226,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RUSEROK);
+            f::SCALBLNL);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -110480,7 +110584,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::RUSEROK);
+        assert_eq!(f::LAST, f::SCALBLNL);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -110596,7 +110700,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::RUSEROK);
+        assert_eq!(f::LAST, f::SCALBLNL);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -110748,7 +110852,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -110857,7 +110961,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::RUSEROK);
+        assert_eq!(f::LAST, f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -110994,7 +111098,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::RUSEROK);
+        assert_eq!(f::LAST, f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -111087,7 +111191,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -111207,7 +111311,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::RUSEROK);
+        assert_eq!(f::LAST, f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -111343,7 +111447,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::RUSEROK);
+        assert_eq!(f::LAST, f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -111477,7 +111581,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -111615,7 +111719,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::RUSEROK);
+        assert_eq!(f::LAST, f::SCALBLNL);
         // property_* were not already wired in
         // objc-runtime either.
         for symbol in ["_property_copyAttributeList",
@@ -111796,7 +111900,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         // Skipped between them: already wired in
         // objc-runtime.
         for symbol in [
@@ -112065,7 +112169,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::RUSEROK);
+        assert_eq!(f::LAST, f::SCALBLNL);
         // Skipped between them: already wired.
         assert!(objc_runtime::direct::stub_for_symbol(
             "_protocol_getName").is_some());
@@ -112295,7 +112399,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         // Skipped before them: already wired.
         assert_eq!(
             libsys_fn_for_symbol("_pthread_attr_destroy"),
@@ -112427,7 +112531,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         // Skipped between them: already wired.
         for symbol in ["_pthread_attr_init",
                        "_pthread_attr_setdetachstate",
@@ -112629,7 +112733,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_attr_setstacksize"),
@@ -112863,7 +112967,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_create", f::PTHREAD_CREATE),
@@ -113026,7 +113130,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_join", f::PTHREAD_JOIN),
@@ -113242,7 +113346,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_mutexattr_init"),
@@ -113396,7 +113500,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::RUSEROK);
+                   f::SCALBLNL);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_mutexattr_settype", f::PTHREAD_ATTR),
@@ -113607,7 +113711,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::RUSEROK);
+        assert_eq!(f::LAST, f::SCALBLNL);
         // Skipped between them: already wired.
         for symbol in ["_pthread_setconcurrency",
                        "_pthread_setname_np",
@@ -113770,7 +113874,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::RUSEROK);
+        assert_eq!(f::LAST, f::SCALBLNL);
         // Skipped between them: already wired.
         for symbol in ["_qsort", "_qsort_b", "_qsort_r",
                        "_querylocale", "_quotactl",
@@ -113991,7 +114095,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::RUSEROK);
+        assert_eq!(f::LAST, f::SCALBLNL);
         for symbol in ["_read", "_readdir", "_readlink",
                        "_readlinkat", "_readv", "_realloc",
                        "_reallocf", "_realpath"] {
@@ -114203,7 +114307,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::RUSEROK);
+        assert_eq!(f::LAST, f::SCALBLNL);
         for symbol in ["_recv", "_recvfrom", "_recvmsg",
                        "_regerror", "_regexec", "_regfree"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -114340,7 +114444,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::RUSEROK);
+        assert_eq!(f::LAST, f::SCALBLNL);
         for symbol in ["_remainder", "_remove",
                        "_removexattr", "_remque",
                        "_remquo", "_rename", "_rewind",
@@ -114506,7 +114610,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::RUSEROK);
+        assert_eq!(f::LAST, f::SCALBLNL);
         for symbol in ["_rmdir", "_round", "_roundf",
                        "_rpmatch", "_sbrk"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -114590,6 +114694,149 @@ mod tests {
                   [host, 0, 0, user, 0, 0, 0, 0, 0]] {
             assert_eq!(call(&mut core, f::RUSEROK, x), -1);
         }
+    }
+
+
+    #[test]
+    fn sandbox_free_error_sandbox_init_scalb_scalbln_scalblnf_scalblnl_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_sandbox_free_error", f::SANDBOX_FREE_ERROR),
+            ("_sandbox_init", f::SANDBOX_INIT),
+            ("_scalb", f::SCALB),
+            ("_scalbln", f::SCALBLN),
+            ("_scalblnf", f::SCALBLNF),
+            ("_scalblnl", f::SCALBLNL),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::SCALBLNL);
+        // Skipped between them: already wired.
+        assert!(libsys_fn_for_symbol("_sbrk").is_some());
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call_ff = |core: &mut BridgeCore,
+                       index: u32, a: f64, b: f64| -> f64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x: [0; 9],
+                _pad: 0,
+                v: [a.to_bits() as u128,
+                    b.to_bits() as u128, 0, 0, 0, 0,
+                    0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            f64::from_bits(gate.v[0] as u64)
+        };
+        let call_fn = |core: &mut BridgeCore,
+                       index: u32, a: f64, n: i64| -> f64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x: [0, n as u64, 0, 0, 0, 0, 0, 0, 0],
+                _pad: 0,
+                v: [a.to_bits() as u128, 0, 0, 0, 0, 0,
+                    0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            f64::from_bits(gate.v[0] as u64)
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // sandbox_init cannot stack a profile
+        // from inside the guest: -1 ENOTSUP
+        // with a heap error string the guest
+        // frees through sandbox_free_error;
+        // NULL profile EINVAL, NULL errorbuf
+        // still just -1.
+        let profile = write_cstr(&mut core, "no-internet");
+        let errbuf = core.data_alloc(8, 8);
+        put_bytes(&mut core, errbuf, &0u64.to_le_bytes());
+        assert_eq!(call(&mut core, f::SANDBOX_INIT,
+            [profile, 1, errbuf, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        let message = u64::from_le_bytes(
+            guest_bytes(&core, errbuf, 8).try_into().unwrap());
+        assert!(message != 0);
+        assert!(read_cstr_lossy(&core, message)
+            .contains("sandbox_init"));
+        call(&mut core, f::SANDBOX_FREE_ERROR,
+             [message, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::SANDBOX_FREE_ERROR,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, f::SANDBOX_INIT,
+            [0, 1, errbuf, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        let message = u64::from_le_bytes(
+            guest_bytes(&core, errbuf, 8).try_into().unwrap());
+        assert!(message != 0);
+        call(&mut core, f::SANDBOX_FREE_ERROR,
+             [message, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, f::SANDBOX_INIT,
+            [profile, 1, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        // scalb/scalbln/scalblnl scale by a
+        // power of two exactly; zero and
+        // infinity keep sign, overflow is
+        // infinity, underflow signed zero.
+        assert_eq!(call_ff(&mut core, f::SCALB, 3.0, 4.0),
+                   48.0);
+        assert_eq!(call_ff(&mut core, f::SCALB, 3.0, -2.0),
+                   0.75);
+        assert_eq!(call_ff(&mut core, f::SCALB, -0.0, 100.0)
+            .to_bits(), 1u64 << 63);
+        assert_eq!(call_ff(&mut core, f::SCALB, 1.0, 2000.0),
+                   f64::INFINITY);
+        assert_eq!(call_ff(&mut core, f::SCALB, -1.0, -2000.0)
+            .to_bits(), 1u64 << 63);
+        assert!(call_ff(&mut core, f::SCALB, 1.0, f64::NAN)
+            .is_nan());
+        for index in [f::SCALBLN, f::SCALBLNL] {
+            assert_eq!(call_fn(&mut core, index, 1.5, 10),
+                       1536.0);
+            assert_eq!(call_fn(&mut core, index, 1.5, -1),
+                       0.75);
+            assert_eq!(call_fn(&mut core, index, 0.0, 5000),
+                       0.0);
+            assert_eq!(call_fn(&mut core, index, -2.0, 5000),
+                       f64::NEG_INFINITY);
+            assert_eq!(call_fn(&mut core, index,
+                f64::INFINITY, -5000), f64::INFINITY);
+        }
+        // scalblnf in float precision.
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::SCALBLNF as u64,
+            x: [0, 3, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0,
+            v: [(1.25f32.to_bits() as u64) as u128,
+                0, 0, 0, 0, 0, 0, 0],
+            sp: 0, lr: 0,
+        };
+        call_libsys_fn(&cell, &mut core, f::SCALBLNF,
+                       &mut gate).unwrap();
+        assert_eq!(f32::from_bits(gate.v[0] as u32), 10.0);
     }
 
 }
