@@ -1366,4 +1366,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCaptureFraming : NSObject {
+@public
+    BOOL _enabled;
+    id _aspectRatio;
+    NSInteger _zoomFactor;
+}
+- (id)init;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (id)aspectRatio;
+- (void)setAspectRatio:(id)value;
+- (NSInteger)zoomFactor;
+- (void)setZoomFactor:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureInput : NSObject {
+@public
+    BOOL _enabled;
+    id _ports;
+    NSInteger _portCount;
+}
+- (id)init;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (id)ports;
+- (void)setPorts:(id)value;
+- (NSInteger)portCount;
+- (void)setPortCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif

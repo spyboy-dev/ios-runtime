@@ -1913,3 +1913,39 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVCaptureExternalDisplayConfigurator: active=%d device=%p previewLayer=%p>", (int)_active, _device, _previewLayer];
 }
 @end
+
+@implementation AVCaptureFraming
+// enabled flag, aspect ratio handle and zoom factor held real as set. No capture framing is applied.
+- (id)init {
+    self = [super init];
+    if (self) { _enabled = NO; _aspectRatio = nil; _zoomFactor = 0; }
+    return self;
+}
+- (BOOL)enabled { return _enabled; }
+- (void)setEnabled:(BOOL)value { _enabled = value; }
+- (id)aspectRatio { return _aspectRatio; }
+- (void)setAspectRatio:(id)value { _aspectRatio = value; }
+- (NSInteger)zoomFactor { return _zoomFactor; }
+- (void)setZoomFactor:(NSInteger)value { _zoomFactor = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureFraming: enabled=%d aspectRatio=%p zoomFactor=%ld>", (int)_enabled, _aspectRatio, (long)_zoomFactor];
+}
+@end
+
+@implementation AVCaptureInput
+// enabled flag, ports handle and port count held real as set. No capture input is opened.
+- (id)init {
+    self = [super init];
+    if (self) { _enabled = NO; _ports = nil; _portCount = 0; }
+    return self;
+}
+- (BOOL)enabled { return _enabled; }
+- (void)setEnabled:(BOOL)value { _enabled = value; }
+- (id)ports { return _ports; }
+- (void)setPorts:(id)value { _ports = value; }
+- (NSInteger)portCount { return _portCount; }
+- (void)setPortCount:(NSInteger)value { _portCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureInput: enabled=%d ports=%p portCount=%ld>", (int)_enabled, _ports, (long)_portCount];
+}
+@end

@@ -2090,6 +2090,48 @@ impl AVCaptureExternalDisplayConfigurator {
     }
 }
 
+/// `AVCaptureFraming`: enabled flag, aspect ratio handle and zoom factor held real as set. No capture framing is applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureFraming {
+    enabled: bool,
+    aspect_ratio: u64,
+    zoom_factor: i64,
+}
+
+impl AVCaptureFraming {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_enabled(&mut self, value: bool) { self.enabled = value; }
+    pub fn enabled(&self) -> bool { self.enabled }
+    pub fn set_aspect_ratio(&mut self, value: u64) { self.aspect_ratio = value; }
+    pub fn aspect_ratio(&self) -> u64 { self.aspect_ratio }
+    pub fn set_zoom_factor(&mut self, value: i64) { self.zoom_factor = value; }
+    pub fn zoom_factor(&self) -> i64 { self.zoom_factor }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureFraming: enabled={} aspectRatio={} zoomFactor={}>", self.enabled, self.aspect_ratio, self.zoom_factor)
+    }
+}
+
+/// `AVCaptureInput`: enabled flag, ports handle and port count held real as set. No capture input is opened.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureInput {
+    enabled: bool,
+    ports: u64,
+    port_count: i64,
+}
+
+impl AVCaptureInput {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_enabled(&mut self, value: bool) { self.enabled = value; }
+    pub fn enabled(&self) -> bool { self.enabled }
+    pub fn set_ports(&mut self, value: u64) { self.ports = value; }
+    pub fn ports(&self) -> u64 { self.ports }
+    pub fn set_port_count(&mut self, value: i64) { self.port_count = value; }
+    pub fn port_count(&self) -> i64 { self.port_count }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureInput: enabled={} ports={} portCount={}>", self.enabled, self.ports, self.port_count)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -4156,5 +4198,43 @@ mod integration {
         other.set_preview_layer(0);
         assert_eq!(other.preview_layer(), 0);
         assert!(other.description().contains("AVCaptureExternalDisplayConfigurator"));
+    }
+
+    #[test]
+    fn capture_framing_and_capture_input_hold_real_values() {
+        let mut subject = AVCaptureFraming::new();
+        assert!(!subject.enabled());
+        assert_eq!(subject.aspect_ratio(), 0);
+        assert_eq!(subject.zoom_factor(), 0);
+        subject.set_enabled(true);
+        assert!(subject.enabled());
+        subject.set_aspect_ratio(11);
+        assert_eq!(subject.aspect_ratio(), 11);
+        subject.set_zoom_factor(21);
+        assert_eq!(subject.zoom_factor(), 21);
+        subject.set_enabled(false);
+        assert!(!subject.enabled());
+        subject.set_aspect_ratio(0);
+        assert_eq!(subject.aspect_ratio(), 0);
+        subject.set_zoom_factor(0);
+        assert_eq!(subject.zoom_factor(), 0);
+        assert!(subject.description().contains("AVCaptureFraming"));
+        let mut other = AVCaptureInput::new();
+        assert!(!other.enabled());
+        assert_eq!(other.ports(), 0);
+        assert_eq!(other.port_count(), 0);
+        other.set_enabled(true);
+        assert!(other.enabled());
+        other.set_ports(31);
+        assert_eq!(other.ports(), 31);
+        other.set_port_count(41);
+        assert_eq!(other.port_count(), 41);
+        other.set_enabled(false);
+        assert!(!other.enabled());
+        other.set_ports(0);
+        assert_eq!(other.ports(), 0);
+        other.set_port_count(0);
+        assert_eq!(other.port_count(), 0);
+        assert!(other.description().contains("AVCaptureInput"));
     }
 }
