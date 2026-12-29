@@ -433,6 +433,9 @@ pub struct HleState {
     /// Round 3 completion-handler state (recorded sends
     /// and invocation counts across frameworks).
     pub(crate) completion: crate::selectors_completion::CompletionStorage,
+    /// Round 4 remaining-family state (read-only getters,
+    /// write-only setters, query methods, class methods).
+    pub(crate) coverage: crate::selectors_coverage::CoverageStorage,
     /// Session start for CACurrentMediaTime.
     pub(crate) media_epoch: std::time::Instant,
     /// Guest view controller address to its UIKit controller
@@ -696,6 +699,7 @@ impl HleState {
             batch2_props: HashMap::new(),
             methods_a: Default::default(),
             completion: Default::default(),
+            coverage: Default::default(),
             media_epoch: std::time::Instant::now(),
             guest_controllers: HashMap::new(),
             guest_cells: HashMap::new(),
@@ -3429,6 +3433,32 @@ pub(crate) fn dispatch_call(
             }
         }
     }
+    // Phase 4d: round 4 remaining selector families.
+    // Read-only getters, write-only setters, query methods
+    // outside the round 2 families, and non-factory class
+    // methods answer property storage plus typed defaults
+    // instead of unknown-selector. Runs last, after guest
+    // IMPs, hand-written routing, and rounds 1-3, so no
+    // real implementation is ever shadowed.
+    if call.object_addr != 0 {
+        let mut class = start.clone();
+        for _ in 0..256 {
+            if crate::selectors_coverage::coverage_covers(&class, &call.selector) {
+                let mut state = cell.borrow_mut();
+                if let Some(result) = crate::selectors_coverage::coverage_dispatch(
+                    &mut state.coverage,
+                    &class,
+                    call,
+                ) {
+                    return result;
+                }
+            }
+            match core.superclass_name(&class).map(|s| s.to_string()) {
+                Some(superclass) => class = superclass,
+                None => break,
+            }
+        }
+    }
     if !tried_registry_step {
         core.dispatch_cache_put(cache_key, CachedResolution::Unknown);
     }
@@ -4275,6 +4305,7 @@ fn responds_to(state: &HleState, core: &BridgeCore, call: &MsgCall, selector: &s
             || crate::batch2_frameworks::batch2_covers(&name, selector)
             || crate::selectors_methods_a::methods_a_covers(&name, selector)
             || crate::selectors_completion::completion_covers(&name, selector)
+            || crate::selectors_coverage::coverage_covers(&name, selector)
         {
             return true;
         }
@@ -32357,6 +32388,7 @@ impl CoverageProbe {
                 || crate::batch2_frameworks::batch2_covers(&name, selector)
                 || crate::selectors_methods_a::methods_a_covers(&name, selector)
                 || crate::selectors_completion::completion_covers(&name, selector)
+                || crate::selectors_coverage::coverage_covers(&name, selector)
             {
                 return true;
             }
@@ -32536,6 +32568,11 @@ impl CoverageProbe {
         // the last fallback and invoke the trailing block;
         // count each declaring pair.
         for (class, selector) in crate::selectors_completion::completion_covered() {
+            covered.insert((class, selector));
+        }
+        // Round 4 remaining families dispatch as the last
+        // fallback; count each declaring pair.
+        for (class, selector) in crate::selectors_coverage::coverage_covered() {
             covered.insert((class, selector));
         }
         for (class, selectors) in [

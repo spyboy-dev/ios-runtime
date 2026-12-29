@@ -66,6 +66,7 @@ pub mod lifeline;
 pub mod round2;
 pub mod selector_batch1;
 pub mod selectors_completion;
+pub mod selectors_coverage;
 pub mod selectors_methods_a;
 pub mod touch;
 pub mod uikit_selectors;
