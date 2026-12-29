@@ -7649,7 +7649,30 @@ pub mod libsys_fn {
     pub const UNGETWC: u32 = 2748;
     pub const UNLOCKPT: u32 = 2749;
     pub const UNMOUNT: u32 = 2750;
-    pub const LAST: u32 = 2750;
+    // Next in registry order past
+    // unmount, re-verified registry-
+    // only and unwired (not in
+    // guest_libsystem, not in objc-
+    // runtime direct): unwhiteout,
+    // vasxprintf, vasxprintf_exec,
+    // vfscanf, vfwprintf, vfwscanf.
+    // Skipped already wired between
+    // them: unsetenv, unvis,
+    // uselocale, user_from_uid,
+    // usleep, utime, utimensat,
+    // utimes, utmpxname, valloc,
+    // vasprintf, vdprintf, vdxprintf,
+    // vdxprintf_exec, verr, verrc,
+    // verrx, vfprintf.
+    // Handlers follow next; nothing
+    // faked.
+    pub const UNWHITEOUT: u32 = 2751;
+    pub const VASXPRINTF: u32 = 2752;
+    pub const VASXPRINTF_EXEC: u32 = 2753;
+    pub const VFSCANF: u32 = 2754;
+    pub const VFWPRINTF: u32 = 2755;
+    pub const VFWSCANF: u32 = 2756;
+    pub const LAST: u32 = 2756;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9850,6 +9873,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_ungetwc" => f::UNGETWC,
         "_unlockpt" => f::UNLOCKPT,
         "_unmount" => f::UNMOUNT,
+        "_unwhiteout" => f::UNWHITEOUT,
+        "_vasxprintf" => f::VASXPRINTF,
+        "_vasxprintf_exec" => f::VASXPRINTF_EXEC,
+        "_vfscanf" => f::VFSCANF,
+        "_vfwprintf" => f::VFWPRINTF,
+        "_vfwscanf" => f::VFWSCANF,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
