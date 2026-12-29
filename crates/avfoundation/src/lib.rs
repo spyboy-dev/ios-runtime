@@ -3260,6 +3260,50 @@ impl AVPlayerInterstitialEventMonitor {
 }
 
 
+/// `AVPlayerItemAccessLog`: events handle, extended log data handle, and extended log data string encoding handle held real as set. No access log is collected and no event is recorded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemAccessLog {
+    events: u64,
+    extended_log_data: u64,
+    extended_log_data_string_encoding: u64,
+}
+
+impl AVPlayerItemAccessLog {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_events(&mut self, value: u64) { self.events = value; }
+    pub fn events(&self) -> u64 { self.events }
+    pub fn set_extended_log_data(&mut self, value: u64) { self.extended_log_data = value; }
+    pub fn extended_log_data(&self) -> u64 { self.extended_log_data }
+    pub fn set_extended_log_data_string_encoding(&mut self, value: u64) { self.extended_log_data_string_encoding = value; }
+    pub fn extended_log_data_string_encoding(&self) -> u64 { self.extended_log_data_string_encoding }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemAccessLog: events={} extendedLogData={} extendedLogDataStringEncoding={}>", self.events, self.extended_log_data, self.extended_log_data_string_encoding)
+    }
+}
+
+
+/// `AVPlayerItemAccessLogEvent`: uri handle, playback session id handle, and server address handle held real as set. No access log event is recorded and no server is contacted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemAccessLogEvent {
+    uri: u64,
+    playback_session_id: u64,
+    server_address: u64,
+}
+
+impl AVPlayerItemAccessLogEvent {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_uri(&mut self, value: u64) { self.uri = value; }
+    pub fn uri(&self) -> u64 { self.uri }
+    pub fn set_playback_session_id(&mut self, value: u64) { self.playback_session_id = value; }
+    pub fn playback_session_id(&self) -> u64 { self.playback_session_id }
+    pub fn set_server_address(&mut self, value: u64) { self.server_address = value; }
+    pub fn server_address(&self) -> u64 { self.server_address }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemAccessLogEvent: URI={} playbackSessionID={} serverAddress={}>", self.uri, self.playback_session_id, self.server_address)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -6331,5 +6375,42 @@ mod integration {
         other.set_current_event(0);
         assert_eq!(other.current_event(), 0);
         assert!(other.description().contains("AVPlayerInterstitialEventMonitor"));
+    }
+    #[test]
+    fn player_item_access_log_and_player_item_access_log_event_hold_real_values() {
+        let mut subject = AVPlayerItemAccessLog::new();
+        assert_eq!(subject.events(), 0);
+        assert_eq!(subject.extended_log_data(), 0);
+        assert_eq!(subject.extended_log_data_string_encoding(), 0);
+        subject.set_events(11);
+        assert_eq!(subject.events(), 11);
+        subject.set_extended_log_data(22);
+        assert_eq!(subject.extended_log_data(), 22);
+        subject.set_extended_log_data_string_encoding(33);
+        assert_eq!(subject.extended_log_data_string_encoding(), 33);
+        subject.set_events(0);
+        assert_eq!(subject.events(), 0);
+        subject.set_extended_log_data(0);
+        assert_eq!(subject.extended_log_data(), 0);
+        subject.set_extended_log_data_string_encoding(0);
+        assert_eq!(subject.extended_log_data_string_encoding(), 0);
+        assert!(subject.description().contains("AVPlayerItemAccessLog"));
+        let mut other = AVPlayerItemAccessLogEvent::new();
+        assert_eq!(other.uri(), 0);
+        assert_eq!(other.playback_session_id(), 0);
+        assert_eq!(other.server_address(), 0);
+        other.set_uri(11);
+        assert_eq!(other.uri(), 11);
+        other.set_playback_session_id(22);
+        assert_eq!(other.playback_session_id(), 22);
+        other.set_server_address(33);
+        assert_eq!(other.server_address(), 33);
+        other.set_uri(0);
+        assert_eq!(other.uri(), 0);
+        other.set_playback_session_id(0);
+        assert_eq!(other.playback_session_id(), 0);
+        other.set_server_address(0);
+        assert_eq!(other.server_address(), 0);
+        assert!(other.description().contains("AVPlayerItemAccessLogEvent"));
     }
 }

@@ -2948,3 +2948,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVPlayerInterstitialEventMonitor: primaryPlayer=%p interstitialPlayer=%p currentEvent=%p>", _primaryPlayer, _interstitialPlayer, _currentEvent];
 }
 @end
+
+
+@implementation AVPlayerItemAccessLog
+// events handle, extended log data handle, and extended log data string encoding handle held real as set. No access log is collected and no event is recorded.
+- (id)init {
+    self = [super init];
+    if (self) { _events = nil; _extendedLogData = nil; _extendedLogDataStringEncoding = nil; }
+    return self;
+}
+- (id)events { return _events; }
+- (void)setEvents:(id)value { _events = value; }
+- (id)extendedLogData { return _extendedLogData; }
+- (void)setExtendedLogData:(id)value { _extendedLogData = value; }
+- (id)extendedLogDataStringEncoding { return _extendedLogDataStringEncoding; }
+- (void)setExtendedLogDataStringEncoding:(id)value { _extendedLogDataStringEncoding = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemAccessLog: events=%p extendedLogData=%p extendedLogDataStringEncoding=%p>", _events, _extendedLogData, _extendedLogDataStringEncoding];
+}
+@end
+
+
+@implementation AVPlayerItemAccessLogEvent
+// uri handle, playback session id handle, and server address handle held real as set. No access log event is recorded and no server is contacted.
+- (id)init {
+    self = [super init];
+    if (self) { _URI = nil; _playbackSessionID = nil; _serverAddress = nil; }
+    return self;
+}
+- (id)URI { return _URI; }
+- (void)setURI:(id)value { _URI = value; }
+- (id)playbackSessionID { return _playbackSessionID; }
+- (void)setPlaybackSessionID:(id)value { _playbackSessionID = value; }
+- (id)serverAddress { return _serverAddress; }
+- (void)setServerAddress:(id)value { _serverAddress = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemAccessLogEvent: URI=%p playbackSessionID=%p serverAddress=%p>", _URI, _playbackSessionID, _serverAddress];
+}
+@end

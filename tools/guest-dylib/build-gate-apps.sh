@@ -1049,3 +1049,5 @@ build_one avplaybackcoordinationmedium GateAVPlaybackCoordinationMediumApp com.e
 build_one avplaybackcoordinator GateAVPlaybackCoordinatorApp com.example.gate.avplaybackcoordinator arm64 "-framework AVFoundation"
 build_one avplayerinterstitialevent GateAVPlayerInterstitialEventApp com.example.gate.avplayerinterstitialevent arm64 "-framework AVFoundation"
 build_one avplayerinterstitialeventmonitor GateAVPlayerInterstitialEventMonitorApp com.example.gate.avplayerinterstitialeventmonitor arm64 "-framework AVFoundation"
+build_one avplayeritemaccesslog GateAVPlayerItemAccessLogApp com.example.gate.avplayeritemaccesslog arm64 "-framework AVFoundation"
+build_one avplayeritemaccesslogevent GateAVPlayerItemAccessLogEventApp com.example.gate.avplayeritemaccesslogevent arm64 "-framework AVFoundation"
