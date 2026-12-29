@@ -2144,4 +2144,33 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVPlannedSegmentConfiguration : NSObject {
+@public
+    id _duration;
+    id _outputSettings;
+}
+- (id)init;
+- (id)duration;
+- (void)setDuration:(id)value;
+- (id)outputSettings;
+- (void)setOutputSettings:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlannedSegmentWritingRequest : NSObject {
+@public
+    id _outputURL;
+    id _progress;
+    id _assemblyTrackID;
+}
+- (id)init;
+- (id)outputURL;
+- (void)setOutputURL:(id)value;
+- (id)progress;
+- (void)setProgress:(id)value;
+- (id)assemblyTrackID;
+- (void)setAssemblyTrackID:(id)value;
+- (NSString *)description;
+@end
+
 #endif

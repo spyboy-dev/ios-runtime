@@ -3134,6 +3134,47 @@ impl AVOutputSettingsAssistant {
 }
 
 
+/// `AVPlannedSegmentConfiguration`: duration handle and output settings handle held real as set. No segment is planned and no output settings are applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlannedSegmentConfiguration {
+    duration: u64,
+    output_settings: u64,
+}
+
+impl AVPlannedSegmentConfiguration {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_duration(&mut self, value: u64) { self.duration = value; }
+    pub fn duration(&self) -> u64 { self.duration }
+    pub fn set_output_settings(&mut self, value: u64) { self.output_settings = value; }
+    pub fn output_settings(&self) -> u64 { self.output_settings }
+    pub fn description(&self) -> String {
+        format!("<AVPlannedSegmentConfiguration: duration={} outputSettings={}>", self.duration, self.output_settings)
+    }
+}
+
+
+/// `AVPlannedSegmentWritingRequest`: output url handle, progress handle and assembly track id handle held real as set. No segment file is written and no request is finished.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlannedSegmentWritingRequest {
+    output_url: u64,
+    progress: u64,
+    assembly_track_id: u64,
+}
+
+impl AVPlannedSegmentWritingRequest {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_output_url(&mut self, value: u64) { self.output_url = value; }
+    pub fn output_url(&self) -> u64 { self.output_url }
+    pub fn set_progress(&mut self, value: u64) { self.progress = value; }
+    pub fn progress(&self) -> u64 { self.progress }
+    pub fn set_assembly_track_id(&mut self, value: u64) { self.assembly_track_id = value; }
+    pub fn assembly_track_id(&self) -> u64 { self.assembly_track_id }
+    pub fn description(&self) -> String {
+        format!("<AVPlannedSegmentWritingRequest: outputURL={} progress={} assemblyTrackID={}>", self.output_url, self.progress, self.assembly_track_id)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -6104,5 +6145,37 @@ mod integration {
         other.set_video_settings(0);
         assert_eq!(other.video_settings(), 0);
         assert!(other.description().contains("AVOutputSettingsAssistant"));
+    }
+    #[test]
+    fn planned_segment_configuration_and_planned_segment_writing_request_hold_real_values() {
+        let mut subject = AVPlannedSegmentConfiguration::new();
+        assert_eq!(subject.duration(), 0);
+        assert_eq!(subject.output_settings(), 0);
+        subject.set_duration(11);
+        assert_eq!(subject.duration(), 11);
+        subject.set_output_settings(22);
+        assert_eq!(subject.output_settings(), 22);
+        subject.set_duration(0);
+        assert_eq!(subject.duration(), 0);
+        subject.set_output_settings(0);
+        assert_eq!(subject.output_settings(), 0);
+        assert!(subject.description().contains("AVPlannedSegmentConfiguration"));
+        let mut other = AVPlannedSegmentWritingRequest::new();
+        assert_eq!(other.output_url(), 0);
+        assert_eq!(other.progress(), 0);
+        assert_eq!(other.assembly_track_id(), 0);
+        other.set_output_url(11);
+        assert_eq!(other.output_url(), 11);
+        other.set_progress(22);
+        assert_eq!(other.progress(), 22);
+        other.set_assembly_track_id(33);
+        assert_eq!(other.assembly_track_id(), 33);
+        other.set_output_url(0);
+        assert_eq!(other.output_url(), 0);
+        other.set_progress(0);
+        assert_eq!(other.progress(), 0);
+        other.set_assembly_track_id(0);
+        assert_eq!(other.assembly_track_id(), 0);
+        assert!(other.description().contains("AVPlannedSegmentWritingRequest"));
     }
 }

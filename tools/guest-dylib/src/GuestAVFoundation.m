@@ -2838,3 +2838,39 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVOutputSettingsAssistant: preset=%p audioSettings=%p videoSettings=%p>", _preset, _audioSettings, _videoSettings];
 }
 @end
+
+
+@implementation AVPlannedSegmentConfiguration
+// duration handle and output settings handle held real as set. No segment is planned and no output settings are applied.
+- (id)init {
+    self = [super init];
+    if (self) { _duration = nil; _outputSettings = nil; }
+    return self;
+}
+- (id)duration { return _duration; }
+- (void)setDuration:(id)value { _duration = value; }
+- (id)outputSettings { return _outputSettings; }
+- (void)setOutputSettings:(id)value { _outputSettings = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlannedSegmentConfiguration: duration=%p outputSettings=%p>", _duration, _outputSettings];
+}
+@end
+
+
+@implementation AVPlannedSegmentWritingRequest
+// output url handle, progress handle and assembly track id handle held real as set. No segment file is written and no request is finished.
+- (id)init {
+    self = [super init];
+    if (self) { _outputURL = nil; _progress = nil; _assemblyTrackID = nil; }
+    return self;
+}
+- (id)outputURL { return _outputURL; }
+- (void)setOutputURL:(id)value { _outputURL = value; }
+- (id)progress { return _progress; }
+- (void)setProgress:(id)value { _progress = value; }
+- (id)assemblyTrackID { return _assemblyTrackID; }
+- (void)setAssemblyTrackID:(id)value { _assemblyTrackID = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlannedSegmentWritingRequest: outputURL=%p progress=%p assemblyTrackID=%p>", _outputURL, _progress, _assemblyTrackID];
+}
+@end
