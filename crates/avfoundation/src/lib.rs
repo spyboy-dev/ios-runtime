@@ -3744,6 +3744,50 @@ impl AVSampleBufferRequest {
     }
 }
 
+
+/// `AVSampleBufferVideoRenderer`: displayed pixel buffer handle, recommended pixel buffer attributes handle, presentation time expectation handle held real as set. No video is rendered and no pixel buffer is displayed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSampleBufferVideoRenderer {
+    displayed_pixel_buffer: u64,
+    recommended_pixel_buffer_attributes: u64,
+    presentation_time_expectation: u64,
+}
+
+impl AVSampleBufferVideoRenderer {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_displayed_pixel_buffer(&mut self, value: u64) { self.displayed_pixel_buffer = value; }
+    pub fn displayed_pixel_buffer(&self) -> u64 { self.displayed_pixel_buffer }
+    pub fn set_recommended_pixel_buffer_attributes(&mut self, value: u64) { self.recommended_pixel_buffer_attributes = value; }
+    pub fn recommended_pixel_buffer_attributes(&self) -> u64 { self.recommended_pixel_buffer_attributes }
+    pub fn set_presentation_time_expectation(&mut self, value: u64) { self.presentation_time_expectation = value; }
+    pub fn presentation_time_expectation(&self) -> u64 { self.presentation_time_expectation }
+    pub fn description(&self) -> String {
+        format!("<AVSampleBufferVideoRenderer: displayedPixelBuffer={} recommendedPixelBufferAttributes={} presentationTimeExpectation={}>", self.displayed_pixel_buffer, self.recommended_pixel_buffer_attributes, self.presentation_time_expectation)
+    }
+}
+
+
+/// `AVSampleCursor`: current chunk info handle, current sample index in chunk handle, samples required for decoder refresh handle held real as set. No sample is stepped over and no decoder is refreshed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSampleCursor {
+    current_chunk_info: u64,
+    current_sample_index_in_chunk: u64,
+    samples_required_for_decoder_refresh: u64,
+}
+
+impl AVSampleCursor {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_current_chunk_info(&mut self, value: u64) { self.current_chunk_info = value; }
+    pub fn current_chunk_info(&self) -> u64 { self.current_chunk_info }
+    pub fn set_current_sample_index_in_chunk(&mut self, value: u64) { self.current_sample_index_in_chunk = value; }
+    pub fn current_sample_index_in_chunk(&self) -> u64 { self.current_sample_index_in_chunk }
+    pub fn set_samples_required_for_decoder_refresh(&mut self, value: u64) { self.samples_required_for_decoder_refresh = value; }
+    pub fn samples_required_for_decoder_refresh(&self) -> u64 { self.samples_required_for_decoder_refresh }
+    pub fn description(&self) -> String {
+        format!("<AVSampleCursor: currentChunkInfo={} currentSampleIndexInChunk={} samplesRequiredForDecoderRefresh={}>", self.current_chunk_info, self.current_sample_index_in_chunk, self.samples_required_for_decoder_refresh)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -7222,5 +7266,42 @@ mod integration {
         other.set_max_sample_count(0);
         assert_eq!(other.max_sample_count(), 0);
         assert!(other.description().contains("AVSampleBufferRequest"));
+    }
+    #[test]
+    fn sample_buffer_video_renderer_and_sample_cursor_hold_real_values() {
+        let mut subject = AVSampleBufferVideoRenderer::new();
+        assert_eq!(subject.displayed_pixel_buffer(), 0);
+        assert_eq!(subject.recommended_pixel_buffer_attributes(), 0);
+        assert_eq!(subject.presentation_time_expectation(), 0);
+        subject.set_displayed_pixel_buffer(11);
+        assert_eq!(subject.displayed_pixel_buffer(), 11);
+        subject.set_recommended_pixel_buffer_attributes(22);
+        assert_eq!(subject.recommended_pixel_buffer_attributes(), 22);
+        subject.set_presentation_time_expectation(33);
+        assert_eq!(subject.presentation_time_expectation(), 33);
+        subject.set_displayed_pixel_buffer(0);
+        assert_eq!(subject.displayed_pixel_buffer(), 0);
+        subject.set_recommended_pixel_buffer_attributes(0);
+        assert_eq!(subject.recommended_pixel_buffer_attributes(), 0);
+        subject.set_presentation_time_expectation(0);
+        assert_eq!(subject.presentation_time_expectation(), 0);
+        assert!(subject.description().contains("AVSampleBufferVideoRenderer"));
+        let mut other = AVSampleCursor::new();
+        assert_eq!(other.current_chunk_info(), 0);
+        assert_eq!(other.current_sample_index_in_chunk(), 0);
+        assert_eq!(other.samples_required_for_decoder_refresh(), 0);
+        other.set_current_chunk_info(11);
+        assert_eq!(other.current_chunk_info(), 11);
+        other.set_current_sample_index_in_chunk(22);
+        assert_eq!(other.current_sample_index_in_chunk(), 22);
+        other.set_samples_required_for_decoder_refresh(33);
+        assert_eq!(other.samples_required_for_decoder_refresh(), 33);
+        other.set_current_chunk_info(0);
+        assert_eq!(other.current_chunk_info(), 0);
+        other.set_current_sample_index_in_chunk(0);
+        assert_eq!(other.current_sample_index_in_chunk(), 0);
+        other.set_samples_required_for_decoder_refresh(0);
+        assert_eq!(other.samples_required_for_decoder_refresh(), 0);
+        assert!(other.description().contains("AVSampleCursor"));
     }
 }

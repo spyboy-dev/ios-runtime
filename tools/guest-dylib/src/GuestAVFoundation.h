@@ -2604,4 +2604,38 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 @end
 
 
+@interface AVSampleBufferVideoRenderer : NSObject {
+@public
+    id _displayedPixelBuffer;
+    id _recommendedPixelBufferAttributes;
+    id _presentationTimeExpectation;
+}
+- (id)init;
+- (id)displayedPixelBuffer;
+- (void)setDisplayedPixelBuffer:(id)value;
+- (id)recommendedPixelBufferAttributes;
+- (void)setRecommendedPixelBufferAttributes:(id)value;
+- (id)presentationTimeExpectation;
+- (void)setPresentationTimeExpectation:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVSampleCursor : NSObject {
+@public
+    id _currentChunkInfo;
+    id _currentSampleIndexInChunk;
+    id _samplesRequiredForDecoderRefresh;
+}
+- (id)init;
+- (id)currentChunkInfo;
+- (void)setCurrentChunkInfo:(id)value;
+- (id)currentSampleIndexInChunk;
+- (void)setCurrentSampleIndexInChunk:(id)value;
+- (id)samplesRequiredForDecoderRefresh;
+- (void)setSamplesRequiredForDecoderRefresh:(id)value;
+- (NSString *)description;
+@end
+
+
 #endif

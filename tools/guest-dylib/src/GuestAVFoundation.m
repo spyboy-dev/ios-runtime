@@ -3366,3 +3366,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVSampleBufferRequest: startCursor=%p limitCursor=%p maxSampleCount=%p>", _startCursor, _limitCursor, _maxSampleCount];
 }
 @end
+
+
+@implementation AVSampleBufferVideoRenderer
+// displayed pixel buffer handle, recommended pixel buffer attributes handle, presentation time expectation handle held real as set. No video is rendered and no pixel buffer is displayed.
+- (id)init {
+    self = [super init];
+    if (self) { _displayedPixelBuffer = nil; _recommendedPixelBufferAttributes = nil; _presentationTimeExpectation = nil; }
+    return self;
+}
+- (id)displayedPixelBuffer { return _displayedPixelBuffer; }
+- (void)setDisplayedPixelBuffer:(id)value { _displayedPixelBuffer = value; }
+- (id)recommendedPixelBufferAttributes { return _recommendedPixelBufferAttributes; }
+- (void)setRecommendedPixelBufferAttributes:(id)value { _recommendedPixelBufferAttributes = value; }
+- (id)presentationTimeExpectation { return _presentationTimeExpectation; }
+- (void)setPresentationTimeExpectation:(id)value { _presentationTimeExpectation = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSampleBufferVideoRenderer: displayedPixelBuffer=%p recommendedPixelBufferAttributes=%p presentationTimeExpectation=%p>", _displayedPixelBuffer, _recommendedPixelBufferAttributes, _presentationTimeExpectation];
+}
+@end
+
+
+@implementation AVSampleCursor
+// current chunk info handle, current sample index in chunk handle, samples required for decoder refresh handle held real as set. No sample is stepped over and no decoder is refreshed.
+- (id)init {
+    self = [super init];
+    if (self) { _currentChunkInfo = nil; _currentSampleIndexInChunk = nil; _samplesRequiredForDecoderRefresh = nil; }
+    return self;
+}
+- (id)currentChunkInfo { return _currentChunkInfo; }
+- (void)setCurrentChunkInfo:(id)value { _currentChunkInfo = value; }
+- (id)currentSampleIndexInChunk { return _currentSampleIndexInChunk; }
+- (void)setCurrentSampleIndexInChunk:(id)value { _currentSampleIndexInChunk = value; }
+- (id)samplesRequiredForDecoderRefresh { return _samplesRequiredForDecoderRefresh; }
+- (void)setSamplesRequiredForDecoderRefresh:(id)value { _samplesRequiredForDecoderRefresh = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSampleCursor: currentChunkInfo=%p currentSampleIndexInChunk=%p samplesRequiredForDecoderRefresh=%p>", _currentChunkInfo, _currentSampleIndexInChunk, _samplesRequiredForDecoderRefresh];
+}
+@end
