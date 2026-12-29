@@ -2502,4 +2502,38 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 @end
 
 
+@interface AVRouteDetector : NSObject {
+@public
+    id _detectsCustomRoutes;
+    id _routeDetectionEnabled;
+    id _multipleRoutesDetected;
+}
+- (id)init;
+- (id)detectsCustomRoutes;
+- (void)setDetectsCustomRoutes:(id)value;
+- (id)routeDetectionEnabled;
+- (void)setRouteDetectionEnabled:(id)value;
+- (id)multipleRoutesDetected;
+- (void)setMultipleRoutesDetected:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVSampleBufferAudioRenderer : NSObject {
+@public
+    id _allowedAudioSpatializationFormats;
+    id _audioOutputDeviceUniqueID;
+    id _audioTimePitchAlgorithm;
+}
+- (id)init;
+- (id)allowedAudioSpatializationFormats;
+- (void)setAllowedAudioSpatializationFormats:(id)value;
+- (id)audioOutputDeviceUniqueID;
+- (void)setAudioOutputDeviceUniqueID:(id)value;
+- (id)audioTimePitchAlgorithm;
+- (void)setAudioTimePitchAlgorithm:(id)value;
+- (NSString *)description;
+@end
+
+
 #endif

@@ -3252,3 +3252,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVRenderedCaptionImage: pixelBuffer=%p position=%p readOnlyPixelBuffer=%p>", _pixelBuffer, _position, _readOnlyPixelBuffer];
 }
 @end
+
+
+@implementation AVRouteDetector
+// detects custom routes handle, route detection enabled handle, multiple routes detected handle held real as set. No route is detected and no detection is enabled.
+- (id)init {
+    self = [super init];
+    if (self) { _detectsCustomRoutes = nil; _routeDetectionEnabled = nil; _multipleRoutesDetected = nil; }
+    return self;
+}
+- (id)detectsCustomRoutes { return _detectsCustomRoutes; }
+- (void)setDetectsCustomRoutes:(id)value { _detectsCustomRoutes = value; }
+- (id)routeDetectionEnabled { return _routeDetectionEnabled; }
+- (void)setRouteDetectionEnabled:(id)value { _routeDetectionEnabled = value; }
+- (id)multipleRoutesDetected { return _multipleRoutesDetected; }
+- (void)setMultipleRoutesDetected:(id)value { _multipleRoutesDetected = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVRouteDetector: detectsCustomRoutes=%p routeDetectionEnabled=%p multipleRoutesDetected=%p>", _detectsCustomRoutes, _routeDetectionEnabled, _multipleRoutesDetected];
+}
+@end
+
+
+@implementation AVSampleBufferAudioRenderer
+// allowed audio spatialization formats handle, audio output device unique id handle, audio time pitch algorithm handle held real as set. No audio is rendered and no sample buffer is enqueued.
+- (id)init {
+    self = [super init];
+    if (self) { _allowedAudioSpatializationFormats = nil; _audioOutputDeviceUniqueID = nil; _audioTimePitchAlgorithm = nil; }
+    return self;
+}
+- (id)allowedAudioSpatializationFormats { return _allowedAudioSpatializationFormats; }
+- (void)setAllowedAudioSpatializationFormats:(id)value { _allowedAudioSpatializationFormats = value; }
+- (id)audioOutputDeviceUniqueID { return _audioOutputDeviceUniqueID; }
+- (void)setAudioOutputDeviceUniqueID:(id)value { _audioOutputDeviceUniqueID = value; }
+- (id)audioTimePitchAlgorithm { return _audioTimePitchAlgorithm; }
+- (void)setAudioTimePitchAlgorithm:(id)value { _audioTimePitchAlgorithm = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSampleBufferAudioRenderer: allowedAudioSpatializationFormats=%p audioOutputDeviceUniqueID=%p audioTimePitchAlgorithm=%p>", _allowedAudioSpatializationFormats, _audioOutputDeviceUniqueID, _audioTimePitchAlgorithm];
+}
+@end

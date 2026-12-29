@@ -3612,6 +3612,50 @@ impl AVRenderedCaptionImage {
     }
 }
 
+
+/// `AVRouteDetector`: detects custom routes handle, route detection enabled handle, multiple routes detected handle held real as set. No route is detected and no detection is enabled.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVRouteDetector {
+    detects_custom_routes: u64,
+    route_detection_enabled: u64,
+    multiple_routes_detected: u64,
+}
+
+impl AVRouteDetector {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_detects_custom_routes(&mut self, value: u64) { self.detects_custom_routes = value; }
+    pub fn detects_custom_routes(&self) -> u64 { self.detects_custom_routes }
+    pub fn set_route_detection_enabled(&mut self, value: u64) { self.route_detection_enabled = value; }
+    pub fn route_detection_enabled(&self) -> u64 { self.route_detection_enabled }
+    pub fn set_multiple_routes_detected(&mut self, value: u64) { self.multiple_routes_detected = value; }
+    pub fn multiple_routes_detected(&self) -> u64 { self.multiple_routes_detected }
+    pub fn description(&self) -> String {
+        format!("<AVRouteDetector: detectsCustomRoutes={} routeDetectionEnabled={} multipleRoutesDetected={}>", self.detects_custom_routes, self.route_detection_enabled, self.multiple_routes_detected)
+    }
+}
+
+
+/// `AVSampleBufferAudioRenderer`: allowed audio spatialization formats handle, audio output device unique id handle, audio time pitch algorithm handle held real as set. No audio is rendered and no sample buffer is enqueued.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSampleBufferAudioRenderer {
+    allowed_audio_spatialization_formats: u64,
+    audio_output_device_unique_id: u64,
+    audio_time_pitch_algorithm: u64,
+}
+
+impl AVSampleBufferAudioRenderer {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_allowed_audio_spatialization_formats(&mut self, value: u64) { self.allowed_audio_spatialization_formats = value; }
+    pub fn allowed_audio_spatialization_formats(&self) -> u64 { self.allowed_audio_spatialization_formats }
+    pub fn set_audio_output_device_unique_id(&mut self, value: u64) { self.audio_output_device_unique_id = value; }
+    pub fn audio_output_device_unique_id(&self) -> u64 { self.audio_output_device_unique_id }
+    pub fn set_audio_time_pitch_algorithm(&mut self, value: u64) { self.audio_time_pitch_algorithm = value; }
+    pub fn audio_time_pitch_algorithm(&self) -> u64 { self.audio_time_pitch_algorithm }
+    pub fn description(&self) -> String {
+        format!("<AVSampleBufferAudioRenderer: allowedAudioSpatializationFormats={} audioOutputDeviceUniqueID={} audioTimePitchAlgorithm={}>", self.allowed_audio_spatialization_formats, self.audio_output_device_unique_id, self.audio_time_pitch_algorithm)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -6979,5 +7023,42 @@ mod integration {
         other.set_read_only_pixel_buffer(0);
         assert_eq!(other.read_only_pixel_buffer(), 0);
         assert!(other.description().contains("AVRenderedCaptionImage"));
+    }
+    #[test]
+    fn route_detector_and_sample_buffer_audio_renderer_hold_real_values() {
+        let mut subject = AVRouteDetector::new();
+        assert_eq!(subject.detects_custom_routes(), 0);
+        assert_eq!(subject.route_detection_enabled(), 0);
+        assert_eq!(subject.multiple_routes_detected(), 0);
+        subject.set_detects_custom_routes(11);
+        assert_eq!(subject.detects_custom_routes(), 11);
+        subject.set_route_detection_enabled(22);
+        assert_eq!(subject.route_detection_enabled(), 22);
+        subject.set_multiple_routes_detected(33);
+        assert_eq!(subject.multiple_routes_detected(), 33);
+        subject.set_detects_custom_routes(0);
+        assert_eq!(subject.detects_custom_routes(), 0);
+        subject.set_route_detection_enabled(0);
+        assert_eq!(subject.route_detection_enabled(), 0);
+        subject.set_multiple_routes_detected(0);
+        assert_eq!(subject.multiple_routes_detected(), 0);
+        assert!(subject.description().contains("AVRouteDetector"));
+        let mut other = AVSampleBufferAudioRenderer::new();
+        assert_eq!(other.allowed_audio_spatialization_formats(), 0);
+        assert_eq!(other.audio_output_device_unique_id(), 0);
+        assert_eq!(other.audio_time_pitch_algorithm(), 0);
+        other.set_allowed_audio_spatialization_formats(11);
+        assert_eq!(other.allowed_audio_spatialization_formats(), 11);
+        other.set_audio_output_device_unique_id(22);
+        assert_eq!(other.audio_output_device_unique_id(), 22);
+        other.set_audio_time_pitch_algorithm(33);
+        assert_eq!(other.audio_time_pitch_algorithm(), 33);
+        other.set_allowed_audio_spatialization_formats(0);
+        assert_eq!(other.allowed_audio_spatialization_formats(), 0);
+        other.set_audio_output_device_unique_id(0);
+        assert_eq!(other.audio_output_device_unique_id(), 0);
+        other.set_audio_time_pitch_algorithm(0);
+        assert_eq!(other.audio_time_pitch_algorithm(), 0);
+        assert!(other.description().contains("AVSampleBufferAudioRenderer"));
     }
 }
