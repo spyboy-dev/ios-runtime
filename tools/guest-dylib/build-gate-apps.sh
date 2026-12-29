@@ -983,3 +983,5 @@ build_one avcaptureancillarydataencoder GateAVCaptureAncillaryDataEncoderApp com
 build_one avcaptureaudiochannel GateAVCaptureAudioChannelApp com.example.gate.avcaptureaudiochannel arm64 "-framework AVFoundation"
 build_one avcapturebracketedstillimagesettings GateAVCaptureBracketedStillImageSettingsApp com.example.gate.avcapturebracketedstillimagesettings arm64 "-framework AVFoundation"
 build_one avcaptureconnection GateAVCaptureConnectionApp com.example.gate.avcaptureconnection arm64 "-framework AVFoundation"
+build_one avcapturecontrol GateAVCaptureControlApp com.example.gate.avcapturecontrol arm64 "-framework AVFoundation"
+build_one avcapturedataoutputsynchronizer GateAVCaptureDataOutputSynchronizerApp com.example.gate.avcapturedataoutputsynchronizer arm64 "-framework AVFoundation"

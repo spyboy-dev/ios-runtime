@@ -1733,3 +1733,39 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVCaptureConnection: enabled=%d active=%d videoOrientation=%ld automaticallyAdjustsVideoMirroring=%d>", (int)_enabled, (int)_active, (long)_videoOrientation, (int)_automaticallyAdjustsVideoMirroring];
 }
 @end
+
+@implementation AVCaptureControl
+// enabled flag, control value and step count held real as set. No capture control is shown.
+- (id)init {
+    self = [super init];
+    if (self) { _enabled = NO; _controlValue = 0; _stepCount = 0; }
+    return self;
+}
+- (BOOL)enabled { return _enabled; }
+- (void)setEnabled:(BOOL)value { _enabled = value; }
+- (double)controlValue { return _controlValue; }
+- (void)setControlValue:(double)value { _controlValue = value; }
+- (NSInteger)stepCount { return _stepCount; }
+- (void)setStepCount:(NSInteger)value { _stepCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureControl: enabled=%d controlValue=%f stepCount=%ld>", (int)_enabled, _controlValue, (long)_stepCount];
+}
+@end
+
+@implementation AVCaptureDataOutputSynchronizer
+// data outputs, delegate and delegate callback queue handles held real as set. No data output is synchronized.
+- (id)init {
+    self = [super init];
+    if (self) { _dataOutputs = nil; _delegate = nil; _delegateCallbackQueue = nil; }
+    return self;
+}
+- (id)dataOutputs { return _dataOutputs; }
+- (void)setDataOutputs:(id)value { _dataOutputs = value; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (id)delegateCallbackQueue { return _delegateCallbackQueue; }
+- (void)setDelegateCallbackQueue:(id)value { _delegateCallbackQueue = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureDataOutputSynchronizer: dataOutputs=%p delegate=%p delegateCallbackQueue=%p>", _dataOutputs, _delegate, _delegateCallbackQueue];
+}
+@end

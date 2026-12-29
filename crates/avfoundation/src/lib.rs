@@ -1880,6 +1880,48 @@ impl AVCaptureConnection {
     }
 }
 
+/// `AVCaptureControl`: enabled flag, control value and step count held real as set. No capture control is shown.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureControl {
+    enabled: bool,
+    control_value: f64,
+    step_count: i64,
+}
+
+impl AVCaptureControl {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_enabled(&mut self, value: bool) { self.enabled = value; }
+    pub fn enabled(&self) -> bool { self.enabled }
+    pub fn set_control_value(&mut self, value: f64) { self.control_value = value; }
+    pub fn control_value(&self) -> f64 { self.control_value }
+    pub fn set_step_count(&mut self, value: i64) { self.step_count = value; }
+    pub fn step_count(&self) -> i64 { self.step_count }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureControl: enabled={} controlValue={} stepCount={}>", self.enabled, self.control_value, self.step_count)
+    }
+}
+
+/// `AVCaptureDataOutputSynchronizer`: data outputs, delegate and delegate callback queue handles held real as set. No data output is synchronized.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureDataOutputSynchronizer {
+    data_outputs: u64,
+    delegate: u64,
+    delegate_callback_queue: u64,
+}
+
+impl AVCaptureDataOutputSynchronizer {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_data_outputs(&mut self, value: u64) { self.data_outputs = value; }
+    pub fn data_outputs(&self) -> u64 { self.data_outputs }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn set_delegate_callback_queue(&mut self, value: u64) { self.delegate_callback_queue = value; }
+    pub fn delegate_callback_queue(&self) -> u64 { self.delegate_callback_queue }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureDataOutputSynchronizer: dataOutputs={} delegate={} delegateCallbackQueue={}>", self.data_outputs, self.delegate, self.delegate_callback_queue)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -3756,5 +3798,43 @@ mod integration {
         other.set_automatically_adjusts_video_mirroring(false);
         assert!(!other.automatically_adjusts_video_mirroring());
         assert!(other.description().contains("AVCaptureConnection"));
+    }
+
+    #[test]
+    fn capture_control_and_capture_data_output_synchronizer_hold_real_values() {
+        let mut subject = AVCaptureControl::new();
+        assert!(!subject.enabled());
+        assert_eq!(subject.control_value(), 0.0);
+        assert_eq!(subject.step_count(), 0);
+        subject.set_enabled(true);
+        assert!(subject.enabled());
+        subject.set_control_value(21.0);
+        assert_eq!(subject.control_value(), 21.0);
+        subject.set_step_count(4);
+        assert_eq!(subject.step_count(), 4);
+        subject.set_enabled(false);
+        assert!(!subject.enabled());
+        subject.set_control_value(0.0);
+        assert_eq!(subject.control_value(), 0.0);
+        subject.set_step_count(0);
+        assert_eq!(subject.step_count(), 0);
+        assert!(subject.description().contains("AVCaptureControl"));
+        let mut other = AVCaptureDataOutputSynchronizer::new();
+        assert_eq!(other.data_outputs(), 0);
+        assert_eq!(other.delegate(), 0);
+        assert_eq!(other.delegate_callback_queue(), 0);
+        other.set_data_outputs(11);
+        assert_eq!(other.data_outputs(), 11);
+        other.set_delegate(21);
+        assert_eq!(other.delegate(), 21);
+        other.set_delegate_callback_queue(31);
+        assert_eq!(other.delegate_callback_queue(), 31);
+        other.set_data_outputs(0);
+        assert_eq!(other.data_outputs(), 0);
+        other.set_delegate(0);
+        assert_eq!(other.delegate(), 0);
+        other.set_delegate_callback_queue(0);
+        assert_eq!(other.delegate_callback_queue(), 0);
+        assert!(other.description().contains("AVCaptureDataOutputSynchronizer"));
     }
 }

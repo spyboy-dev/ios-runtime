@@ -1206,4 +1206,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCaptureControl : NSObject {
+@public
+    BOOL _enabled;
+    double _controlValue;
+    NSInteger _stepCount;
+}
+- (id)init;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (double)controlValue;
+- (void)setControlValue:(double)value;
+- (NSInteger)stepCount;
+- (void)setStepCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureDataOutputSynchronizer : NSObject {
+@public
+    id _dataOutputs;
+    id _delegate;
+    id _delegateCallbackQueue;
+}
+- (id)init;
+- (id)dataOutputs;
+- (void)setDataOutputs:(id)value;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (id)delegateCallbackQueue;
+- (void)setDelegateCallbackQueue:(id)value;
+- (NSString *)description;
+@end
+
 #endif
