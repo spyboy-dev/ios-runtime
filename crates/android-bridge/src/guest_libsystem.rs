@@ -7592,7 +7592,28 @@ pub mod libsys_fn {
     pub const THREAD_POLICY_GET: u32 = 2730;
     pub const THREAD_POLICY_SET: u32 = 2731;
     pub const THREAD_SAMPLE: u32 = 2732;
-    pub const LAST: u32 = 2732;
+    // Next in registry order past
+    // thread_sample, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // thread_set_policy, thread_set_
+    // special_port, thread_swap_
+    // exception_ports, time2posix,
+    // tracker_action, truncl. Skipped
+    // already wired between them:
+    // thread_set_exception_ports..
+    // thread_wire, time..towupper,
+    // trunc, truncate, truncf.
+    // Handlers follow next; nothing
+    // faked.
+    pub const THREAD_SET_POLICY: u32 = 2733;
+    pub const THREAD_SET_SPECIAL_PORT: u32 = 2734;
+    pub const THREAD_SWAP_EXCEPTION_PORTS: u32 = 2735;
+    pub const TIME2POSIX: u32 = 2736;
+    pub const TRACKER_ACTION: u32 = 2737;
+    pub const TRUNCL: u32 = 2738;
+    pub const LAST: u32 = 2738;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9773,6 +9794,14 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_thread_policy_get" => f::THREAD_POLICY_GET,
         "_thread_policy_set" => f::THREAD_POLICY_SET,
         "_thread_sample" => f::THREAD_SAMPLE,
+        "_thread_set_policy" => f::THREAD_SET_POLICY,
+        "_thread_set_special_port" =>
+            f::THREAD_SET_SPECIAL_PORT,
+        "_thread_swap_exception_ports" =>
+            f::THREAD_SWAP_EXCEPTION_PORTS,
+        "_time2posix" => f::TIME2POSIX,
+        "_tracker_action" => f::TRACKER_ACTION,
+        "_truncl" => f::TRUNCL,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
