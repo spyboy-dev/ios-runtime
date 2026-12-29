@@ -6800,7 +6800,40 @@ pub mod libsys_fn {
     pub const PTHREAD_JIT_WRITE_FREEZE_CALLBACKS_NP: u32 = 2532;
     pub const PTHREAD_JIT_WRITE_PROTECT_NP: u32 = 2533;
     pub const PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP: u32 = 2534;
-    pub const LAST: u32 = 2534;
+    // Next in registry order past
+    // pthread_jit_write_protect_supported_np,
+    // re-verified registry-only and
+    // unwired (not in
+    // guest_libsystem, not in
+    // objc-runtime direct):
+    // pthread_jit_write_with_callback_np,
+    // pthread_kill,
+    // pthread_mutex_getprioceiling,
+    // pthread_mutex_setprioceiling,
+    // pthread_mutexattr_getpolicy_np,
+    // pthread_mutexattr_getprioceiling.
+    // Skipped already wired between
+    // them: pthread_join,
+    // pthread_key_create,
+    // pthread_key_delete,
+    // pthread_mach_thread_np,
+    // pthread_main_np,
+    // pthread_mutex_destroy,
+    // pthread_mutex_init,
+    // pthread_mutex_lock,
+    // pthread_mutex_trylock,
+    // pthread_mutex_unlock,
+    // pthread_mutexattr_destroy
+    // (PTHREAD_ATTR alias).
+    // Handlers follow next; nothing
+    // faked.
+    pub const PTHREAD_JIT_WRITE_WITH_CALLBACK_NP: u32 = 2535;
+    pub const PTHREAD_KILL: u32 = 2536;
+    pub const PTHREAD_MUTEX_GETPRIOCEILING: u32 = 2537;
+    pub const PTHREAD_MUTEX_SETPRIOCEILING: u32 = 2538;
+    pub const PTHREAD_MUTEXATTR_GETPOLICY_NP: u32 = 2539;
+    pub const PTHREAD_MUTEXATTR_GETPRIOCEILING: u32 = 2540;
+    pub const LAST: u32 = 2540;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8725,6 +8758,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::PTHREAD_JIT_WRITE_PROTECT_NP,
         "_pthread_jit_write_protect_supported_np" =>
             f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP,
+        "_pthread_jit_write_with_callback_np" =>
+            f::PTHREAD_JIT_WRITE_WITH_CALLBACK_NP,
+        "_pthread_kill" => f::PTHREAD_KILL,
+        "_pthread_mutex_getprioceiling" =>
+            f::PTHREAD_MUTEX_GETPRIOCEILING,
+        "_pthread_mutex_setprioceiling" =>
+            f::PTHREAD_MUTEX_SETPRIOCEILING,
+        "_pthread_mutexattr_getpolicy_np" =>
+            f::PTHREAD_MUTEXATTR_GETPOLICY_NP,
+        "_pthread_mutexattr_getprioceiling" =>
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
