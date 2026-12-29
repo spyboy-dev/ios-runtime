@@ -1412,6 +1412,45 @@ impl AVAssetWriterInputTaggedPixelBufferGroupAdaptor {
     }
 }
 
+/// `AVAssetWritingPlanner`: temporary files directory and progress handles and executed plan count held real as set. No plan is executed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetWritingPlanner {
+    directory_for_temporary_files: u64,
+    progress: u64,
+    executed_plan_count: i64,
+}
+
+impl AVAssetWritingPlanner {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_with_directory_for_temporary_files(directory_for_temporary_files: u64) -> Self { Self { directory_for_temporary_files, ..Self::default() } }
+    pub fn directory_for_temporary_files(&self) -> u64 { self.directory_for_temporary_files }
+    pub fn set_progress(&mut self, value: u64) { self.progress = value; }
+    pub fn progress(&self) -> u64 { self.progress }
+    pub fn set_executed_plan_count(&mut self, value: i64) { self.executed_plan_count = value; }
+    pub fn executed_plan_count(&self) -> i64 { self.executed_plan_count }
+    pub fn description(&self) -> String {
+        format!("<AVAssetWritingPlanner: directoryForTemporaryFiles={} progress={} executedPlanCount={}>", self.directory_for_temporary_files, self.progress, self.executed_plan_count)
+    }
+}
+
+/// `AVAssetWritingPlannerProgress`: overall progress and per-track progress held real as set. No plan is executed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetWritingPlannerProgress {
+    overall_progress: f64,
+    track_progress: f64,
+}
+
+impl AVAssetWritingPlannerProgress {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_overall_progress(&mut self, value: f64) { self.overall_progress = value; }
+    pub fn overall_progress(&self) -> f64 { self.overall_progress }
+    pub fn set_track_progress(&mut self, value: f64) { self.track_progress = value; }
+    pub fn track_progress(&self) -> f64 { self.track_progress }
+    pub fn description(&self) -> String {
+        format!("<AVAssetWritingPlannerProgress: overallProgress={} trackProgress={}>", self.overall_progress, self.track_progress)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -2848,5 +2887,34 @@ mod integration {
         other.set_appended_tagged_buffer_group_count(0);
         assert_eq!(other.appended_tagged_buffer_group_count(), 0);
         assert!(other.description().contains("AVAssetWriterInputTaggedPixelBufferGroupAdaptor"));
+    }
+
+    #[test]
+    fn asset_writing_planner_and_asset_writing_planner_progress_hold_real_values() {
+        let mut subject = AVAssetWritingPlanner::new_with_directory_for_temporary_files(11);
+        assert_eq!(subject.directory_for_temporary_files(), 11);
+        assert_eq!(subject.progress(), 0);
+        assert_eq!(subject.executed_plan_count(), 0);
+        subject.set_progress(21);
+        assert_eq!(subject.progress(), 21);
+        subject.set_executed_plan_count(4);
+        assert_eq!(subject.executed_plan_count(), 4);
+        subject.set_progress(0);
+        assert_eq!(subject.progress(), 0);
+        subject.set_executed_plan_count(0);
+        assert_eq!(subject.executed_plan_count(), 0);
+        assert!(subject.description().contains("AVAssetWritingPlanner"));
+        let mut other = AVAssetWritingPlannerProgress::new();
+        assert_eq!(other.overall_progress(), 0.0);
+        assert_eq!(other.track_progress(), 0.0);
+        other.set_overall_progress(11.0);
+        assert_eq!(other.overall_progress(), 11.0);
+        other.set_track_progress(21.0);
+        assert_eq!(other.track_progress(), 21.0);
+        other.set_overall_progress(0.0);
+        assert_eq!(other.overall_progress(), 0.0);
+        other.set_track_progress(0.0);
+        assert_eq!(other.track_progress(), 0.0);
+        assert!(other.description().contains("AVAssetWritingPlannerProgress"));
     }
 }

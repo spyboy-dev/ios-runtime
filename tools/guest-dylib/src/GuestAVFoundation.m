@@ -1321,3 +1321,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAssetWriterInputTaggedPixelBufferGroupAdaptor: assetWriterInput=%p sourcePixelBufferAttributes=%p appendedTaggedBufferGroupCount=%ld>", _assetWriterInput, _sourcePixelBufferAttributes, (long)_appendedTaggedBufferGroupCount];
 }
 @end
+
+@implementation AVAssetWritingPlanner
+// temporary files directory and progress handles and executed plan count held real as set. No plan is executed.
+- (id)init {
+    self = [super init];
+    if (self) { _directoryForTemporaryFiles = nil; _progress = nil; _executedPlanCount = 0; }
+    return self;
+}
+- (id)initWithDirectoryForTemporaryFiles:(id)directoryForTemporaryFiles {
+    self = [self init];
+    if (self) { _directoryForTemporaryFiles = directoryForTemporaryFiles; }
+    return self;
+}
+- (id)directoryForTemporaryFiles { return _directoryForTemporaryFiles; }
+- (id)progress { return _progress; }
+- (void)setProgress:(id)value { _progress = value; }
+- (NSInteger)executedPlanCount { return _executedPlanCount; }
+- (void)setExecutedPlanCount:(NSInteger)value { _executedPlanCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetWritingPlanner: directoryForTemporaryFiles=%p progress=%p executedPlanCount=%ld>", _directoryForTemporaryFiles, _progress, (long)_executedPlanCount];
+}
+@end
+
+@implementation AVAssetWritingPlannerProgress
+// overall progress and per-track progress held real as set. No plan is executed.
+- (id)init {
+    self = [super init];
+    if (self) { _overallProgress = 0; _trackProgress = 0; }
+    return self;
+}
+- (double)overallProgress { return _overallProgress; }
+- (void)setOverallProgress:(double)value { _overallProgress = value; }
+- (double)trackProgress { return _trackProgress; }
+- (void)setTrackProgress:(double)value { _trackProgress = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetWritingPlannerProgress: overallProgress=%f trackProgress=%f>", _overallProgress, _trackProgress];
+}
+@end

@@ -838,4 +838,33 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVAssetWritingPlanner : NSObject {
+@public
+    id _directoryForTemporaryFiles;
+    id _progress;
+    NSInteger _executedPlanCount;
+}
+- (id)init;
+- (id)initWithDirectoryForTemporaryFiles:(id)directoryForTemporaryFiles;
+- (id)directoryForTemporaryFiles;
+- (id)progress;
+- (void)setProgress:(id)value;
+- (NSInteger)executedPlanCount;
+- (void)setExecutedPlanCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetWritingPlannerProgress : NSObject {
+@public
+    double _overallProgress;
+    double _trackProgress;
+}
+- (id)init;
+- (double)overallProgress;
+- (void)setOverallProgress:(double)value;
+- (double)trackProgress;
+- (void)setTrackProgress:(double)value;
+- (NSString *)description;
+@end
+
 #endif
