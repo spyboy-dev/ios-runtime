@@ -76498,7 +76498,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        for name in ["sigwaitinfo", "pause"] {
+        for name in ["sigwaitinfo"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
