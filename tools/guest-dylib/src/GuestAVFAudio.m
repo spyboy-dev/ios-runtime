@@ -719,3 +719,71 @@
     return [NSString stringWithFormat:@"<AVAudioUnitComponentManager: components=%p>", _components];
 }
 @end
+
+@implementation AVAudioUnitEQFilterParameters
+// Values held real as set. No equalizer band is applied to audio.
+- (id)init {
+    self = [super init];
+    if (self) { _filterType = 0; _frequency = 0; _bandwidth = 0; _gain = 0; _bypass = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder { (void)coder; return [self init]; }
+- (long)filterType { return _filterType; }
+- (void)setFilterType:(long)value { _filterType = value; }
+- (float)frequency { return _frequency; }
+- (void)setFrequency:(float)value { _frequency = value; }
+- (float)bandwidth { return _bandwidth; }
+- (void)setBandwidth:(float)value { _bandwidth = value; }
+- (float)gain { return _gain; }
+- (void)setGain:(float)value { _gain = value; }
+- (BOOL)bypass { return _bypass; }
+- (void)setBypass:(BOOL)value { _bypass = value; }
+- (BOOL)isBypass { return _bypass; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAudioUnitEQFilterParameters: filterType=%ld frequency=%f gain=%f>", _filterType, _frequency, _gain];
+}
+@end
+
+@implementation AVMIDIPlayer
+// Values held real as set. No MIDI sequence is loaded or played.
+- (id)init {
+    self = [super init];
+    if (self) { _contentsURL = nil; _data = nil; _soundBankURL = nil; _completionHandler = nil; _duration = 0; _rate = 1.0; _currentPosition = 0; _playing = NO; _prepared = NO; }
+    return self;
+}
+- (id)initWithCoder:(id)coder { (void)coder; return [self init]; }
+- (id)initWithContentsOfURL:(id)url soundBankURL:(id)soundBankURL error:(id *)error {
+    (void)error;
+    self = [self init];
+    if (self) { _contentsURL = url; _soundBankURL = soundBankURL; }
+    return self;
+}
+- (id)initWithData:(id)data soundBankURL:(id)soundBankURL error:(id *)error {
+    (void)error;
+    self = [self init];
+    if (self) { _data = data; _soundBankURL = soundBankURL; }
+    return self;
+}
+- (id)contentsURL { return _contentsURL; }
+- (void)setContentsURL:(id)value { _contentsURL = value; }
+- (id)data { return _data; }
+- (void)setData:(id)value { _data = value; }
+- (id)soundBankURL { return _soundBankURL; }
+- (void)setSoundBankURL:(id)value { _soundBankURL = value; }
+- (double)duration { return _duration; }
+- (void)setDuration:(double)value { _duration = value; }
+- (float)rate { return _rate; }
+- (void)setRate:(float)value { _rate = value; }
+- (double)currentPosition { return _currentPosition; }
+- (void)setCurrentPosition:(double)value { _currentPosition = value; }
+- (BOOL)playing { return _playing; }
+- (BOOL)isPlaying { return _playing; }
+- (BOOL)prepared { return _prepared; }
+- (void)prepareToPlay { _prepared = YES; }
+- (void)play:(id)completionHandler { _completionHandler = completionHandler; _playing = YES; }
+- (id)completionHandler { return _completionHandler; }
+- (void)stop { _playing = NO; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMIDIPlayer: duration=%f rate=%f playing=%d>", _duration, _rate, _playing];
+}
+@end

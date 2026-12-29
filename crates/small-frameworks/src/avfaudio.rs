@@ -619,6 +619,81 @@ impl AVAudioUnitComponentManager {
     }
 }
 
+
+/// An `AVAudioUnitEQFilterParameters`: filter type, frequency, bandwidth, gain and bypass held real as set. No equalizer band is applied to audio.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioUnitEQFilterParameters {
+    filter_type: i64,
+    frequency: f32,
+    bandwidth: f32,
+    gain: f32,
+    bypass: bool,
+}
+
+impl AVAudioUnitEQFilterParameters {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_filter_type(&mut self, value: i64) { self.filter_type = value; }
+    pub fn filter_type(&self) -> i64 { self.filter_type }
+    pub fn set_frequency(&mut self, value: f32) { self.frequency = value; }
+    pub fn frequency(&self) -> f32 { self.frequency }
+    pub fn set_bandwidth(&mut self, value: f32) { self.bandwidth = value; }
+    pub fn bandwidth(&self) -> f32 { self.bandwidth }
+    pub fn set_gain(&mut self, value: f32) { self.gain = value; }
+    pub fn gain(&self) -> f32 { self.gain }
+    pub fn set_bypass(&mut self, value: bool) { self.bypass = value; }
+    pub fn bypass(&self) -> bool { self.bypass }
+    pub fn is_bypass(&self) -> bool { self.bypass }
+    pub fn description(&self) -> String {
+        format!("<AVAudioUnitEQFilterParameters: filterType={} frequency={} gain={}>", self.filter_type, self.frequency, self.gain)
+    }
+}
+
+/// An `AVMIDIPlayer`: contents/data/sound-bank handles, duration, rate, current position and playing state held real as set. No MIDI sequence is loaded or played.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AVMIDIPlayer {
+    contents_url: u64,
+    data: u64,
+    sound_bank_url: u64,
+    completion_handler: u64,
+    duration: f64,
+    rate: f32,
+    current_position: f64,
+    playing: bool,
+    prepared: bool,
+}
+
+impl Default for AVMIDIPlayer {
+    fn default() -> Self {
+        Self { contents_url: 0, data: 0, sound_bank_url: 0, completion_handler: 0, duration: 0.0, rate: 1.0, current_position: 0.0, playing: false, prepared: false }
+    }
+}
+
+impl AVMIDIPlayer {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_contents_url(&mut self, value: u64) { self.contents_url = value; }
+    pub fn contents_url(&self) -> u64 { self.contents_url }
+    pub fn set_data(&mut self, value: u64) { self.data = value; }
+    pub fn data(&self) -> u64 { self.data }
+    pub fn set_sound_bank_url(&mut self, value: u64) { self.sound_bank_url = value; }
+    pub fn sound_bank_url(&self) -> u64 { self.sound_bank_url }
+    pub fn set_duration(&mut self, value: f64) { self.duration = value; }
+    pub fn duration(&self) -> f64 { self.duration }
+    pub fn set_rate(&mut self, value: f32) { self.rate = value; }
+    pub fn rate(&self) -> f32 { self.rate }
+    pub fn set_current_position(&mut self, value: f64) { self.current_position = value; }
+    pub fn current_position(&self) -> f64 { self.current_position }
+    pub fn playing(&self) -> bool { self.playing }
+    pub fn is_playing(&self) -> bool { self.playing }
+    pub fn prepared(&self) -> bool { self.prepared }
+    pub fn prepare_to_play(&mut self) { self.prepared = true; }
+    pub fn play(&mut self, completion_handler: u64) { self.completion_handler = completion_handler; self.playing = true; }
+    pub fn completion_handler(&self) -> u64 { self.completion_handler }
+    pub fn stop(&mut self) { self.playing = false; }
+    pub fn description(&self) -> String {
+        format!("<AVMIDIPlayer: duration={} rate={} playing={}>", self.duration, self.rate, self.playing)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1075,6 +1150,68 @@ mod tests {
         other.set_components(0);
         assert_eq!(other.components_matching(7), 0);
         assert!(other.description().contains("AVAudioUnitComponentManager"));
+    }
+
+    #[test]
+    fn audio_unit_eq_filter_parameters_and_midi_player_hold_real_values() {
+        let mut subject = AVAudioUnitEQFilterParameters::new();
+        assert_eq!(subject.filter_type(), 0);
+        assert_eq!(subject.frequency(), 0.0);
+        assert_eq!(subject.bandwidth(), 0.0);
+        assert_eq!(subject.gain(), 0.0);
+        assert_eq!(subject.bypass(), false);
+        assert_eq!(subject.is_bypass(), false);
+        subject.set_filter_type(3);
+        assert_eq!(subject.filter_type(), 3);
+        subject.set_frequency(1000.0);
+        assert_eq!(subject.frequency(), 1000.0);
+        subject.set_bandwidth(0.5);
+        assert_eq!(subject.bandwidth(), 0.5);
+        subject.set_gain(-6.0);
+        assert_eq!(subject.gain(), -6.0);
+        subject.set_bypass(true);
+        assert_eq!(subject.bypass(), true);
+        assert_eq!(subject.is_bypass(), true);
+        subject.set_bypass(false);
+        assert_eq!(subject.bypass(), false);
+        subject.set_frequency(0.0);
+        assert_eq!(subject.frequency(), 0.0);
+        assert!(subject.description().contains("AVAudioUnitEQFilterParameters"));
+
+        let mut other = AVMIDIPlayer::new();
+        assert_eq!(other.contents_url(), 0);
+        assert_eq!(other.data(), 0);
+        assert_eq!(other.sound_bank_url(), 0);
+        assert_eq!(other.duration(), 0.0);
+        assert_eq!(other.rate(), 1.0);
+        assert_eq!(other.current_position(), 0.0);
+        assert_eq!(other.playing(), false);
+        assert_eq!(other.is_playing(), false);
+        assert_eq!(other.prepared(), false);
+        other.set_contents_url(11);
+        assert_eq!(other.contents_url(), 11);
+        other.set_data(21);
+        assert_eq!(other.data(), 21);
+        other.set_sound_bank_url(31);
+        assert_eq!(other.sound_bank_url(), 31);
+        other.set_duration(60.0);
+        assert_eq!(other.duration(), 60.0);
+        other.set_rate(1.5);
+        assert_eq!(other.rate(), 1.5);
+        other.set_current_position(12.5);
+        assert_eq!(other.current_position(), 12.5);
+        other.prepare_to_play();
+        assert_eq!(other.prepared(), true);
+        other.play(41);
+        assert_eq!(other.playing(), true);
+        assert_eq!(other.is_playing(), true);
+        assert_eq!(other.completion_handler(), 41);
+        other.stop();
+        assert_eq!(other.playing(), false);
+        assert_eq!(other.is_playing(), false);
+        other.set_contents_url(0);
+        assert_eq!(other.contents_url(), 0);
+        assert!(other.description().contains("AVMIDIPlayer"));
     }
 
 }

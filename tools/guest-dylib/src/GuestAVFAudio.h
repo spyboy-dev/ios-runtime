@@ -518,4 +518,67 @@ typedef struct GuestAudioComponentDescription { unsigned int componentType; unsi
 - (NSString *)description;
 @end
 
+
+@interface AVAudioUnitEQFilterParameters : NSObject {
+@public
+    long _filterType;
+    float _frequency;
+    float _bandwidth;
+    float _gain;
+    BOOL _bypass;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (long)filterType;
+- (void)setFilterType:(long)value;
+- (float)frequency;
+- (void)setFrequency:(float)value;
+- (float)bandwidth;
+- (void)setBandwidth:(float)value;
+- (float)gain;
+- (void)setGain:(float)value;
+- (BOOL)bypass;
+- (void)setBypass:(BOOL)value;
+- (BOOL)isBypass;
+- (NSString *)description;
+@end
+
+@interface AVMIDIPlayer : NSObject {
+@public
+    id _contentsURL;
+    id _data;
+    id _soundBankURL;
+    id _completionHandler;
+    double _duration;
+    float _rate;
+    double _currentPosition;
+    BOOL _playing;
+    BOOL _prepared;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithContentsOfURL:(id)url soundBankURL:(id)soundBankURL error:(id *)error;
+- (id)initWithData:(id)data soundBankURL:(id)soundBankURL error:(id *)error;
+- (id)contentsURL;
+- (void)setContentsURL:(id)value;
+- (id)data;
+- (void)setData:(id)value;
+- (id)soundBankURL;
+- (void)setSoundBankURL:(id)value;
+- (double)duration;
+- (void)setDuration:(double)value;
+- (float)rate;
+- (void)setRate:(float)value;
+- (double)currentPosition;
+- (void)setCurrentPosition:(double)value;
+- (BOOL)playing;
+- (BOOL)isPlaying;
+- (BOOL)prepared;
+- (void)prepareToPlay;
+- (void)play:(id)completionHandler;
+- (id)completionHandler;
+- (void)stop;
+- (NSString *)description;
+@end
+
 #endif

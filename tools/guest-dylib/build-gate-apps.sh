@@ -921,3 +921,5 @@ build_one avaudiosessionroutedescription GateAVAudioSessionRouteDescriptionApp c
 build_one avaudiotime GateAVAudioTimeApp com.example.gate.avaudiotime arm64 "-framework AVFAudio"
 build_one avaudiounitcomponent GateAVAudioUnitComponentApp com.example.gate.avaudiounitcomponent arm64 "-framework AVFAudio"
 build_one avaudiounitcomponentmanager GateAVAudioUnitComponentManagerApp com.example.gate.avaudiounitcomponentmanager arm64 "-framework AVFAudio"
+build_one avaudiouniteqfilterparameters GateAVAudioUnitEQFilterParametersApp com.example.gate.avaudiouniteqfilterparameters arm64 "-framework AVFAudio"
+build_one avmidiplayer GateAVMIDIPlayerApp com.example.gate.avmidiplayer arm64 "-framework AVFAudio"
