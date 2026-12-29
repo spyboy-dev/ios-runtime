@@ -3518,3 +3518,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVVideoCompositionInstruction: timeRange=%p layerInstructions=%p backgroundColor=%p>", _timeRange, _layerInstructions, _backgroundColor];
 }
 @end
+
+
+@implementation AVVideoCompositionLayerInstruction
+// track ID handle, opacity ramp handle, transform ramp handle held real as set. No layer is instructed and no ramp is applied.
+- (id)init {
+    self = [super init];
+    if (self) { _trackID = nil; _opacityRamp = nil; _transformRamp = nil; }
+    return self;
+}
+- (id)trackID { return _trackID; }
+- (void)setTrackID:(id)value { _trackID = value; }
+- (id)opacityRamp { return _opacityRamp; }
+- (void)setOpacityRamp:(id)value { _opacityRamp = value; }
+- (id)transformRamp { return _transformRamp; }
+- (void)setTransformRamp:(id)value { _transformRamp = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVVideoCompositionLayerInstruction: trackID=%p opacityRamp=%p transformRamp=%p>", _trackID, _opacityRamp, _transformRamp];
+}
+@end
+
+
+@implementation AVVideoCompositionRenderContext
+// size handle, render scale handle, video composition handle held real as set. No context is rendered and no pixel buffer is made.
+- (id)init {
+    self = [super init];
+    if (self) { _size = nil; _renderScale = nil; _videoComposition = nil; }
+    return self;
+}
+- (id)size { return _size; }
+- (void)setSize:(id)value { _size = value; }
+- (id)renderScale { return _renderScale; }
+- (void)setRenderScale:(id)value { _renderScale = value; }
+- (id)videoComposition { return _videoComposition; }
+- (void)setVideoComposition:(id)value { _videoComposition = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVVideoCompositionRenderContext: size=%p renderScale=%p videoComposition=%p>", _size, _renderScale, _videoComposition];
+}
+@end

@@ -3920,6 +3920,50 @@ impl AVVideoCompositionInstruction {
     }
 }
 
+
+/// `AVVideoCompositionLayerInstruction`: track ID handle, opacity ramp handle, transform ramp handle held real as set. No layer is instructed and no ramp is applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVVideoCompositionLayerInstruction {
+    track_id: u64,
+    opacity_ramp: u64,
+    transform_ramp: u64,
+}
+
+impl AVVideoCompositionLayerInstruction {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_track_id(&mut self, value: u64) { self.track_id = value; }
+    pub fn track_id(&self) -> u64 { self.track_id }
+    pub fn set_opacity_ramp(&mut self, value: u64) { self.opacity_ramp = value; }
+    pub fn opacity_ramp(&self) -> u64 { self.opacity_ramp }
+    pub fn set_transform_ramp(&mut self, value: u64) { self.transform_ramp = value; }
+    pub fn transform_ramp(&self) -> u64 { self.transform_ramp }
+    pub fn description(&self) -> String {
+        format!("<AVVideoCompositionLayerInstruction: trackID={} opacityRamp={} transformRamp={}>", self.track_id, self.opacity_ramp, self.transform_ramp)
+    }
+}
+
+
+/// `AVVideoCompositionRenderContext`: size handle, render scale handle, video composition handle held real as set. No context is rendered and no pixel buffer is made.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVVideoCompositionRenderContext {
+    size: u64,
+    render_scale: u64,
+    video_composition: u64,
+}
+
+impl AVVideoCompositionRenderContext {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_size(&mut self, value: u64) { self.size = value; }
+    pub fn size(&self) -> u64 { self.size }
+    pub fn set_render_scale(&mut self, value: u64) { self.render_scale = value; }
+    pub fn render_scale(&self) -> u64 { self.render_scale }
+    pub fn set_video_composition(&mut self, value: u64) { self.video_composition = value; }
+    pub fn video_composition(&self) -> u64 { self.video_composition }
+    pub fn description(&self) -> String {
+        format!("<AVVideoCompositionRenderContext: size={} renderScale={} videoComposition={}>", self.size, self.render_scale, self.video_composition)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -7546,5 +7590,42 @@ mod integration {
         other.set_background_color(0);
         assert_eq!(other.background_color(), 0);
         assert!(other.description().contains("AVVideoCompositionInstruction"));
+    }
+    #[test]
+    fn video_composition_layer_instruction_and_video_composition_render_context_hold_real_values() {
+        let mut subject = AVVideoCompositionLayerInstruction::new();
+        assert_eq!(subject.track_id(), 0);
+        assert_eq!(subject.opacity_ramp(), 0);
+        assert_eq!(subject.transform_ramp(), 0);
+        subject.set_track_id(11);
+        assert_eq!(subject.track_id(), 11);
+        subject.set_opacity_ramp(22);
+        assert_eq!(subject.opacity_ramp(), 22);
+        subject.set_transform_ramp(33);
+        assert_eq!(subject.transform_ramp(), 33);
+        subject.set_track_id(0);
+        assert_eq!(subject.track_id(), 0);
+        subject.set_opacity_ramp(0);
+        assert_eq!(subject.opacity_ramp(), 0);
+        subject.set_transform_ramp(0);
+        assert_eq!(subject.transform_ramp(), 0);
+        assert!(subject.description().contains("AVVideoCompositionLayerInstruction"));
+        let mut other = AVVideoCompositionRenderContext::new();
+        assert_eq!(other.size(), 0);
+        assert_eq!(other.render_scale(), 0);
+        assert_eq!(other.video_composition(), 0);
+        other.set_size(11);
+        assert_eq!(other.size(), 11);
+        other.set_render_scale(22);
+        assert_eq!(other.render_scale(), 22);
+        other.set_video_composition(33);
+        assert_eq!(other.video_composition(), 33);
+        other.set_size(0);
+        assert_eq!(other.size(), 0);
+        other.set_render_scale(0);
+        assert_eq!(other.render_scale(), 0);
+        other.set_video_composition(0);
+        assert_eq!(other.video_composition(), 0);
+        assert!(other.description().contains("AVVideoCompositionRenderContext"));
     }
 }

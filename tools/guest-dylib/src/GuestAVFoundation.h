@@ -2741,4 +2741,38 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 @end
 
 
+@interface AVVideoCompositionLayerInstruction : NSObject {
+@public
+    id _trackID;
+    id _opacityRamp;
+    id _transformRamp;
+}
+- (id)init;
+- (id)trackID;
+- (void)setTrackID:(id)value;
+- (id)opacityRamp;
+- (void)setOpacityRamp:(id)value;
+- (id)transformRamp;
+- (void)setTransformRamp:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVVideoCompositionRenderContext : NSObject {
+@public
+    id _size;
+    id _renderScale;
+    id _videoComposition;
+}
+- (id)init;
+- (id)size;
+- (void)setSize:(id)value;
+- (id)renderScale;
+- (void)setRenderScale:(id)value;
+- (id)videoComposition;
+- (void)setVideoComposition:(id)value;
+- (NSString *)description;
+@end
+
+
 #endif
