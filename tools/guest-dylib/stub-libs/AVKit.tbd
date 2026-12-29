@@ -1,0 +1,8 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-ios ]
+install-name: '/System/Library/Frameworks/AVKit.framework/AVKit'
+exports:
+  - targets: [ arm64-ios ]
+    symbols: [ _OBJC_CLASS_$_AVCaptureDeviceDescriptor, _OBJC_METACLASS_$_AVCaptureDeviceDescriptor, _OBJC_CLASS_$_AVCaptureDeviceDirectionCoordinator, _OBJC_METACLASS_$_AVCaptureDeviceDirectionCoordinator, _OBJC_CLASS_$_AVCaptureDeviceDirectionMap, _OBJC_METACLASS_$_AVCaptureDeviceDirectionMap, _OBJC_CLASS_$_AVCaptureEvent, _OBJC_METACLASS_$_AVCaptureEvent, _OBJC_CLASS_$_AVCaptureEventInteraction, _OBJC_METACLASS_$_AVCaptureEventInteraction, _OBJC_CLASS_$_AVCaptureEventSound, _OBJC_METACLASS_$_AVCaptureEventSound, _OBJC_CLASS_$_AVContentProposal, _OBJC_METACLASS_$_AVContentProposal, _OBJC_CLASS_$_AVDisplayManager, _OBJC_METACLASS_$_AVDisplayManager, _OBJC_CLASS_$_AVGroupExperienceCoordinator, _OBJC_METACLASS_$_AVGroupExperienceCoordinator, _OBJC_CLASS_$_AVInputPickerInteraction, _OBJC_METACLASS_$_AVInputPickerInteraction, _OBJC_CLASS_$_AVInterfaceAlbumArtwork, _OBJC_METACLASS_$_AVInterfaceAlbumArtwork ]
+...

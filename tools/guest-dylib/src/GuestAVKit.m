@@ -1,0 +1,181 @@
+#import "GuestAVKit.h"
+
+@implementation AVCaptureDeviceDescriptor
+// device type handle, localized name handle, unique ID handle held real as set. No device is described and no capture device is present.
+- (id)init {
+    self = [super init];
+    if (self) { _deviceType = nil; _localizedName = nil; _uniqueID = nil; }
+    return self;
+}
+- (id)deviceType { return _deviceType; }
+- (void)setDeviceType:(id)value { _deviceType = value; }
+- (id)localizedName { return _localizedName; }
+- (void)setLocalizedName:(id)value { _localizedName = value; }
+- (id)uniqueID { return _uniqueID; }
+- (void)setUniqueID:(id)value { _uniqueID = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureDeviceDescriptor: deviceType=%p localizedName=%p uniqueID=%p>", _deviceType, _localizedName, _uniqueID];
+}
+@end
+
+@implementation AVCaptureDeviceDirectionCoordinator
+// view handle, device types handle, device directions handle held real as set. No direction is coordinated and no capture device is present.
+- (id)init {
+    self = [super init];
+    if (self) { _view = nil; _deviceTypes = nil; _deviceDirections = nil; }
+    return self;
+}
+- (id)view { return _view; }
+- (void)setView:(id)value { _view = value; }
+- (id)deviceTypes { return _deviceTypes; }
+- (void)setDeviceTypes:(id)value { _deviceTypes = value; }
+- (id)deviceDirections { return _deviceDirections; }
+- (void)setDeviceDirections:(id)value { _deviceDirections = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureDeviceDirectionCoordinator: view=%p deviceTypes=%p deviceDirections=%p>", _view, _deviceTypes, _deviceDirections];
+}
+@end
+
+@implementation AVCaptureDeviceDirectionMap
+// backward facing device descriptors handle, forward facing device descriptors handle held real as set. No direction is mapped and no capture device is present.
+- (id)init {
+    self = [super init];
+    if (self) { _backwardFacingDeviceDescriptors = nil; _forwardFacingDeviceDescriptors = nil; }
+    return self;
+}
+- (id)backwardFacingDeviceDescriptors { return _backwardFacingDeviceDescriptors; }
+- (void)setBackwardFacingDeviceDescriptors:(id)value { _backwardFacingDeviceDescriptors = value; }
+- (id)forwardFacingDeviceDescriptors { return _forwardFacingDeviceDescriptors; }
+- (void)setForwardFacingDeviceDescriptors:(id)value { _forwardFacingDeviceDescriptors = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureDeviceDirectionMap: backwardFacingDeviceDescriptors=%p forwardFacingDeviceDescriptors=%p>", _backwardFacingDeviceDescriptors, _forwardFacingDeviceDescriptors];
+}
+@end
+
+@implementation AVCaptureEvent
+// phase handle, should play sound handle held real as set. No event is delivered and no sound is played.
+- (id)init {
+    self = [super init];
+    if (self) { _phase = nil; _shouldPlaySound = nil; }
+    return self;
+}
+- (id)phase { return _phase; }
+- (void)setPhase:(id)value { _phase = value; }
+- (id)shouldPlaySound { return _shouldPlaySound; }
+- (void)setShouldPlaySound:(id)value { _shouldPlaySound = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureEvent: phase=%p shouldPlaySound=%p>", _phase, _shouldPlaySound];
+}
+@end
+
+@implementation AVCaptureEventInteraction
+// default capture sound disabled handle, enabled handle held real as set. No interaction is installed and no event is handled.
+- (id)init {
+    self = [super init];
+    if (self) { _defaultCaptureSoundDisabled = nil; _isEnabled = nil; }
+    return self;
+}
+- (id)defaultCaptureSoundDisabled { return _defaultCaptureSoundDisabled; }
+- (void)setDefaultCaptureSoundDisabled:(id)value { _defaultCaptureSoundDisabled = value; }
+- (id)isEnabled { return _isEnabled; }
+- (void)setIsEnabled:(id)value { _isEnabled = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureEventInteraction: defaultCaptureSoundDisabled=%p isEnabled=%p>", _defaultCaptureSoundDisabled, _isEnabled];
+}
+@end
+
+@implementation AVCaptureEventSound
+// camera shutter handle, begin video recording handle held real as set. No sound is played and no recording is started.
+- (id)init {
+    self = [super init];
+    if (self) { _cameraShutter = nil; _beginVideoRecording = nil; }
+    return self;
+}
+- (id)cameraShutter { return _cameraShutter; }
+- (void)setCameraShutter:(id)value { _cameraShutter = value; }
+- (id)beginVideoRecording { return _beginVideoRecording; }
+- (void)setBeginVideoRecording:(id)value { _beginVideoRecording = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureEventSound: cameraShutter=%p beginVideoRecording=%p>", _cameraShutter, _beginVideoRecording];
+}
+@end
+
+@implementation AVContentProposal
+// title handle, url handle held real as set. No proposal is presented and no content is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _title = nil; _url = nil; }
+    return self;
+}
+- (id)title { return _title; }
+- (void)setTitle:(id)value { _title = value; }
+- (id)url { return _url; }
+- (void)setUrl:(id)value { _url = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVContentProposal: title=%p url=%p>", _title, _url];
+}
+@end
+
+@implementation AVDisplayManager
+// preferred display criteria handle, display criteria matching enabled handle held real as set. No display mode is switched and no criteria are applied.
+- (id)init {
+    self = [super init];
+    if (self) { _preferredDisplayCriteria = nil; _isDisplayCriteriaMatchingEnabled = nil; }
+    return self;
+}
+- (id)preferredDisplayCriteria { return _preferredDisplayCriteria; }
+- (void)setPreferredDisplayCriteria:(id)value { _preferredDisplayCriteria = value; }
+- (id)isDisplayCriteriaMatchingEnabled { return _isDisplayCriteriaMatchingEnabled; }
+- (void)setIsDisplayCriteriaMatchingEnabled:(id)value { _isDisplayCriteriaMatchingEnabled = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVDisplayManager: preferredDisplayCriteria=%p isDisplayCriteriaMatchingEnabled=%p>", _preferredDisplayCriteria, _isDisplayCriteriaMatchingEnabled];
+}
+@end
+
+@implementation AVGroupExperienceCoordinator
+// session handle, group experience handle held real as set. No session is coordinated and no group experience is started.
+- (id)init {
+    self = [super init];
+    if (self) { _session = nil; _groupExperience = nil; }
+    return self;
+}
+- (id)session { return _session; }
+- (void)setSession:(id)value { _session = value; }
+- (id)groupExperience { return _groupExperience; }
+- (void)setGroupExperience:(id)value { _groupExperience = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVGroupExperienceCoordinator: session=%p groupExperience=%p>", _session, _groupExperience];
+}
+@end
+
+@implementation AVInputPickerInteraction
+// audio session handle, delegate handle held real as set. No picker is presented and no input is picked.
+- (id)init {
+    self = [super init];
+    if (self) { _audioSession = nil; _delegate = nil; }
+    return self;
+}
+- (id)audioSession { return _audioSession; }
+- (void)setAudioSession:(id)value { _audioSession = value; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVInputPickerInteraction: audioSession=%p delegate=%p>", _audioSession, _delegate];
+}
+@end
+
+@implementation AVInterfaceAlbumArtwork
+// url handle, content type handle held real as set. No artwork is loaded and no image is shown.
+- (id)init {
+    self = [super init];
+    if (self) { _url = nil; _contentType = nil; }
+    return self;
+}
+- (id)url { return _url; }
+- (void)setUrl:(id)value { _url = value; }
+- (id)contentType { return _contentType; }
+- (void)setContentType:(id)value { _contentType = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVInterfaceAlbumArtwork: url=%p contentType=%p>", _url, _contentType];
+}
+@end

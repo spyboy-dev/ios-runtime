@@ -2741,4 +2741,87 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 @end
 
 
+@interface AVVideoCompositionLayerInstruction : NSObject {
+@public
+    id _trackID;
+    id _opacityRamp;
+    id _transformRamp;
+}
+- (id)init;
+- (id)trackID;
+- (void)setTrackID:(id)value;
+- (id)opacityRamp;
+- (void)setOpacityRamp:(id)value;
+- (id)transformRamp;
+- (void)setTransformRamp:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVVideoCompositionRenderContext : NSObject {
+@public
+    id _size;
+    id _renderScale;
+    id _videoComposition;
+}
+- (id)init;
+- (id)size;
+- (void)setSize:(id)value;
+- (id)renderScale;
+- (void)setRenderScale:(id)value;
+- (id)videoComposition;
+- (void)setVideoComposition:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVVideoCompositionRenderHint : NSObject {
+@public
+    id _startCompositionTime;
+    id _endCompositionTime;
+}
+- (id)init;
+- (id)startCompositionTime;
+- (void)setStartCompositionTime:(id)value;
+- (id)endCompositionTime;
+- (void)setEndCompositionTime:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVVideoOutputSpecification : NSObject {
+@public
+    id _defaultOutputSettings;
+    id _defaultPixelBufferAttributes;
+    id _preferredTagCollections;
+}
+- (id)init;
+- (id)defaultOutputSettings;
+- (void)setDefaultOutputSettings:(id)value;
+- (id)defaultPixelBufferAttributes;
+- (void)setDefaultPixelBufferAttributes:(id)value;
+- (id)preferredTagCollections;
+- (void)setPreferredTagCollections:(id)value;
+- (NSString *)description;
+@end
+
+
+
+@interface AVVideoPerformanceMetrics : NSObject {
+@public
+    id _totalNumberOfFrames;
+    id _numberOfDroppedFrames;
+    id _totalFrameDelay;
+}
+- (id)init;
+- (id)totalNumberOfFrames;
+- (void)setTotalNumberOfFrames:(id)value;
+- (id)numberOfDroppedFrames;
+- (void)setNumberOfDroppedFrames:(id)value;
+- (id)totalFrameDelay;
+- (void)setTotalFrameDelay:(id)value;
+- (NSString *)description;
+@end
+
+
 #endif

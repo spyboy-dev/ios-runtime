@@ -3518,3 +3518,96 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVVideoCompositionInstruction: timeRange=%p layerInstructions=%p backgroundColor=%p>", _timeRange, _layerInstructions, _backgroundColor];
 }
 @end
+
+
+@implementation AVVideoCompositionLayerInstruction
+// track ID handle, opacity ramp handle, transform ramp handle held real as set. No layer is instructed and no ramp is applied.
+- (id)init {
+    self = [super init];
+    if (self) { _trackID = nil; _opacityRamp = nil; _transformRamp = nil; }
+    return self;
+}
+- (id)trackID { return _trackID; }
+- (void)setTrackID:(id)value { _trackID = value; }
+- (id)opacityRamp { return _opacityRamp; }
+- (void)setOpacityRamp:(id)value { _opacityRamp = value; }
+- (id)transformRamp { return _transformRamp; }
+- (void)setTransformRamp:(id)value { _transformRamp = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVVideoCompositionLayerInstruction: trackID=%p opacityRamp=%p transformRamp=%p>", _trackID, _opacityRamp, _transformRamp];
+}
+@end
+
+
+@implementation AVVideoCompositionRenderContext
+// size handle, render scale handle, video composition handle held real as set. No context is rendered and no pixel buffer is made.
+- (id)init {
+    self = [super init];
+    if (self) { _size = nil; _renderScale = nil; _videoComposition = nil; }
+    return self;
+}
+- (id)size { return _size; }
+- (void)setSize:(id)value { _size = value; }
+- (id)renderScale { return _renderScale; }
+- (void)setRenderScale:(id)value { _renderScale = value; }
+- (id)videoComposition { return _videoComposition; }
+- (void)setVideoComposition:(id)value { _videoComposition = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVVideoCompositionRenderContext: size=%p renderScale=%p videoComposition=%p>", _size, _renderScale, _videoComposition];
+}
+@end
+
+
+@implementation AVVideoCompositionRenderHint
+// start composition time handle, end composition time handle held real as set. No hint is rendered and no composition is timed.
+- (id)init {
+    self = [super init];
+    if (self) { _startCompositionTime = nil; _endCompositionTime = nil; }
+    return self;
+}
+- (id)startCompositionTime { return _startCompositionTime; }
+- (void)setStartCompositionTime:(id)value { _startCompositionTime = value; }
+- (id)endCompositionTime { return _endCompositionTime; }
+- (void)setEndCompositionTime:(id)value { _endCompositionTime = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVVideoCompositionRenderHint: startCompositionTime=%p endCompositionTime=%p>", _startCompositionTime, _endCompositionTime];
+}
+@end
+
+
+@implementation AVVideoOutputSpecification
+// default output settings handle, default pixel buffer attributes handle, preferred tag collections handle held real as set. No output is specified and no settings are applied.
+- (id)init {
+    self = [super init];
+    if (self) { _defaultOutputSettings = nil; _defaultPixelBufferAttributes = nil; _preferredTagCollections = nil; }
+    return self;
+}
+- (id)defaultOutputSettings { return _defaultOutputSettings; }
+- (void)setDefaultOutputSettings:(id)value { _defaultOutputSettings = value; }
+- (id)defaultPixelBufferAttributes { return _defaultPixelBufferAttributes; }
+- (void)setDefaultPixelBufferAttributes:(id)value { _defaultPixelBufferAttributes = value; }
+- (id)preferredTagCollections { return _preferredTagCollections; }
+- (void)setPreferredTagCollections:(id)value { _preferredTagCollections = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVVideoOutputSpecification: defaultOutputSettings=%p defaultPixelBufferAttributes=%p preferredTagCollections=%p>", _defaultOutputSettings, _defaultPixelBufferAttributes, _preferredTagCollections];
+}
+@end
+
+
+@implementation AVVideoPerformanceMetrics
+// total number of frames handle, number of dropped frames handle, total frame delay handle held real as set. No performance is measured and no frame is counted.
+- (id)init {
+    self = [super init];
+    if (self) { _totalNumberOfFrames = nil; _numberOfDroppedFrames = nil; _totalFrameDelay = nil; }
+    return self;
+}
+- (id)totalNumberOfFrames { return _totalNumberOfFrames; }
+- (void)setTotalNumberOfFrames:(id)value { _totalNumberOfFrames = value; }
+- (id)numberOfDroppedFrames { return _numberOfDroppedFrames; }
+- (void)setNumberOfDroppedFrames:(id)value { _numberOfDroppedFrames = value; }
+- (id)totalFrameDelay { return _totalFrameDelay; }
+- (void)setTotalFrameDelay:(id)value { _totalFrameDelay = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVVideoPerformanceMetrics: totalNumberOfFrames=%p numberOfDroppedFrames=%p totalFrameDelay=%p>", _totalNumberOfFrames, _numberOfDroppedFrames, _totalFrameDelay];
+}
+@end

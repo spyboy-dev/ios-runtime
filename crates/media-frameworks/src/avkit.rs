@@ -229,10 +229,215 @@ impl AVPictureInPictureController {
     }
 }
 
+
+/// `AVCaptureDeviceDescriptor`: device type handle, localized name handle, unique ID handle held real as set. No device is described and no capture device is present.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureDeviceDescriptor {
+    device_type: u64,
+    localized_name: u64,
+    unique_id: u64,
+}
+
+impl AVCaptureDeviceDescriptor {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_device_type(&mut self, value: u64) { self.device_type = value; }
+    pub fn device_type(&self) -> u64 { self.device_type }
+    pub fn set_localized_name(&mut self, value: u64) { self.localized_name = value; }
+    pub fn localized_name(&self) -> u64 { self.localized_name }
+    pub fn set_unique_id(&mut self, value: u64) { self.unique_id = value; }
+    pub fn unique_id(&self) -> u64 { self.unique_id }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureDeviceDescriptor: deviceType={} localizedName={} uniqueID={}>", self.device_type, self.localized_name, self.unique_id)
+    }
+}
+
+/// `AVCaptureDeviceDirectionCoordinator`: view handle, device types handle, device directions handle held real as set. No direction is coordinated and no capture device is present.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureDeviceDirectionCoordinator {
+    view: u64,
+    device_types: u64,
+    device_directions: u64,
+}
+
+impl AVCaptureDeviceDirectionCoordinator {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_view(&mut self, value: u64) { self.view = value; }
+    pub fn view(&self) -> u64 { self.view }
+    pub fn set_device_types(&mut self, value: u64) { self.device_types = value; }
+    pub fn device_types(&self) -> u64 { self.device_types }
+    pub fn set_device_directions(&mut self, value: u64) { self.device_directions = value; }
+    pub fn device_directions(&self) -> u64 { self.device_directions }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureDeviceDirectionCoordinator: view={} deviceTypes={} deviceDirections={}>", self.view, self.device_types, self.device_directions)
+    }
+}
+
+/// `AVCaptureDeviceDirectionMap`: backward facing device descriptors handle, forward facing device descriptors handle held real as set. No direction is mapped and no capture device is present.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureDeviceDirectionMap {
+    backward_facing_device_descriptors: u64,
+    forward_facing_device_descriptors: u64,
+}
+
+impl AVCaptureDeviceDirectionMap {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_backward_facing_device_descriptors(&mut self, value: u64) { self.backward_facing_device_descriptors = value; }
+    pub fn backward_facing_device_descriptors(&self) -> u64 { self.backward_facing_device_descriptors }
+    pub fn set_forward_facing_device_descriptors(&mut self, value: u64) { self.forward_facing_device_descriptors = value; }
+    pub fn forward_facing_device_descriptors(&self) -> u64 { self.forward_facing_device_descriptors }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureDeviceDirectionMap: backwardFacingDeviceDescriptors={} forwardFacingDeviceDescriptors={}>", self.backward_facing_device_descriptors, self.forward_facing_device_descriptors)
+    }
+}
+
+/// `AVCaptureEvent`: phase handle, should play sound handle held real as set. No event is delivered and no sound is played.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureEvent {
+    phase: u64,
+    should_play_sound: u64,
+}
+
+impl AVCaptureEvent {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_phase(&mut self, value: u64) { self.phase = value; }
+    pub fn phase(&self) -> u64 { self.phase }
+    pub fn set_should_play_sound(&mut self, value: u64) { self.should_play_sound = value; }
+    pub fn should_play_sound(&self) -> u64 { self.should_play_sound }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureEvent: phase={} shouldPlaySound={}>", self.phase, self.should_play_sound)
+    }
+}
+
+/// `AVCaptureEventInteraction`: default capture sound disabled handle, enabled handle held real as set. No interaction is installed and no event is handled.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureEventInteraction {
+    default_capture_sound_disabled: u64,
+    is_enabled: u64,
+}
+
+impl AVCaptureEventInteraction {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_default_capture_sound_disabled(&mut self, value: u64) { self.default_capture_sound_disabled = value; }
+    pub fn default_capture_sound_disabled(&self) -> u64 { self.default_capture_sound_disabled }
+    pub fn set_is_enabled(&mut self, value: u64) { self.is_enabled = value; }
+    pub fn is_enabled(&self) -> u64 { self.is_enabled }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureEventInteraction: defaultCaptureSoundDisabled={} isEnabled={}>", self.default_capture_sound_disabled, self.is_enabled)
+    }
+}
+
+/// `AVCaptureEventSound`: camera shutter handle, begin video recording handle held real as set. No sound is played and no recording is started.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureEventSound {
+    camera_shutter: u64,
+    begin_video_recording: u64,
+}
+
+impl AVCaptureEventSound {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_camera_shutter(&mut self, value: u64) { self.camera_shutter = value; }
+    pub fn camera_shutter(&self) -> u64 { self.camera_shutter }
+    pub fn set_begin_video_recording(&mut self, value: u64) { self.begin_video_recording = value; }
+    pub fn begin_video_recording(&self) -> u64 { self.begin_video_recording }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureEventSound: cameraShutter={} beginVideoRecording={}>", self.camera_shutter, self.begin_video_recording)
+    }
+}
+
+/// `AVContentProposal`: title handle, url handle held real as set. No proposal is presented and no content is loaded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVContentProposal {
+    title: u64,
+    url: u64,
+}
+
+impl AVContentProposal {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_title(&mut self, value: u64) { self.title = value; }
+    pub fn title(&self) -> u64 { self.title }
+    pub fn set_url(&mut self, value: u64) { self.url = value; }
+    pub fn url(&self) -> u64 { self.url }
+    pub fn description(&self) -> String {
+        format!("<AVContentProposal: title={} url={}>", self.title, self.url)
+    }
+}
+
+/// `AVDisplayManager`: preferred display criteria handle, display criteria matching enabled handle held real as set. No display mode is switched and no criteria are applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVDisplayManager {
+    preferred_display_criteria: u64,
+    is_display_criteria_matching_enabled: u64,
+}
+
+impl AVDisplayManager {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_preferred_display_criteria(&mut self, value: u64) { self.preferred_display_criteria = value; }
+    pub fn preferred_display_criteria(&self) -> u64 { self.preferred_display_criteria }
+    pub fn set_is_display_criteria_matching_enabled(&mut self, value: u64) { self.is_display_criteria_matching_enabled = value; }
+    pub fn is_display_criteria_matching_enabled(&self) -> u64 { self.is_display_criteria_matching_enabled }
+    pub fn description(&self) -> String {
+        format!("<AVDisplayManager: preferredDisplayCriteria={} isDisplayCriteriaMatchingEnabled={}>", self.preferred_display_criteria, self.is_display_criteria_matching_enabled)
+    }
+}
+
+/// `AVGroupExperienceCoordinator`: session handle, group experience handle held real as set. No session is coordinated and no group experience is started.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVGroupExperienceCoordinator {
+    session: u64,
+    group_experience: u64,
+}
+
+impl AVGroupExperienceCoordinator {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_session(&mut self, value: u64) { self.session = value; }
+    pub fn session(&self) -> u64 { self.session }
+    pub fn set_group_experience(&mut self, value: u64) { self.group_experience = value; }
+    pub fn group_experience(&self) -> u64 { self.group_experience }
+    pub fn description(&self) -> String {
+        format!("<AVGroupExperienceCoordinator: session={} groupExperience={}>", self.session, self.group_experience)
+    }
+}
+
+/// `AVInputPickerInteraction`: audio session handle, delegate handle held real as set. No picker is presented and no input is picked.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVInputPickerInteraction {
+    audio_session: u64,
+    delegate: u64,
+}
+
+impl AVInputPickerInteraction {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_audio_session(&mut self, value: u64) { self.audio_session = value; }
+    pub fn audio_session(&self) -> u64 { self.audio_session }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn description(&self) -> String {
+        format!("<AVInputPickerInteraction: audioSession={} delegate={}>", self.audio_session, self.delegate)
+    }
+}
+
+/// `AVInterfaceAlbumArtwork`: url handle, content type handle held real as set. No artwork is loaded and no image is shown.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVInterfaceAlbumArtwork {
+    url: u64,
+    content_type: u64,
+}
+
+impl AVInterfaceAlbumArtwork {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_url(&mut self, value: u64) { self.url = value; }
+    pub fn url(&self) -> u64 { self.url }
+    pub fn set_content_type(&mut self, value: u64) { self.content_type = value; }
+    pub fn content_type(&self) -> u64 { self.content_type }
+    pub fn description(&self) -> String {
+        format!("<AVInterfaceAlbumArtwork: url={} contentType={}>", self.url, self.content_type)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use avfoundation::{AVAsset, AVPlayerItem};
+    use avfoundation::{AVAsset, AVPlayerItem, AVVideoPerformanceMetrics};
 
     fn ready_player(duration: f64) -> AVPlayer {
         let asset = AVAsset::new(duration, vec![]);
@@ -319,5 +524,188 @@ mod tests {
         // The failure is one-shot: the next start works.
         pip.start_picture_in_picture().unwrap();
         assert!(pip.is_picture_in_picture_active());
+    }
+
+    #[test]
+    fn video_performance_metrics_and_capture_device_descriptor_hold_real_values() {
+        let mut subject = AVVideoPerformanceMetrics::new();
+        assert_eq!(subject.total_number_of_frames(), 0);
+        assert_eq!(subject.number_of_dropped_frames(), 0);
+        assert_eq!(subject.total_frame_delay(), 0);
+        subject.set_total_number_of_frames(11);
+        assert_eq!(subject.total_number_of_frames(), 11);
+        subject.set_number_of_dropped_frames(22);
+        assert_eq!(subject.number_of_dropped_frames(), 22);
+        subject.set_total_frame_delay(33);
+        assert_eq!(subject.total_frame_delay(), 33);
+        subject.set_total_number_of_frames(0);
+        assert_eq!(subject.total_number_of_frames(), 0);
+        subject.set_number_of_dropped_frames(0);
+        assert_eq!(subject.number_of_dropped_frames(), 0);
+        subject.set_total_frame_delay(0);
+        assert_eq!(subject.total_frame_delay(), 0);
+        assert!(subject.description().contains("AVVideoPerformanceMetrics"));
+        let mut other = AVCaptureDeviceDescriptor::new();
+        assert_eq!(other.device_type(), 0);
+        assert_eq!(other.localized_name(), 0);
+        assert_eq!(other.unique_id(), 0);
+        other.set_device_type(11);
+        assert_eq!(other.device_type(), 11);
+        other.set_localized_name(22);
+        assert_eq!(other.localized_name(), 22);
+        other.set_unique_id(33);
+        assert_eq!(other.unique_id(), 33);
+        other.set_device_type(0);
+        assert_eq!(other.device_type(), 0);
+        other.set_localized_name(0);
+        assert_eq!(other.localized_name(), 0);
+        other.set_unique_id(0);
+        assert_eq!(other.unique_id(), 0);
+        assert!(other.description().contains("AVCaptureDeviceDescriptor"));
+    }
+
+    #[test]
+    fn capture_device_direction_coordinator_and_capture_device_direction_map_hold_real_values() {
+        let mut subject = AVCaptureDeviceDirectionCoordinator::new();
+        assert_eq!(subject.view(), 0);
+        assert_eq!(subject.device_types(), 0);
+        assert_eq!(subject.device_directions(), 0);
+        subject.set_view(11);
+        assert_eq!(subject.view(), 11);
+        subject.set_device_types(22);
+        assert_eq!(subject.device_types(), 22);
+        subject.set_device_directions(33);
+        assert_eq!(subject.device_directions(), 33);
+        subject.set_view(0);
+        assert_eq!(subject.view(), 0);
+        subject.set_device_types(0);
+        assert_eq!(subject.device_types(), 0);
+        subject.set_device_directions(0);
+        assert_eq!(subject.device_directions(), 0);
+        assert!(subject.description().contains("AVCaptureDeviceDirectionCoordinator"));
+        let mut other = AVCaptureDeviceDirectionMap::new();
+        assert_eq!(other.backward_facing_device_descriptors(), 0);
+        assert_eq!(other.forward_facing_device_descriptors(), 0);
+        other.set_backward_facing_device_descriptors(11);
+        assert_eq!(other.backward_facing_device_descriptors(), 11);
+        other.set_forward_facing_device_descriptors(22);
+        assert_eq!(other.forward_facing_device_descriptors(), 22);
+        other.set_backward_facing_device_descriptors(0);
+        assert_eq!(other.backward_facing_device_descriptors(), 0);
+        other.set_forward_facing_device_descriptors(0);
+        assert_eq!(other.forward_facing_device_descriptors(), 0);
+        assert!(other.description().contains("AVCaptureDeviceDirectionMap"));
+    }
+
+    #[test]
+    fn capture_event_and_capture_event_interaction_hold_real_values() {
+        let mut subject = AVCaptureEvent::new();
+        assert_eq!(subject.phase(), 0);
+        assert_eq!(subject.should_play_sound(), 0);
+        subject.set_phase(11);
+        assert_eq!(subject.phase(), 11);
+        subject.set_should_play_sound(22);
+        assert_eq!(subject.should_play_sound(), 22);
+        subject.set_phase(0);
+        assert_eq!(subject.phase(), 0);
+        subject.set_should_play_sound(0);
+        assert_eq!(subject.should_play_sound(), 0);
+        assert!(subject.description().contains("AVCaptureEvent"));
+        let mut other = AVCaptureEventInteraction::new();
+        assert_eq!(other.default_capture_sound_disabled(), 0);
+        assert_eq!(other.is_enabled(), 0);
+        other.set_default_capture_sound_disabled(11);
+        assert_eq!(other.default_capture_sound_disabled(), 11);
+        other.set_is_enabled(22);
+        assert_eq!(other.is_enabled(), 22);
+        other.set_default_capture_sound_disabled(0);
+        assert_eq!(other.default_capture_sound_disabled(), 0);
+        other.set_is_enabled(0);
+        assert_eq!(other.is_enabled(), 0);
+        assert!(other.description().contains("AVCaptureEventInteraction"));
+    }
+
+    #[test]
+    fn capture_event_sound_and_content_proposal_hold_real_values() {
+        let mut subject = AVCaptureEventSound::new();
+        assert_eq!(subject.camera_shutter(), 0);
+        assert_eq!(subject.begin_video_recording(), 0);
+        subject.set_camera_shutter(11);
+        assert_eq!(subject.camera_shutter(), 11);
+        subject.set_begin_video_recording(22);
+        assert_eq!(subject.begin_video_recording(), 22);
+        subject.set_camera_shutter(0);
+        assert_eq!(subject.camera_shutter(), 0);
+        subject.set_begin_video_recording(0);
+        assert_eq!(subject.begin_video_recording(), 0);
+        assert!(subject.description().contains("AVCaptureEventSound"));
+        let mut other = AVContentProposal::new();
+        assert_eq!(other.title(), 0);
+        assert_eq!(other.url(), 0);
+        other.set_title(11);
+        assert_eq!(other.title(), 11);
+        other.set_url(22);
+        assert_eq!(other.url(), 22);
+        other.set_title(0);
+        assert_eq!(other.title(), 0);
+        other.set_url(0);
+        assert_eq!(other.url(), 0);
+        assert!(other.description().contains("AVContentProposal"));
+    }
+
+    #[test]
+    fn display_manager_and_group_experience_coordinator_hold_real_values() {
+        let mut subject = AVDisplayManager::new();
+        assert_eq!(subject.preferred_display_criteria(), 0);
+        assert_eq!(subject.is_display_criteria_matching_enabled(), 0);
+        subject.set_preferred_display_criteria(11);
+        assert_eq!(subject.preferred_display_criteria(), 11);
+        subject.set_is_display_criteria_matching_enabled(22);
+        assert_eq!(subject.is_display_criteria_matching_enabled(), 22);
+        subject.set_preferred_display_criteria(0);
+        assert_eq!(subject.preferred_display_criteria(), 0);
+        subject.set_is_display_criteria_matching_enabled(0);
+        assert_eq!(subject.is_display_criteria_matching_enabled(), 0);
+        assert!(subject.description().contains("AVDisplayManager"));
+        let mut other = AVGroupExperienceCoordinator::new();
+        assert_eq!(other.session(), 0);
+        assert_eq!(other.group_experience(), 0);
+        other.set_session(11);
+        assert_eq!(other.session(), 11);
+        other.set_group_experience(22);
+        assert_eq!(other.group_experience(), 22);
+        other.set_session(0);
+        assert_eq!(other.session(), 0);
+        other.set_group_experience(0);
+        assert_eq!(other.group_experience(), 0);
+        assert!(other.description().contains("AVGroupExperienceCoordinator"));
+    }
+
+    #[test]
+    fn input_picker_interaction_and_interface_album_artwork_hold_real_values() {
+        let mut subject = AVInputPickerInteraction::new();
+        assert_eq!(subject.audio_session(), 0);
+        assert_eq!(subject.delegate(), 0);
+        subject.set_audio_session(11);
+        assert_eq!(subject.audio_session(), 11);
+        subject.set_delegate(22);
+        assert_eq!(subject.delegate(), 22);
+        subject.set_audio_session(0);
+        assert_eq!(subject.audio_session(), 0);
+        subject.set_delegate(0);
+        assert_eq!(subject.delegate(), 0);
+        assert!(subject.description().contains("AVInputPickerInteraction"));
+        let mut other = AVInterfaceAlbumArtwork::new();
+        assert_eq!(other.url(), 0);
+        assert_eq!(other.content_type(), 0);
+        other.set_url(11);
+        assert_eq!(other.url(), 11);
+        other.set_content_type(22);
+        assert_eq!(other.content_type(), 22);
+        other.set_url(0);
+        assert_eq!(other.url(), 0);
+        other.set_content_type(0);
+        assert_eq!(other.content_type(), 0);
+        assert!(other.description().contains("AVInterfaceAlbumArtwork"));
     }
 }
