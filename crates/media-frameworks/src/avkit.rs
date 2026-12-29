@@ -470,6 +470,42 @@ impl AVInterfaceMetadata {
     }
 }
 
+/// `AVInterfaceMetadataTemplate`: title handle, subtitle handle held real as set. No template is presented and no artwork is loaded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVInterfaceMetadataTemplate {
+    title: u64,
+    subtitle: u64,
+}
+
+impl AVInterfaceMetadataTemplate {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_title(&mut self, value: u64) { self.title = value; }
+    pub fn title(&self) -> u64 { self.title }
+    pub fn set_subtitle(&mut self, value: u64) { self.subtitle = value; }
+    pub fn subtitle(&self) -> u64 { self.subtitle }
+    pub fn description(&self) -> String {
+        format!("<AVInterfaceMetadataTemplate: title={} subtitle={}>", self.title, self.subtitle)
+    }
+}
+
+/// `AVInterfaceTimelineSegment`: identifier handle, auxiliary content handle held real as set. No segment is marked and no playback is controlled.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVInterfaceTimelineSegment {
+    identifier: u64,
+    auxiliary_content: u64,
+}
+
+impl AVInterfaceTimelineSegment {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_auxiliary_content(&mut self, value: u64) { self.auxiliary_content = value; }
+    pub fn auxiliary_content(&self) -> u64 { self.auxiliary_content }
+    pub fn description(&self) -> String {
+        format!("<AVInterfaceTimelineSegment: identifier={} auxiliaryContent={}>", self.identifier, self.auxiliary_content)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -771,6 +807,35 @@ mod tests {
         other.set_subtitle(0);
         assert_eq!(other.subtitle(), 0);
         assert!(other.description().contains("AVInterfaceMetadata"));
+    }
+
+
+    #[test]
+    fn interface_metadata_template_and_interface_timeline_segment_hold_real_values() {
+        let mut subject = AVInterfaceMetadataTemplate::new();
+        assert_eq!(subject.title(), 0);
+        assert_eq!(subject.subtitle(), 0);
+        subject.set_title(11);
+        assert_eq!(subject.title(), 11);
+        subject.set_subtitle(22);
+        assert_eq!(subject.subtitle(), 22);
+        subject.set_title(0);
+        assert_eq!(subject.title(), 0);
+        subject.set_subtitle(0);
+        assert_eq!(subject.subtitle(), 0);
+        assert!(subject.description().contains("AVInterfaceMetadataTemplate"));
+        let mut other = AVInterfaceTimelineSegment::new();
+        assert_eq!(other.identifier(), 0);
+        assert_eq!(other.auxiliary_content(), 0);
+        other.set_identifier(11);
+        assert_eq!(other.identifier(), 11);
+        other.set_auxiliary_content(22);
+        assert_eq!(other.auxiliary_content(), 22);
+        other.set_identifier(0);
+        assert_eq!(other.identifier(), 0);
+        other.set_auxiliary_content(0);
+        assert_eq!(other.auxiliary_content(), 0);
+        assert!(other.description().contains("AVInterfaceTimelineSegment"));
     }
 
 }

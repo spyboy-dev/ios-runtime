@@ -1099,3 +1099,5 @@ build_one avinputpickerinteraction GateAVInputPickerInteractionApp com.example.g
 build_one avinterfacealbumartwork GateAVInterfaceAlbumArtworkApp com.example.gate.avinterfacealbumartwork arm64 "-framework AVKit"
 build_one avinterfacemediaselectionoptionsource GateAVInterfaceMediaSelectionOptionSourceApp com.example.gate.avinterfacemediaselectionoptionsource arm64 "-framework AVKit"
 build_one avinterfacemetadata GateAVInterfaceMetadataApp com.example.gate.avinterfacemetadata arm64 "-framework AVKit"
+build_one avinterfacemetadatatemplate GateAVInterfaceMetadataTemplateApp com.example.gate.avinterfacemetadatatemplate arm64 "-framework AVKit"
+build_one avinterfacetimelinesegment GateAVInterfaceTimelineSegmentApp com.example.gate.avinterfacetimelinesegment arm64 "-framework AVKit"

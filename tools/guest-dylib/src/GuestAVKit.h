@@ -177,4 +177,30 @@
 - (NSString *)description;
 @end
 
+@interface AVInterfaceMetadataTemplate : NSObject {
+@public
+    id _title;
+    id _subtitle;
+}
+- (id)init;
+- (id)title;
+- (void)setTitle:(id)value;
+- (id)subtitle;
+- (void)setSubtitle:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVInterfaceTimelineSegment : NSObject {
+@public
+    id _identifier;
+    id _auxiliaryContent;
+}
+- (id)init;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (id)auxiliaryContent;
+- (void)setAuxiliaryContent:(id)value;
+- (NSString *)description;
+@end
+
 #endif

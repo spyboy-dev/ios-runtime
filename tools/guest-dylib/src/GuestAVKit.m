@@ -211,3 +211,35 @@
     return [NSString stringWithFormat:@"<AVInterfaceMetadata: title=%p subtitle=%p>", _title, _subtitle];
 }
 @end
+
+@implementation AVInterfaceMetadataTemplate
+// title handle, subtitle handle held real as set. No template is presented and no artwork is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _title = nil; _subtitle = nil; }
+    return self;
+}
+- (id)title { return _title; }
+- (void)setTitle:(id)value { _title = value; }
+- (id)subtitle { return _subtitle; }
+- (void)setSubtitle:(id)value { _subtitle = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVInterfaceMetadataTemplate: title=%p subtitle=%p>", _title, _subtitle];
+}
+@end
+
+@implementation AVInterfaceTimelineSegment
+// identifier handle, auxiliary content handle held real as set. No segment is marked and no playback is controlled.
+- (id)init {
+    self = [super init];
+    if (self) { _identifier = nil; _auxiliaryContent = nil; }
+    return self;
+}
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (id)auxiliaryContent { return _auxiliaryContent; }
+- (void)setAuxiliaryContent:(id)value { _auxiliaryContent = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVInterfaceTimelineSegment: identifier=%p auxiliaryContent=%p>", _identifier, _auxiliaryContent];
+}
+@end
