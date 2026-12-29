@@ -815,6 +815,6 @@
 - (void)setRawFeaturePoints:(id)value { _rawFeaturePoints = value; }
 - (NSString *)description {
     return [NSString stringWithFormat:
-        @"<ARWorldMap: anchors=%@>", _anchors];
+        @"<ARWorldMap: anchors=%p>", _anchors];
 }
 @end
