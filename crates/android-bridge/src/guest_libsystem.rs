@@ -7214,7 +7214,33 @@ pub mod libsys_fn {
     pub const SHMDT: u32 = 2628;
     pub const SHMGET: u32 = 2629;
     pub const SHMSYS: u32 = 2630;
-    pub const LAST: u32 = 2630;
+    // Next in registry order past
+    // shmsys, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // sigaltstack,
+    // siginterrupt,
+    // siglongjmp,
+    // significand,
+    // sigpause,
+    // sigsetjmp.
+    // Skipped already wired between
+    // them: shutdown, sigaction,
+    // sigaddset, sigblock, sigdelset,
+    // sigemptyset, sigfillset,
+    // sighold, sigignore,
+    // sigismember, sigpending,
+    // sigprocmask, sigrelse.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SIGALTSTACK: u32 = 2631;
+    pub const SIGINTERRUPT: u32 = 2632;
+    pub const SIGLONGJMP: u32 = 2633;
+    pub const SIGNIFICAND: u32 = 2634;
+    pub const SIGPAUSE: u32 = 2635;
+    pub const SIGSETJMP: u32 = 2636;
+    pub const LAST: u32 = 2636;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9259,6 +9285,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_shmdt" => f::SHMDT,
         "_shmget" => f::SHMGET,
         "_shmsys" => f::SHMSYS,
+        "_sigaltstack" => f::SIGALTSTACK,
+        "_siginterrupt" => f::SIGINTERRUPT,
+        "_siglongjmp" => f::SIGLONGJMP,
+        "_significand" => f::SIGNIFICAND,
+        "_sigpause" => f::SIGPAUSE,
+        "_sigsetjmp" => f::SIGSETJMP,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
