@@ -2048,6 +2048,48 @@ impl AVCaptureDeviceInputSource {
     }
 }
 
+/// `AVCaptureExternalDisplayConfiguration`: bypass color space conversion and should match frame rate flags and preferred resolution handle held real as set. No external display is configured.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureExternalDisplayConfiguration {
+    bypass_color_space_conversion: bool,
+    should_match_frame_rate: bool,
+    preferred_resolution: u64,
+}
+
+impl AVCaptureExternalDisplayConfiguration {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_bypass_color_space_conversion(&mut self, value: bool) { self.bypass_color_space_conversion = value; }
+    pub fn bypass_color_space_conversion(&self) -> bool { self.bypass_color_space_conversion }
+    pub fn set_should_match_frame_rate(&mut self, value: bool) { self.should_match_frame_rate = value; }
+    pub fn should_match_frame_rate(&self) -> bool { self.should_match_frame_rate }
+    pub fn set_preferred_resolution(&mut self, value: u64) { self.preferred_resolution = value; }
+    pub fn preferred_resolution(&self) -> u64 { self.preferred_resolution }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureExternalDisplayConfiguration: bypassColorSpaceConversion={} shouldMatchFrameRate={} preferredResolution={}>", self.bypass_color_space_conversion, self.should_match_frame_rate, self.preferred_resolution)
+    }
+}
+
+/// `AVCaptureExternalDisplayConfigurator`: active flag, device and preview layer handles held real as set. No external display configurator is run.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureExternalDisplayConfigurator {
+    active: bool,
+    device: u64,
+    preview_layer: u64,
+}
+
+impl AVCaptureExternalDisplayConfigurator {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_active(&mut self, value: bool) { self.active = value; }
+    pub fn active(&self) -> bool { self.active }
+    pub fn set_device(&mut self, value: u64) { self.device = value; }
+    pub fn device(&self) -> u64 { self.device }
+    pub fn set_preview_layer(&mut self, value: u64) { self.preview_layer = value; }
+    pub fn preview_layer(&self) -> u64 { self.preview_layer }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureExternalDisplayConfigurator: active={} device={} previewLayer={}>", self.active, self.device, self.preview_layer)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -4076,5 +4118,43 @@ mod integration {
         other.set_localized_name(0);
         assert_eq!(other.localized_name(), 0);
         assert!(other.description().contains("AVCaptureDeviceInputSource"));
+    }
+
+    #[test]
+    fn capture_external_display_configuration_and_capture_external_display_configurator_hold_real_values() {
+        let mut subject = AVCaptureExternalDisplayConfiguration::new();
+        assert!(!subject.bypass_color_space_conversion());
+        assert!(!subject.should_match_frame_rate());
+        assert_eq!(subject.preferred_resolution(), 0);
+        subject.set_bypass_color_space_conversion(true);
+        assert!(subject.bypass_color_space_conversion());
+        subject.set_should_match_frame_rate(true);
+        assert!(subject.should_match_frame_rate());
+        subject.set_preferred_resolution(11);
+        assert_eq!(subject.preferred_resolution(), 11);
+        subject.set_bypass_color_space_conversion(false);
+        assert!(!subject.bypass_color_space_conversion());
+        subject.set_should_match_frame_rate(false);
+        assert!(!subject.should_match_frame_rate());
+        subject.set_preferred_resolution(0);
+        assert_eq!(subject.preferred_resolution(), 0);
+        assert!(subject.description().contains("AVCaptureExternalDisplayConfiguration"));
+        let mut other = AVCaptureExternalDisplayConfigurator::new();
+        assert!(!other.active());
+        assert_eq!(other.device(), 0);
+        assert_eq!(other.preview_layer(), 0);
+        other.set_active(true);
+        assert!(other.active());
+        other.set_device(21);
+        assert_eq!(other.device(), 21);
+        other.set_preview_layer(31);
+        assert_eq!(other.preview_layer(), 31);
+        other.set_active(false);
+        assert!(!other.active());
+        other.set_device(0);
+        assert_eq!(other.device(), 0);
+        other.set_preview_layer(0);
+        assert_eq!(other.preview_layer(), 0);
+        assert!(other.description().contains("AVCaptureExternalDisplayConfigurator"));
     }
 }

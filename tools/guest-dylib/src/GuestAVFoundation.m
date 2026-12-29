@@ -1877,3 +1877,39 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVCaptureDeviceInputSource: enabled=%d inputSourceID=%p localizedName=%p>", (int)_enabled, _inputSourceID, _localizedName];
 }
 @end
+
+@implementation AVCaptureExternalDisplayConfiguration
+// bypass color space conversion and should match frame rate flags and preferred resolution handle held real as set. No external display is configured.
+- (id)init {
+    self = [super init];
+    if (self) { _bypassColorSpaceConversion = NO; _shouldMatchFrameRate = NO; _preferredResolution = nil; }
+    return self;
+}
+- (BOOL)bypassColorSpaceConversion { return _bypassColorSpaceConversion; }
+- (void)setBypassColorSpaceConversion:(BOOL)value { _bypassColorSpaceConversion = value; }
+- (BOOL)shouldMatchFrameRate { return _shouldMatchFrameRate; }
+- (void)setShouldMatchFrameRate:(BOOL)value { _shouldMatchFrameRate = value; }
+- (id)preferredResolution { return _preferredResolution; }
+- (void)setPreferredResolution:(id)value { _preferredResolution = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureExternalDisplayConfiguration: bypassColorSpaceConversion=%d shouldMatchFrameRate=%d preferredResolution=%p>", (int)_bypassColorSpaceConversion, (int)_shouldMatchFrameRate, _preferredResolution];
+}
+@end
+
+@implementation AVCaptureExternalDisplayConfigurator
+// active flag, device and preview layer handles held real as set. No external display configurator is run.
+- (id)init {
+    self = [super init];
+    if (self) { _active = NO; _device = nil; _previewLayer = nil; }
+    return self;
+}
+- (BOOL)active { return _active; }
+- (void)setActive:(BOOL)value { _active = value; }
+- (id)device { return _device; }
+- (void)setDevice:(id)value { _device = value; }
+- (id)previewLayer { return _previewLayer; }
+- (void)setPreviewLayer:(id)value { _previewLayer = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureExternalDisplayConfigurator: active=%d device=%p previewLayer=%p>", (int)_active, _device, _previewLayer];
+}
+@end

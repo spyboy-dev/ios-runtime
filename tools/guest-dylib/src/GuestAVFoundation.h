@@ -1334,4 +1334,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCaptureExternalDisplayConfiguration : NSObject {
+@public
+    BOOL _bypassColorSpaceConversion;
+    BOOL _shouldMatchFrameRate;
+    id _preferredResolution;
+}
+- (id)init;
+- (BOOL)bypassColorSpaceConversion;
+- (void)setBypassColorSpaceConversion:(BOOL)value;
+- (BOOL)shouldMatchFrameRate;
+- (void)setShouldMatchFrameRate:(BOOL)value;
+- (id)preferredResolution;
+- (void)setPreferredResolution:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureExternalDisplayConfigurator : NSObject {
+@public
+    BOOL _active;
+    id _device;
+    id _previewLayer;
+}
+- (id)init;
+- (BOOL)active;
+- (void)setActive:(BOOL)value;
+- (id)device;
+- (void)setDevice:(id)value;
+- (id)previewLayer;
+- (void)setPreviewLayer:(id)value;
+- (NSString *)description;
+@end
+
 #endif
