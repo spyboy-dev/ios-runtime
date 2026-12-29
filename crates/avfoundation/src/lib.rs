@@ -2756,6 +2756,44 @@ impl AVExternalSyncDevice {
     }
 }
 
+
+/// `AVFragmentedAssetMinder`: assets handle and minding interval held real as set. No fragmented asset is minded and no asset is loaded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVFragmentedAssetMinder {
+    assets: u64,
+    minding_interval: f64,
+}
+
+impl AVFragmentedAssetMinder {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_assets(&mut self, value: u64) { self.assets = value; }
+    pub fn assets(&self) -> u64 { self.assets }
+    pub fn set_minding_interval(&mut self, value: f64) { self.minding_interval = value; }
+    pub fn minding_interval(&self) -> f64 { self.minding_interval }
+    pub fn description(&self) -> String {
+        format!("<AVFragmentedAssetMinder: assets={} mindingInterval={}>", self.assets, self.minding_interval)
+    }
+}
+
+
+/// `AVFrameRateRange`: minimum frame rate and maximum frame rate held real as set. No frame rate is applied to any capture device.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVFrameRateRange {
+    min_frame_rate: f64,
+    max_frame_rate: f64,
+}
+
+impl AVFrameRateRange {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_min_frame_rate(&mut self, value: f64) { self.min_frame_rate = value; }
+    pub fn min_frame_rate(&self) -> f64 { self.min_frame_rate }
+    pub fn set_max_frame_rate(&mut self, value: f64) { self.max_frame_rate = value; }
+    pub fn max_frame_rate(&self) -> f64 { self.max_frame_rate }
+    pub fn description(&self) -> String {
+        format!("<AVFrameRateRange: minFrameRate={} maxFrameRate={}>", self.min_frame_rate, self.max_frame_rate)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -5423,5 +5461,32 @@ mod integration {
         other.set_status(0);
         assert_eq!(other.status(), 0);
         assert!(other.description().contains("AVExternalSyncDevice"));
+    }
+    #[test]
+    fn fragmented_asset_minder_and_frame_rate_range_hold_real_values() {
+        let mut subject = AVFragmentedAssetMinder::new();
+        assert_eq!(subject.assets(), 0);
+        assert_eq!(subject.minding_interval(), 0.0);
+        subject.set_assets(11);
+        assert_eq!(subject.assets(), 11);
+        subject.set_minding_interval(2.5);
+        assert_eq!(subject.minding_interval(), 2.5);
+        subject.set_assets(0);
+        assert_eq!(subject.assets(), 0);
+        subject.set_minding_interval(0.0);
+        assert_eq!(subject.minding_interval(), 0.0);
+        assert!(subject.description().contains("AVFragmentedAssetMinder"));
+        let mut other = AVFrameRateRange::new();
+        assert_eq!(other.min_frame_rate(), 0.0);
+        assert_eq!(other.max_frame_rate(), 0.0);
+        other.set_min_frame_rate(24.0);
+        assert_eq!(other.min_frame_rate(), 24.0);
+        other.set_max_frame_rate(60.0);
+        assert_eq!(other.max_frame_rate(), 60.0);
+        other.set_min_frame_rate(0.0);
+        assert_eq!(other.min_frame_rate(), 0.0);
+        other.set_max_frame_rate(0.0);
+        assert_eq!(other.max_frame_rate(), 0.0);
+        assert!(other.description().contains("AVFrameRateRange"));
     }
 }

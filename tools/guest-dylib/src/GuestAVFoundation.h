@@ -1873,4 +1873,30 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVFragmentedAssetMinder : NSObject {
+@public
+    id _assets;
+    double _mindingInterval;
+}
+- (id)init;
+- (id)assets;
+- (void)setAssets:(id)value;
+- (double)mindingInterval;
+- (void)setMindingInterval:(double)value;
+- (NSString *)description;
+@end
+
+@interface AVFrameRateRange : NSObject {
+@public
+    double _minFrameRate;
+    double _maxFrameRate;
+}
+- (id)init;
+- (double)minFrameRate;
+- (void)setMinFrameRate:(double)value;
+- (double)maxFrameRate;
+- (void)setMaxFrameRate:(double)value;
+- (NSString *)description;
+@end
+
 #endif

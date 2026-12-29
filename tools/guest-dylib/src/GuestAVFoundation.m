@@ -2508,3 +2508,37 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVExternalSyncDevice: uuid=%p vendorID=%ld status=%ld>", _uuid, (long)_vendorID, (long)_status];
 }
 @end
+
+
+@implementation AVFragmentedAssetMinder
+// assets handle and minding interval held real as set. No fragmented asset is minded and no asset is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _assets = nil; _mindingInterval = 0; }
+    return self;
+}
+- (id)assets { return _assets; }
+- (void)setAssets:(id)value { _assets = value; }
+- (double)mindingInterval { return _mindingInterval; }
+- (void)setMindingInterval:(double)value { _mindingInterval = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVFragmentedAssetMinder: assets=%p mindingInterval=%f>", _assets, _mindingInterval];
+}
+@end
+
+
+@implementation AVFrameRateRange
+// minimum frame rate and maximum frame rate held real as set. No frame rate is applied to any capture device.
+- (id)init {
+    self = [super init];
+    if (self) { _minFrameRate = 0; _maxFrameRate = 0; }
+    return self;
+}
+- (double)minFrameRate { return _minFrameRate; }
+- (void)setMinFrameRate:(double)value { _minFrameRate = value; }
+- (double)maxFrameRate { return _maxFrameRate; }
+- (void)setMaxFrameRate:(double)value { _maxFrameRate = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVFrameRateRange: minFrameRate=%f maxFrameRate=%f>", _minFrameRate, _maxFrameRate];
+}
+@end

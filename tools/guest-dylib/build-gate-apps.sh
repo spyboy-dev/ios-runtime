@@ -1025,3 +1025,5 @@ build_one avdisplaycriteria GateAVDisplayCriteriaApp com.example.gate.avdisplayc
 build_one avexternalstoragedevice GateAVExternalStorageDeviceApp com.example.gate.avexternalstoragedevice arm64 "-framework AVFoundation"
 build_one avexternalstoragedevicediscoverysession GateAVExternalStorageDeviceDiscoverySessionApp com.example.gate.avexternalstoragedevicediscoverysession arm64 "-framework AVFoundation"
 build_one avexternalsyncdevice GateAVExternalSyncDeviceApp com.example.gate.avexternalsyncdevice arm64 "-framework AVFoundation"
+build_one avfragmentedassetminder GateAVFragmentedAssetMinderApp com.example.gate.avfragmentedassetminder arm64 "-framework AVFoundation"
+build_one avframeraterange GateAVFrameRateRangeApp com.example.gate.avframeraterange arm64 "-framework AVFoundation"
