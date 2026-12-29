@@ -2247,3 +2247,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
 }
 @end
 
+
+@implementation AVContentKeyRequest
+// identifier handle, request data handle and renewing flag held real as set. No content key request is sent.
+- (id)init {
+    self = [super init];
+    if (self) { _identifier = nil; _requestData = nil; _renewing = NO; }
+    return self;
+}
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (id)requestData { return _requestData; }
+- (void)setRequestData:(id)value { _requestData = value; }
+- (BOOL)renewing { return _renewing; }
+- (void)setRenewing:(BOOL)value { _renewing = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVContentKeyRequest: identifier=%p requestData=%p renewing=%d>", _identifier, _requestData, (int)_renewing];
+}
+@end
+
+
+@implementation AVContentKeyResponse
+// response data handle, renewal date handle and persistent flag held real as set. No content key response is processed.
+- (id)init {
+    self = [super init];
+    if (self) { _responseData = nil; _renewalDate = nil; _persistent = NO; }
+    return self;
+}
+- (id)responseData { return _responseData; }
+- (void)setResponseData:(id)value { _responseData = value; }
+- (id)renewalDate { return _renewalDate; }
+- (void)setRenewalDate:(id)value { _renewalDate = value; }
+- (BOOL)persistent { return _persistent; }
+- (void)setPersistent:(BOOL)value { _persistent = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVContentKeyResponse: responseData=%p renewalDate=%p persistent=%d>", _responseData, _renewalDate, (int)_persistent];
+}
+@end
+

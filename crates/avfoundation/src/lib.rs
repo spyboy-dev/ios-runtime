@@ -2456,6 +2456,50 @@ impl AVContentKey {
 }
 
 
+/// `AVContentKeyRequest`: identifier handle, request data handle and renewing flag held real as set. No content key request is sent.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVContentKeyRequest {
+    identifier: u64,
+    request_data: u64,
+    renewing: bool,
+}
+
+impl AVContentKeyRequest {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_request_data(&mut self, value: u64) { self.request_data = value; }
+    pub fn request_data(&self) -> u64 { self.request_data }
+    pub fn set_renewing(&mut self, value: bool) { self.renewing = value; }
+    pub fn renewing(&self) -> bool { self.renewing }
+    pub fn description(&self) -> String {
+        format!("<AVContentKeyRequest: identifier={} requestData={} renewing={}>", self.identifier, self.request_data, self.renewing)
+    }
+}
+
+
+/// `AVContentKeyResponse`: response data handle, renewal date handle and persistent flag held real as set. No content key response is processed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVContentKeyResponse {
+    response_data: u64,
+    renewal_date: u64,
+    persistent: bool,
+}
+
+impl AVContentKeyResponse {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_response_data(&mut self, value: u64) { self.response_data = value; }
+    pub fn response_data(&self) -> u64 { self.response_data }
+    pub fn set_renewal_date(&mut self, value: u64) { self.renewal_date = value; }
+    pub fn renewal_date(&self) -> u64 { self.renewal_date }
+    pub fn set_persistent(&mut self, value: bool) { self.persistent = value; }
+    pub fn persistent(&self) -> bool { self.persistent }
+    pub fn description(&self) -> String {
+        format!("<AVContentKeyResponse: responseData={} renewalDate={} persistent={}>", self.response_data, self.renewal_date, self.persistent)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -4874,5 +4918,42 @@ mod integration {
         other.set_persistent(false);
         assert!(!other.persistent());
         assert!(other.description().contains("AVContentKey"));
+    }
+    #[test]
+    fn content_key_request_and_content_key_response_hold_real_values() {
+        let mut subject = AVContentKeyRequest::new();
+        assert_eq!(subject.identifier(), 0);
+        assert_eq!(subject.request_data(), 0);
+        assert!(!subject.renewing());
+        subject.set_identifier(11);
+        assert_eq!(subject.identifier(), 11);
+        subject.set_request_data(21);
+        assert_eq!(subject.request_data(), 21);
+        subject.set_renewing(true);
+        assert!(subject.renewing());
+        subject.set_identifier(0);
+        assert_eq!(subject.identifier(), 0);
+        subject.set_request_data(0);
+        assert_eq!(subject.request_data(), 0);
+        subject.set_renewing(false);
+        assert!(!subject.renewing());
+        assert!(subject.description().contains("AVContentKeyRequest"));
+        let mut other = AVContentKeyResponse::new();
+        assert_eq!(other.response_data(), 0);
+        assert_eq!(other.renewal_date(), 0);
+        assert!(!other.persistent());
+        other.set_response_data(31);
+        assert_eq!(other.response_data(), 31);
+        other.set_renewal_date(41);
+        assert_eq!(other.renewal_date(), 41);
+        other.set_persistent(true);
+        assert!(other.persistent());
+        other.set_response_data(0);
+        assert_eq!(other.response_data(), 0);
+        other.set_renewal_date(0);
+        assert_eq!(other.renewal_date(), 0);
+        other.set_persistent(false);
+        assert!(!other.persistent());
+        assert!(other.description().contains("AVContentKeyResponse"));
     }
 }

@@ -1654,4 +1654,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVContentKeyRequest : NSObject {
+@public
+    id _identifier;
+    id _requestData;
+    BOOL _renewing;
+}
+- (id)init;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (id)requestData;
+- (void)setRequestData:(id)value;
+- (BOOL)renewing;
+- (void)setRenewing:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVContentKeyResponse : NSObject {
+@public
+    id _responseData;
+    id _renewalDate;
+    BOOL _persistent;
+}
+- (id)init;
+- (id)responseData;
+- (void)setResponseData:(id)value;
+- (id)renewalDate;
+- (void)setRenewalDate:(id)value;
+- (BOOL)persistent;
+- (void)setPersistent:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif

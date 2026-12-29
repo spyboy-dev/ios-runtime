@@ -1011,3 +1011,5 @@ build_one avcapturesystempressurestate GateAVCaptureSystemPressureStateApp com.e
 build_one avcapturetimecodegenerator GateAVCaptureTimecodeGeneratorApp com.example.gate.avcapturetimecodegenerator arm64 "-framework AVFoundation"
 build_one avcompositiontrackformatdescriptionreplacement GateAVCompositionTrackFormatDescriptionReplacementApp com.example.gate.avcompositiontrackformatdescriptionreplacement arm64 "-framework AVFoundation"
 build_one avcontentkey GateAVContentKeyApp com.example.gate.avcontentkey arm64 "-framework AVFoundation"
+build_one avcontentkeyrequest GateAVContentKeyRequestApp com.example.gate.avcontentkeyrequest arm64 "-framework AVFoundation"
+build_one avcontentkeyresponse GateAVContentKeyResponseApp com.example.gate.avcontentkeyresponse arm64 "-framework AVFoundation"
