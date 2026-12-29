@@ -58654,6 +58654,392 @@ fn call_libsys_fn_tail(
                 _ => ret(gate, 0x15), // qos_class_main
             }
         }
+        f::RB_TREE_COUNT | f::RB_TREE_FIND_NODE
+        | f::RB_TREE_FIND_NODE_GEQ
+        | f::RB_TREE_FIND_NODE_LEQ
+        | f::RB_TREE_INSERT_NODE
+        | f::RB_TREE_ITERATE => {
+            // sys/rbtree.h red-black tree in
+            // guest memory. Darwin header:
+            // rb_node_t is opaque[3] (24
+            // bytes), rb_tree_t opaque[8]
+            // (64 bytes), RB_TREE_MIN is
+            // iterate(tree, NULL,
+            // RB_DIR_RIGHT) and MAX is
+            // iterate(tree, NULL,
+            // RB_DIR_LEFT), FOREACH steps
+            // RB_DIR_RIGHT. Layout kept
+            // NetBSD-shaped inside the
+            // opaque words: tree+0 ops,
+            // tree+8 root, tree+16/+24
+            // min/max nodes; node+0/+8
+            // left/right children, node+16
+            // rb_info = father | position<<1
+            // | red, root's father is
+            // &root (tree+8) at position
+            // LEFT, so rotations update the
+            // root through the same slot
+            // write as any child. Ops are
+            // compare_nodes, compare_key,
+            // node_offset, context; items
+            // are node - offset. Insert
+            // descends with the guest
+            // compare_nodes(context,
+            // existing, new), returns the
+            // existing item on a duplicate
+            // without linking, else links
+            // red and rebalances with real
+            // rotations/recoloring, root
+            // black. Find/geq/leq descend
+            // with guest compare_key(
+            // context, node, key), geq/leq
+            // keeping the last node past
+            // the key. Count walks the
+            // tree. Iterate NULL+RIGHT is
+            // the minimum, NULL+LEFT the
+            // maximum, otherwise successor
+            // (RIGHT) or predecessor
+            // (LEFT) via children/father.
+            // NULL tree, NULL object, or a
+            // tree with no ops/comparator
+            // answers NULL/0 instead of
+            // crashing; a direction other
+            // than LEFT/RIGHT answers NULL.
+            // Descents and climbs are
+            // iteration-capped so a corrupt
+            // guest tree cannot spin here.
+            // rb_tree_init is not in the
+            // registry and not in this
+            // batch; the tree must already
+            // carry its ops pointer.
+            fn rb_rd(core: &BridgeCore, at: u64) -> u64 {
+                core.read_u64(at).unwrap_or(0)
+            }
+            fn rb_wr(core: &BridgeCore, at: u64, v: u64) {
+                core.write_u64(at, v);
+            }
+            fn rb_info(
+                core: &BridgeCore,
+                node: u64,
+            ) -> (u64, u64, bool) {
+                let info = rb_rd(core, node + 16);
+                (info & !3, (info >> 1) & 1, info & 1 == 1)
+            }
+            fn rb_set_info(
+                core: &BridgeCore,
+                node: u64,
+                father: u64,
+                position: u64,
+                red: bool,
+            ) {
+                rb_wr(core, node + 16,
+                      father | (position << 1)
+                          | u64::from(red));
+            }
+            fn rb_rotate(core: &BridgeCore, child: u64) {
+                // Bring child up over its
+                // father; child's inner
+                // subtree becomes the
+                // father's child on child's
+                // side.
+                let (father, pos, red) =
+                    rb_info(core, child);
+                let (grand, gpos, _) =
+                    rb_info(core, father);
+                let inner =
+                    rb_rd(core, child + (1 - pos) * 8);
+                rb_wr(core, father + pos * 8, inner);
+                if inner != 0 {
+                    let (_, _, ired) =
+                        rb_info(core, inner);
+                    rb_set_info(core, inner, father,
+                                pos, ired);
+                }
+                rb_wr(core, child + (1 - pos) * 8,
+                      father);
+                let (_, _, fred) =
+                    rb_info(core, father);
+                rb_set_info(core, father, child,
+                            1 - pos, fred);
+                rb_set_info(core, child, grand, gpos,
+                            red);
+                rb_wr(core, grand + gpos * 8, child);
+            }
+            let tree = x[0];
+            if tree == 0 {
+                ret(gate, 0);
+                return Ok(());
+            }
+            let ops = rb_rd(core, tree);
+            let (cmp_nodes, cmp_key, offset, ctx) =
+                if ops == 0 {
+                    (0, 0, 0, 0)
+                } else {
+                    (rb_rd(core, ops), rb_rd(core, ops + 8),
+                     rb_rd(core, ops + 16),
+                     rb_rd(core, ops + 24))
+                };
+            let root = rb_rd(core, tree + 8);
+            match index {
+                f::RB_TREE_COUNT => {
+                    let mut count = 0u64;
+                    let mut stack = vec![root];
+                    while let Some(node) = stack.pop() {
+                        if node == 0 {
+                            continue;
+                        }
+                        count += 1;
+                        if count > 16_000_000 {
+                            break;
+                        }
+                        stack.push(rb_rd(core, node));
+                        stack.push(rb_rd(core, node + 8));
+                    }
+                    ret(gate, count);
+                }
+                f::RB_TREE_INSERT_NODE => {
+                    let object = x[1];
+                    if object == 0 || ops == 0
+                        || cmp_nodes == 0
+                    {
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                    let self_node =
+                        object.wrapping_add(offset);
+                    let mut father = tree + 8;
+                    let mut position = 0u64;
+                    let mut tmp = root;
+                    let mut guard = 0u32;
+                    while tmp != 0 {
+                        guard += 1;
+                        if guard > 100_000 {
+                            ret(gate, 0);
+                            return Ok(());
+                        }
+                        let diff = core.call_guest_fn(
+                            cmp_nodes,
+                            &[ctx,
+                              tmp.wrapping_sub(offset),
+                              object],
+                            &[],
+                        )? as u32 as i32;
+                        if diff == 0 {
+                            ret(gate,
+                                tmp.wrapping_sub(offset));
+                            return Ok(());
+                        }
+                        father = tmp;
+                        position = u64::from(diff < 0);
+                        tmp = rb_rd(
+                            core,
+                            father + position * 8);
+                    }
+                    let is_root = father == tree + 8;
+                    rb_wr(core, self_node, 0);
+                    rb_wr(core, self_node + 8, 0);
+                    rb_set_info(core, self_node, father,
+                                position, !is_root);
+                    rb_wr(core, father + position * 8,
+                          self_node);
+                    if is_root {
+                        rb_wr(core, tree + 16, self_node);
+                        rb_wr(core, tree + 24, self_node);
+                    } else if father
+                        == rb_rd(core,
+                                 tree + 16 + position * 8)
+                    {
+                        rb_wr(core,
+                              tree + 16 + position * 8,
+                              self_node);
+                    }
+                    // Rebalance: red node with
+                    // red father.
+                    let mut node = self_node;
+                    loop {
+                        let (parent, npos, red) =
+                            rb_info(core, node);
+                        if !red || parent == tree + 8 {
+                            break;
+                        }
+                        let (grand, ppos, pred) =
+                            rb_info(core, parent);
+                        if !pred {
+                            break;
+                        }
+                        let uncle = rb_rd(
+                            core, grand + (1 - ppos) * 8);
+                        if uncle != 0
+                            && rb_info(core, uncle).2
+                        {
+                            rb_set_info(core, parent,
+                                        grand, ppos,
+                                        false);
+                            let (uf, upos, _) =
+                                rb_info(core, uncle);
+                            rb_set_info(core, uncle, uf,
+                                        upos, false);
+                            let (gf, gpos, _) =
+                                rb_info(core, grand);
+                            rb_set_info(core, grand, gf,
+                                        gpos, true);
+                            node = grand;
+                            continue;
+                        }
+                        let mut cur = node;
+                        if npos != ppos {
+                            rb_rotate(core, cur);
+                            cur = parent;
+                        }
+                        let (par2, _, _) =
+                            rb_info(core, cur);
+                        let (gf2, gpos2, _) =
+                            rb_info(core, par2);
+                        rb_set_info(core, par2, gf2,
+                                    gpos2, false);
+                        let (ggf, ggpos, _) =
+                            rb_info(core, grand);
+                        rb_set_info(core, grand, ggf,
+                                    ggpos, true);
+                        rb_rotate(core, par2);
+                        break;
+                    }
+                    let new_root = rb_rd(core, tree + 8);
+                    if new_root != 0 {
+                        let (rf, rpos, _) =
+                            rb_info(core, new_root);
+                        rb_set_info(core, new_root, rf,
+                                    rpos, false);
+                    }
+                    ret(gate, object);
+                }
+                f::RB_TREE_ITERATE => {
+                    let dir = x[2];
+                    if ops == 0 || dir > 1 {
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                    if x[1] == 0 {
+                        // NULL+RIGHT minimum,
+                        // NULL+LEFT maximum.
+                        let step =
+                            if dir == 1 { 0 } else { 8 };
+                        let mut node = root;
+                        let mut guard = 0u32;
+                        while node != 0
+                            && rb_rd(core, node + step)
+                                != 0
+                        {
+                            guard += 1;
+                            if guard > 100_000 {
+                                ret(gate, 0);
+                                return Ok(());
+                            }
+                            node = rb_rd(core, node + step);
+                        }
+                        ret(gate, if node == 0 {
+                            0
+                        } else {
+                            node.wrapping_sub(offset)
+                        });
+                        return Ok(());
+                    }
+                    let self_node =
+                        x[1].wrapping_add(offset);
+                    let child =
+                        rb_rd(core, self_node + dir * 8);
+                    if child != 0 {
+                        let step = (1 - dir) * 8;
+                        let mut node = child;
+                        let mut guard = 0u32;
+                        while rb_rd(core, node + step)
+                            != 0
+                        {
+                            guard += 1;
+                            if guard > 100_000 {
+                                ret(gate, 0);
+                                return Ok(());
+                            }
+                            node = rb_rd(core, node + step);
+                        }
+                        ret(gate,
+                            node.wrapping_sub(offset));
+                        return Ok(());
+                    }
+                    let mut node = self_node;
+                    let mut guard = 0u32;
+                    loop {
+                        guard += 1;
+                        if guard > 100_000 {
+                            ret(gate, 0);
+                            return Ok(());
+                        }
+                        let (father, pos, _) =
+                            rb_info(core, node);
+                        if father == tree + 8
+                            || father == 0
+                        {
+                            ret(gate, 0);
+                            return Ok(());
+                        }
+                        if pos != dir {
+                            ret(gate,
+                                father.wrapping_sub(offset));
+                            return Ok(());
+                        }
+                        node = father;
+                    }
+                }
+                _ => {
+                    // find / geq / leq by key.
+                    if ops == 0 || cmp_key == 0 {
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                    let key = x[1];
+                    let mut node = root;
+                    let mut last = 0u64;
+                    let mut guard = 0u32;
+                    while node != 0 {
+                        guard += 1;
+                        if guard > 100_000 {
+                            ret(gate, 0);
+                            return Ok(());
+                        }
+                        let diff = core.call_guest_fn(
+                            cmp_key,
+                            &[ctx,
+                              node.wrapping_sub(offset),
+                              key],
+                            &[],
+                        )? as u32 as i32;
+                        if diff == 0 {
+                            ret(gate,
+                                node.wrapping_sub(offset));
+                            return Ok(());
+                        }
+                        if (index
+                            == f::RB_TREE_FIND_NODE_GEQ
+                            && diff > 0)
+                            || (index
+                                == f::RB_TREE_FIND_NODE_LEQ
+                                && diff < 0)
+                        {
+                            last = node;
+                        }
+                        node = rb_rd(
+                            core,
+                            node + if diff < 0 { 8 }
+                                   else { 0 });
+                    }
+                    ret(gate, if last == 0 {
+                        0
+                    } else {
+                        last.wrapping_sub(offset)
+                    });
+                }
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -96603,7 +96989,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96901,7 +97287,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97313,7 +97699,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97850,7 +98236,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -98220,7 +98606,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -102691,7 +103077,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104534,7 +104920,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104894,7 +105280,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105309,7 +105695,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105430,7 +105816,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::QOS_CLASS_MAIN);
+            f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105528,7 +105914,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105713,7 +106099,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105837,7 +106223,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105959,7 +106345,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106092,7 +106478,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106754,7 +107140,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::QOS_CLASS_MAIN);
+            f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107312,7 +107698,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::QOS_CLASS_MAIN);
+            f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107420,7 +107806,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::QOS_CLASS_MAIN);
+            f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107516,7 +107902,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::QOS_CLASS_MAIN);
+            f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107680,7 +108066,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::QOS_CLASS_MAIN);
+            f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107989,7 +108375,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::QOS_CLASS_MAIN);
+            f::RB_TREE_ITERATE);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -108168,7 +108554,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::QOS_CLASS_MAIN);
+            f::RB_TREE_ITERATE);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -108328,7 +108714,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::QOS_CLASS_MAIN);
+            f::RB_TREE_ITERATE);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -108456,7 +108842,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::QOS_CLASS_MAIN);
+            f::RB_TREE_ITERATE);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -108567,7 +108953,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::QOS_CLASS_MAIN);
+            f::RB_TREE_ITERATE);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -108724,7 +109110,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::QOS_CLASS_MAIN);
+            f::RB_TREE_ITERATE);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -109082,7 +109468,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::QOS_CLASS_MAIN);
+        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -109198,7 +109584,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::QOS_CLASS_MAIN);
+        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -109350,7 +109736,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109459,7 +109845,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::QOS_CLASS_MAIN);
+        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109596,7 +109982,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::QOS_CLASS_MAIN);
+        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109689,7 +110075,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109809,7 +110195,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::QOS_CLASS_MAIN);
+        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109945,7 +110331,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::QOS_CLASS_MAIN);
+        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -110079,7 +110465,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -110217,7 +110603,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::QOS_CLASS_MAIN);
+        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
         // property_* were not already wired in
         // objc-runtime either.
         for symbol in ["_property_copyAttributeList",
@@ -110398,7 +110784,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         // Skipped between them: already wired in
         // objc-runtime.
         for symbol in [
@@ -110667,7 +111053,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::QOS_CLASS_MAIN);
+        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
         // Skipped between them: already wired.
         assert!(objc_runtime::direct::stub_for_symbol(
             "_protocol_getName").is_some());
@@ -110897,7 +111283,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         // Skipped before them: already wired.
         assert_eq!(
             libsys_fn_for_symbol("_pthread_attr_destroy"),
@@ -111029,7 +111415,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         // Skipped between them: already wired.
         for symbol in ["_pthread_attr_init",
                        "_pthread_attr_setdetachstate",
@@ -111231,7 +111617,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_attr_setstacksize"),
@@ -111465,7 +111851,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_create", f::PTHREAD_CREATE),
@@ -111628,7 +112014,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_join", f::PTHREAD_JOIN),
@@ -111844,7 +112230,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_mutexattr_init"),
@@ -111998,7 +112384,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::QOS_CLASS_MAIN);
+                   f::RB_TREE_ITERATE);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_mutexattr_settype", f::PTHREAD_ATTR),
@@ -112209,7 +112595,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::QOS_CLASS_MAIN);
+        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
         // Skipped between them: already wired.
         for symbol in ["_pthread_setconcurrency",
                        "_pthread_setname_np",
@@ -112343,6 +112729,236 @@ mod tests {
             [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0x15);
         assert_eq!(call(&mut core, f::QOS_CLASS_SELF,
             [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0x15);
+    }
+
+    #[test]
+    fn rb_tree_count_find_node_geq_leq_insert_node_iterate_guest_round_trip() {
+        // Guest comparators run where guest
+        // code can run (x86_64 host propagates
+        // UnsupportedHost, same as qsort); the
+        // empty-tree and first-insert paths
+        // need no comparator and assert
+        // everywhere.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_rb_tree_count", f::RB_TREE_COUNT),
+            ("_rb_tree_find_node",
+             f::RB_TREE_FIND_NODE),
+            ("_rb_tree_find_node_geq",
+             f::RB_TREE_FIND_NODE_GEQ),
+            ("_rb_tree_find_node_leq",
+             f::RB_TREE_FIND_NODE_LEQ),
+            ("_rb_tree_insert_node",
+             f::RB_TREE_INSERT_NODE),
+            ("_rb_tree_iterate", f::RB_TREE_ITERATE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
+        // Skipped between them: already wired.
+        for symbol in ["_qsort", "_qsort_b", "_qsort_r",
+                       "_querylocale", "_quotactl",
+                       "_radixsort", "_raise", "_rand",
+                       "_rand_r", "_random"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let try_call = |core: &mut BridgeCore,
+                        index: u32,
+                        x: [u64; 9]|
+         -> Result<u64, BridgeError> {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)?;
+            Ok(gate.x[0])
+        };
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> u64 {
+            try_call(core, index, x).unwrap()
+        };
+        // Guest comparator for both ops:
+        // (context, a, b) with the i64 key
+        // at item+0 and the key pointer
+        // likewise: ldr x3,[x1]; ldr x4,[x2];
+        // sub x0,x3,x4; ret.
+        let cmp = core.data_alloc(16, 8);
+        for (i, w) in [0xf940_0023u32, 0xf940_0044,
+                       0xcb04_0060, 0xd65f_03c0]
+            .iter().enumerate()
+        {
+            core.write_bytes(cmp + (i * 4) as u64,
+                             &w.to_le_bytes()).unwrap();
+        }
+        // Item: key at +0, rb_node_t at +8
+        // (24 bytes), 32 total.
+        let mk_item = |core: &mut BridgeCore,
+                       key: i64| -> u64 {
+            let item = core.data_alloc(32, 8);
+            for off in (0..32).step_by(8) {
+                core.write_u64(item + off, 0);
+            }
+            core.write_u64(item, key as u64);
+            item
+        };
+        // Ops: compare_nodes, compare_key,
+        // node_offset 8, context 0.
+        let ops = core.data_alloc(32, 8);
+        core.write_u64(ops, cmp);
+        core.write_u64(ops + 8, cmp);
+        core.write_u64(ops + 16, 8);
+        core.write_u64(ops + 24, 0);
+        // Tree: rb_tree_t opaque[8], zeroed
+        // with ops stored, as rb_tree_init
+        // (not in this batch) leaves it.
+        let tree = core.data_alloc(64, 8);
+        for off in (0..64).step_by(8) {
+            core.write_u64(tree + off, 0);
+        }
+        core.write_u64(tree, ops);
+        let keyp = core.data_alloc(8, 8);
+        let find = |core: &mut BridgeCore,
+                    index: u32, key: i64| -> u64 {
+            core.write_u64(keyp, key as u64);
+            call(core, index,
+                 [tree, keyp, 0, 0, 0, 0, 0, 0, 0])
+        };
+        // Empty tree: count 0, find/geq/leq
+        // and iterate both ways NULL, no
+        // comparator called.
+        assert_eq!(call(&mut core, f::RB_TREE_COUNT,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        for index in [f::RB_TREE_FIND_NODE,
+                      f::RB_TREE_FIND_NODE_GEQ,
+                      f::RB_TREE_FIND_NODE_LEQ] {
+            assert_eq!(find(&mut core, index, 20), 0);
+        }
+        for dir in [0u64, 1] {
+            assert_eq!(call(&mut core, f::RB_TREE_ITERATE,
+                [tree, 0, dir, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        // NULL tree and NULL object answer
+        // NULL/0; a bad direction is NULL.
+        for index in [f::RB_TREE_COUNT,
+                      f::RB_TREE_FIND_NODE,
+                      f::RB_TREE_INSERT_NODE,
+                      f::RB_TREE_ITERATE] {
+            assert_eq!(call(&mut core, index,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        assert_eq!(call(&mut core, f::RB_TREE_INSERT_NODE,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::RB_TREE_ITERATE,
+            [tree, 0, 2, 0, 0, 0, 0, 0, 0]), 0);
+        // First insert needs no comparator:
+        // root, count 1, MIN and MAX are
+        // it, no successor or predecessor.
+        let item20 = mk_item(&mut core, 20);
+        assert_eq!(call(&mut core, f::RB_TREE_INSERT_NODE,
+            [tree, item20, 0, 0, 0, 0, 0, 0, 0]), item20);
+        assert_eq!(call(&mut core, f::RB_TREE_COUNT,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        for dir in [0u64, 1] {
+            assert_eq!(call(&mut core, f::RB_TREE_ITERATE,
+                [tree, 0, dir, 0, 0, 0, 0, 0, 0]), item20);
+            assert_eq!(call(&mut core, f::RB_TREE_ITERATE,
+                [tree, item20, dir, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        // Second insert runs the guest
+        // comparator. Where guest code
+        // cannot run it errors before
+        // linking, count still 1, and the
+        // rest is skipped like qsort.
+        let item10 = mk_item(&mut core, 10);
+        if try_call(&mut core, f::RB_TREE_INSERT_NODE,
+            [tree, item10, 0, 0, 0, 0, 0, 0, 0]).is_err()
+        {
+            assert_eq!(call(&mut core, f::RB_TREE_COUNT,
+                [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+            return;
+        }
+        let mut items = vec![(20i64, item20), (10, item10)];
+        for key in [30i64, 5, 15, 25, 35, 3, 7, 12, 17] {
+            let item = mk_item(&mut core, key);
+            assert_eq!(call(&mut core,
+                f::RB_TREE_INSERT_NODE,
+                [tree, item, 0, 0, 0, 0, 0, 0, 0]), item);
+            items.push((key, item));
+        }
+        assert_eq!(call(&mut core, f::RB_TREE_COUNT,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 11);
+        let by_key = |key: i64| -> u64 {
+            items.iter().find(|(k, _)| *k == key)
+                .unwrap().1
+        };
+        // Duplicate insert returns the
+        // existing item, links nothing.
+        let dup = mk_item(&mut core, 15);
+        assert_eq!(call(&mut core, f::RB_TREE_INSERT_NODE,
+            [tree, dup, 0, 0, 0, 0, 0, 0, 0]), by_key(15));
+        assert_eq!(call(&mut core, f::RB_TREE_COUNT,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 11);
+        // Find exact and miss; geq/leq
+        // interior and past both ends.
+        assert_eq!(find(&mut core, f::RB_TREE_FIND_NODE,
+                        17), by_key(17));
+        assert_eq!(find(&mut core, f::RB_TREE_FIND_NODE,
+                        16), 0);
+        assert_eq!(find(&mut core,
+                        f::RB_TREE_FIND_NODE_GEQ, 14),
+                   by_key(15));
+        assert_eq!(find(&mut core,
+                        f::RB_TREE_FIND_NODE_GEQ, 15),
+                   by_key(15));
+        assert_eq!(find(&mut core,
+                        f::RB_TREE_FIND_NODE_GEQ, 0),
+                   by_key(3));
+        assert_eq!(find(&mut core,
+                        f::RB_TREE_FIND_NODE_GEQ, 36), 0);
+        assert_eq!(find(&mut core,
+                        f::RB_TREE_FIND_NODE_LEQ, 14),
+                   by_key(12));
+        assert_eq!(find(&mut core,
+                        f::RB_TREE_FIND_NODE_LEQ, 100),
+                   by_key(35));
+        assert_eq!(find(&mut core,
+                        f::RB_TREE_FIND_NODE_LEQ, 2), 0);
+        // Iterate forward from MIN
+        // (NULL+RIGHT) and reverse from
+        // MAX (NULL+LEFT): sorted keys.
+        let mut forward = Vec::new();
+        let mut cur = call(&mut core, f::RB_TREE_ITERATE,
+            [tree, 0, 1, 0, 0, 0, 0, 0, 0]);
+        while cur != 0 {
+            forward.push(
+                core.read_u64(cur).unwrap() as i64);
+            cur = call(&mut core, f::RB_TREE_ITERATE,
+                [tree, cur, 1, 0, 0, 0, 0, 0, 0]);
+        }
+        assert_eq!(forward,
+                   [3, 5, 7, 10, 12, 15, 17, 20, 25,
+                    30, 35]);
+        let mut reverse = Vec::new();
+        let mut cur = call(&mut core, f::RB_TREE_ITERATE,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]);
+        while cur != 0 {
+            reverse.push(
+                core.read_u64(cur).unwrap() as i64);
+            cur = call(&mut core, f::RB_TREE_ITERATE,
+                [tree, cur, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        assert_eq!(reverse,
+                   [35, 30, 25, 20, 17, 15, 12, 10, 7,
+                    5, 3]);
     }
 
 }
