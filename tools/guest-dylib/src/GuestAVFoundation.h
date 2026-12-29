@@ -2638,4 +2638,107 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 @end
 
 
+
+@interface AVSemanticSegmentationMatte : NSObject {
+@public
+    id _matteType;
+    id _mattingImage;
+    id _pixelFormatType;
+}
+- (id)init;
+- (id)matteType;
+- (void)setMatteType:(id)value;
+- (id)mattingImage;
+- (void)setMattingImage:(id)value;
+- (id)pixelFormatType;
+- (void)setPixelFormatType:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVSpatialVideoConfiguration : NSObject {
+@public
+    id _cameraCalibrationDataLensCollection;
+    id _cameraSystemBaseline;
+    id _disparityAdjustment;
+}
+- (id)init;
+- (id)cameraCalibrationDataLensCollection;
+- (void)setCameraCalibrationDataLensCollection:(id)value;
+- (id)cameraSystemBaseline;
+- (void)setCameraSystemBaseline:(id)value;
+- (id)disparityAdjustment;
+- (void)setDisparityAdjustment:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVTextStyleRule : NSObject {
+@public
+    id _textMarkupAttributes;
+    id _textSelector;
+    id _propertyList;
+}
+- (id)init;
+- (id)textMarkupAttributes;
+- (void)setTextMarkupAttributes:(id)value;
+- (id)textSelector;
+- (void)setTextSelector:(id)value;
+- (id)propertyList;
+- (void)setPropertyList:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVVideoComposition : NSObject {
+@public
+    id _instructions;
+    id _animationTool;
+    id _colorPrimaries;
+}
+- (id)init;
+- (id)instructions;
+- (void)setInstructions:(id)value;
+- (id)animationTool;
+- (void)setAnimationTool:(id)value;
+- (id)colorPrimaries;
+- (void)setColorPrimaries:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVVideoCompositionCoreAnimationTool : NSObject {
+@public
+    id _animationLayer;
+    id _additionalLayer;
+    id _videoLayer;
+}
+- (id)init;
+- (id)animationLayer;
+- (void)setAnimationLayer:(id)value;
+- (id)additionalLayer;
+- (void)setAdditionalLayer:(id)value;
+- (id)videoLayer;
+- (void)setVideoLayer:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVVideoCompositionInstruction : NSObject {
+@public
+    id _timeRange;
+    id _layerInstructions;
+    id _backgroundColor;
+}
+- (id)init;
+- (id)timeRange;
+- (void)setTimeRange:(id)value;
+- (id)layerInstructions;
+- (void)setLayerInstructions:(id)value;
+- (id)backgroundColor;
+- (void)setBackgroundColor:(id)value;
+- (NSString *)description;
+@end
+
+
 #endif
