@@ -3480,6 +3480,50 @@ impl AVPlayerItemSegment {
     }
 }
 
+
+/// `AVPlayerItemTrack`: asset track handle, current video frame rate handle, video field mode handle held real as set. No track is played and no frame rate is measured.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemTrack {
+    asset_track: u64,
+    current_video_frame_rate: u64,
+    video_field_mode: u64,
+}
+
+impl AVPlayerItemTrack {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_asset_track(&mut self, value: u64) { self.asset_track = value; }
+    pub fn asset_track(&self) -> u64 { self.asset_track }
+    pub fn set_current_video_frame_rate(&mut self, value: u64) { self.current_video_frame_rate = value; }
+    pub fn current_video_frame_rate(&self) -> u64 { self.current_video_frame_rate }
+    pub fn set_video_field_mode(&mut self, value: u64) { self.video_field_mode = value; }
+    pub fn video_field_mode(&self) -> u64 { self.video_field_mode }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemTrack: assetTrack={} currentVideoFrameRate={} videoFieldMode={}>", self.asset_track, self.current_video_frame_rate, self.video_field_mode)
+    }
+}
+
+
+/// `AVPlayerMediaSelectionCriteria`: preferred languages handle, preferred media characteristics handle, principal media characteristics handle held real as set. No media selection is made and no option is chosen.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerMediaSelectionCriteria {
+    preferred_languages: u64,
+    preferred_media_characteristics: u64,
+    principal_media_characteristics: u64,
+}
+
+impl AVPlayerMediaSelectionCriteria {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_preferred_languages(&mut self, value: u64) { self.preferred_languages = value; }
+    pub fn preferred_languages(&self) -> u64 { self.preferred_languages }
+    pub fn set_preferred_media_characteristics(&mut self, value: u64) { self.preferred_media_characteristics = value; }
+    pub fn preferred_media_characteristics(&self) -> u64 { self.preferred_media_characteristics }
+    pub fn set_principal_media_characteristics(&mut self, value: u64) { self.principal_media_characteristics = value; }
+    pub fn principal_media_characteristics(&self) -> u64 { self.principal_media_characteristics }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerMediaSelectionCriteria: preferredLanguages={} preferredMediaCharacteristics={} principalMediaCharacteristics={}>", self.preferred_languages, self.preferred_media_characteristics, self.principal_media_characteristics)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -6736,5 +6780,42 @@ mod integration {
         other.set_identifier(0);
         assert_eq!(other.identifier(), 0);
         assert!(other.description().contains("AVPlayerItemSegment"));
+    }
+    #[test]
+    fn player_item_track_and_player_media_selection_criteria_hold_real_values() {
+        let mut subject = AVPlayerItemTrack::new();
+        assert_eq!(subject.asset_track(), 0);
+        assert_eq!(subject.current_video_frame_rate(), 0);
+        assert_eq!(subject.video_field_mode(), 0);
+        subject.set_asset_track(11);
+        assert_eq!(subject.asset_track(), 11);
+        subject.set_current_video_frame_rate(22);
+        assert_eq!(subject.current_video_frame_rate(), 22);
+        subject.set_video_field_mode(33);
+        assert_eq!(subject.video_field_mode(), 33);
+        subject.set_asset_track(0);
+        assert_eq!(subject.asset_track(), 0);
+        subject.set_current_video_frame_rate(0);
+        assert_eq!(subject.current_video_frame_rate(), 0);
+        subject.set_video_field_mode(0);
+        assert_eq!(subject.video_field_mode(), 0);
+        assert!(subject.description().contains("AVPlayerItemTrack"));
+        let mut other = AVPlayerMediaSelectionCriteria::new();
+        assert_eq!(other.preferred_languages(), 0);
+        assert_eq!(other.preferred_media_characteristics(), 0);
+        assert_eq!(other.principal_media_characteristics(), 0);
+        other.set_preferred_languages(11);
+        assert_eq!(other.preferred_languages(), 11);
+        other.set_preferred_media_characteristics(22);
+        assert_eq!(other.preferred_media_characteristics(), 22);
+        other.set_principal_media_characteristics(33);
+        assert_eq!(other.principal_media_characteristics(), 33);
+        other.set_preferred_languages(0);
+        assert_eq!(other.preferred_languages(), 0);
+        other.set_preferred_media_characteristics(0);
+        assert_eq!(other.preferred_media_characteristics(), 0);
+        other.set_principal_media_characteristics(0);
+        assert_eq!(other.principal_media_characteristics(), 0);
+        assert!(other.description().contains("AVPlayerMediaSelectionCriteria"));
     }
 }

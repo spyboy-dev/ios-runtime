@@ -3138,3 +3138,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVPlayerItemSegment: startTime=%p duration=%p identifier=%p>", _startTime, _duration, _identifier];
 }
 @end
+
+
+@implementation AVPlayerItemTrack
+// asset track handle, current video frame rate handle, video field mode handle held real as set. No track is played and no frame rate is measured.
+- (id)init {
+    self = [super init];
+    if (self) { _assetTrack = nil; _currentVideoFrameRate = nil; _videoFieldMode = nil; }
+    return self;
+}
+- (id)assetTrack { return _assetTrack; }
+- (void)setAssetTrack:(id)value { _assetTrack = value; }
+- (id)currentVideoFrameRate { return _currentVideoFrameRate; }
+- (void)setCurrentVideoFrameRate:(id)value { _currentVideoFrameRate = value; }
+- (id)videoFieldMode { return _videoFieldMode; }
+- (void)setVideoFieldMode:(id)value { _videoFieldMode = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemTrack: assetTrack=%p currentVideoFrameRate=%p videoFieldMode=%p>", _assetTrack, _currentVideoFrameRate, _videoFieldMode];
+}
+@end
+
+
+@implementation AVPlayerMediaSelectionCriteria
+// preferred languages handle, preferred media characteristics handle, principal media characteristics handle held real as set. No media selection is made and no option is chosen.
+- (id)init {
+    self = [super init];
+    if (self) { _preferredLanguages = nil; _preferredMediaCharacteristics = nil; _principalMediaCharacteristics = nil; }
+    return self;
+}
+- (id)preferredLanguages { return _preferredLanguages; }
+- (void)setPreferredLanguages:(id)value { _preferredLanguages = value; }
+- (id)preferredMediaCharacteristics { return _preferredMediaCharacteristics; }
+- (void)setPreferredMediaCharacteristics:(id)value { _preferredMediaCharacteristics = value; }
+- (id)principalMediaCharacteristics { return _principalMediaCharacteristics; }
+- (void)setPrincipalMediaCharacteristics:(id)value { _principalMediaCharacteristics = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerMediaSelectionCriteria: preferredLanguages=%p preferredMediaCharacteristics=%p principalMediaCharacteristics=%p>", _preferredLanguages, _preferredMediaCharacteristics, _principalMediaCharacteristics];
+}
+@end

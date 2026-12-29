@@ -2400,4 +2400,38 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+
+@interface AVPlayerItemTrack : NSObject {
+@public
+    id _assetTrack;
+    id _currentVideoFrameRate;
+    id _videoFieldMode;
+}
+- (id)init;
+- (id)assetTrack;
+- (void)setAssetTrack:(id)value;
+- (id)currentVideoFrameRate;
+- (void)setCurrentVideoFrameRate:(id)value;
+- (id)videoFieldMode;
+- (void)setVideoFieldMode:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVPlayerMediaSelectionCriteria : NSObject {
+@public
+    id _preferredLanguages;
+    id _preferredMediaCharacteristics;
+    id _principalMediaCharacteristics;
+}
+- (id)init;
+- (id)preferredLanguages;
+- (void)setPreferredLanguages:(id)value;
+- (id)preferredMediaCharacteristics;
+- (void)setPreferredMediaCharacteristics:(id)value;
+- (id)principalMediaCharacteristics;
+- (void)setPrincipalMediaCharacteristics:(id)value;
+- (NSString *)description;
+@end
+
 #endif

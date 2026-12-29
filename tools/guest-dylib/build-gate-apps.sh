@@ -1059,3 +1059,5 @@ build_one avplayeritemmediadatacollector GateAVPlayerItemMediaDataCollectorApp c
 build_one avplayeritemoutput GateAVPlayerItemOutputApp com.example.gate.avplayeritemoutput arm64 "-framework AVFoundation"
 build_one avplayeritemsamplebufferoutputconfiguration GateAVPlayerItemSampleBufferOutputConfigurationApp com.example.gate.avplayeritemsamplebufferoutputconfiguration arm64 "-framework AVFoundation"
 build_one avplayeritemsegment GateAVPlayerItemSegmentApp com.example.gate.avplayeritemsegment arm64 "-framework AVFoundation"
+build_one avplayeritemtrack GateAVPlayerItemTrackApp com.example.gate.avplayeritemtrack arm64 "-framework AVFoundation"
+build_one avplayermediaselectioncriteria GateAVPlayerMediaSelectionCriteriaApp com.example.gate.avplayermediaselectioncriteria arm64 "-framework AVFoundation"
