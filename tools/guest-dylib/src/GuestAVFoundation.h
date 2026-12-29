@@ -2051,4 +2051,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVMetadataItemValueRequest : NSObject {
+@public
+    id _metadataItem;
+    id _value;
+    id _error;
+}
+- (id)init;
+- (id)metadataItem;
+- (void)setMetadataItem:(id)value;
+- (id)value;
+- (void)setValue:(id)value;
+- (id)error;
+- (void)setError:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVMetadataObject : NSObject {
+@public
+    id _type;
+    id _duration;
+    id _time;
+}
+- (id)init;
+- (id)type;
+- (void)setType:(id)value;
+- (id)duration;
+- (void)setDuration:(id)value;
+- (id)time;
+- (void)setTime:(id)value;
+- (NSString *)description;
+@end
+
 #endif

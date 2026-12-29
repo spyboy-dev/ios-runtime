@@ -2727,3 +2727,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
 }
 @end
 
+
+@implementation AVMetadataItemValueRequest
+// metadata item handle, value handle and error handle held real as set. No metadata value request is answered and no value is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _metadataItem = nil; _value = nil; _error = nil; }
+    return self;
+}
+- (id)metadataItem { return _metadataItem; }
+- (void)setMetadataItem:(id)value { _metadataItem = value; }
+- (id)value { return _value; }
+- (void)setValue:(id)value { _value = value; }
+- (id)error { return _error; }
+- (void)setError:(id)value { _error = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMetadataItemValueRequest: metadataItem=%p value=%p error=%p>", _metadataItem, _value, _error];
+}
+@end
+
+
+@implementation AVMetadataObject
+// type handle, duration handle and time handle held real as set. No metadata object is detected and no bounds are computed.
+- (id)init {
+    self = [super init];
+    if (self) { _type = nil; _duration = nil; _time = nil; }
+    return self;
+}
+- (id)type { return _type; }
+- (void)setType:(id)value { _type = value; }
+- (id)duration { return _duration; }
+- (void)setDuration:(id)value { _duration = value; }
+- (id)time { return _time; }
+- (void)setTime:(id)value { _time = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMetadataObject: type=%p duration=%p time=%p>", _type, _duration, _time];
+}
+@end
+

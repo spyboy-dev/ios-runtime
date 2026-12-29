@@ -1037,3 +1037,5 @@ build_one avmediaselectionoption GateAVMediaSelectionOptionApp com.example.gate.
 build_one avmetadatagroup GateAVMetadataGroupApp com.example.gate.avmetadatagroup arm64 "-framework AVFoundation"
 build_one avmetadataitem GateAVMetadataItemApp com.example.gate.avmetadataitem arm64 "-framework AVFoundation"
 build_one avmetadataitemfilter GateAVMetadataItemFilterApp com.example.gate.avmetadataitemfilter arm64 "-framework AVFoundation"
+build_one avmetadataitemvaluerequest GateAVMetadataItemValueRequestApp com.example.gate.avmetadataitemvaluerequest arm64 "-framework AVFoundation"
+build_one avmetadataobject GateAVMetadataObjectApp com.example.gate.avmetadataobject arm64 "-framework AVFoundation"

@@ -3004,6 +3004,51 @@ impl AVMetadataItemFilter {
 }
 
 
+
+/// `AVMetadataItemValueRequest`: metadata item handle, value handle and error handle held real as set. No metadata value request is answered and no value is loaded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMetadataItemValueRequest {
+    metadata_item: u64,
+    value: u64,
+    error: u64,
+}
+
+impl AVMetadataItemValueRequest {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_metadata_item(&mut self, value: u64) { self.metadata_item = value; }
+    pub fn metadata_item(&self) -> u64 { self.metadata_item }
+    pub fn set_value(&mut self, value: u64) { self.value = value; }
+    pub fn value(&self) -> u64 { self.value }
+    pub fn set_error(&mut self, value: u64) { self.error = value; }
+    pub fn error(&self) -> u64 { self.error }
+    pub fn description(&self) -> String {
+        format!("<AVMetadataItemValueRequest: metadataItem={} value={} error={}>", self.metadata_item, self.value, self.error)
+    }
+}
+
+
+/// `AVMetadataObject`: type handle, duration handle and time handle held real as set. No metadata object is detected and no bounds are computed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMetadataObject {
+    type_: u64,
+    duration: u64,
+    time: u64,
+}
+
+impl AVMetadataObject {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_type_(&mut self, value: u64) { self.type_ = value; }
+    pub fn type_(&self) -> u64 { self.type_ }
+    pub fn set_duration(&mut self, value: u64) { self.duration = value; }
+    pub fn duration(&self) -> u64 { self.duration }
+    pub fn set_time(&mut self, value: u64) { self.time = value; }
+    pub fn time(&self) -> u64 { self.time }
+    pub fn description(&self) -> String {
+        format!("<AVMetadataObject: type={} duration={} time={}>", self.type_, self.duration, self.time)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -5868,5 +5913,42 @@ mod integration {
         other.set_for_sharing(false);
         assert!(!other.for_sharing());
         assert!(other.description().contains("AVMetadataItemFilter"));
+    }
+    #[test]
+    fn metadata_item_value_request_and_metadata_object_hold_real_values() {
+        let mut subject = AVMetadataItemValueRequest::new();
+        assert_eq!(subject.metadata_item(), 0);
+        assert_eq!(subject.value(), 0);
+        assert_eq!(subject.error(), 0);
+        subject.set_metadata_item(11);
+        assert_eq!(subject.metadata_item(), 11);
+        subject.set_value(22);
+        assert_eq!(subject.value(), 22);
+        subject.set_error(33);
+        assert_eq!(subject.error(), 33);
+        subject.set_metadata_item(0);
+        assert_eq!(subject.metadata_item(), 0);
+        subject.set_value(0);
+        assert_eq!(subject.value(), 0);
+        subject.set_error(0);
+        assert_eq!(subject.error(), 0);
+        assert!(subject.description().contains("AVMetadataItemValueRequest"));
+        let mut other = AVMetadataObject::new();
+        assert_eq!(other.type_(), 0);
+        assert_eq!(other.duration(), 0);
+        assert_eq!(other.time(), 0);
+        other.set_type_(11);
+        assert_eq!(other.type_(), 11);
+        other.set_duration(22);
+        assert_eq!(other.duration(), 22);
+        other.set_time(33);
+        assert_eq!(other.time(), 33);
+        other.set_type_(0);
+        assert_eq!(other.type_(), 0);
+        other.set_duration(0);
+        assert_eq!(other.duration(), 0);
+        other.set_time(0);
+        assert_eq!(other.time(), 0);
+        assert!(other.description().contains("AVMetadataObject"));
     }
 }
