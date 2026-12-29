@@ -7437,7 +7437,29 @@ pub mod libsys_fn {
     pub const TASK_GENERATE_CORPSE: u32 = 2688;
     pub const TASK_GET_DYLD_IMAGE_INFOS: u32 = 2689;
     pub const TASK_GET_EMULATION_VECTOR: u32 = 2690;
-    pub const LAST: u32 = 2690;
+    // Next in registry order past
+    // task_get_emulation_vector,
+    // re-verified registry-only and
+    // unwired (not in guest_libsystem,
+    // not in objc-runtime direct):
+    // task_get_exc_guard_behavior,
+    // task_get_exception_ports_info,
+    // task_get_special_port,
+    // task_get_state,
+    // task_identity_token_get_task_port,
+    // task_inspect.
+    // Skipped already wired between
+    // them: task_get_exception_ports,
+    // task_get_mach_voucher, task_info.
+    // Handlers follow next; nothing
+    // faked.
+    pub const TASK_GET_EXC_GUARD_BEHAVIOR: u32 = 2691;
+    pub const TASK_GET_EXCEPTION_PORTS_INFO: u32 = 2692;
+    pub const TASK_GET_SPECIAL_PORT: u32 = 2693;
+    pub const TASK_GET_STATE: u32 = 2694;
+    pub const TASK_IDENTITY_TOKEN_GET_TASK_PORT: u32 = 2695;
+    pub const TASK_INSPECT: u32 = 2696;
+    pub const LAST: u32 = 2696;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9549,6 +9571,16 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::TASK_GET_DYLD_IMAGE_INFOS,
         "_task_get_emulation_vector" =>
             f::TASK_GET_EMULATION_VECTOR,
+        "_task_get_exc_guard_behavior" =>
+            f::TASK_GET_EXC_GUARD_BEHAVIOR,
+        "_task_get_exception_ports_info" =>
+            f::TASK_GET_EXCEPTION_PORTS_INFO,
+        "_task_get_special_port" =>
+            f::TASK_GET_SPECIAL_PORT,
+        "_task_get_state" => f::TASK_GET_STATE,
+        "_task_identity_token_get_task_port" =>
+            f::TASK_IDENTITY_TOKEN_GET_TASK_PORT,
+        "_task_inspect" => f::TASK_INSPECT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
