@@ -715,3 +715,69 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAssetDownloadStorageManager: urlPolicies=%ld assetPolicies=%ld>", (long)[self urlPolicyCount], (long)[self assetPolicyCount]];
 }
 @end
+
+
+@implementation AVAssetExportSessionResumptionState
+// Values held real as set. No export is resumed.
+- (id)init {
+    self = [super init];
+    if (self) { _configurationFailureReason = nil; _resumingFromPreviousState = NO; _resumptionConfigured = NO; }
+    return self;
+}
+- (id)configurationFailureReason { return _configurationFailureReason; }
+- (void)setConfigurationFailureReason:(id)value { _configurationFailureReason = value; }
+- (BOOL)resumingFromPreviousState { return _resumingFromPreviousState; }
+- (void)setResumingFromPreviousState:(BOOL)value { _resumingFromPreviousState = value; }
+- (BOOL)resumptionConfigured { return _resumptionConfigured; }
+- (void)setResumptionConfigured:(BOOL)value { _resumptionConfigured = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetExportSessionResumptionState: configurationFailureReason=%p resuming=%d configured=%d>", _configurationFailureReason, (int)_resumingFromPreviousState, (int)_resumptionConfigured];
+}
+@end
+
+@implementation AVAssetImageGenerator
+// Values held real as set; generation requests counted, no image returned. No frame is decoded.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _asset = nil; _apertureMode = nil; _appliesPreferredTrackTransform = NO;
+        _maximumWidth = 0; _maximumHeight = 0;
+        _requestedTimeToleranceBefore = 0; _requestedTimeToleranceAfter = 0;
+        _videoComposition = nil; _customVideoCompositor = nil;
+        _dynamicRangePolicy = 0; _generationRequests = 0; _cancelCount = 0;
+    }
+    return self;
+}
+- (id)initWithAsset:(id)asset {
+    self = [self init];
+    if (self) { _asset = asset; }
+    return self;
+}
++ (id)assetImageGeneratorWithAsset:(id)asset { return [[AVAssetImageGenerator alloc] initWithAsset:asset]; }
+- (id)asset { return _asset; }
+- (id)apertureMode { return _apertureMode; }
+- (void)setApertureMode:(id)value { _apertureMode = value; }
+- (BOOL)appliesPreferredTrackTransform { return _appliesPreferredTrackTransform; }
+- (void)setAppliesPreferredTrackTransform:(BOOL)value { _appliesPreferredTrackTransform = value; }
+- (void)setMaximumSizeWidth:(double)width height:(double)height { _maximumWidth = width; _maximumHeight = height; }
+- (double)maximumWidth { return _maximumWidth; }
+- (double)maximumHeight { return _maximumHeight; }
+- (NSInteger)requestedTimeToleranceBefore { return _requestedTimeToleranceBefore; }
+- (void)setRequestedTimeToleranceBefore:(NSInteger)value { _requestedTimeToleranceBefore = value; }
+- (NSInteger)requestedTimeToleranceAfter { return _requestedTimeToleranceAfter; }
+- (void)setRequestedTimeToleranceAfter:(NSInteger)value { _requestedTimeToleranceAfter = value; }
+- (id)videoComposition { return _videoComposition; }
+- (void)setVideoComposition:(id)value { _videoComposition = value; }
+- (id)customVideoCompositor { return _customVideoCompositor; }
+- (void)setCustomVideoCompositor:(id)value { _customVideoCompositor = value; }
+- (NSInteger)dynamicRangePolicy { return _dynamicRangePolicy; }
+- (void)setDynamicRangePolicy:(NSInteger)value { _dynamicRangePolicy = value; }
+- (id)copyCGImageAtTime:(NSInteger)time { (void)time; _generationRequests++; return nil; }
+- (void)generateCGImages:(NSInteger)count { _generationRequests += count; }
+- (NSInteger)generationRequests { return _generationRequests; }
+- (void)cancelAllCGImageGeneration { _cancelCount++; }
+- (NSInteger)cancelCount { return _cancelCount; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetImageGenerator: asset=%p generationRequests=%ld>", _asset, (long)_generationRequests];
+}
+@end

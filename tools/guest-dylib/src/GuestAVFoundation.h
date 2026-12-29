@@ -310,4 +310,65 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+
+@interface AVAssetExportSessionResumptionState : NSObject {
+@public
+    id _configurationFailureReason;
+    BOOL _resumingFromPreviousState;
+    BOOL _resumptionConfigured;
+}
+- (id)init;
+- (id)configurationFailureReason;
+- (void)setConfigurationFailureReason:(id)value;
+- (BOOL)resumingFromPreviousState;
+- (void)setResumingFromPreviousState:(BOOL)value;
+- (BOOL)resumptionConfigured;
+- (void)setResumptionConfigured:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetImageGenerator : NSObject {
+@public
+    id _asset;
+    id _apertureMode;
+    BOOL _appliesPreferredTrackTransform;
+    double _maximumWidth;
+    double _maximumHeight;
+    NSInteger _requestedTimeToleranceBefore;
+    NSInteger _requestedTimeToleranceAfter;
+    id _videoComposition;
+    id _customVideoCompositor;
+    NSInteger _dynamicRangePolicy;
+    NSInteger _generationRequests;
+    NSInteger _cancelCount;
+}
+- (id)init;
+- (id)initWithAsset:(id)asset;
++ (id)assetImageGeneratorWithAsset:(id)asset;
+- (id)asset;
+- (id)apertureMode;
+- (void)setApertureMode:(id)value;
+- (BOOL)appliesPreferredTrackTransform;
+- (void)setAppliesPreferredTrackTransform:(BOOL)value;
+- (void)setMaximumSizeWidth:(double)width height:(double)height;
+- (double)maximumWidth;
+- (double)maximumHeight;
+- (NSInteger)requestedTimeToleranceBefore;
+- (void)setRequestedTimeToleranceBefore:(NSInteger)value;
+- (NSInteger)requestedTimeToleranceAfter;
+- (void)setRequestedTimeToleranceAfter:(NSInteger)value;
+- (id)videoComposition;
+- (void)setVideoComposition:(id)value;
+- (id)customVideoCompositor;
+- (void)setCustomVideoCompositor:(id)value;
+- (NSInteger)dynamicRangePolicy;
+- (void)setDynamicRangePolicy:(NSInteger)value;
+- (id)copyCGImageAtTime:(NSInteger)time;
+- (void)generateCGImages:(NSInteger)count;
+- (NSInteger)generationRequests;
+- (void)cancelAllCGImageGeneration;
+- (NSInteger)cancelCount;
+- (NSString *)description;
+@end
+
 #endif

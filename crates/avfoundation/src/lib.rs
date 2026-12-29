@@ -745,6 +745,76 @@ impl AVAssetDownloadStorageManager {
     }
 }
 
+
+/// `AVAssetExportSessionResumptionState`: configuration failure reason handle and resuming/configured flags held real as set. No export is resumed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetExportSessionResumptionState {
+    configuration_failure_reason: u64,
+    resuming_from_previous_state: bool,
+    resumption_configured: bool,
+}
+
+impl AVAssetExportSessionResumptionState {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_configuration_failure_reason(&mut self, value: u64) { self.configuration_failure_reason = value; }
+    pub fn configuration_failure_reason(&self) -> u64 { self.configuration_failure_reason }
+    pub fn set_resuming_from_previous_state(&mut self, value: bool) { self.resuming_from_previous_state = value; }
+    pub fn resuming_from_previous_state(&self) -> bool { self.resuming_from_previous_state }
+    pub fn set_resumption_configured(&mut self, value: bool) { self.resumption_configured = value; }
+    pub fn resumption_configured(&self) -> bool { self.resumption_configured }
+    pub fn description(&self) -> String {
+        format!("<AVAssetExportSessionResumptionState: configurationFailureReason={} resumingFromPreviousState={} resumptionConfigured={}>", self.configuration_failure_reason, self.resuming_from_previous_state, self.resumption_configured)
+    }
+}
+
+/// `AVAssetImageGenerator`: asset, aperture mode, video composition and custom compositor handles, preferred-transform flag, maximum size and time tolerances held real as set; generation requests are counted and return no image. No frame is decoded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetImageGenerator {
+    asset: u64,
+    aperture_mode: u64,
+    applies_preferred_track_transform: bool,
+    maximum_width: f64,
+    maximum_height: f64,
+    requested_time_tolerance_before: i64,
+    requested_time_tolerance_after: i64,
+    video_composition: u64,
+    custom_video_compositor: u64,
+    dynamic_range_policy: i64,
+    generation_requests: u64,
+    cancel_count: u64,
+}
+
+impl AVAssetImageGenerator {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_with_asset(asset: u64) -> Self { Self { asset, ..Self::default() } }
+    pub fn asset_image_generator_with_asset(asset: u64) -> Self { Self::new_with_asset(asset) }
+    pub fn asset(&self) -> u64 { self.asset }
+    pub fn set_aperture_mode(&mut self, value: u64) { self.aperture_mode = value; }
+    pub fn aperture_mode(&self) -> u64 { self.aperture_mode }
+    pub fn set_applies_preferred_track_transform(&mut self, value: bool) { self.applies_preferred_track_transform = value; }
+    pub fn applies_preferred_track_transform(&self) -> bool { self.applies_preferred_track_transform }
+    pub fn set_maximum_size(&mut self, width: f64, height: f64) { self.maximum_width = width; self.maximum_height = height; }
+    pub fn maximum_size(&self) -> (f64, f64) { (self.maximum_width, self.maximum_height) }
+    pub fn set_requested_time_tolerance_before(&mut self, value: i64) { self.requested_time_tolerance_before = value; }
+    pub fn requested_time_tolerance_before(&self) -> i64 { self.requested_time_tolerance_before }
+    pub fn set_requested_time_tolerance_after(&mut self, value: i64) { self.requested_time_tolerance_after = value; }
+    pub fn requested_time_tolerance_after(&self) -> i64 { self.requested_time_tolerance_after }
+    pub fn set_video_composition(&mut self, value: u64) { self.video_composition = value; }
+    pub fn video_composition(&self) -> u64 { self.video_composition }
+    pub fn set_custom_video_compositor(&mut self, value: u64) { self.custom_video_compositor = value; }
+    pub fn custom_video_compositor(&self) -> u64 { self.custom_video_compositor }
+    pub fn set_dynamic_range_policy(&mut self, value: i64) { self.dynamic_range_policy = value; }
+    pub fn dynamic_range_policy(&self) -> i64 { self.dynamic_range_policy }
+    pub fn copy_cg_image_at_time(&mut self, _time: i64) -> u64 { self.generation_requests += 1; 0 }
+    pub fn generate_cg_images(&mut self, count: u64) { self.generation_requests += count; }
+    pub fn generation_requests(&self) -> u64 { self.generation_requests }
+    pub fn cancel_all_cg_image_generation(&mut self) { self.cancel_count += 1; }
+    pub fn cancel_count(&self) -> u64 { self.cancel_count }
+    pub fn description(&self) -> String {
+        format!("<AVAssetImageGenerator: asset={} maximumSize={}x{} generationRequests={}>", self.asset, self.maximum_width, self.maximum_height, self.generation_requests)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -1581,5 +1651,60 @@ mod integration {
         let shared = AVAssetDownloadStorageManager::shared_download_storage_manager();
         assert_eq!(shared.url_policy_count(), 0);
         assert!(manager.description().contains("AVAssetDownloadStorageManager"));
+    }
+
+
+    #[test]
+    fn asset_export_session_resumption_state_and_asset_image_generator_hold_real_values() {
+        let mut subject = AVAssetExportSessionResumptionState::new();
+        assert_eq!(subject.configuration_failure_reason(), 0);
+        assert!(!subject.resuming_from_previous_state());
+        assert!(!subject.resumption_configured());
+        subject.set_configuration_failure_reason(11);
+        assert_eq!(subject.configuration_failure_reason(), 11);
+        subject.set_resuming_from_previous_state(true);
+        assert!(subject.resuming_from_previous_state());
+        subject.set_resumption_configured(true);
+        assert!(subject.resumption_configured());
+        subject.set_configuration_failure_reason(0);
+        subject.set_resuming_from_previous_state(false);
+        subject.set_resumption_configured(false);
+        assert_eq!(subject.configuration_failure_reason(), 0);
+        assert!(!subject.resuming_from_previous_state());
+        assert!(!subject.resumption_configured());
+        assert!(subject.description().contains("AVAssetExportSessionResumptionState"));
+        let mut generator = AVAssetImageGenerator::new_with_asset(21);
+        assert_eq!(generator.asset(), 21);
+        assert_eq!(generator.aperture_mode(), 0);
+        assert!(!generator.applies_preferred_track_transform());
+        assert_eq!(generator.maximum_size(), (0.0, 0.0));
+        generator.set_aperture_mode(31);
+        assert_eq!(generator.aperture_mode(), 31);
+        generator.set_applies_preferred_track_transform(true);
+        assert!(generator.applies_preferred_track_transform());
+        generator.set_maximum_size(320.0, 180.0);
+        assert_eq!(generator.maximum_size(), (320.0, 180.0));
+        generator.set_requested_time_tolerance_before(1);
+        generator.set_requested_time_tolerance_after(2);
+        assert_eq!(generator.requested_time_tolerance_before(), 1);
+        assert_eq!(generator.requested_time_tolerance_after(), 2);
+        generator.set_video_composition(41);
+        generator.set_custom_video_compositor(51);
+        generator.set_dynamic_range_policy(3);
+        assert_eq!(generator.video_composition(), 41);
+        assert_eq!(generator.custom_video_compositor(), 51);
+        assert_eq!(generator.dynamic_range_policy(), 3);
+        assert_eq!(generator.copy_cg_image_at_time(0), 0);
+        generator.generate_cg_images(2);
+        assert_eq!(generator.generation_requests(), 3);
+        generator.cancel_all_cg_image_generation();
+        assert_eq!(generator.cancel_count(), 1);
+        let made = AVAssetImageGenerator::asset_image_generator_with_asset(61);
+        assert_eq!(made.asset(), 61);
+        generator.set_aperture_mode(0);
+        generator.set_maximum_size(0.0, 0.0);
+        assert_eq!(generator.aperture_mode(), 0);
+        assert_eq!(generator.maximum_size(), (0.0, 0.0));
+        assert!(generator.description().contains("AVAssetImageGenerator"));
     }
 }
