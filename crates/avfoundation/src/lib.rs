@@ -2632,6 +2632,46 @@ impl AVCustomMediaSelectionScheme {
 }
 
 
+/// `AVDelegatingPlaybackCoordinatorPlaybackControlCommand`: expected current item identifier handle and originator handle held real as set. No delegating playback control command is issued.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVDelegatingPlaybackCoordinatorPlaybackControlCommand {
+    expected_current_item_identifier: u64,
+    originator: u64,
+}
+
+impl AVDelegatingPlaybackCoordinatorPlaybackControlCommand {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_expected_current_item_identifier(&mut self, value: u64) { self.expected_current_item_identifier = value; }
+    pub fn expected_current_item_identifier(&self) -> u64 { self.expected_current_item_identifier }
+    pub fn set_originator(&mut self, value: u64) { self.originator = value; }
+    pub fn originator(&self) -> u64 { self.originator }
+    pub fn description(&self) -> String {
+        format!("<AVDelegatingPlaybackCoordinatorPlaybackControlCommand: expectedCurrentItemIdentifier={} originator={}>", self.expected_current_item_identifier, self.originator)
+    }
+}
+
+
+/// `AVDepthData`: available depth data types handle, depth data filtered flag and camera calibration data handle held real as set. No depth data is captured.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVDepthData {
+    available_depth_data_types: u64,
+    depth_data_filtered: bool,
+    camera_calibration_data: u64,
+}
+
+impl AVDepthData {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_available_depth_data_types(&mut self, value: u64) { self.available_depth_data_types = value; }
+    pub fn available_depth_data_types(&self) -> u64 { self.available_depth_data_types }
+    pub fn set_depth_data_filtered(&mut self, value: bool) { self.depth_data_filtered = value; }
+    pub fn is_depth_data_filtered(&self) -> bool { self.depth_data_filtered }
+    pub fn set_camera_calibration_data(&mut self, value: u64) { self.camera_calibration_data = value; }
+    pub fn camera_calibration_data(&self) -> u64 { self.camera_calibration_data }
+    pub fn description(&self) -> String {
+        format!("<AVDepthData: availableDepthDataTypes={} depthDataFiltered={} cameraCalibrationData={}>", self.available_depth_data_types, self.depth_data_filtered, self.camera_calibration_data)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -5198,5 +5238,37 @@ mod integration {
         other.set_selectors(0);
         assert_eq!(other.selectors(), 0);
         assert!(other.description().contains("AVCustomMediaSelectionScheme"));
+    }
+    #[test]
+    fn delegating_playback_coordinator_playback_control_command_and_depth_data_hold_real_values() {
+        let mut subject = AVDelegatingPlaybackCoordinatorPlaybackControlCommand::new();
+        assert_eq!(subject.expected_current_item_identifier(), 0);
+        assert_eq!(subject.originator(), 0);
+        subject.set_expected_current_item_identifier(11);
+        assert_eq!(subject.expected_current_item_identifier(), 11);
+        subject.set_originator(21);
+        assert_eq!(subject.originator(), 21);
+        subject.set_expected_current_item_identifier(0);
+        assert_eq!(subject.expected_current_item_identifier(), 0);
+        subject.set_originator(0);
+        assert_eq!(subject.originator(), 0);
+        assert!(subject.description().contains("AVDelegatingPlaybackCoordinatorPlaybackControlCommand"));
+        let mut other = AVDepthData::new();
+        assert_eq!(other.available_depth_data_types(), 0);
+        assert!(!other.is_depth_data_filtered());
+        assert_eq!(other.camera_calibration_data(), 0);
+        other.set_available_depth_data_types(31);
+        assert_eq!(other.available_depth_data_types(), 31);
+        other.set_depth_data_filtered(true);
+        assert!(other.is_depth_data_filtered());
+        other.set_camera_calibration_data(41);
+        assert_eq!(other.camera_calibration_data(), 41);
+        other.set_available_depth_data_types(0);
+        assert_eq!(other.available_depth_data_types(), 0);
+        other.set_depth_data_filtered(false);
+        assert!(!other.is_depth_data_filtered());
+        other.set_camera_calibration_data(0);
+        assert_eq!(other.camera_calibration_data(), 0);
+        assert!(other.description().contains("AVDepthData"));
     }
 }

@@ -1782,4 +1782,33 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVDelegatingPlaybackCoordinatorPlaybackControlCommand : NSObject {
+@public
+    id _expectedCurrentItemIdentifier;
+    id _originator;
+}
+- (id)init;
+- (id)expectedCurrentItemIdentifier;
+- (void)setExpectedCurrentItemIdentifier:(id)value;
+- (id)originator;
+- (void)setOriginator:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVDepthData : NSObject {
+@public
+    id _availableDepthDataTypes;
+    BOOL _depthDataFiltered;
+    id _cameraCalibrationData;
+}
+- (id)init;
+- (id)availableDepthDataTypes;
+- (void)setAvailableDepthDataTypes:(id)value;
+- (BOOL)isDepthDataFiltered;
+- (void)setDepthDataFiltered:(BOOL)value;
+- (id)cameraCalibrationData;
+- (void)setCameraCalibrationData:(id)value;
+- (NSString *)description;
+@end
+
 #endif

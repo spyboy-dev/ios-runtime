@@ -2398,3 +2398,39 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVCustomMediaSelectionScheme: availableLanguages=%p shouldOfferLanguageSelection=%d selectors=%p>", _availableLanguages, (int)_shouldOfferLanguageSelection, _selectors];
 }
 @end
+
+
+@implementation AVDelegatingPlaybackCoordinatorPlaybackControlCommand
+// expected current item identifier handle and originator handle held real as set. No delegating playback control command is issued.
+- (id)init {
+    self = [super init];
+    if (self) { _expectedCurrentItemIdentifier = nil; _originator = nil; }
+    return self;
+}
+- (id)expectedCurrentItemIdentifier { return _expectedCurrentItemIdentifier; }
+- (void)setExpectedCurrentItemIdentifier:(id)value { _expectedCurrentItemIdentifier = value; }
+- (id)originator { return _originator; }
+- (void)setOriginator:(id)value { _originator = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVDelegatingPlaybackCoordinatorPlaybackControlCommand: expectedCurrentItemIdentifier=%p originator=%p>", _expectedCurrentItemIdentifier, _originator];
+}
+@end
+
+
+@implementation AVDepthData
+// available depth data types handle, depth data filtered flag and camera calibration data handle held real as set. No depth data is captured.
+- (id)init {
+    self = [super init];
+    if (self) { _availableDepthDataTypes = nil; _depthDataFiltered = NO; _cameraCalibrationData = nil; }
+    return self;
+}
+- (id)availableDepthDataTypes { return _availableDepthDataTypes; }
+- (void)setAvailableDepthDataTypes:(id)value { _availableDepthDataTypes = value; }
+- (BOOL)isDepthDataFiltered { return _depthDataFiltered; }
+- (void)setDepthDataFiltered:(BOOL)value { _depthDataFiltered = value; }
+- (id)cameraCalibrationData { return _cameraCalibrationData; }
+- (void)setCameraCalibrationData:(id)value { _cameraCalibrationData = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVDepthData: availableDepthDataTypes=%p depthDataFiltered=%d cameraCalibrationData=%p>", _availableDepthDataTypes, (int)_depthDataFiltered, _cameraCalibrationData];
+}
+@end
