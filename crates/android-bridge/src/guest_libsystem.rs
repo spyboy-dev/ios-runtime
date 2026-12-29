@@ -7568,7 +7568,31 @@ pub mod libsys_fn {
     pub const TASK_ZONE_INFO: u32 = 2724;
     pub const TGAMMAL: u32 = 2725;
     pub const THREAD_CONVERT_THREAD_STATE: u32 = 2726;
-    pub const LAST: u32 = 2726;
+    // Next in registry order past
+    // thread_convert_thread_state,
+    // re-verified registry-only and
+    // unwired (not in guest_libsystem,
+    // not in objc-runtime direct):
+    // thread_get_exception_ports_
+    // info, thread_get_register_
+    // pointer_values, thread_get_
+    // special_port, thread_policy_
+    // get, thread_policy_set,
+    // thread_sample. Skipped already
+    // wired between them: thread_
+    // create..thread_get_exception_
+    // ports, thread_get_mach_voucher,
+    // thread_get_state, thread_info,
+    // thread_policy, thread_resume.
+    // Handlers follow next; nothing
+    // faked.
+    pub const THREAD_GET_EXCEPTION_PORTS_INFO: u32 = 2727;
+    pub const THREAD_GET_REGISTER_POINTER_VALUES: u32 = 2728;
+    pub const THREAD_GET_SPECIAL_PORT: u32 = 2729;
+    pub const THREAD_POLICY_GET: u32 = 2730;
+    pub const THREAD_POLICY_SET: u32 = 2731;
+    pub const THREAD_SAMPLE: u32 = 2732;
+    pub const LAST: u32 = 2732;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9740,6 +9764,15 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_tgammal" => f::TGAMMAL,
         "_thread_convert_thread_state" =>
             f::THREAD_CONVERT_THREAD_STATE,
+        "_thread_get_exception_ports_info" =>
+            f::THREAD_GET_EXCEPTION_PORTS_INFO,
+        "_thread_get_register_pointer_values" =>
+            f::THREAD_GET_REGISTER_POINTER_VALUES,
+        "_thread_get_special_port" =>
+            f::THREAD_GET_SPECIAL_PORT,
+        "_thread_policy_get" => f::THREAD_POLICY_GET,
+        "_thread_policy_set" => f::THREAD_POLICY_SET,
+        "_thread_sample" => f::THREAD_SAMPLE,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
