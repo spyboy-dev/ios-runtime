@@ -6963,7 +6963,29 @@ pub mod libsys_fn {
     pub const READDIR_R: u32 = 2568;
     pub const READPASSPHRASE: u32 = 2569;
     pub const REBOOT: u32 = 2570;
-    pub const LAST: u32 = 2570;
+    // Next in registry order past
+    // reboot, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // register_printf_domain_function,
+    // register_printf_domain_render_std,
+    // regncomp,
+    // regnexec,
+    // regwcomp,
+    // regwexec.
+    // Skipped already wired between
+    // them: recv, recvfrom, recvmsg,
+    // regerror, regexec, regfree.
+    // Handlers follow next; nothing
+    // faked.
+    pub const REGISTER_PRINTF_DOMAIN_FUNCTION: u32 = 2571;
+    pub const REGISTER_PRINTF_DOMAIN_RENDER_STD: u32 = 2572;
+    pub const REGNCOMP: u32 = 2573;
+    pub const REGNEXEC: u32 = 2574;
+    pub const REGWCOMP: u32 = 2575;
+    pub const REGWEXEC: u32 = 2576;
+    pub const LAST: u32 = 2576;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8948,6 +8970,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_readdir_r" => f::READDIR_R,
         "_readpassphrase" => f::READPASSPHRASE,
         "_reboot" => f::REBOOT,
+        "_register_printf_domain_function" => f::REGISTER_PRINTF_DOMAIN_FUNCTION,
+        "_register_printf_domain_render_std" => f::REGISTER_PRINTF_DOMAIN_RENDER_STD,
+        "_regncomp" => f::REGNCOMP,
+        "_regnexec" => f::REGNEXEC,
+        "_regwcomp" => f::REGWCOMP,
+        "_regwexec" => f::REGWEXEC,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
