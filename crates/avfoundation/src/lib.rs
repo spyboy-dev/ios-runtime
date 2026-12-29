@@ -3832,6 +3832,50 @@ impl AVSpatialVideoConfiguration {
     }
 }
 
+
+/// `AVTextStyleRule`: text markup attributes handle, text selector handle, property list handle held real as set. No text style is ruled and no markup is applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVTextStyleRule {
+    text_markup_attributes: u64,
+    text_selector: u64,
+    property_list: u64,
+}
+
+impl AVTextStyleRule {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_text_markup_attributes(&mut self, value: u64) { self.text_markup_attributes = value; }
+    pub fn text_markup_attributes(&self) -> u64 { self.text_markup_attributes }
+    pub fn set_text_selector(&mut self, value: u64) { self.text_selector = value; }
+    pub fn text_selector(&self) -> u64 { self.text_selector }
+    pub fn set_property_list(&mut self, value: u64) { self.property_list = value; }
+    pub fn property_list(&self) -> u64 { self.property_list }
+    pub fn description(&self) -> String {
+        format!("<AVTextStyleRule: textMarkupAttributes={} textSelector={} propertyList={}>", self.text_markup_attributes, self.text_selector, self.property_list)
+    }
+}
+
+
+/// `AVVideoComposition`: instructions handle, animation tool handle, color primaries handle held real as set. No video is composed and no frame is rendered.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVVideoComposition {
+    instructions: u64,
+    animation_tool: u64,
+    color_primaries: u64,
+}
+
+impl AVVideoComposition {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_instructions(&mut self, value: u64) { self.instructions = value; }
+    pub fn instructions(&self) -> u64 { self.instructions }
+    pub fn set_animation_tool(&mut self, value: u64) { self.animation_tool = value; }
+    pub fn animation_tool(&self) -> u64 { self.animation_tool }
+    pub fn set_color_primaries(&mut self, value: u64) { self.color_primaries = value; }
+    pub fn color_primaries(&self) -> u64 { self.color_primaries }
+    pub fn description(&self) -> String {
+        format!("<AVVideoComposition: instructions={} animationTool={} colorPrimaries={}>", self.instructions, self.animation_tool, self.color_primaries)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -7384,5 +7428,42 @@ mod integration {
         other.set_disparity_adjustment(0);
         assert_eq!(other.disparity_adjustment(), 0);
         assert!(other.description().contains("AVSpatialVideoConfiguration"));
+    }
+    #[test]
+    fn text_style_rule_and_video_composition_hold_real_values() {
+        let mut subject = AVTextStyleRule::new();
+        assert_eq!(subject.text_markup_attributes(), 0);
+        assert_eq!(subject.text_selector(), 0);
+        assert_eq!(subject.property_list(), 0);
+        subject.set_text_markup_attributes(11);
+        assert_eq!(subject.text_markup_attributes(), 11);
+        subject.set_text_selector(22);
+        assert_eq!(subject.text_selector(), 22);
+        subject.set_property_list(33);
+        assert_eq!(subject.property_list(), 33);
+        subject.set_text_markup_attributes(0);
+        assert_eq!(subject.text_markup_attributes(), 0);
+        subject.set_text_selector(0);
+        assert_eq!(subject.text_selector(), 0);
+        subject.set_property_list(0);
+        assert_eq!(subject.property_list(), 0);
+        assert!(subject.description().contains("AVTextStyleRule"));
+        let mut other = AVVideoComposition::new();
+        assert_eq!(other.instructions(), 0);
+        assert_eq!(other.animation_tool(), 0);
+        assert_eq!(other.color_primaries(), 0);
+        other.set_instructions(11);
+        assert_eq!(other.instructions(), 11);
+        other.set_animation_tool(22);
+        assert_eq!(other.animation_tool(), 22);
+        other.set_color_primaries(33);
+        assert_eq!(other.color_primaries(), 33);
+        other.set_instructions(0);
+        assert_eq!(other.instructions(), 0);
+        other.set_animation_tool(0);
+        assert_eq!(other.animation_tool(), 0);
+        other.set_color_primaries(0);
+        assert_eq!(other.color_primaries(), 0);
+        assert!(other.description().contains("AVVideoComposition"));
     }
 }

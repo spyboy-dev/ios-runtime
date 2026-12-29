@@ -3442,3 +3442,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVSpatialVideoConfiguration: cameraCalibrationDataLensCollection=%p cameraSystemBaseline=%p disparityAdjustment=%p>", _cameraCalibrationDataLensCollection, _cameraSystemBaseline, _disparityAdjustment];
 }
 @end
+
+
+@implementation AVTextStyleRule
+// text markup attributes handle, text selector handle, property list handle held real as set. No text style is ruled and no markup is applied.
+- (id)init {
+    self = [super init];
+    if (self) { _textMarkupAttributes = nil; _textSelector = nil; _propertyList = nil; }
+    return self;
+}
+- (id)textMarkupAttributes { return _textMarkupAttributes; }
+- (void)setTextMarkupAttributes:(id)value { _textMarkupAttributes = value; }
+- (id)textSelector { return _textSelector; }
+- (void)setTextSelector:(id)value { _textSelector = value; }
+- (id)propertyList { return _propertyList; }
+- (void)setPropertyList:(id)value { _propertyList = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVTextStyleRule: textMarkupAttributes=%p textSelector=%p propertyList=%p>", _textMarkupAttributes, _textSelector, _propertyList];
+}
+@end
+
+
+@implementation AVVideoComposition
+// instructions handle, animation tool handle, color primaries handle held real as set. No video is composed and no frame is rendered.
+- (id)init {
+    self = [super init];
+    if (self) { _instructions = nil; _animationTool = nil; _colorPrimaries = nil; }
+    return self;
+}
+- (id)instructions { return _instructions; }
+- (void)setInstructions:(id)value { _instructions = value; }
+- (id)animationTool { return _animationTool; }
+- (void)setAnimationTool:(id)value { _animationTool = value; }
+- (id)colorPrimaries { return _colorPrimaries; }
+- (void)setColorPrimaries:(id)value { _colorPrimaries = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVVideoComposition: instructions=%p animationTool=%p colorPrimaries=%p>", _instructions, _animationTool, _colorPrimaries];
+}
+@end

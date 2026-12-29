@@ -2673,4 +2673,38 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 @end
 
 
+@interface AVTextStyleRule : NSObject {
+@public
+    id _textMarkupAttributes;
+    id _textSelector;
+    id _propertyList;
+}
+- (id)init;
+- (id)textMarkupAttributes;
+- (void)setTextMarkupAttributes:(id)value;
+- (id)textSelector;
+- (void)setTextSelector:(id)value;
+- (id)propertyList;
+- (void)setPropertyList:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVVideoComposition : NSObject {
+@public
+    id _instructions;
+    id _animationTool;
+    id _colorPrimaries;
+}
+- (id)init;
+- (id)instructions;
+- (void)setInstructions:(id)value;
+- (id)animationTool;
+- (void)setAnimationTool:(id)value;
+- (id)colorPrimaries;
+- (void)setColorPrimaries:(id)value;
+- (NSString *)description;
+@end
+
+
 #endif
