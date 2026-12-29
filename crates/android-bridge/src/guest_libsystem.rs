@@ -7388,7 +7388,34 @@ pub mod libsys_fn {
     pub const SXPRINTF: u32 = 2676;
     pub const SXPRINTF_EXEC: u32 = 2677;
     pub const SYNC_VOLUME_NP: u32 = 2678;
-    pub const LAST: u32 = 2678;
+    // Next in registry order past
+    // sync_volume_np, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // syscall,
+    // sysctlnametomib,
+    // t_cp,
+    // tanhl,
+    // tanl,
+    // task_create_identity_token.
+    // Skipped already wired between
+    // them: sysconf, sysctl,
+    // sysctlbyname,
+    // sysdir_start_search_path_enumeration,
+    // sysdir_get_next_search_path_enumeration,
+    // syslog, tan, tanf, tanh, tanhf,
+    // task_assign, task_assign_default,
+    // task_create.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SYSCALL: u32 = 2679;
+    pub const SYSCTLNAMETOMIB: u32 = 2680;
+    pub const T_CP: u32 = 2681;
+    pub const TANHL: u32 = 2682;
+    pub const TANL: u32 = 2683;
+    pub const TASK_CREATE_IDENTITY_TOKEN: u32 = 2684;
+    pub const LAST: u32 = 2684;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9481,6 +9508,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_sxprintf" => f::SXPRINTF,
         "_sxprintf_exec" => f::SXPRINTF_EXEC,
         "_sync_volume_np" => f::SYNC_VOLUME_NP,
+        "_syscall" => f::SYSCALL,
+        "_sysctlnametomib" => f::SYSCTLNAMETOMIB,
+        "_t_cp" => f::T_CP,
+        "_tanhl" => f::TANHL,
+        "_tanl" => f::TANL,
+        "_task_create_identity_token" =>
+            f::TASK_CREATE_IDENTITY_TOKEN,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
