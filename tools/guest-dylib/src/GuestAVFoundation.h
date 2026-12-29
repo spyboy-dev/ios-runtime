@@ -779,4 +779,28 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVAssetWriterInputMetadataAdaptor : NSObject {
+@public
+    id _assetWriterInput;
+    NSInteger _appendedMetadataGroupCount;
+}
+- (id)init;
+- (id)initWithAssetWriterInput:(id)assetWriterInput;
++ (id)assetWriterInputMetadataAdaptorWithAssetWriterInput:(id)assetWriterInput;
+- (id)assetWriterInput;
+- (NSInteger)appendedMetadataGroupCount;
+- (void)setAppendedMetadataGroupCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetWriterInputPassDescription : NSObject {
+@public
+    id _sourceTimeRanges;
+}
+- (id)init;
+- (id)sourceTimeRanges;
+- (void)setSourceTimeRanges:(id)value;
+- (NSString *)description;
+@end
+
 #endif

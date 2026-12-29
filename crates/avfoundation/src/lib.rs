@@ -1333,6 +1333,40 @@ impl AVAssetWriterInputCaptionAdaptor {
     }
 }
 
+/// `AVAssetWriterInputMetadataAdaptor`: asset writer input handle and appended timed metadata group count held real as set. No metadata is written.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetWriterInputMetadataAdaptor {
+    asset_writer_input: u64,
+    appended_metadata_group_count: i64,
+}
+
+impl AVAssetWriterInputMetadataAdaptor {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_with_asset_writer_input(asset_writer_input: u64) -> Self { Self { asset_writer_input, ..Self::default() } }
+    pub fn asset_writer_input_metadata_adaptor_with_asset_writer_input(asset_writer_input: u64) -> Self { Self::new_with_asset_writer_input(asset_writer_input) }
+    pub fn asset_writer_input(&self) -> u64 { self.asset_writer_input }
+    pub fn set_appended_metadata_group_count(&mut self, value: i64) { self.appended_metadata_group_count = value; }
+    pub fn appended_metadata_group_count(&self) -> i64 { self.appended_metadata_group_count }
+    pub fn description(&self) -> String {
+        format!("<AVAssetWriterInputMetadataAdaptor: assetWriterInput={} appendedMetadataGroupCount={}>", self.asset_writer_input, self.appended_metadata_group_count)
+    }
+}
+
+/// `AVAssetWriterInputPassDescription`: source time ranges handle held real as set. No pass is run.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetWriterInputPassDescription {
+    source_time_ranges: u64,
+}
+
+impl AVAssetWriterInputPassDescription {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_source_time_ranges(&mut self, value: u64) { self.source_time_ranges = value; }
+    pub fn source_time_ranges(&self) -> u64 { self.source_time_ranges }
+    pub fn description(&self) -> String {
+        format!("<AVAssetWriterInputPassDescription: sourceTimeRanges={}>", self.source_time_ranges)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -2713,5 +2747,26 @@ mod integration {
         other.set_appended_caption_count(0);
         assert_eq!(other.appended_caption_count(), 0);
         assert!(other.description().contains("AVAssetWriterInputCaptionAdaptor"));
+    }
+
+    #[test]
+    fn asset_writer_input_metadata_adaptor_and_asset_writer_input_pass_description_hold_real_values() {
+        let mut subject = AVAssetWriterInputMetadataAdaptor::new_with_asset_writer_input(11);
+        assert_eq!(subject.asset_writer_input(), 11);
+        assert_eq!(subject.appended_metadata_group_count(), 0);
+        subject.set_appended_metadata_group_count(3);
+        assert_eq!(subject.appended_metadata_group_count(), 3);
+        let made0 = AVAssetWriterInputMetadataAdaptor::asset_writer_input_metadata_adaptor_with_asset_writer_input(61);
+        assert_eq!(made0.asset_writer_input(), 61);
+        subject.set_appended_metadata_group_count(0);
+        assert_eq!(subject.appended_metadata_group_count(), 0);
+        assert!(subject.description().contains("AVAssetWriterInputMetadataAdaptor"));
+        let mut other = AVAssetWriterInputPassDescription::new();
+        assert_eq!(other.source_time_ranges(), 0);
+        other.set_source_time_ranges(11);
+        assert_eq!(other.source_time_ranges(), 11);
+        other.set_source_time_ranges(0);
+        assert_eq!(other.source_time_ranges(), 0);
+        assert!(other.description().contains("AVAssetWriterInputPassDescription"));
     }
 }

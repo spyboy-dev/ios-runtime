@@ -1576,6 +1576,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVAssetVariantVideoAttributes" => "NSObject",
         "AVAssetWriterInput" => "NSObject",
         "AVAssetWriterInputCaptionAdaptor" => "NSObject",
+        "AVAssetWriterInputMetadataAdaptor" => "NSObject",
+        "AVAssetWriterInputPassDescription" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

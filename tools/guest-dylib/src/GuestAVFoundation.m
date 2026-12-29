@@ -1240,3 +1240,38 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAssetWriterInputCaptionAdaptor: assetWriterInput=%p appendedCaptionCount=%ld>", _assetWriterInput, (long)_appendedCaptionCount];
 }
 @end
+
+@implementation AVAssetWriterInputMetadataAdaptor
+// asset writer input handle and appended timed metadata group count held real as set. No metadata is written.
+- (id)init {
+    self = [super init];
+    if (self) { _assetWriterInput = nil; _appendedMetadataGroupCount = 0; }
+    return self;
+}
+- (id)initWithAssetWriterInput:(id)assetWriterInput {
+    self = [self init];
+    if (self) { _assetWriterInput = assetWriterInput; }
+    return self;
+}
++ (id)assetWriterInputMetadataAdaptorWithAssetWriterInput:(id)assetWriterInput { return [[AVAssetWriterInputMetadataAdaptor alloc] initWithAssetWriterInput:assetWriterInput]; }
+- (id)assetWriterInput { return _assetWriterInput; }
+- (NSInteger)appendedMetadataGroupCount { return _appendedMetadataGroupCount; }
+- (void)setAppendedMetadataGroupCount:(NSInteger)value { _appendedMetadataGroupCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetWriterInputMetadataAdaptor: assetWriterInput=%p appendedMetadataGroupCount=%ld>", _assetWriterInput, (long)_appendedMetadataGroupCount];
+}
+@end
+
+@implementation AVAssetWriterInputPassDescription
+// source time ranges handle held real as set. No pass is run.
+- (id)init {
+    self = [super init];
+    if (self) { _sourceTimeRanges = nil; }
+    return self;
+}
+- (id)sourceTimeRanges { return _sourceTimeRanges; }
+- (void)setSourceTimeRanges:(id)value { _sourceTimeRanges = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetWriterInputPassDescription: sourceTimeRanges=%p>", _sourceTimeRanges];
+}
+@end
