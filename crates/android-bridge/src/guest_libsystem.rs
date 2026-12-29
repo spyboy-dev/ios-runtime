@@ -7082,7 +7082,38 @@ pub mod libsys_fn {
     pub const SEL_GET_UID: u32 = 2598;
     pub const SEL_IS_MAPPED: u32 = 2599;
     pub const SEM_DESTROY: u32 = 2600;
-    pub const LAST: u32 = 2600;
+    // Next in registry order past
+    // sem_destroy, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // sem_getvalue,
+    // sem_init,
+    // semctl,
+    // semget,
+    // semop,
+    // semsys.
+    // Skipped already wired between
+    // them: sem_open, sem_post,
+    // sem_trywait, sem_unlink,
+    // sem_wait, semaphore_create,
+    // semaphore_destroy,
+    // semaphore_signal,
+    // semaphore_signal_all,
+    // semaphore_signal_thread,
+    // semaphore_timedwait,
+    // semaphore_timedwait_signal,
+    // semaphore_wait,
+    // semaphore_wait_signal.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SEM_GETVALUE: u32 = 2601;
+    pub const SEM_INIT: u32 = 2602;
+    pub const SEMCTL: u32 = 2603;
+    pub const SEMGET: u32 = 2604;
+    pub const SEMOP: u32 = 2605;
+    pub const SEMSYS: u32 = 2606;
+    pub const LAST: u32 = 2606;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9097,6 +9128,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_sel_getUid" => f::SEL_GET_UID,
         "_sel_isMapped" => f::SEL_IS_MAPPED,
         "_sem_destroy" => f::SEM_DESTROY,
+        "_sem_getvalue" => f::SEM_GETVALUE,
+        "_sem_init" => f::SEM_INIT,
+        "_semctl" => f::SEMCTL,
+        "_semget" => f::SEMGET,
+        "_semop" => f::SEMOP,
+        "_semsys" => f::SEMSYS,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
