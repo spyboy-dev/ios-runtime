@@ -18,4 +18,33 @@
 - (NSString *)description;
 @end
 
+@interface AVCaptureDeviceDirectionCoordinator : NSObject {
+@public
+    id _view;
+    id _deviceTypes;
+    id _deviceDirections;
+}
+- (id)init;
+- (id)view;
+- (void)setView:(id)value;
+- (id)deviceTypes;
+- (void)setDeviceTypes:(id)value;
+- (id)deviceDirections;
+- (void)setDeviceDirections:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureDeviceDirectionMap : NSObject {
+@public
+    id _backwardFacingDeviceDescriptors;
+    id _forwardFacingDeviceDescriptors;
+}
+- (id)init;
+- (id)backwardFacingDeviceDescriptors;
+- (void)setBackwardFacingDeviceDescriptors:(id)value;
+- (id)forwardFacingDeviceDescriptors;
+- (void)setForwardFacingDeviceDescriptors:(id)value;
+- (NSString *)description;
+@end
+
 #endif

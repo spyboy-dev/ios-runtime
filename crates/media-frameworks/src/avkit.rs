@@ -251,6 +251,45 @@ impl AVCaptureDeviceDescriptor {
     }
 }
 
+/// `AVCaptureDeviceDirectionCoordinator`: view handle, device types handle, device directions handle held real as set. No direction is coordinated and no capture device is present.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureDeviceDirectionCoordinator {
+    view: u64,
+    device_types: u64,
+    device_directions: u64,
+}
+
+impl AVCaptureDeviceDirectionCoordinator {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_view(&mut self, value: u64) { self.view = value; }
+    pub fn view(&self) -> u64 { self.view }
+    pub fn set_device_types(&mut self, value: u64) { self.device_types = value; }
+    pub fn device_types(&self) -> u64 { self.device_types }
+    pub fn set_device_directions(&mut self, value: u64) { self.device_directions = value; }
+    pub fn device_directions(&self) -> u64 { self.device_directions }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureDeviceDirectionCoordinator: view={} deviceTypes={} deviceDirections={}>", self.view, self.device_types, self.device_directions)
+    }
+}
+
+/// `AVCaptureDeviceDirectionMap`: backward facing device descriptors handle, forward facing device descriptors handle held real as set. No direction is mapped and no capture device is present.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureDeviceDirectionMap {
+    backward_facing_device_descriptors: u64,
+    forward_facing_device_descriptors: u64,
+}
+
+impl AVCaptureDeviceDirectionMap {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_backward_facing_device_descriptors(&mut self, value: u64) { self.backward_facing_device_descriptors = value; }
+    pub fn backward_facing_device_descriptors(&self) -> u64 { self.backward_facing_device_descriptors }
+    pub fn set_forward_facing_device_descriptors(&mut self, value: u64) { self.forward_facing_device_descriptors = value; }
+    pub fn forward_facing_device_descriptors(&self) -> u64 { self.forward_facing_device_descriptors }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureDeviceDirectionMap: backwardFacingDeviceDescriptors={} forwardFacingDeviceDescriptors={}>", self.backward_facing_device_descriptors, self.forward_facing_device_descriptors)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,5 +418,38 @@ mod tests {
         other.set_unique_id(0);
         assert_eq!(other.unique_id(), 0);
         assert!(other.description().contains("AVCaptureDeviceDescriptor"));
+    }
+
+    #[test]
+    fn capture_device_direction_coordinator_and_capture_device_direction_map_hold_real_values() {
+        let mut subject = AVCaptureDeviceDirectionCoordinator::new();
+        assert_eq!(subject.view(), 0);
+        assert_eq!(subject.device_types(), 0);
+        assert_eq!(subject.device_directions(), 0);
+        subject.set_view(11);
+        assert_eq!(subject.view(), 11);
+        subject.set_device_types(22);
+        assert_eq!(subject.device_types(), 22);
+        subject.set_device_directions(33);
+        assert_eq!(subject.device_directions(), 33);
+        subject.set_view(0);
+        assert_eq!(subject.view(), 0);
+        subject.set_device_types(0);
+        assert_eq!(subject.device_types(), 0);
+        subject.set_device_directions(0);
+        assert_eq!(subject.device_directions(), 0);
+        assert!(subject.description().contains("AVCaptureDeviceDirectionCoordinator"));
+        let mut other = AVCaptureDeviceDirectionMap::new();
+        assert_eq!(other.backward_facing_device_descriptors(), 0);
+        assert_eq!(other.forward_facing_device_descriptors(), 0);
+        other.set_backward_facing_device_descriptors(11);
+        assert_eq!(other.backward_facing_device_descriptors(), 11);
+        other.set_forward_facing_device_descriptors(22);
+        assert_eq!(other.forward_facing_device_descriptors(), 22);
+        other.set_backward_facing_device_descriptors(0);
+        assert_eq!(other.backward_facing_device_descriptors(), 0);
+        other.set_forward_facing_device_descriptors(0);
+        assert_eq!(other.forward_facing_device_descriptors(), 0);
+        assert!(other.description().contains("AVCaptureDeviceDirectionMap"));
     }
 }
