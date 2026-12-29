@@ -1841,4 +1841,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVExternalStorageDeviceDiscoverySession : NSObject {
+@public
+    id _externalStorageDevices;
+    BOOL _supported;
+    id _shared;
+}
+- (id)init;
+- (id)externalStorageDevices;
+- (void)setExternalStorageDevices:(id)value;
+- (BOOL)isSupported;
+- (void)setSupported:(BOOL)value;
+- (id)shared;
+- (void)setShared:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVExternalSyncDevice : NSObject {
+@public
+    id _uuid;
+    NSInteger _vendorID;
+    NSInteger _status;
+}
+- (id)init;
+- (id)uuid;
+- (void)setUuid:(id)value;
+- (NSInteger)vendorID;
+- (void)setVendorID:(NSInteger)value;
+- (NSInteger)status;
+- (void)setStatus:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif

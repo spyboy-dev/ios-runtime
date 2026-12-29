@@ -2470,3 +2470,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVExternalStorageDevice: displayName=%p connected=%d uuid=%p>", _displayName, (int)_connected, _uuid];
 }
 @end
+
+
+@implementation AVExternalStorageDeviceDiscoverySession
+// external storage devices handle, supported flag and shared handle held real as set. No external storage device discovery is run.
+- (id)init {
+    self = [super init];
+    if (self) { _externalStorageDevices = nil; _supported = NO; _shared = nil; }
+    return self;
+}
+- (id)externalStorageDevices { return _externalStorageDevices; }
+- (void)setExternalStorageDevices:(id)value { _externalStorageDevices = value; }
+- (BOOL)isSupported { return _supported; }
+- (void)setSupported:(BOOL)value { _supported = value; }
+- (id)shared { return _shared; }
+- (void)setShared:(id)value { _shared = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVExternalStorageDeviceDiscoverySession: externalStorageDevices=%p supported=%d shared=%p>", _externalStorageDevices, (int)_supported, _shared];
+}
+@end
+
+
+@implementation AVExternalSyncDevice
+// uuid handle, vendor id and status held real as set. No external sync device is accessed and no clock is synchronized.
+- (id)init {
+    self = [super init];
+    if (self) { _uuid = nil; _vendorID = 0; _status = 0; }
+    return self;
+}
+- (id)uuid { return _uuid; }
+- (void)setUuid:(id)value { _uuid = value; }
+- (NSInteger)vendorID { return _vendorID; }
+- (void)setVendorID:(NSInteger)value { _vendorID = value; }
+- (NSInteger)status { return _status; }
+- (void)setStatus:(NSInteger)value { _status = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVExternalSyncDevice: uuid=%p vendorID=%ld status=%ld>", _uuid, (long)_vendorID, (long)_status];
+}
+@end

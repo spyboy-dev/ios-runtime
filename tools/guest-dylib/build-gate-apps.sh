@@ -1023,3 +1023,5 @@ build_one avdelegatingplaybackcoordinatorplaybackcontrolcommand GateAVDelegating
 build_one avdepthdata GateAVDepthDataApp com.example.gate.avdepthdata arm64 "-framework AVFoundation"
 build_one avdisplaycriteria GateAVDisplayCriteriaApp com.example.gate.avdisplaycriteria arm64 "-framework AVFoundation"
 build_one avexternalstoragedevice GateAVExternalStorageDeviceApp com.example.gate.avexternalstoragedevice arm64 "-framework AVFoundation"
+build_one avexternalstoragedevicediscoverysession GateAVExternalStorageDeviceDiscoverySessionApp com.example.gate.avexternalstoragedevicediscoverysession arm64 "-framework AVFoundation"
+build_one avexternalsyncdevice GateAVExternalSyncDeviceApp com.example.gate.avexternalsyncdevice arm64 "-framework AVFoundation"

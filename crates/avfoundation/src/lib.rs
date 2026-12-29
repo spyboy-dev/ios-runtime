@@ -2713,6 +2713,49 @@ impl AVExternalStorageDevice {
 }
 
 
+/// `AVExternalStorageDeviceDiscoverySession`: external storage devices handle, supported flag and shared handle held real as set. No external storage device discovery is run.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVExternalStorageDeviceDiscoverySession {
+    external_storage_devices: u64,
+    supported: bool,
+    shared: u64,
+}
+
+impl AVExternalStorageDeviceDiscoverySession {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_external_storage_devices(&mut self, value: u64) { self.external_storage_devices = value; }
+    pub fn external_storage_devices(&self) -> u64 { self.external_storage_devices }
+    pub fn set_supported(&mut self, value: bool) { self.supported = value; }
+    pub fn is_supported(&self) -> bool { self.supported }
+    pub fn set_shared(&mut self, value: u64) { self.shared = value; }
+    pub fn shared(&self) -> u64 { self.shared }
+    pub fn description(&self) -> String {
+        format!("<AVExternalStorageDeviceDiscoverySession: externalStorageDevices={} supported={} shared={}>", self.external_storage_devices, self.supported, self.shared)
+    }
+}
+
+
+/// `AVExternalSyncDevice`: uuid handle, vendor id and status held real as set. No external sync device is accessed and no clock is synchronized.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVExternalSyncDevice {
+    uuid: u64,
+    vendor_id: i64,
+    status: i64,
+}
+
+impl AVExternalSyncDevice {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_uuid(&mut self, value: u64) { self.uuid = value; }
+    pub fn uuid(&self) -> u64 { self.uuid }
+    pub fn set_vendor_id(&mut self, value: i64) { self.vendor_id = value; }
+    pub fn vendor_id(&self) -> i64 { self.vendor_id }
+    pub fn set_status(&mut self, value: i64) { self.status = value; }
+    pub fn status(&self) -> i64 { self.status }
+    pub fn description(&self) -> String {
+        format!("<AVExternalSyncDevice: uuid={} vendorID={} status={}>", self.uuid, self.vendor_id, self.status)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -5343,5 +5386,42 @@ mod integration {
         other.set_uuid(0);
         assert_eq!(other.uuid(), 0);
         assert!(other.description().contains("AVExternalStorageDevice"));
+    }
+    #[test]
+    fn external_storage_device_discovery_session_and_external_sync_device_hold_real_values() {
+        let mut subject = AVExternalStorageDeviceDiscoverySession::new();
+        assert_eq!(subject.external_storage_devices(), 0);
+        assert!(!subject.is_supported());
+        assert_eq!(subject.shared(), 0);
+        subject.set_external_storage_devices(11);
+        assert_eq!(subject.external_storage_devices(), 11);
+        subject.set_supported(true);
+        assert!(subject.is_supported());
+        subject.set_shared(21);
+        assert_eq!(subject.shared(), 21);
+        subject.set_external_storage_devices(0);
+        assert_eq!(subject.external_storage_devices(), 0);
+        subject.set_supported(false);
+        assert!(!subject.is_supported());
+        subject.set_shared(0);
+        assert_eq!(subject.shared(), 0);
+        assert!(subject.description().contains("AVExternalStorageDeviceDiscoverySession"));
+        let mut other = AVExternalSyncDevice::new();
+        assert_eq!(other.uuid(), 0);
+        assert_eq!(other.vendor_id(), 0);
+        assert_eq!(other.status(), 0);
+        other.set_uuid(31);
+        assert_eq!(other.uuid(), 31);
+        other.set_vendor_id(41);
+        assert_eq!(other.vendor_id(), 41);
+        other.set_status(2);
+        assert_eq!(other.status(), 2);
+        other.set_uuid(0);
+        assert_eq!(other.uuid(), 0);
+        other.set_vendor_id(0);
+        assert_eq!(other.vendor_id(), 0);
+        other.set_status(0);
+        assert_eq!(other.status(), 0);
+        assert!(other.description().contains("AVExternalSyncDevice"));
     }
 }
