@@ -6800,7 +6800,447 @@ pub mod libsys_fn {
     pub const PTHREAD_JIT_WRITE_FREEZE_CALLBACKS_NP: u32 = 2532;
     pub const PTHREAD_JIT_WRITE_PROTECT_NP: u32 = 2533;
     pub const PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP: u32 = 2534;
-    pub const LAST: u32 = 2534;
+    // Next in registry order past
+    // pthread_jit_write_protect_supported_np,
+    // re-verified registry-only and
+    // unwired (not in
+    // guest_libsystem, not in
+    // objc-runtime direct):
+    // pthread_jit_write_with_callback_np,
+    // pthread_kill,
+    // pthread_mutex_getprioceiling,
+    // pthread_mutex_setprioceiling,
+    // pthread_mutexattr_getpolicy_np,
+    // pthread_mutexattr_getprioceiling.
+    // Skipped already wired between
+    // them: pthread_join,
+    // pthread_key_create,
+    // pthread_key_delete,
+    // pthread_mach_thread_np,
+    // pthread_main_np,
+    // pthread_mutex_destroy,
+    // pthread_mutex_init,
+    // pthread_mutex_lock,
+    // pthread_mutex_trylock,
+    // pthread_mutex_unlock,
+    // pthread_mutexattr_destroy
+    // (PTHREAD_ATTR alias).
+    // Handlers follow next; nothing
+    // faked.
+    pub const PTHREAD_JIT_WRITE_WITH_CALLBACK_NP: u32 = 2535;
+    pub const PTHREAD_KILL: u32 = 2536;
+    pub const PTHREAD_MUTEX_GETPRIOCEILING: u32 = 2537;
+    pub const PTHREAD_MUTEX_SETPRIOCEILING: u32 = 2538;
+    pub const PTHREAD_MUTEXATTR_GETPOLICY_NP: u32 = 2539;
+    pub const PTHREAD_MUTEXATTR_GETPRIOCEILING: u32 = 2540;
+    // Next in registry order past
+    // pthread_mutexattr_getprioceiling,
+    // re-verified registry-only and
+    // unwired (not in
+    // guest_libsystem, not in
+    // objc-runtime direct):
+    // pthread_mutexattr_getprotocol,
+    // pthread_mutexattr_getpshared,
+    // pthread_mutexattr_gettype,
+    // pthread_mutexattr_setpolicy_np,
+    // pthread_mutexattr_setprioceiling,
+    // pthread_mutexattr_setprotocol.
+    // Skipped already wired between
+    // them: pthread_mutexattr_init
+    // (PTHREAD_ATTR alias).
+    // Handlers follow next; nothing
+    // faked.
+    pub const PTHREAD_MUTEXATTR_GETPROTOCOL: u32 = 2541;
+    pub const PTHREAD_MUTEXATTR_GETPSHARED: u32 = 2542;
+    pub const PTHREAD_MUTEXATTR_GETTYPE: u32 = 2543;
+    pub const PTHREAD_MUTEXATTR_SETPOLICY_NP: u32 = 2544;
+    pub const PTHREAD_MUTEXATTR_SETPRIOCEILING: u32 = 2545;
+    pub const PTHREAD_MUTEXATTR_SETPROTOCOL: u32 = 2546;
+    // Next in registry order past
+    // pthread_mutexattr_setprotocol,
+    // re-verified registry-only and
+    // unwired (not in
+    // guest_libsystem, not in
+    // objc-runtime direct):
+    // pthread_mutexattr_setpshared,
+    // pthread_rwlock_tryrdlock,
+    // pthread_rwlock_trywrlock,
+    // pthread_rwlockattr_getpshared,
+    // pthread_rwlockattr_setpshared,
+    // pthread_setcancelstate.
+    // Skipped already wired between
+    // them: pthread_mutexattr_settype
+    // (PTHREAD_ATTR alias),
+    // pthread_once,
+    // pthread_rwlock_destroy/init/
+    // rdlock/unlock/wrlock,
+    // pthread_rwlockattr_destroy/init
+    // (PTHREAD_ATTR alias),
+    // pthread_self.
+    // Handlers follow next; nothing
+    // faked.
+    pub const PTHREAD_MUTEXATTR_SETPSHARED: u32 = 2547;
+    pub const PTHREAD_RWLOCK_TRYRDLOCK: u32 = 2548;
+    pub const PTHREAD_RWLOCK_TRYWRLOCK: u32 = 2549;
+    pub const PTHREAD_RWLOCKATTR_GETPSHARED: u32 = 2550;
+    pub const PTHREAD_RWLOCKATTR_SETPSHARED: u32 = 2551;
+    pub const PTHREAD_SETCANCELSTATE: u32 = 2552;
+    // Next in registry order past
+    // pthread_setcancelstate,
+    // re-verified registry-only and
+    // unwired (not in
+    // guest_libsystem, not in
+    // objc-runtime direct):
+    // pthread_setcanceltype,
+    // pthread_testcancel,
+    // ptrauth_string_discriminator,
+    // putwc, putwchar,
+    // qos_class_main.
+    // Skipped already wired between
+    // them: pthread_setconcurrency,
+    // pthread_setname_np,
+    // pthread_setschedparam,
+    // pthread_setspecific,
+    // pthread_sigmask,
+    // pthread_threadid_np,
+    // pthread_yield_np, ptsname,
+    // ptsname_r, putc, putc_unlocked,
+    // putchar, putchar_unlocked,
+    // putenv, puts, pututxline, putw,
+    // pwrite, pwritev, qos_class_self.
+    // Handlers follow next; nothing
+    // faked.
+    pub const PTHREAD_SETCANCELTYPE: u32 = 2553;
+    pub const PTHREAD_TESTCANCEL: u32 = 2554;
+    pub const PTRAUTH_STRING_DISCRIMINATOR: u32 = 2555;
+    pub const PUTWC: u32 = 2556;
+    pub const PUTWCHAR: u32 = 2557;
+    pub const QOS_CLASS_MAIN: u32 = 2558;
+    // Next in registry order past
+    // qos_class_main, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // rb_tree_count,
+    // rb_tree_find_node,
+    // rb_tree_find_node_geq,
+    // rb_tree_find_node_leq,
+    // rb_tree_insert_node,
+    // rb_tree_iterate.
+    // Skipped already wired between
+    // them: qsort, qsort_b, qsort_r,
+    // querylocale, quotactl,
+    // radixsort, raise, rand, rand_r,
+    // random.
+    // Handlers follow next; nothing
+    // faked.
+    pub const RB_TREE_COUNT: u32 = 2559;
+    pub const RB_TREE_FIND_NODE: u32 = 2560;
+    pub const RB_TREE_FIND_NODE_GEQ: u32 = 2561;
+    pub const RB_TREE_FIND_NODE_LEQ: u32 = 2562;
+    pub const RB_TREE_INSERT_NODE: u32 = 2563;
+    pub const RB_TREE_ITERATE: u32 = 2564;
+    // Next in registry order past
+    // rb_tree_iterate, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // rb_tree_remove_node,
+    // rcmd,
+    // rcmd_af,
+    // readdir_r,
+    // readpassphrase,
+    // reboot.
+    // Skipped already wired between
+    // them: read, readdir, readlink,
+    // readlinkat, readv, realloc,
+    // reallocf, realpath.
+    // Handlers follow next; nothing
+    // faked.
+    pub const RB_TREE_REMOVE_NODE: u32 = 2565;
+    pub const RCMD: u32 = 2566;
+    pub const RCMD_AF: u32 = 2567;
+    pub const READDIR_R: u32 = 2568;
+    pub const READPASSPHRASE: u32 = 2569;
+    pub const REBOOT: u32 = 2570;
+    // Next in registry order past
+    // reboot, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // register_printf_domain_function,
+    // register_printf_domain_render_std,
+    // regncomp,
+    // regnexec,
+    // regwcomp,
+    // regwexec.
+    // Skipped already wired between
+    // them: recv, recvfrom, recvmsg,
+    // regerror, regexec, regfree.
+    // Handlers follow next; nothing
+    // faked.
+    pub const REGISTER_PRINTF_DOMAIN_FUNCTION: u32 = 2571;
+    pub const REGISTER_PRINTF_DOMAIN_RENDER_STD: u32 = 2572;
+    pub const REGNCOMP: u32 = 2573;
+    pub const REGNEXEC: u32 = 2574;
+    pub const REGWCOMP: u32 = 2575;
+    pub const REGWEXEC: u32 = 2576;
+    // Next in registry order past
+    // regwexec, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // regwncomp,
+    // regwnexec,
+    // remainderl,
+    // remquol,
+    // revoke,
+    // rintl.
+    // Skipped already wired between
+    // them: remainder, remove,
+    // removexattr, remque, remquo,
+    // rename, renameat,
+    // renameatx_np, renamex_np,
+    // rewind, rewinddir, rindex,
+    // rint, rintf.
+    // Handlers follow next; nothing
+    // faked.
+    pub const REGWNCOMP: u32 = 2577;
+    pub const REGWNEXEC: u32 = 2578;
+    pub const REMAINDERL: u32 = 2579;
+    pub const REMQUOL: u32 = 2580;
+    pub const REVOKE: u32 = 2581;
+    pub const RINTL: u32 = 2582;
+    // Next in registry order past
+    // rintl, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // rinttol,
+    // roundl,
+    // roundtol,
+    // rresvport,
+    // rresvport_af,
+    // ruserok.
+    // Skipped already wired between
+    // them: rmdir, round, roundf,
+    // rpmatch.
+    // Handlers follow next; nothing
+    // faked.
+    pub const RINTTOL: u32 = 2583;
+    pub const ROUNDL: u32 = 2584;
+    pub const ROUNDTOL: u32 = 2585;
+    pub const RRESVPORT: u32 = 2586;
+    pub const RRESVPORT_AF: u32 = 2587;
+    pub const RUSEROK: u32 = 2588;
+    // Next in registry order past
+    // ruserok, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // sandbox_free_error,
+    // sandbox_init,
+    // scalb,
+    // scalbln,
+    // scalblnf,
+    // scalblnl.
+    // Skipped already wired between
+    // them: sbrk.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SANDBOX_FREE_ERROR: u32 = 2589;
+    pub const SANDBOX_INIT: u32 = 2590;
+    pub const SCALB: u32 = 2591;
+    pub const SCALBLN: u32 = 2592;
+    pub const SCALBLNF: u32 = 2593;
+    pub const SCALBLNL: u32 = 2594;
+    // Next in registry order past
+    // scalblnl, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // scalbnl,
+    // scanf,
+    // searchfs,
+    // sel_getUid,
+    // sel_isMapped,
+    // sem_destroy.
+    // Skipped already wired between
+    // them: scalbn, scalbnf,
+    // scandir, scandir_b,
+    // sched_get_priority_max,
+    // sched_get_priority_min,
+    // sched_yield, seed48, seekdir,
+    // sel_getName, sel_isEqual,
+    // sel_registerName, select,
+    // sem_close.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SCALBNL: u32 = 2595;
+    pub const SCANF: u32 = 2596;
+    pub const SEARCHFS: u32 = 2597;
+    pub const SEL_GET_UID: u32 = 2598;
+    pub const SEL_IS_MAPPED: u32 = 2599;
+    pub const SEM_DESTROY: u32 = 2600;
+    // Next in registry order past
+    // sem_destroy, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // sem_getvalue,
+    // sem_init,
+    // semctl,
+    // semget,
+    // semop,
+    // semsys.
+    // Skipped already wired between
+    // them: sem_open, sem_post,
+    // sem_trywait, sem_unlink,
+    // sem_wait, semaphore_create,
+    // semaphore_destroy,
+    // semaphore_signal,
+    // semaphore_signal_all,
+    // semaphore_signal_thread,
+    // semaphore_timedwait,
+    // semaphore_timedwait_signal,
+    // semaphore_wait,
+    // semaphore_wait_signal.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SEM_GETVALUE: u32 = 2601;
+    pub const SEM_INIT: u32 = 2602;
+    pub const SEMCTL: u32 = 2603;
+    pub const SEMGET: u32 = 2604;
+    pub const SEMOP: u32 = 2605;
+    pub const SEMSYS: u32 = 2606;
+    // Next in registry order past
+    // semsys, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // sendfile,
+    // setbuf,
+    // setbuffer,
+    // setcontext,
+    // setgrfile,
+    // setgroupent.
+    // Skipped already wired between
+    // them: send, sendmsg, sendto,
+    // setattrlist, setattrlistat,
+    // setdomainname, setegid,
+    // setenv, seteuid, setfsent,
+    // setgid, setgrent.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SENDFILE: u32 = 2607;
+    pub const SETBUF: u32 = 2608;
+    pub const SETBUFFER: u32 = 2609;
+    pub const SETCONTEXT: u32 = 2610;
+    pub const SETGRFILE: u32 = 2611;
+    pub const SETGROUPENT: u32 = 2612;
+    // Next in registry order past
+    // setgroupent, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // setiopolicy_np,
+    // setipv4sourcefilter,
+    // setjmp,
+    // setkey,
+    // setlcid,
+    // setlinebuf.
+    // Skipped already wired between
+    // them: setgroups, sethostent,
+    // sethostid, sethostname,
+    // setitimer.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SETIOPOLICY_NP: u32 = 2613;
+    pub const SETIPV4SOURCEFILTER: u32 = 2614;
+    pub const SETJMP: u32 = 2615;
+    pub const SETKEY: u32 = 2616;
+    pub const SETLCID: u32 = 2617;
+    pub const SETLINEBUF: u32 = 2618;
+    // Next in registry order past
+    // setlinebuf, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // setrgid,
+    // setrpcent,
+    // setruid,
+    // setsgroups_np,
+    // setsourcefilter,
+    // setvbuf.
+    // Skipped already wired between
+    // them: setlocale, setlogin,
+    // setlogmask, setmode, setnetent,
+    // setnetgrent, setpassent,
+    // setpgid, setpgrp, setpriority,
+    // setprogname, setprotoent,
+    // setpwent, setregid, setreuid,
+    // setservent, setsid, setsockopt,
+    // setstate, settimeofday,
+    // setttyent, setuid,
+    // setusershell, setutxent,
+    // setutxent_wtmp.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SETRGID: u32 = 2619;
+    pub const SETRPCENT: u32 = 2620;
+    pub const SETRUID: u32 = 2621;
+    pub const SETSGROUPS_NP: u32 = 2622;
+    pub const SETSOURCEFILTER: u32 = 2623;
+    pub const SETVBUF: u32 = 2624;
+    // Next in registry order past
+    // setvbuf, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // setwgroups_np,
+    // shmat,
+    // shmctl,
+    // shmdt,
+    // shmget,
+    // shmsys.
+    // Skipped already wired between
+    // them: setxattr, shm_open,
+    // shm_unlink.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SETWGROUPS_NP: u32 = 2625;
+    pub const SHMAT: u32 = 2626;
+    pub const SHMCTL: u32 = 2627;
+    pub const SHMDT: u32 = 2628;
+    pub const SHMGET: u32 = 2629;
+    pub const SHMSYS: u32 = 2630;
+    // Next in registry order past
+    // shmsys, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // sigaltstack,
+    // siginterrupt,
+    // siglongjmp,
+    // significand,
+    // sigpause,
+    // sigsetjmp.
+    // Skipped already wired between
+    // them: shutdown, sigaction,
+    // sigaddset, sigblock, sigdelset,
+    // sigemptyset, sigfillset,
+    // sighold, sigignore,
+    // sigismember, sigpending,
+    // sigprocmask, sigrelse.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SIGALTSTACK: u32 = 2631;
+    pub const SIGINTERRUPT: u32 = 2632;
+    pub const SIGLONGJMP: u32 = 2633;
+    pub const SIGNIFICAND: u32 = 2634;
+    pub const SIGPAUSE: u32 = 2635;
+    pub const SIGSETJMP: u32 = 2636;
+    pub const LAST: u32 = 2636;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8725,6 +9165,132 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::PTHREAD_JIT_WRITE_PROTECT_NP,
         "_pthread_jit_write_protect_supported_np" =>
             f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP,
+        "_pthread_jit_write_with_callback_np" =>
+            f::PTHREAD_JIT_WRITE_WITH_CALLBACK_NP,
+        "_pthread_kill" => f::PTHREAD_KILL,
+        "_pthread_mutex_getprioceiling" =>
+            f::PTHREAD_MUTEX_GETPRIOCEILING,
+        "_pthread_mutex_setprioceiling" =>
+            f::PTHREAD_MUTEX_SETPRIOCEILING,
+        "_pthread_mutexattr_getpolicy_np" =>
+            f::PTHREAD_MUTEXATTR_GETPOLICY_NP,
+        "_pthread_mutexattr_getprioceiling" =>
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING,
+        "_pthread_mutexattr_getprotocol" =>
+            f::PTHREAD_MUTEXATTR_GETPROTOCOL,
+        "_pthread_mutexattr_getpshared" =>
+            f::PTHREAD_MUTEXATTR_GETPSHARED,
+        "_pthread_mutexattr_gettype" =>
+            f::PTHREAD_MUTEXATTR_GETTYPE,
+        "_pthread_mutexattr_setpolicy_np" =>
+            f::PTHREAD_MUTEXATTR_SETPOLICY_NP,
+        "_pthread_mutexattr_setprioceiling" =>
+            f::PTHREAD_MUTEXATTR_SETPRIOCEILING,
+        "_pthread_mutexattr_setprotocol" =>
+            f::PTHREAD_MUTEXATTR_SETPROTOCOL,
+        "_pthread_mutexattr_setpshared" =>
+            f::PTHREAD_MUTEXATTR_SETPSHARED,
+        "_pthread_rwlock_tryrdlock" =>
+            f::PTHREAD_RWLOCK_TRYRDLOCK,
+        "_pthread_rwlock_trywrlock" =>
+            f::PTHREAD_RWLOCK_TRYWRLOCK,
+        "_pthread_rwlockattr_getpshared" =>
+            f::PTHREAD_RWLOCKATTR_GETPSHARED,
+        "_pthread_rwlockattr_setpshared" =>
+            f::PTHREAD_RWLOCKATTR_SETPSHARED,
+        "_pthread_setcancelstate" =>
+            f::PTHREAD_SETCANCELSTATE,
+        "_pthread_setcanceltype" =>
+            f::PTHREAD_SETCANCELTYPE,
+        "_pthread_testcancel" =>
+            f::PTHREAD_TESTCANCEL,
+        "_ptrauth_string_discriminator" =>
+            f::PTRAUTH_STRING_DISCRIMINATOR,
+        "_putwc" => f::PUTWC,
+        "_putwchar" => f::PUTWCHAR,
+        "_qos_class_main" => f::QOS_CLASS_MAIN,
+        "_rb_tree_count" => f::RB_TREE_COUNT,
+        "_rb_tree_find_node" =>
+            f::RB_TREE_FIND_NODE,
+        "_rb_tree_find_node_geq" =>
+            f::RB_TREE_FIND_NODE_GEQ,
+        "_rb_tree_find_node_leq" =>
+            f::RB_TREE_FIND_NODE_LEQ,
+        "_rb_tree_insert_node" =>
+            f::RB_TREE_INSERT_NODE,
+        "_rb_tree_iterate" => f::RB_TREE_ITERATE,
+        "_rb_tree_remove_node" => f::RB_TREE_REMOVE_NODE,
+        "_rcmd" => f::RCMD,
+        "_rcmd_af" => f::RCMD_AF,
+        "_readdir_r" => f::READDIR_R,
+        "_readpassphrase" => f::READPASSPHRASE,
+        "_reboot" => f::REBOOT,
+        "_register_printf_domain_function" => f::REGISTER_PRINTF_DOMAIN_FUNCTION,
+        "_register_printf_domain_render_std" => f::REGISTER_PRINTF_DOMAIN_RENDER_STD,
+        "_regncomp" => f::REGNCOMP,
+        "_regnexec" => f::REGNEXEC,
+        "_regwcomp" => f::REGWCOMP,
+        "_regwexec" => f::REGWEXEC,
+        "_regwncomp" => f::REGWNCOMP,
+        "_regwnexec" => f::REGWNEXEC,
+        "_remainderl" => f::REMAINDERL,
+        "_remquol" => f::REMQUOL,
+        "_revoke" => f::REVOKE,
+        "_rintl" => f::RINTL,
+        "_rinttol" => f::RINTTOL,
+        "_roundl" => f::ROUNDL,
+        "_roundtol" => f::ROUNDTOL,
+        "_rresvport" => f::RRESVPORT,
+        "_rresvport_af" => f::RRESVPORT_AF,
+        "_ruserok" => f::RUSEROK,
+        "_sandbox_free_error" => f::SANDBOX_FREE_ERROR,
+        "_sandbox_init" => f::SANDBOX_INIT,
+        "_scalb" => f::SCALB,
+        "_scalbln" => f::SCALBLN,
+        "_scalblnf" => f::SCALBLNF,
+        "_scalblnl" => f::SCALBLNL,
+        "_scalbnl" => f::SCALBNL,
+        "_scanf" => f::SCANF,
+        "_searchfs" => f::SEARCHFS,
+        "_sel_getUid" => f::SEL_GET_UID,
+        "_sel_isMapped" => f::SEL_IS_MAPPED,
+        "_sem_destroy" => f::SEM_DESTROY,
+        "_sem_getvalue" => f::SEM_GETVALUE,
+        "_sem_init" => f::SEM_INIT,
+        "_semctl" => f::SEMCTL,
+        "_semget" => f::SEMGET,
+        "_semop" => f::SEMOP,
+        "_semsys" => f::SEMSYS,
+        "_sendfile" => f::SENDFILE,
+        "_setbuf" => f::SETBUF,
+        "_setbuffer" => f::SETBUFFER,
+        "_setcontext" => f::SETCONTEXT,
+        "_setgrfile" => f::SETGRFILE,
+        "_setgroupent" => f::SETGROUPENT,
+        "_setiopolicy_np" => f::SETIOPOLICY_NP,
+        "_setipv4sourcefilter" => f::SETIPV4SOURCEFILTER,
+        "_setjmp" => f::SETJMP,
+        "_setkey" => f::SETKEY,
+        "_setlcid" => f::SETLCID,
+        "_setlinebuf" => f::SETLINEBUF,
+        "_setrgid" => f::SETRGID,
+        "_setrpcent" => f::SETRPCENT,
+        "_setruid" => f::SETRUID,
+        "_setsgroups_np" => f::SETSGROUPS_NP,
+        "_setsourcefilter" => f::SETSOURCEFILTER,
+        "_setvbuf" => f::SETVBUF,
+        "_setwgroups_np" => f::SETWGROUPS_NP,
+        "_shmat" => f::SHMAT,
+        "_shmctl" => f::SHMCTL,
+        "_shmdt" => f::SHMDT,
+        "_shmget" => f::SHMGET,
+        "_shmsys" => f::SHMSYS,
+        "_sigaltstack" => f::SIGALTSTACK,
+        "_siginterrupt" => f::SIGINTERRUPT,
+        "_siglongjmp" => f::SIGLONGJMP,
+        "_significand" => f::SIGNIFICAND,
+        "_sigpause" => f::SIGPAUSE,
+        "_sigsetjmp" => f::SIGSETJMP,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -10428,7 +10994,36 @@ pub struct LibSysState {
     once_done: HashSet<u64>,
     once_running: HashSet<u64>,
     mutex_counts: HashMap<u64, u32>,
+    /// Rwlock addresses currently write-held
+    /// (pthread_rwlock_wrlock/trywrlock), so
+    /// tryrdlock can tell a reader hold (which
+    /// it may join) from a writer hold (EBUSY)
+    /// in the shared mutex_counts model.
+    /// Cleared when the count reaches zero.
+    rwlock_writer: HashSet<u64>,
+    /// Main thread cancellation state
+    /// (pthread_setcancelstate): ENABLE (0)
+    /// at startup, guest-owned after that.
+    /// No cancellation is ever delivered
+    /// (pthread_cancel of main is ENOTSUP),
+    /// so this is the recorded state guest
+    /// code reads back as oldstate.
+    cancel_state: i32,
+    /// Main thread cancellation type
+    /// (pthread_setcanceltype): DEFERRED
+    /// (0) at startup, guest-owned after
+    /// that, recorded like cancel_state.
+    cancel_type: i32,
     semaphores: HashMap<u64, i64>,
+    /// SysV semaphore sets (semget/semop/
+    /// semctl): semid -> values, key ->
+    /// semid for named sets, the next
+    /// semid to mint, and the pid of the
+    /// last semop per set for GETPID.
+    sysv_sems: HashMap<i32, Vec<i32>>,
+    sysv_sem_keys: HashMap<i32, i32>,
+    sysv_sem_next: i32,
+    sysv_sem_lastpid: HashMap<i32, i32>,
     /// POSIX named semaphores: the round5 shared world
     /// (name map and objects) plus this process's open
     /// handles, guest `sem_t` address -> semaphore id.
@@ -10580,6 +11175,34 @@ pub struct LibSysState {
     /// family's formatted I/O fails
     /// EINVAL. Cleared by fclose/freopen.
     file_orientation: HashMap<u64, i32>,
+    /// Recorded stdio buffering per FILE
+    /// (setbuf/setbuffer): (mode, buffer,
+    /// size) with mode _IOFBF 0 or
+    /// _IONBF 2. Writes go through
+    /// unbuffered either way in this
+    /// bridge, so the record is the
+    /// contract, not a delay line.
+    file_buffering: HashMap<u64, (i32, u64, i64)>,
+    /// Alternate signal stack recorded
+    /// by sigaltstack: (ss_sp, ss_size,
+    /// ss_flags), None when disabled.
+    sig_altstack: Option<(u64, u64, i32)>,
+    /// siginterrupt flag per signo.
+    sig_interrupt: HashMap<i32, bool>,
+    /// SysV shared-memory segments by
+    /// id: (key, size, guest block,
+    /// attached, rmid pending).
+    sysv_shms: HashMap<i32, (i32, u64, u64, bool, bool)>,
+    sysv_shm_next: i32,
+    /// Recorded disk IO policy per
+    /// (iotype, scope) for
+    /// setiopolicy_np/getiopolicy_np;
+    /// absent is IOPOL_DEFAULT 0.
+    io_policy: HashMap<(i32, i32), i32>,
+    /// DES key recorded by setkey, the
+    /// 64-byte 0/1 array; encrypt runs
+    /// no cipher under it yet.
+    encrypt_key: Option<[u8; 64]>,
     stdout_file: u64,
     stderr_file: u64,
     stdin_file: u64,
@@ -11200,7 +11823,14 @@ impl LibSysState {
             once_done: HashSet::new(),
             once_running: HashSet::new(),
             mutex_counts: HashMap::new(),
+            rwlock_writer: HashSet::new(),
+            cancel_state: 0,
+            cancel_type: 0,
             semaphores: HashMap::new(),
+            sysv_sems: HashMap::new(),
+            sysv_sem_keys: HashMap::new(),
+            sysv_sem_next: 1,
+            sysv_sem_lastpid: HashMap::new(),
             posix_sem_world: Rc::new(RefCell::new(
                 darwin_kernel::round5::NamedSemWorld5::new(),
             )),
@@ -11261,6 +11891,13 @@ impl LibSysState {
             file_pushback: HashMap::new(),
             file_eof: HashSet::new(),
             file_orientation: HashMap::new(),
+            file_buffering: HashMap::new(),
+            sig_altstack: None,
+            sig_interrupt: HashMap::new(),
+            sysv_shms: HashMap::new(),
+            sysv_shm_next: 1,
+            io_policy: HashMap::new(),
+            encrypt_key: None,
             stdout_file: 0,
             stderr_file: 0,
             stdin_file: 0,
@@ -39363,11 +40000,15 @@ pub fn call_libsys_fn(
             put_bytes(core, x[0], &[0u8; 64]);
             let mut state = cell.borrow_mut();
             state.libsys.mutex_counts.insert(x[0], 0);
+            state.libsys.rwlock_writer.remove(&x[0]);
             ret(gate, 0);
         }
         f::PTHREAD_MUTEX_LOCK | f::PTHREAD_RWLOCK_RDLOCK | f::PTHREAD_RWLOCK_WRLOCK => {
             let mut state = cell.borrow_mut();
             *state.libsys.mutex_counts.entry(x[0]).or_insert(0) += 1;
+            if index == f::PTHREAD_RWLOCK_WRLOCK {
+                state.libsys.rwlock_writer.insert(x[0]);
+            }
             ret(gate, 0);
         }
         f::PTHREAD_MUTEX_TRYLOCK => {
@@ -39384,6 +40025,9 @@ pub fn call_libsys_fn(
             let mut state = cell.borrow_mut();
             let count = state.libsys.mutex_counts.entry(x[0]).or_insert(0);
             *count = count.saturating_sub(1);
+            if *count == 0 {
+                state.libsys.rwlock_writer.remove(&x[0]);
+            }
             ret(gate, 0);
         }
         f::PTHREAD_MUTEX_DESTROY
@@ -43921,7 +44565,10 @@ fn call_libsys_fn_rest(
             if x[0] as i32 == 1
                 && matches!(x[1] as i32, 0 | 1 | 2)
             {
-                ret_i64(gate, 0);
+                let policy = state.libsys.io_policy
+                    .get(&(1, x[1] as i32)).copied()
+                    .unwrap_or(0);
+                ret_i64(gate, i64::from(policy));
             } else {
                 fail(core, &mut state, gate, EINVAL);
             }
@@ -58047,6 +58694,3295 @@ fn call_libsys_fn_tail(
                     // write_protect (void no-op
                     // while unsupported).
                     ret(gate, 0);
+                }
+            }
+        }
+        f::PTHREAD_JIT_WRITE_WITH_CALLBACK_NP
+        | f::PTHREAD_KILL
+        | f::PTHREAD_MUTEX_GETPRIOCEILING
+        | f::PTHREAD_MUTEX_SETPRIOCEILING
+        | f::PTHREAD_MUTEXATTR_GETPOLICY_NP
+        | f::PTHREAD_MUTEXATTR_GETPRIOCEILING => {
+            // No MAP_JIT/W^X toggling in
+            // this bridge and
+            // jit_write_protect_supported_np
+            // answers 0, so per Darwin
+            // semantics
+            // jit_write_with_callback_np
+            // calls the callback directly
+            // with ctx and returns its int
+            // result sign-extended; a NULL
+            // callback cannot be invoked
+            // and answers EINVAL as the
+            // result code, never a faked
+            // callback return. The guest
+            // has exactly one thread, main
+            // (1), and kill/raise post
+            // nothing (no delivery model),
+            // so pthread_kill matches:
+            // signo outside Darwin
+            // 0..=31 is EINVAL, any thread
+            // but main is ESRCH, main with
+            // a valid signo (0 is the
+            // existence probe) is 0.
+            // Mutexes here carry protocol
+            // PTHREAD_PRIO_NONE (init
+            // records no protocol and no
+            // priority boost on lock ever
+            // happens), so POSIX requires
+            // mutex get/setprioceiling to
+            // fail EINVAL: NULL mutex/out
+            // and a ceiling outside the
+            // guest sched band 15..=47
+            // are EINVAL too, outs and
+            // the mutex lock count are
+            // untouched on every error,
+            // and no ceiling number is
+            // invented. mutexattr is the
+            // 64-byte opaque our init
+            // zeroes: getpolicy_np reads
+            // the Darwin default
+            // FAIRSHARE (1) from a zero
+            // field at offset 8, or a
+            // stored nonzero policy as
+            // stored (NONE 0 is
+            // indistinguishable from
+            // unset, like guardsize 0);
+            // getprioceiling reads the
+            // stored ceiling at offset
+            // 12, zero when none was set.
+            // NULL attr or out is EINVAL,
+            // out untouched.
+            match index {
+                f::PTHREAD_JIT_WRITE_WITH_CALLBACK_NP => {
+                    if x[0] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        let result = core
+                            .call_guest_fn(
+                                x[0], &[x[1]], &[])?;
+                        ret_i64(gate,
+                            i64::from(result as i32));
+                    }
+                }
+                f::PTHREAD_KILL => {
+                    let signo = x[1] as i32;
+                    if !(0..=31).contains(&signo) {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else if x[0] == 1 {
+                        ret(gate, 0);
+                    } else {
+                        ret_i64(gate,
+                                i64::from(ESRCH));
+                    }
+                }
+                f::PTHREAD_MUTEX_GETPRIOCEILING => {
+                    // PRIO_NONE protocol: EINVAL
+                    // whether or not the
+                    // pointers are NULL; out
+                    // untouched either way.
+                    let _ = (x[0], x[1]);
+                    ret_i64(gate,
+                            i64::from(EINVAL));
+                }
+                f::PTHREAD_MUTEX_SETPRIOCEILING => {
+                    let _ = (x[0], x[1], x[2]);
+                    ret_i64(gate,
+                            i64::from(EINVAL));
+                }
+                _ => {
+                    // mutexattr getpolicy_np
+                    // (offset 8, default 1)
+                    // and getprioceiling
+                    // (offset 12, default 0).
+                    if x[0] == 0 || x[1] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        let (off, default) =
+                            if index
+                                == f::PTHREAD_MUTEXATTR_GETPOLICY_NP
+                            {
+                                (8, 1)
+                            } else {
+                                (12, 0)
+                            };
+                        let stored =
+                            i32::from_le_bytes(
+                                guest_bytes(
+                                    core, x[0] + off, 4)
+                                    .try_into()
+                                    .unwrap_or([0; 4]));
+                        let v = if stored == 0 {
+                            default
+                        } else {
+                            stored
+                        };
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                        ret(gate, 0);
+                    }
+                }
+            }
+        }
+        f::PTHREAD_MUTEXATTR_GETPROTOCOL
+        | f::PTHREAD_MUTEXATTR_GETPSHARED
+        | f::PTHREAD_MUTEXATTR_GETTYPE
+        | f::PTHREAD_MUTEXATTR_SETPOLICY_NP
+        | f::PTHREAD_MUTEXATTR_SETPRIOCEILING
+        | f::PTHREAD_MUTEXATTR_SETPROTOCOL => {
+            // mutexattr is the 64-byte
+            // opaque our init zeroes, with
+            // policy at offset 8 and
+            // prioceiling at 12 (the
+            // getters above); protocol
+            // records at 16, pshared at
+            // 20, type at 24. A zeroed
+            // attr is the Darwin defaults:
+            // protocol PRIO_NONE (0),
+            // process-private (1, as
+            // condattr getpshared reads),
+            // type NORMAL/DEFAULT (0);
+            // stored nonzero fields read
+            // back as stored, so the
+            // setters below round-trip
+            // through getpolicy_np and
+            // getprioceiling above and
+            // getprotocol here. The
+            // setters validate as Darwin
+            // before any write: policy
+            // NONE (0) or FAIRSHARE (1),
+            // ceiling in the guest sched
+            // band 15..=47, protocol
+            // PRIO_NONE (0), PRIO_INHERIT
+            // (1) or PRIO_PROTECT (2).
+            // Recording a protocol in
+            // the attr invents no boost:
+            // mutex_init consumes no
+            // attr and no priority change
+            // ever happens on lock, so
+            // mutex get/setprioceiling
+            // stay EINVAL above. NULL
+            // attr, NULL out and any
+            // invalid value are EINVAL
+            // with the attr and outs
+            // untouched; policy NONE (0)
+            // stored here is
+            // indistinguishable from
+            // unset and reads back as
+            // the FAIRSHARE default,
+            // like guardsize 0.
+            let field = |core: &mut BridgeCore,
+                         off: u64| -> i32 {
+                i32::from_le_bytes(
+                    guest_bytes(core, x[0] + off, 4)
+                        .try_into()
+                        .unwrap_or([0; 4]))
+            };
+            match index {
+                f::PTHREAD_MUTEXATTR_GETPROTOCOL
+                | f::PTHREAD_MUTEXATTR_GETPSHARED
+                | f::PTHREAD_MUTEXATTR_GETTYPE => {
+                    if x[0] == 0 || x[1] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        let (off, default) =
+                            match index {
+                                f::PTHREAD_MUTEXATTR_GETPROTOCOL =>
+                                    (16, 0),
+                                f::PTHREAD_MUTEXATTR_GETPSHARED =>
+                                    (20, 1),
+                                _ => (24, 0),
+                            };
+                        let stored = field(core, off);
+                        let v = if stored == 0 {
+                            default
+                        } else {
+                            stored
+                        };
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                        ret(gate, 0);
+                    }
+                }
+                _ => {
+                    let value = x[1] as i32;
+                    let slot = match index {
+                        f::PTHREAD_MUTEXATTR_SETPOLICY_NP
+                            if [0, 1].contains(&value) =>
+                            Some(8),
+                        f::PTHREAD_MUTEXATTR_SETPRIOCEILING
+                            if (15..=47)
+                                .contains(&value) =>
+                            Some(12),
+                        f::PTHREAD_MUTEXATTR_SETPROTOCOL
+                            if [0, 1, 2]
+                                .contains(&value) =>
+                            Some(16),
+                        _ => None,
+                    };
+                    match slot {
+                        Some(off) if x[0] != 0 => {
+                            put_bytes(core,
+                                x[0] + off,
+                                &value.to_le_bytes());
+                            ret(gate, 0);
+                        }
+                        _ => ret_i64(gate,
+                                     i64::from(EINVAL)),
+                    }
+                }
+            }
+        }
+        f::PTHREAD_MUTEXATTR_SETPSHARED
+        | f::PTHREAD_RWLOCK_TRYRDLOCK
+        | f::PTHREAD_RWLOCK_TRYWRLOCK
+        | f::PTHREAD_RWLOCKATTR_GETPSHARED
+        | f::PTHREAD_RWLOCKATTR_SETPSHARED
+        | f::PTHREAD_SETCANCELSTATE => {
+            // mutexattr pshared records at
+            // offset 20, the field
+            // mutexattr_getpshared reads;
+            // rwlockattr is the same
+            // 64-byte opaque our init
+            // zeroes, pshared at offset 8
+            // like condattr. Process-
+            // private (1) is the only
+            // sharing this single guest
+            // process can honor, so
+            // process-shared (2) is
+            // ENOTSUP with the attr
+            // untouched, never recorded
+            // as if cross-process locks
+            // could work; other values
+            // and NULL attr are EINVAL.
+            // A zeroed rwlockattr reads
+            // the Darwin default
+            // process-private (1), a
+            // stored nonzero field as
+            // stored; NULL attr/out is
+            // EINVAL, out untouched.
+            // Rwlocks share the
+            // mutex_counts hold count,
+            // with rwlock_writer marking
+            // a write hold: tryrdlock
+            // joins a reader hold or a
+            // free lock and is EBUSY
+            // (16) under a writer,
+            // trywrlock takes only a
+            // free lock and is EBUSY
+            // under any hold, and the
+            // existing unlock releases
+            // either. NULL lock is
+            // EINVAL, count untouched.
+            // setcancelstate records
+            // ENABLE (0) / DISABLE (1)
+            // for main and writes the
+            // previous state through
+            // oldstate when non-NULL;
+            // any other value is EINVAL
+            // with state and oldstate
+            // untouched. No cancellation
+            // is delivered here
+            // (pthread_cancel of main is
+            // ENOTSUP), so recording the
+            // state fakes no pending
+            // cancel.
+            match index {
+                f::PTHREAD_MUTEXATTR_SETPSHARED
+                | f::PTHREAD_RWLOCKATTR_SETPSHARED => {
+                    let off = if index
+                        == f::PTHREAD_MUTEXATTR_SETPSHARED
+                    {
+                        20
+                    } else {
+                        8
+                    };
+                    if x[0] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else if x[1] as i32 == 1 {
+                        put_bytes(core, x[0] + off,
+                            &1i32.to_le_bytes());
+                        ret(gate, 0);
+                    } else if x[1] as i32 == 2 {
+                        ret_i64(gate,
+                                i64::from(ENOTSUP));
+                    } else {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    }
+                }
+                f::PTHREAD_RWLOCKATTR_GETPSHARED => {
+                    if x[0] == 0 || x[1] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        let stored = i32::from_le_bytes(
+                            guest_bytes(core, x[0] + 8, 4)
+                                .try_into()
+                                .unwrap_or([0; 4]));
+                        let v = if stored == 0 {
+                            1
+                        } else {
+                            stored
+                        };
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                        ret(gate, 0);
+                    }
+                }
+                f::PTHREAD_RWLOCK_TRYRDLOCK
+                | f::PTHREAD_RWLOCK_TRYWRLOCK => {
+                    if x[0] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        let mut state =
+                            cell.borrow_mut();
+                        let count = *state.libsys
+                            .mutex_counts
+                            .get(&x[0]).unwrap_or(&0);
+                        let writer = state.libsys
+                            .rwlock_writer
+                            .contains(&x[0]);
+                        let busy = writer
+                            || (index
+                                == f::PTHREAD_RWLOCK_TRYWRLOCK
+                                && count > 0);
+                        if busy {
+                            ret(gate, 16); // EBUSY
+                        } else {
+                            *state.libsys.mutex_counts
+                                .entry(x[0])
+                                .or_insert(0) += 1;
+                            if index
+                                == f::PTHREAD_RWLOCK_TRYWRLOCK
+                            {
+                                state.libsys
+                                    .rwlock_writer
+                                    .insert(x[0]);
+                            }
+                            ret(gate, 0);
+                        }
+                    }
+                }
+                _ => {
+                    // setcancelstate
+                    let value = x[0] as i32;
+                    if ![0, 1].contains(&value) {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        let old = {
+                            let mut state =
+                                cell.borrow_mut();
+                            let old =
+                                state.libsys.cancel_state;
+                            state.libsys.cancel_state =
+                                value;
+                            old
+                        };
+                        if x[1] != 0 {
+                            put_bytes(core, x[1],
+                                &old.to_le_bytes());
+                        }
+                        ret(gate, 0);
+                    }
+                }
+            }
+        }
+        f::PTHREAD_SETCANCELTYPE
+        | f::PTHREAD_TESTCANCEL
+        | f::PTRAUTH_STRING_DISCRIMINATOR
+        | f::PUTWC
+        | f::PUTWCHAR
+        | f::QOS_CLASS_MAIN => {
+            // setcanceltype records
+            // DEFERRED (0) /
+            // ASYNCHRONOUS (1) for main
+            // and writes the previous
+            // type through oldtype when
+            // non-NULL, like
+            // setcancelstate above; any
+            // other value is EINVAL with
+            // state and oldtype
+            // untouched. testcancel is
+            // void: no cancellation can
+            // be pending (pthread_cancel
+            // of main is ENOTSUP), so it
+            // returns without acting,
+            // never faking a cancel.
+            // ptrauth_string_discriminator
+            // is the ABI-stable 16-bit
+            // discriminator the compiler
+            // computes for the same
+            // string: SipHash-2-4 with
+            // the ptrauth key, reduced
+            // (hash % 0xFFFF) + 1 so it
+            // is never zero; a NULL
+            // string hashes as the empty
+            // string. putwc/putwchar are
+            // the wide putc/putchar:
+            // one wide character written
+            // UTF-8 encoded like fputwc,
+            // to the given stream or to
+            // stdout; a wc that is not
+            // a Unicode scalar is
+            // WEOF/EILSEQ with nothing
+            // written, an unknown FILE
+            // WEOF/EBADF. qos_class_main
+            // is the main thread's QoS
+            // class: the guest has one
+            // thread, main, so it is
+            // qos_class_self's DEFAULT
+            // (0x15).
+            match index {
+                f::PTHREAD_SETCANCELTYPE => {
+                    let value = x[0] as i32;
+                    if ![0, 1].contains(&value) {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        let old = {
+                            let mut state =
+                                cell.borrow_mut();
+                            let old =
+                                state.libsys.cancel_type;
+                            state.libsys.cancel_type =
+                                value;
+                            old
+                        };
+                        if x[1] != 0 {
+                            put_bytes(core, x[1],
+                                &old.to_le_bytes());
+                        }
+                        ret(gate, 0);
+                    }
+                }
+                f::PTHREAD_TESTCANCEL => ret(gate, 0),
+                f::PTRAUTH_STRING_DISCRIMINATOR => {
+                    let bytes =
+                        read_cstr_bytes(core, x[0], 4096);
+                    // SipHash-2-4, ptrauth key.
+                    let k: [u8; 16] = [
+                        0xb5, 0xd4, 0xc9, 0xeb,
+                        0x79, 0x10, 0x4a, 0x79,
+                        0x6f, 0xec, 0x8b, 0x1b,
+                        0x42, 0x87, 0x81, 0xd4,
+                    ];
+                    let k0 = u64::from_le_bytes(
+                        k[0..8].try_into().unwrap());
+                    let k1 = u64::from_le_bytes(
+                        k[8..16].try_into().unwrap());
+                    let (mut v0, mut v1, mut v2, mut v3) = (
+                        0x736f6d6570736575u64 ^ k0,
+                        0x646f72616e646f6du64 ^ k1,
+                        0x6c7967656e657261u64 ^ k0,
+                        0x7465646279746573u64 ^ k1,
+                    );
+                    macro_rules! sipround {
+                        () => {{
+                            v0 = v0.wrapping_add(v1);
+                            v1 = v1.rotate_left(13) ^ v0;
+                            v0 = v0.rotate_left(32);
+                            v2 = v2.wrapping_add(v3);
+                            v3 = v3.rotate_left(16) ^ v2;
+                            v0 = v0.wrapping_add(v3);
+                            v3 = v3.rotate_left(21) ^ v0;
+                            v2 = v2.wrapping_add(v1);
+                            v1 = v1.rotate_left(17) ^ v2;
+                            v2 = v2.rotate_left(32);
+                        }};
+                    }
+                    let mut chunks =
+                        bytes.chunks_exact(8);
+                    for chunk in &mut chunks {
+                        let m = u64::from_le_bytes(
+                            chunk.try_into().unwrap());
+                        v3 ^= m;
+                        sipround!();
+                        sipround!();
+                        v0 ^= m;
+                    }
+                    let mut b =
+                        (bytes.len() as u64) << 56;
+                    for (i, &byte) in
+                        chunks.remainder().iter().enumerate()
+                    {
+                        b |= (byte as u64) << (8 * i);
+                    }
+                    v3 ^= b;
+                    sipround!();
+                    sipround!();
+                    v0 ^= b;
+                    v2 ^= 0xff;
+                    for _ in 0..4 {
+                        sipround!();
+                    }
+                    let hash = v0 ^ v1 ^ v2 ^ v3;
+                    ret(gate, (hash % 0xFFFF) + 1);
+                }
+                f::PUTWC | f::PUTWCHAR => {
+                    let mut state = cell.borrow_mut();
+                    let wc = x[0] as i32;
+                    match u32::try_from(wc)
+                        .ok()
+                        .and_then(char::from_u32)
+                    {
+                        None => {
+                            state.libsys
+                                .set_errno(core, EILSEQ);
+                            ret_i64(gate, -1);
+                        }
+                        Some(ch) => {
+                            let stream = if index
+                                == f::PUTWCHAR
+                            {
+                                state.libsys
+                                    .ensure_files(core);
+                                state.libsys.stdout_file
+                            } else {
+                                x[1]
+                            };
+                            let mut buf = [0u8; 4];
+                            let bytes: Vec<u8> = ch
+                                .encode_utf8(&mut buf)
+                                .as_bytes()
+                                .to_vec();
+                            match write_file_bytes_errno(
+                                &mut state, stream,
+                                &bytes,
+                            ) {
+                                Ok(n)
+                                    if n == bytes.len() =>
+                                {
+                                    ret_i64(gate,
+                                            wc as i64)
+                                }
+                                Ok(_) => {
+                                    state.libsys.set_errno(
+                                        core, EIO);
+                                    ret_i64(gate, -1);
+                                }
+                                Err(e) => {
+                                    state.libsys.set_errno(
+                                        core, e);
+                                    ret_i64(gate, -1);
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => ret(gate, 0x15), // qos_class_main
+            }
+        }
+        f::RB_TREE_COUNT | f::RB_TREE_FIND_NODE
+        | f::RB_TREE_FIND_NODE_GEQ
+        | f::RB_TREE_FIND_NODE_LEQ
+        | f::RB_TREE_INSERT_NODE
+        | f::RB_TREE_ITERATE
+        | f::RB_TREE_REMOVE_NODE => {
+            // sys/rbtree.h red-black tree in
+            // guest memory. Darwin header:
+            // rb_node_t is opaque[3] (24
+            // bytes), rb_tree_t opaque[8]
+            // (64 bytes), RB_TREE_MIN is
+            // iterate(tree, NULL,
+            // RB_DIR_RIGHT) and MAX is
+            // iterate(tree, NULL,
+            // RB_DIR_LEFT), FOREACH steps
+            // RB_DIR_RIGHT. Layout kept
+            // NetBSD-shaped inside the
+            // opaque words: tree+0 ops,
+            // tree+8 root, tree+16/+24
+            // min/max nodes; node+0/+8
+            // left/right children, node+16
+            // rb_info = father | position<<1
+            // | red, root's father is
+            // &root (tree+8) at position
+            // LEFT, so rotations update the
+            // root through the same slot
+            // write as any child. Ops are
+            // compare_nodes, compare_key,
+            // node_offset, context; items
+            // are node - offset. Insert
+            // descends with the guest
+            // compare_nodes(context,
+            // existing, new), returns the
+            // existing item on a duplicate
+            // without linking, else links
+            // red and rebalances with real
+            // rotations/recoloring, root
+            // black. Find/geq/leq descend
+            // with guest compare_key(
+            // context, node, key), geq/leq
+            // keeping the last node past
+            // the key. Count walks the
+            // tree. Iterate NULL+RIGHT is
+            // the minimum, NULL+LEFT the
+            // maximum, otherwise successor
+            // (RIGHT) or predecessor
+            // (LEFT) via children/father.
+            // NULL tree, NULL object, or a
+            // tree with no ops/comparator
+            // answers NULL/0 instead of
+            // crashing; a direction other
+            // than LEFT/RIGHT answers NULL.
+            // Descents and climbs are
+            // iteration-capped so a corrupt
+            // guest tree cannot spin here.
+            // rb_tree_init is not in the
+            // registry and not in this
+            // batch; the tree must already
+            // carry its ops pointer.
+            fn rb_rd(core: &BridgeCore, at: u64) -> u64 {
+                core.read_u64(at).unwrap_or(0)
+            }
+            fn rb_wr(core: &BridgeCore, at: u64, v: u64) {
+                core.write_u64(at, v);
+            }
+            fn rb_info(
+                core: &BridgeCore,
+                node: u64,
+            ) -> (u64, u64, bool) {
+                let info = rb_rd(core, node + 16);
+                (info & !3, (info >> 1) & 1, info & 1 == 1)
+            }
+            fn rb_set_info(
+                core: &BridgeCore,
+                node: u64,
+                father: u64,
+                position: u64,
+                red: bool,
+            ) {
+                rb_wr(core, node + 16,
+                      father | (position << 1)
+                          | u64::from(red));
+            }
+            fn rb_rotate(core: &BridgeCore, child: u64) {
+                // Bring child up over its
+                // father; child's inner
+                // subtree becomes the
+                // father's child on child's
+                // side.
+                let (father, pos, red) =
+                    rb_info(core, child);
+                let (grand, gpos, _) =
+                    rb_info(core, father);
+                let inner =
+                    rb_rd(core, child + (1 - pos) * 8);
+                rb_wr(core, father + pos * 8, inner);
+                if inner != 0 {
+                    let (_, _, ired) =
+                        rb_info(core, inner);
+                    rb_set_info(core, inner, father,
+                                pos, ired);
+                }
+                rb_wr(core, child + (1 - pos) * 8,
+                      father);
+                let (_, _, fred) =
+                    rb_info(core, father);
+                rb_set_info(core, father, child,
+                            1 - pos, fred);
+                rb_set_info(core, child, grand, gpos,
+                            red);
+                rb_wr(core, grand + gpos * 8, child);
+            }
+            let tree = x[0];
+            if tree == 0 {
+                ret(gate, 0);
+                return Ok(());
+            }
+            let ops = rb_rd(core, tree);
+            let (cmp_nodes, cmp_key, offset, ctx) =
+                if ops == 0 {
+                    (0, 0, 0, 0)
+                } else {
+                    (rb_rd(core, ops), rb_rd(core, ops + 8),
+                     rb_rd(core, ops + 16),
+                     rb_rd(core, ops + 24))
+                };
+            let root = rb_rd(core, tree + 8);
+            match index {
+                f::RB_TREE_COUNT => {
+                    let mut count = 0u64;
+                    let mut stack = vec![root];
+                    while let Some(node) = stack.pop() {
+                        if node == 0 {
+                            continue;
+                        }
+                        count += 1;
+                        if count > 16_000_000 {
+                            break;
+                        }
+                        stack.push(rb_rd(core, node));
+                        stack.push(rb_rd(core, node + 8));
+                    }
+                    ret(gate, count);
+                }
+                f::RB_TREE_INSERT_NODE => {
+                    let object = x[1];
+                    if object == 0 || ops == 0
+                        || cmp_nodes == 0
+                    {
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                    let self_node =
+                        object.wrapping_add(offset);
+                    let mut father = tree + 8;
+                    let mut position = 0u64;
+                    let mut tmp = root;
+                    let mut guard = 0u32;
+                    while tmp != 0 {
+                        guard += 1;
+                        if guard > 100_000 {
+                            ret(gate, 0);
+                            return Ok(());
+                        }
+                        let diff = core.call_guest_fn(
+                            cmp_nodes,
+                            &[ctx,
+                              tmp.wrapping_sub(offset),
+                              object],
+                            &[],
+                        )? as u32 as i32;
+                        if diff == 0 {
+                            ret(gate,
+                                tmp.wrapping_sub(offset));
+                            return Ok(());
+                        }
+                        father = tmp;
+                        position = u64::from(diff < 0);
+                        tmp = rb_rd(
+                            core,
+                            father + position * 8);
+                    }
+                    let is_root = father == tree + 8;
+                    rb_wr(core, self_node, 0);
+                    rb_wr(core, self_node + 8, 0);
+                    rb_set_info(core, self_node, father,
+                                position, !is_root);
+                    rb_wr(core, father + position * 8,
+                          self_node);
+                    if is_root {
+                        rb_wr(core, tree + 16, self_node);
+                        rb_wr(core, tree + 24, self_node);
+                    } else if father
+                        == rb_rd(core,
+                                 tree + 16 + position * 8)
+                    {
+                        rb_wr(core,
+                              tree + 16 + position * 8,
+                              self_node);
+                    }
+                    // Rebalance: red node with
+                    // red father.
+                    let mut node = self_node;
+                    loop {
+                        let (parent, npos, red) =
+                            rb_info(core, node);
+                        if !red || parent == tree + 8 {
+                            break;
+                        }
+                        let (grand, ppos, pred) =
+                            rb_info(core, parent);
+                        if !pred {
+                            break;
+                        }
+                        let uncle = rb_rd(
+                            core, grand + (1 - ppos) * 8);
+                        if uncle != 0
+                            && rb_info(core, uncle).2
+                        {
+                            rb_set_info(core, parent,
+                                        grand, ppos,
+                                        false);
+                            let (uf, upos, _) =
+                                rb_info(core, uncle);
+                            rb_set_info(core, uncle, uf,
+                                        upos, false);
+                            let (gf, gpos, _) =
+                                rb_info(core, grand);
+                            rb_set_info(core, grand, gf,
+                                        gpos, true);
+                            node = grand;
+                            continue;
+                        }
+                        let mut cur = node;
+                        if npos != ppos {
+                            rb_rotate(core, cur);
+                            cur = parent;
+                        }
+                        let (par2, _, _) =
+                            rb_info(core, cur);
+                        let (gf2, gpos2, _) =
+                            rb_info(core, par2);
+                        rb_set_info(core, par2, gf2,
+                                    gpos2, false);
+                        let (ggf, ggpos, _) =
+                            rb_info(core, grand);
+                        rb_set_info(core, grand, ggf,
+                                    ggpos, true);
+                        rb_rotate(core, par2);
+                        break;
+                    }
+                    let new_root = rb_rd(core, tree + 8);
+                    if new_root != 0 {
+                        let (rf, rpos, _) =
+                            rb_info(core, new_root);
+                        rb_set_info(core, new_root, rf,
+                                    rpos, false);
+                    }
+                    ret(gate, object);
+                }
+                f::RB_TREE_REMOVE_NODE => {
+                    // rb_tree_remove_node(tree,
+                    // object): CLRS deletion in
+                    // guest memory. The node must
+                    // actually be linked (its
+                    // father's slot points at it,
+                    // root's father is &root);
+                    // anything else answers NULL
+                    // and unlinks nothing. A node
+                    // with two children is
+                    // replaced physically by its
+                    // successor, then the
+                    // double-black fixup runs
+                    // with real rotations; NULL
+                    // leaves are black. Min/max
+                    // words are recomputed from
+                    // the new root, the removed
+                    // node's words are cleared,
+                    // and the object is returned.
+                    let object = x[1];
+                    if object == 0 || ops == 0
+                        || root == 0
+                    {
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                    let z = object.wrapping_add(offset);
+                    let (zf, zpos, zred) =
+                        rb_info(core, z);
+                    if zf == 0
+                        || rb_rd(core, zf + zpos * 8)
+                            != z
+                    {
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                    fn rb_red(core: &BridgeCore,
+                              node: u64) -> bool {
+                        node != 0
+                            && (core.read_u64(node + 16)
+                                .unwrap_or(0) & 1) == 1
+                    }
+                    fn rb_set_red(core: &BridgeCore,
+                                  node: u64, red: bool) {
+                        if node == 0 {
+                            return;
+                        }
+                        let info = core
+                            .read_u64(node + 16)
+                            .unwrap_or(0);
+                        core.write_u64(
+                            node + 16,
+                            (info & !1)
+                                | u64::from(red));
+                    }
+                    let zl = rb_rd(core, z);
+                    let zr = rb_rd(core, z + 8);
+                    let (y_red, xnode, mut x_father,
+                         mut x_pos);
+                    if zl == 0 || zr == 0 {
+                        y_red = zred;
+                        xnode = if zl != 0 { zl } else { zr };
+                        x_father = zf;
+                        x_pos = zpos;
+                        rb_wr(core, zf + zpos * 8, xnode);
+                        if xnode != 0 {
+                            let xr = rb_red(core, xnode);
+                            rb_set_info(core, xnode, zf,
+                                        zpos, xr);
+                        }
+                    } else {
+                        let mut succ = zr;
+                        let mut guard = 0u32;
+                        while rb_rd(core, succ) != 0 {
+                            guard += 1;
+                            if guard > 100_000 {
+                                ret(gate, 0);
+                                return Ok(());
+                            }
+                            succ = rb_rd(core, succ);
+                        }
+                        y_red = rb_red(core, succ);
+                        xnode = rb_rd(core, succ + 8);
+                        let (yf, ypos, _) =
+                            rb_info(core, succ);
+                        if yf == z {
+                            x_father = succ;
+                            x_pos = 1;
+                        } else {
+                            x_father = yf;
+                            x_pos = ypos;
+                            rb_wr(core, yf + ypos * 8,
+                                  xnode);
+                            if xnode != 0 {
+                                let xr =
+                                    rb_red(core, xnode);
+                                rb_set_info(core, xnode,
+                                            yf, ypos, xr);
+                            }
+                            rb_wr(core, succ + 8, zr);
+                            let zrr = rb_red(core, zr);
+                            rb_set_info(core, zr, succ,
+                                        1, zrr);
+                        }
+                        rb_wr(core, zf + zpos * 8, succ);
+                        rb_set_info(core, succ, zf,
+                                    zpos, zred);
+                        rb_wr(core, succ, zl);
+                        let zlr = rb_red(core, zl);
+                        rb_set_info(core, zl, succ, 0,
+                                    zlr);
+                    }
+                    if !y_red {
+                        let mut xcur = xnode;
+                        let mut guard = 0u32;
+                        while xcur != rb_rd(core, tree + 8)
+                            && !rb_red(core, xcur)
+                        {
+                            guard += 1;
+                            if guard > 100_000 {
+                                break;
+                            }
+                            let parent = x_father;
+                            if parent == tree + 8 {
+                                break;
+                            }
+                            let mut sibling = rb_rd(
+                                core,
+                                parent + (1 - x_pos) * 8);
+                            if rb_red(core, sibling) {
+                                rb_set_red(core, sibling,
+                                           false);
+                                rb_set_red(core, parent,
+                                           true);
+                                rb_rotate(core, sibling);
+                                sibling = rb_rd(
+                                    core,
+                                    parent
+                                        + (1 - x_pos)
+                                            * 8);
+                            }
+                            let near = if sibling == 0 {
+                                0
+                            } else {
+                                rb_rd(core,
+                                      sibling + x_pos * 8)
+                            };
+                            let far = if sibling == 0 {
+                                0
+                            } else {
+                                rb_rd(
+                                    core,
+                                    sibling
+                                        + (1 - x_pos) * 8)
+                            };
+                            if !rb_red(core, near)
+                                && !rb_red(core, far)
+                            {
+                                rb_set_red(core, sibling,
+                                           true);
+                                xcur = parent;
+                                let (pf, ppos, _) =
+                                    rb_info(core, parent);
+                                x_father = pf;
+                                x_pos = ppos;
+                                continue;
+                            }
+                            let mut sib = sibling;
+                            if !rb_red(core, far) {
+                                rb_set_red(core, near,
+                                           false);
+                                rb_set_red(core, sib,
+                                           true);
+                                rb_rotate(core, near);
+                                sib = rb_rd(
+                                    core,
+                                    parent
+                                        + (1 - x_pos)
+                                            * 8);
+                            }
+                            let pred =
+                                rb_red(core, parent);
+                            rb_set_red(core, sib, pred);
+                            rb_set_red(core, parent,
+                                       false);
+                            let far2 = rb_rd(
+                                core,
+                                sib + (1 - x_pos) * 8);
+                            rb_set_red(core, far2,
+                                       false);
+                            rb_rotate(core, sib);
+                            xcur = rb_rd(core, tree + 8);
+                        }
+                        rb_set_red(core, xcur, false);
+                    }
+                    let new_root = rb_rd(core, tree + 8);
+                    rb_set_red(core, new_root, false);
+                    for (slot, step) in
+                        [(16u64, 0u64), (24, 8)]
+                    {
+                        let mut node = new_root;
+                        let mut guard = 0u32;
+                        while node != 0
+                            && rb_rd(core, node + step)
+                                != 0
+                        {
+                            guard += 1;
+                            if guard > 100_000 {
+                                break;
+                            }
+                            node = rb_rd(core, node + step);
+                        }
+                        rb_wr(core, tree + slot, node);
+                    }
+                    rb_wr(core, z, 0);
+                    rb_wr(core, z + 8, 0);
+                    rb_wr(core, z + 16, 0);
+                    ret(gate, object);
+                }
+                f::RB_TREE_ITERATE => {
+                    let dir = x[2];
+                    if ops == 0 || dir > 1 {
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                    if x[1] == 0 {
+                        // NULL+RIGHT minimum,
+                        // NULL+LEFT maximum.
+                        let step =
+                            if dir == 1 { 0 } else { 8 };
+                        let mut node = root;
+                        let mut guard = 0u32;
+                        while node != 0
+                            && rb_rd(core, node + step)
+                                != 0
+                        {
+                            guard += 1;
+                            if guard > 100_000 {
+                                ret(gate, 0);
+                                return Ok(());
+                            }
+                            node = rb_rd(core, node + step);
+                        }
+                        ret(gate, if node == 0 {
+                            0
+                        } else {
+                            node.wrapping_sub(offset)
+                        });
+                        return Ok(());
+                    }
+                    let self_node =
+                        x[1].wrapping_add(offset);
+                    let child =
+                        rb_rd(core, self_node + dir * 8);
+                    if child != 0 {
+                        let step = (1 - dir) * 8;
+                        let mut node = child;
+                        let mut guard = 0u32;
+                        while rb_rd(core, node + step)
+                            != 0
+                        {
+                            guard += 1;
+                            if guard > 100_000 {
+                                ret(gate, 0);
+                                return Ok(());
+                            }
+                            node = rb_rd(core, node + step);
+                        }
+                        ret(gate,
+                            node.wrapping_sub(offset));
+                        return Ok(());
+                    }
+                    let mut node = self_node;
+                    let mut guard = 0u32;
+                    loop {
+                        guard += 1;
+                        if guard > 100_000 {
+                            ret(gate, 0);
+                            return Ok(());
+                        }
+                        let (father, pos, _) =
+                            rb_info(core, node);
+                        if father == tree + 8
+                            || father == 0
+                        {
+                            ret(gate, 0);
+                            return Ok(());
+                        }
+                        if pos != dir {
+                            ret(gate,
+                                father.wrapping_sub(offset));
+                            return Ok(());
+                        }
+                        node = father;
+                    }
+                }
+                _ => {
+                    // find / geq / leq by key.
+                    if ops == 0 || cmp_key == 0 {
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                    let key = x[1];
+                    let mut node = root;
+                    let mut last = 0u64;
+                    let mut guard = 0u32;
+                    while node != 0 {
+                        guard += 1;
+                        if guard > 100_000 {
+                            ret(gate, 0);
+                            return Ok(());
+                        }
+                        let diff = core.call_guest_fn(
+                            cmp_key,
+                            &[ctx,
+                              node.wrapping_sub(offset),
+                              key],
+                            &[],
+                        )? as u32 as i32;
+                        if diff == 0 {
+                            ret(gate,
+                                node.wrapping_sub(offset));
+                            return Ok(());
+                        }
+                        if (index
+                            == f::RB_TREE_FIND_NODE_GEQ
+                            && diff > 0)
+                            || (index
+                                == f::RB_TREE_FIND_NODE_LEQ
+                                && diff < 0)
+                        {
+                            last = node;
+                        }
+                        node = rb_rd(
+                            core,
+                            node + if diff < 0 { 8 }
+                                   else { 0 });
+                    }
+                    ret(gate, if last == 0 {
+                        0
+                    } else {
+                        last.wrapping_sub(offset)
+                    });
+                }
+            }
+        }
+        f::RCMD | f::RCMD_AF | f::READDIR_R
+        | f::READPASSPHRASE | f::REBOOT => {
+            // rcmd(ahost, rport, locuser,
+            // remuser, cmd, fd2p) and
+            // rcmd_af(..., family): the BSD
+            // rsh client needs a privileged
+            // reserved port, which the guest
+            // identity (501, not the
+            // superuser) cannot bind, so a
+            // well-formed call answers -1
+            // EACCES before any connection,
+            // fd2p untouched. NULL host/user/
+            // command pointers are EINVAL;
+            // rcmd_af with a family other
+            // than AF_INET (2) or AF_INET6
+            // (30) is EAFNOSUPPORT (47).
+            // readdir_r(dirp, entry, result):
+            // 0 with *result = entry, 0 with
+            // *result = NULL at end of
+            // directory, else the error
+            // number itself (EBADF unknown
+            // dir, EINVAL NULL entry/result),
+            // entry filled in the same BSD
+            // dirent layout readdir writes.
+            // readpassphrase(prompt, buf,
+            // bufsiz, flags): the guest has
+            // no terminal to read a passphrase
+            // from, so a usable buffer still
+            // answers NULL with ENXIO (6);
+            // NULL buf or zero bufsiz is
+            // NULL/EINVAL, buffer untouched.
+            // reboot(howto): only the
+            // superuser may reboot; the guest
+            // is not, so -1 EPERM always.
+            const EAFNOSUPPORT: i32 = 47;
+            const ENXIO: i32 = 6;
+            match index {
+                f::RCMD | f::RCMD_AF => {
+                    let mut state = cell.borrow_mut();
+                    if index == f::RCMD_AF
+                        && x[6] != 2 && x[6] != 30
+                    {
+                        fail(core, &mut state, gate,
+                             EAFNOSUPPORT);
+                    } else if x[0] == 0
+                        || core.read_u64(x[0])
+                            .unwrap_or(0) == 0
+                        || x[2] == 0 || x[3] == 0
+                        || x[4] == 0
+                    {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                    } else {
+                        fail(core, &mut state, gate,
+                             EACCES);
+                    }
+                }
+                f::READDIR_R => {
+                    if x[1] == 0 || x[2] == 0 {
+                        ret_i64(gate, i64::from(EINVAL));
+                        return Ok(());
+                    }
+                    let mut state = cell.borrow_mut();
+                    match state.libsys.dir_handles
+                        .get_mut(&x[0])
+                    {
+                        Some(dir) => {
+                            if dir.index
+                                >= dir.entries.len()
+                            {
+                                core.write_u64(x[2], 0);
+                                ret(gate, 0);
+                                return Ok(());
+                            }
+                            let (name, dtype) = dir
+                                .entries[dir.index]
+                                .clone();
+                            let seekoff = dir.index as u64;
+                            dir.index += 1;
+                            let mut b = vec![0u8; 1048];
+                            let ino = name.bytes().fold(
+                                0xcbf29ce484222325u64,
+                                |h, c| {
+                                    (h ^ c as u64)
+                                        .wrapping_mul(
+                                            0x100000001b3)
+                                });
+                            b[0..8].copy_from_slice(
+                                &ino.to_le_bytes());
+                            b[8..16].copy_from_slice(
+                                &seekoff.to_le_bytes());
+                            b[16..18].copy_from_slice(
+                                &1048u16.to_le_bytes());
+                            b[18..20].copy_from_slice(
+                                &(name.len() as u16)
+                                    .to_le_bytes());
+                            b[20] = dtype;
+                            let nb = name.as_bytes();
+                            let n = nb.len().min(1023);
+                            b[21..21 + n]
+                                .copy_from_slice(&nb[..n]);
+                            put_bytes(core, x[1], &b);
+                            core.write_u64(x[2], x[1]);
+                            ret(gate, 0);
+                        }
+                        None => {
+                            ret_i64(gate,
+                                    i64::from(EBADF))
+                        }
+                    }
+                }
+                f::READPASSPHRASE => {
+                    let mut state = cell.borrow_mut();
+                    if x[1] == 0 || x[2] == 0 {
+                        state.libsys
+                            .set_errno(core, EINVAL);
+                    } else {
+                        state.libsys
+                            .set_errno(core, ENXIO);
+                    }
+                    ret(gate, 0);
+                }
+                _ => {
+                    let mut state = cell.borrow_mut();
+                    fail(core, &mut state, gate, EPERM);
+                }
+            }
+        }
+        f::REGISTER_PRINTF_DOMAIN_FUNCTION
+        | f::REGISTER_PRINTF_DOMAIN_RENDER_STD
+        | f::REGNCOMP | f::REGNEXEC
+        | f::REGWCOMP | f::REGWEXEC => {
+            // register_printf_domain_function
+            // (domain, spec, render, arginfo,
+            // size) and register_printf_
+            // domain_render_std(domain, spec):
+            // record the render handler (or
+            // the standard-render marker 0)
+            // for the conversion character on
+            // a domain new_printf_domain
+            // minted, the same registry
+            // new_printf_comp writes; printf
+            // itself does not run guest
+            // component handlers in this
+            // runtime, stated plainly.
+            // Unknown domain, NULL render, or
+            // a spec that is not a standard
+            // conversion for render_std is
+            // -1/EINVAL, nothing recorded.
+            // regncomp(preg, pattern, len,
+            // cflags) / regnexec(preg, string,
+            // len, nmatch, pmatch, eflags):
+            // regcomp/regexec over exactly
+            // len bytes, embedded NULs and
+            // all, on the same engine.
+            // regwcomp(preg, wpattern, cflags)
+            // / regwexec(preg, wstring,
+            // nmatch, pmatch, eflags): wide
+            // (4-byte) pattern and string
+            // converted to UTF-8 for the same
+            // engine, match offsets answered
+            // in wide characters. A wide
+            // scalar that is not a valid char
+            // is REG_BADPAT (2) at compile
+            // and REG_NOMATCH (1) at exec;
+            // uncompiled preg is REG_BADPAT.
+            fn wide_bytes(core: &BridgeCore,
+                          at: u64,
+                          len: Option<u64>)
+                -> Option<Vec<u8>>
+            {
+                let mut out = Vec::new();
+                let mut i = 0u64;
+                loop {
+                    if let Some(n) = len {
+                        if i >= n {
+                            break;
+                        }
+                    }
+                    if i > 1_000_000 {
+                        return None;
+                    }
+                    let wc = u32::from_le_bytes(
+                        guest_bytes(core, at + i * 4, 4)
+                            .try_into().ok()?);
+                    if len.is_none() && wc == 0 {
+                        break;
+                    }
+                    let ch = char::from_u32(wc)?;
+                    let mut buf = [0u8; 4];
+                    out.extend_from_slice(
+                        ch.encode_utf8(&mut buf)
+                            .as_bytes());
+                    i += 1;
+                }
+                Some(out)
+            }
+            fn char_offset(text: &[u8],
+                           byte_off: i64) -> i64 {
+                if byte_off < 0 {
+                    return -1;
+                }
+                let end = (byte_off as usize)
+                    .min(text.len());
+                text[..end].iter()
+                    .filter(|b| **b & 0xC0 != 0x80)
+                    .count() as i64
+            }
+            match index {
+                f::REGISTER_PRINTF_DOMAIN_FUNCTION
+                | f::REGISTER_PRINTF_DOMAIN_RENDER_STD => {
+                    let std_spec = matches!(
+                        x[1] as u8,
+                        b'd' | b'i' | b'o' | b'u'
+                        | b'x' | b'X' | b'e' | b'E'
+                        | b'f' | b'F' | b'g' | b'G'
+                        | b'a' | b'A' | b'c' | b's'
+                        | b'C' | b'S' | b'p' | b'n'
+                        | b'%');
+                    let mut state = cell.borrow_mut();
+                    let render = if index
+                        == f::REGISTER_PRINTF_DOMAIN_RENDER_STD
+                    {
+                        if std_spec { Some(0) } else { None }
+                    } else if x[2] != 0 {
+                        Some(x[2])
+                    } else {
+                        None
+                    };
+                    match (render, state.libsys
+                        .printf_domains.get_mut(&x[0]))
+                    {
+                        (Some(render), Some(comps)) => {
+                            comps.insert(x[1] as i32,
+                                         render);
+                            ret(gate, 0);
+                        }
+                        _ => {
+                            state.libsys
+                                .set_errno(core, EINVAL);
+                            ret_i64(gate, -1);
+                        }
+                    }
+                }
+                f::REGNCOMP | f::REGWCOMP => {
+                    let preg = x[0];
+                    if preg == 0 || x[1] == 0 {
+                        ret_i64(gate, 2);
+                        return Ok(());
+                    }
+                    let (pattern, cflags) = if index
+                        == f::REGNCOMP
+                    {
+                        (guest_bytes(core, x[1],
+                                     x[2] as usize),
+                         x[3] as i32)
+                    } else {
+                        match wide_bytes(core, x[1], None)
+                        {
+                            Some(p) => (p, x[2] as i32),
+                            None => {
+                                ret_i64(gate, 2);
+                                return Ok(());
+                            }
+                        }
+                    };
+                    match regex_compile(&pattern, cflags) {
+                        Ok(compiled) => {
+                            let nsub =
+                                compiled.nsub as u64;
+                            cell.borrow_mut().libsys
+                                .regex_compiled
+                                .insert(preg, compiled);
+                            put_bytes(core, preg,
+                                &0x7265_6765i32
+                                    .to_le_bytes());
+                            put_bytes(core, preg + 8,
+                                      &nsub.to_le_bytes());
+                            ret_i64(gate, 0);
+                        }
+                        Err(code) => {
+                            ret_i64(gate, i64::from(code))
+                        }
+                    }
+                }
+                _ => {
+                    // regnexec / regwexec.
+                    let preg = x[0];
+                    let (nmatch, pmatch, eflags) =
+                        if index == f::REGNEXEC {
+                            (x[3], x[4], x[5] as i32)
+                        } else {
+                            (x[2], x[3], x[4] as i32)
+                        };
+                    let state = cell.borrow();
+                    let Some(compiled) = state.libsys
+                        .regex_compiled.get(&preg)
+                    else {
+                        ret_i64(gate, 2);
+                        return Ok(());
+                    };
+                    if x[1] == 0 {
+                        ret_i64(gate, 2);
+                        return Ok(());
+                    }
+                    let text = if index == f::REGNEXEC {
+                        guest_bytes(core, x[1],
+                                    x[2] as usize)
+                    } else {
+                        match wide_bytes(core, x[1], None)
+                        {
+                            Some(t) => t,
+                            None => {
+                                ret_i64(gate, 1);
+                                return Ok(());
+                            }
+                        }
+                    };
+                    let wide = index == f::REGWEXEC;
+                    match regex_search(compiled, &text,
+                                       eflags)
+                    {
+                        Some(caps) => {
+                            if compiled.cflags & 0x04 == 0
+                                && pmatch != 0
+                            {
+                                for k in 0..(nmatch as usize)
+                                    .min(4096)
+                                {
+                                    let (so, eo) = match (
+                                        caps.get(2 * k)
+                                            .copied().flatten(),
+                                        caps.get(2 * k + 1)
+                                            .copied().flatten(),
+                                    ) {
+                                        (Some(so), Some(eo)) => {
+                                            let (so, eo) =
+                                                (so as i64,
+                                                 eo as i64);
+                                            if wide {
+                                                (char_offset(
+                                                     &text, so),
+                                                 char_offset(
+                                                     &text, eo))
+                                            } else {
+                                                (so, eo)
+                                            }
+                                        }
+                                        _ => (-1, -1),
+                                    };
+                                    put_bytes(core,
+                                        pmatch + 16 * k as u64,
+                                        &so.to_le_bytes());
+                                    put_bytes(core,
+                                        pmatch + 16 * k as u64
+                                            + 8,
+                                        &eo.to_le_bytes());
+                                }
+                            }
+                            ret_i64(gate, 0);
+                        }
+                        None => ret_i64(gate, 1),
+                    }
+                }
+            }
+        }
+        f::REGWNCOMP | f::REGWNEXEC
+        | f::REMAINDERL | f::REMQUOL
+        | f::REVOKE | f::RINTL => {
+            // regwncomp(preg, wpattern, len,
+            // cflags) / regwnexec(preg,
+            // wstring, len, nmatch, pmatch,
+            // eflags): the wide pair with an
+            // explicit wide-character count,
+            // same UTF-8 conversion and
+            // wide-character offsets as
+            // regwcomp/regwexec.
+            // remainderl(x, y) / remquol(x, y,
+            // quo): long double is double on
+            // arm64 Darwin; IEEE remainder
+            // with the quotient rounded to
+            // nearest, ties to even, remquol
+            // also storing the quotient (at
+            // least its low bits, sign kept)
+            // through quo when non-NULL.
+            // revoke(path): revoke terminal
+            // access; the guest owns no
+            // terminal, so an existing path
+            // is -1/ENOTTY, a missing one
+            // -1/ENOENT, NULL -1/EINVAL.
+            // rintl(x): round to nearest
+            // integral, ties to even, in long
+            // double (double) format.
+            fn wide_n_bytes(core: &BridgeCore,
+                            at: u64, len: u64)
+                -> Option<Vec<u8>>
+            {
+                if len > 1_000_000 {
+                    return None;
+                }
+                let mut out = Vec::new();
+                for i in 0..len {
+                    let wc = u32::from_le_bytes(
+                        guest_bytes(core, at + i * 4, 4)
+                            .try_into().ok()?);
+                    let ch = char::from_u32(wc)?;
+                    let mut buf = [0u8; 4];
+                    out.extend_from_slice(
+                        ch.encode_utf8(&mut buf)
+                            .as_bytes());
+                }
+                Some(out)
+            }
+            match index {
+                f::REGWNCOMP => {
+                    let preg = x[0];
+                    if preg == 0 || x[1] == 0 {
+                        ret_i64(gate, 2);
+                        return Ok(());
+                    }
+                    let Some(pattern) =
+                        wide_n_bytes(core, x[1], x[2])
+                    else {
+                        ret_i64(gate, 2);
+                        return Ok(());
+                    };
+                    match regex_compile(&pattern,
+                                        x[3] as i32)
+                    {
+                        Ok(compiled) => {
+                            let nsub =
+                                compiled.nsub as u64;
+                            cell.borrow_mut().libsys
+                                .regex_compiled
+                                .insert(preg, compiled);
+                            put_bytes(core, preg,
+                                &0x7265_6765i32
+                                    .to_le_bytes());
+                            put_bytes(core, preg + 8,
+                                      &nsub.to_le_bytes());
+                            ret_i64(gate, 0);
+                        }
+                        Err(code) => {
+                            ret_i64(gate, i64::from(code))
+                        }
+                    }
+                }
+                f::REGWNEXEC => {
+                    let preg = x[0];
+                    let state = cell.borrow();
+                    let Some(compiled) = state.libsys
+                        .regex_compiled.get(&preg)
+                    else {
+                        ret_i64(gate, 2);
+                        return Ok(());
+                    };
+                    if x[1] == 0 {
+                        ret_i64(gate, 2);
+                        return Ok(());
+                    }
+                    let Some(text) =
+                        wide_n_bytes(core, x[1], x[2])
+                    else {
+                        ret_i64(gate, 1);
+                        return Ok(());
+                    };
+                    match regex_search(compiled, &text,
+                                       x[5] as i32)
+                    {
+                        Some(caps) => {
+                            if compiled.cflags & 0x04 == 0
+                                && x[4] != 0
+                            {
+                                for k in 0..(x[3] as usize)
+                                    .min(4096)
+                                {
+                                    let conv = |off: i64| {
+                                        if off < 0 {
+                                            -1
+                                        } else {
+                                            let end =
+                                                (off as usize)
+                                                    .min(text
+                                                        .len());
+                                            text[..end]
+                                                .iter()
+                                                .filter(|b| {
+                                                    **b & 0xC0
+                                                        != 0x80
+                                                })
+                                                .count()
+                                                as i64
+                                        }
+                                    };
+                                    let (so, eo) = match (
+                                        caps.get(2 * k)
+                                            .copied().flatten(),
+                                        caps.get(2 * k + 1)
+                                            .copied().flatten(),
+                                    ) {
+                                        (Some(so), Some(eo)) => {
+                                            (conv(so as i64),
+                                             conv(eo as i64))
+                                        }
+                                        _ => (-1, -1),
+                                    };
+                                    put_bytes(core,
+                                        x[4] + 16 * k as u64,
+                                        &so.to_le_bytes());
+                                    put_bytes(core,
+                                        x[4] + 16 * k as u64
+                                            + 8,
+                                        &eo.to_le_bytes());
+                                }
+                            }
+                            ret_i64(gate, 0);
+                        }
+                        None => ret_i64(gate, 1),
+                    }
+                }
+                f::REMAINDERL | f::REMQUOL => {
+                    let a = arg_f64(gate, 0);
+                    let b = arg_f64(gate, 1);
+                    if a.is_nan() || b.is_nan()
+                        || a.is_infinite() || b == 0.0
+                    {
+                        if index == f::REMQUOL && x[2] != 0
+                        {
+                            put_bytes(core, x[2],
+                                      &0i32.to_le_bytes());
+                        }
+                        ret_f64(gate, f64::NAN);
+                        return Ok(());
+                    }
+                    if b.is_infinite() {
+                        if index == f::REMQUOL && x[2] != 0
+                        {
+                            put_bytes(core, x[2],
+                                      &0i32.to_le_bytes());
+                        }
+                        ret_f64(gate, a);
+                        return Ok(());
+                    }
+                    let q = (a / b).round_ties_even();
+                    if index == f::REMQUOL && x[2] != 0 {
+                        put_bytes(core, x[2],
+                            &(q as i64 as i32)
+                                .to_le_bytes());
+                    }
+                    ret_f64(gate, a - q * b);
+                }
+                f::REVOKE => {
+                    if x[0] == 0 {
+                        let mut state = cell.borrow_mut();
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                        return Ok(());
+                    }
+                    let path = read_cstr_lossy(core, x[0]);
+                    let mut state = cell.borrow_mut();
+                    match state.libsys
+                        .resolve_path_checked(&path, true)
+                    {
+                        Ok((host, _)) => {
+                            if host.exists() {
+                                fail(core, &mut state,
+                                     gate, ENOTTY);
+                            } else {
+                                fail(core, &mut state,
+                                     gate, ENOENT);
+                            }
+                        }
+                        Err(e) => {
+                            fail(core, &mut state, gate, e)
+                        }
+                    }
+                }
+                _ => {
+                    // rintl: ties to even, signed
+                    // zero and infinities kept.
+                    let a = arg_f64(gate, 0);
+                    ret_f64(gate, a.round_ties_even());
+                }
+            }
+        }
+        f::RINTTOL | f::ROUNDL | f::ROUNDTOL
+        | f::RRESVPORT | f::RRESVPORT_AF
+        | f::RUSEROK => {
+            // rinttol(x) / roundtol(x): the
+            // deprecated long-returning pair,
+            // rinttol rounding to nearest
+            // ties to even (lrint) and
+            // roundtol half away from zero,
+            // both answering long; NaN and
+            // out-of-range saturate through
+            // the float-to-int conversion.
+            // roundl(x): half away from zero
+            // in long double (double on
+            // arm64 Darwin) format.
+            // rresvport(port) / rresvport_af
+            // (port, family): bind a reserved
+            // port below 1024, which the
+            // guest identity (501, not the
+            // superuser) cannot do, so -1
+            // EACCES with *port untouched;
+            // NULL port EINVAL, a family
+            // other than AF_INET (2) or
+            // AF_INET6 (30) EAFNOSUPPORT.
+            // ruserok(rhost, superuser, ruser,
+            // luser): 0 only when hosts.equiv
+            // or the local user's .rhosts
+            // trusts the pair; the guest has
+            // neither file, so every call,
+            // NULL pieces included, answers
+            // -1 (not trusted), never 0.
+            const EAFNOSUPPORT: i32 = 47;
+            match index {
+                f::RINTTOL => {
+                    ret_i64(gate, arg_f64(gate, 0)
+                        .round_ties_even() as i64);
+                }
+                f::ROUNDTOL => {
+                    ret_i64(gate,
+                            arg_f64(gate, 0).round()
+                                as i64);
+                }
+                f::ROUNDL => {
+                    ret_f64(gate,
+                            arg_f64(gate, 0).round());
+                }
+                f::RRESVPORT | f::RRESVPORT_AF => {
+                    let mut state = cell.borrow_mut();
+                    if index == f::RRESVPORT_AF
+                        && x[1] != 2 && x[1] != 30
+                    {
+                        fail(core, &mut state, gate,
+                             EAFNOSUPPORT);
+                    } else if x[0] == 0 {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                    } else {
+                        fail(core, &mut state, gate,
+                             EACCES);
+                    }
+                }
+                _ => ret_i64(gate, -1),
+            }
+        }
+        f::SANDBOX_FREE_ERROR | f::SANDBOX_INIT
+        | f::SCALB | f::SCALBLN | f::SCALBLNF
+        | f::SCALBLNL => {
+            // sandbox_init(profile, flags,
+            // &errorbuf): apply a named or
+            // path sandbox profile to this
+            // process. The guest already runs
+            // inside the runtime sandbox and
+            // cannot stack a kernel profile
+            // from inside it, so every call
+            // fails -1: EINVAL for a NULL
+            // profile, ENOTSUP otherwise,
+            // with a heap error string in
+            // *errorbuf when one is given.
+            // sandbox_free_error(errorbuf)
+            // frees that string; NULL is a
+            // no-op, as free(NULL) is.
+            // scalb(x, y): x * 2^y, y a
+            // double. scalbln/scalblnf/
+            // scalblnl(x, n): x * 2^n, n a
+            // long, float and long double
+            // (double on arm64 Darwin)
+            // forms. Zero, infinite and NaN
+            // x pass through with sign;
+            // overflow answers infinity and
+            // underflow signed zero through
+            // the exp2 scaling.
+            match index {
+                f::SANDBOX_FREE_ERROR => {
+                    if x[0] != 0 {
+                        let mut state =
+                            cell.borrow_mut();
+                        state.libsys
+                            .heap_free_block(x[0]);
+                    }
+                    ret(gate, 0);
+                }
+                f::SANDBOX_INIT => {
+                    let mut state = cell.borrow_mut();
+                    let (errno, message) = if x[0] == 0 {
+                        (EINVAL,
+                         "sandbox_init: NULL profile")
+                    } else {
+                        (ENOTSUP,
+                         "sandbox_init: cannot apply a sandbox profile from inside the guest")
+                    };
+                    if x[2] != 0 {
+                        let addr = state.libsys
+                            .heap_alloc(
+                                core,
+                                message.len() as u64 + 1,
+                                8);
+                        if addr != 0 {
+                            write_cstr(core, addr,
+                                       message,
+                                       message.len() + 1);
+                        }
+                        core.write_u64(x[2], addr);
+                    }
+                    fail(core, &mut state, gate,
+                         errno);
+                }
+                f::SCALBLNF => {
+                    let a = arg_f32(gate, 0);
+                    let n = (x[1] as i64)
+                        .clamp(-10000, 10000);
+                    let value = if a == 0.0
+                        || !a.is_finite()
+                    {
+                        a
+                    } else {
+                        a * (n as f32).exp2()
+                    };
+                    ret_f32(gate, value);
+                }
+                _ => {
+                    let a = arg_f64(gate, 0);
+                    let y = if index == f::SCALB {
+                        arg_f64(gate, 1)
+                    } else {
+                        (x[1] as i64)
+                            .clamp(-10000, 10000) as f64
+                    };
+                    let value = if a == 0.0
+                        || !a.is_finite() || y.is_nan()
+                    {
+                        if y.is_nan() && a.is_finite()
+                            && a != 0.0
+                        {
+                            f64::NAN
+                        } else {
+                            a
+                        }
+                    } else if y > 2100.0 {
+                        f64::INFINITY.copysign(a)
+                    } else if y < -2200.0 {
+                        0.0f64.copysign(a)
+                    } else {
+                        a * y.exp2()
+                    };
+                    ret_f64(gate, value);
+                }
+            }
+        }
+        f::SCALBNL | f::SCANF | f::SEARCHFS
+        | f::SEL_GET_UID | f::SEL_IS_MAPPED
+        | f::SEM_DESTROY => {
+            // scalbnl(x, n): x * 2^n in long
+            // double (double on arm64
+            // Darwin), n an int; zero,
+            // infinite and NaN x pass through
+            // with sign, overflow infinity,
+            // underflow signed zero.
+            // scanf(format, ...): fscanf on
+            // stdin, same conversions and
+            // pushback tail; a NULL format
+            // is EOF/EFAULT like fscanf.
+            // searchfs(path, ...): HFS
+            // catalog search; the guest
+            // filesystem has no catalog to
+            // search, so an existing path is
+            // -1 ENOTSUP, a missing one
+            // ENOENT, NULL EINVAL.
+            // sel_getUid(name): the SEL for a
+            // name, registering it when new,
+            // exactly sel_registerName;
+            // NULL or unmapped answers NULL.
+            // sel_isMapped(sel): 1 only for a
+            // selector this runtime has
+            // registered, 0 for NULL and for
+            // a bare name string.
+            // sem_destroy(sem): Darwin does
+            // not implement unnamed POSIX
+            // semaphores, so -1 ENOSYS; NULL
+            // is EINVAL first.
+            match index {
+                f::SCALBNL => {
+                    let a = arg_f64(gate, 0);
+                    let n = (x[1] as i32 as i64)
+                        .clamp(-10000, 10000);
+                    let value = if a == 0.0
+                        || !a.is_finite()
+                    {
+                        a
+                    } else {
+                        a * (n as f64).exp2()
+                    };
+                    ret_f64(gate, value);
+                }
+                f::SCANF => {
+                    let mut state = cell.borrow_mut();
+                    state.libsys.ensure_files(core);
+                    let stdin = state.libsys.stdin_file;
+                    let format = if x[0] == 0 {
+                        Err(EFAULT)
+                    } else {
+                        core.read_cstr(x[0])
+                            .map_err(|_| EFAULT)
+                    };
+                    match format {
+                        Err(e) => fail(
+                            core, &mut state, gate, e),
+                        Ok(_) if state.libsys
+                            .file_orientation
+                            .get(&stdin) == Some(&1) =>
+                        {
+                            fail(core, &mut state,
+                                 gate, EINVAL)
+                        }
+                        Ok(format) => {
+                            state.libsys
+                                .file_orientation
+                                .entry(stdin)
+                                .or_insert(-1);
+                            let mut shifted = [0u64; 9];
+                            shifted[0] = stdin;
+                            shifted[1] = x[0];
+                            match fscanf_guest(
+                                &mut state, core,
+                                gate.sp, &shifted,
+                                &format, false,
+                            ) {
+                                Ok(value) => ret_i64(
+                                    gate, value),
+                                Err(e) => fail(
+                                    core, &mut state,
+                                    gate, e),
+                            }
+                        }
+                    }
+                }
+                f::SEARCHFS => {
+                    let mut state = cell.borrow_mut();
+                    if x[0] == 0 {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                    } else {
+                        let path =
+                            read_cstr_lossy(core, x[0]);
+                        match state.libsys
+                            .resolve_path_checked(
+                                &path, true)
+                        {
+                            Ok((host, _)) => {
+                                if host.exists() {
+                                    fail(core,
+                                         &mut state,
+                                         gate, ENOTSUP)
+                                } else {
+                                    fail(core,
+                                         &mut state,
+                                         gate, ENOENT)
+                                }
+                            }
+                            Err(e) => fail(
+                                core, &mut state,
+                                gate, e),
+                        }
+                    }
+                }
+                f::SEL_GET_UID => {
+                    let sel = if x[0] == 0 {
+                        0
+                    } else {
+                        match core.read_cstr(x[0]) {
+                            Ok(name) => core
+                                .intern_selector(&name),
+                            Err(_) => 0,
+                        }
+                    };
+                    ret(gate, sel);
+                }
+                f::SEL_IS_MAPPED => {
+                    ret(gate, u64::from(
+                        core.selector_is_mapped(x[0])));
+                }
+                _ => {
+                    let mut state = cell.borrow_mut();
+                    if x[0] == 0 {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                    } else {
+                        fail(core, &mut state, gate,
+                             ENOSYS);
+                    }
+                }
+            }
+        }
+        f::SEM_GETVALUE | f::SEM_INIT
+        | f::SEMCTL | f::SEMGET | f::SEMOP
+        | f::SEMSYS => {
+            // sem_init/sem_getvalue: Darwin
+            // does not implement unnamed
+            // POSIX semaphores (named ones
+            // are SEM_OPEN), so -1 ENOSYS;
+            // NULL pieces EINVAL first and
+            // *value untouched.
+            // semget/semop/semctl: real SysV
+            // semaphore sets in guest state.
+            // semget(key, nsems, semflg)
+            // mints or finds a set (key 0 is
+            // IPC_PRIVATE), values starting
+            // at zero; IPC_CREAT 0o1000 with
+            // IPC_EXCL 0o2000 on an existing
+            // key is EEXIST, asking for more
+            // semaphores than an existing
+            // set holds or creating with
+            // nsems outside 1..=250 EINVAL.
+            // semop(id, sops, nsops) applies
+            // the 6-byte sembuf array
+            // atomically on a copy: a step
+            // that would block (decrement
+            // past zero, wait-for-zero on a
+            // nonzero value) answers EAGAIN
+            // with nothing applied, since
+            // the single guest thread is the
+            // only actor that could ever
+            // post and blocking it would
+            // deadlock; overflow past
+            // SEMVMX 32767 is ERANGE.
+            // semctl(id, semnum, cmd, arg):
+            // GETVAL/SETVAL/GETALL/SETALL
+            // move real values, GETPID the
+            // last semop pid, GETNCNT and
+            // GETZCNT zero (nothing ever
+            // waits here), IPC_RMID removes
+            // the set; IPC_STAT/IPC_SET and
+            // the info commands are ENOTSUP,
+            // the semid_ds layout is not
+            // modelled. semsys is the
+            // internal dispatcher behind
+            // them, not a guest entry: ENOSYS.
+            const IPC_CREAT: i32 = 0o1000;
+            const IPC_EXCL: i32 = 0o2000;
+            let mut state = cell.borrow_mut();
+            match index {
+                f::SEM_GETVALUE => {
+                    if x[0] == 0 || x[1] == 0 {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                    } else {
+                        fail(core, &mut state, gate,
+                             ENOSYS);
+                    }
+                }
+                f::SEM_INIT => {
+                    if x[0] == 0 {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                    } else {
+                        fail(core, &mut state, gate,
+                             ENOSYS);
+                    }
+                }
+                f::SEMSYS => {
+                    fail(core, &mut state, gate,
+                         ENOSYS);
+                }
+                f::SEMGET => {
+                    let key = x[0] as i32;
+                    let nsems = x[1] as i32;
+                    let semflg = x[2] as i32;
+                    let existing = if key == 0 {
+                        None
+                    } else {
+                        state.libsys.sysv_sem_keys
+                            .get(&key).copied()
+                    };
+                    match existing {
+                        Some(id) => {
+                            let have = state.libsys
+                                .sysv_sems.get(&id)
+                                .map(|v| v.len())
+                                .unwrap_or(0) as i32;
+                            if semflg & IPC_CREAT != 0
+                                && semflg & IPC_EXCL != 0
+                            {
+                                fail(core, &mut state,
+                                     gate, EEXIST);
+                            } else if nsems > have {
+                                fail(core, &mut state,
+                                     gate, EINVAL);
+                            } else {
+                                ret_i64(gate, id as i64);
+                            }
+                        }
+                        None => {
+                            if !(1..=250).contains(&nsems)
+                            {
+                                fail(core, &mut state,
+                                     gate, EINVAL);
+                            } else {
+                                let id = state.libsys
+                                    .sysv_sem_next;
+                                state.libsys
+                                    .sysv_sem_next += 1;
+                                state.libsys.sysv_sems
+                                    .insert(
+                                        id,
+                                        vec![0;
+                                             nsems as usize]);
+                                if key != 0 {
+                                    state.libsys
+                                        .sysv_sem_keys
+                                        .insert(key, id);
+                                }
+                                ret_i64(gate, id as i64);
+                            }
+                        }
+                    }
+                }
+                f::SEMOP => {
+                    let id = x[0] as i32;
+                    let nsops = x[2] as i32;
+                    if nsops < 0 {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                    } else if nsops == 0 {
+                        ret_i64(gate, 0);
+                    } else if x[1] == 0 {
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                    } else if !state.libsys
+                        .sysv_sems.contains_key(&id)
+                    {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                    } else {
+                        let mut values = state.libsys
+                            .sysv_sems[&id].clone();
+                        let mut outcome = Ok(());
+                        for i in 0..nsops as u64 {
+                            let at = x[1] + i * 6;
+                            let num = u16::from_le_bytes(
+                                guest_bytes(core, at, 2)
+                                    .try_into()
+                                    .unwrap_or([0; 2]))
+                                as usize;
+                            let op = i16::from_le_bytes(
+                                guest_bytes(core, at + 2, 2)
+                                    .try_into()
+                                    .unwrap_or([0; 2]))
+                                as i32;
+                            if num >= values.len() {
+                                outcome = Err(EINVAL);
+                                break;
+                            }
+                            if op > 0 {
+                                if values[num] + op > 32767
+                                {
+                                    outcome = Err(ERANGE);
+                                    break;
+                                }
+                                values[num] += op;
+                            } else if op < 0 {
+                                if values[num] + op < 0 {
+                                    outcome = Err(EAGAIN);
+                                    break;
+                                }
+                                values[num] += op;
+                            } else if values[num] != 0 {
+                                outcome = Err(EAGAIN);
+                                break;
+                            }
+                        }
+                        match outcome {
+                            Ok(()) => {
+                                state.libsys.sysv_sems
+                                    .insert(id, values);
+                                state.libsys
+                                    .sysv_sem_lastpid
+                                    .insert(id, 1);
+                                ret_i64(gate, 0);
+                            }
+                            Err(e) => fail(
+                                core, &mut state,
+                                gate, e),
+                        }
+                    }
+                }
+                _ => {
+                    // SEMCTL
+                    let id = x[0] as i32;
+                    let semnum = x[1] as i32;
+                    let cmd = x[2] as i32;
+                    if !state.libsys
+                        .sysv_sems.contains_key(&id)
+                    {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                    } else {
+                        match cmd {
+                            0 => {
+                                // IPC_RMID
+                                state.libsys.sysv_sems
+                                    .remove(&id);
+                                state.libsys
+                                    .sysv_sem_lastpid
+                                    .remove(&id);
+                                state.libsys
+                                    .sysv_sem_keys
+                                    .retain(|_, v| {
+                                        *v != id
+                                    });
+                                ret_i64(gate, 0);
+                            }
+                            3 | 9 => {
+                                // GETNCNT / GETZCNT
+                                ret_i64(gate, 0);
+                            }
+                            4 => {
+                                // GETPID
+                                let pid = state.libsys
+                                    .sysv_sem_lastpid
+                                    .get(&id)
+                                    .copied()
+                                    .unwrap_or(0);
+                                ret_i64(gate, pid as i64);
+                            }
+                            5 => {
+                                // GETVAL
+                                match state.libsys
+                                    .sysv_sems[&id]
+                                    .get(semnum as usize)
+                                {
+                                    Some(v) => ret_i64(
+                                        gate, *v as i64),
+                                    None => fail(
+                                        core, &mut state,
+                                        gate, EINVAL),
+                                }
+                            }
+                            6 => {
+                                // GETALL
+                                if x[3] == 0 {
+                                    fail(core, &mut state,
+                                         gate, EFAULT);
+                                } else {
+                                    let values = state
+                                        .libsys
+                                        .sysv_sems[&id]
+                                        .clone();
+                                    for (i, v) in values
+                                        .iter().enumerate()
+                                    {
+                                        put_bytes(
+                                            core,
+                                            x[3] + i as u64
+                                                * 2,
+                                            &(*v as u16)
+                                                .to_le_bytes());
+                                    }
+                                    ret_i64(gate, 0);
+                                }
+                            }
+                            7 => {
+                                // SETVAL
+                                let value = x[3] as i32;
+                                if !(0..=32767)
+                                    .contains(&value)
+                                {
+                                    fail(core, &mut state,
+                                         gate, ERANGE);
+                                } else if semnum < 0
+                                    || semnum as usize
+                                        >= state.libsys
+                                            .sysv_sems[&id]
+                                            .len()
+                                {
+                                    fail(core, &mut state,
+                                         gate, EINVAL);
+                                } else {
+                                    state.libsys
+                                        .sysv_sems
+                                        .get_mut(&id)
+                                        .unwrap()
+                                        [semnum as usize]
+                                        = value;
+                                    ret_i64(gate, 0);
+                                }
+                            }
+                            8 => {
+                                // SETALL
+                                if x[3] == 0 {
+                                    fail(core, &mut state,
+                                         gate, EFAULT);
+                                } else {
+                                    let count = state
+                                        .libsys
+                                        .sysv_sems[&id]
+                                        .len();
+                                    let mut values =
+                                        Vec::new();
+                                    for i in 0..count {
+                                        values.push(
+                                            u16::from_le_bytes(
+                                                guest_bytes(
+                                                    core,
+                                                    x[3] + i
+                                                        as u64
+                                                        * 2,
+                                                    2)
+                                                .try_into()
+                                                .unwrap_or(
+                                                    [0; 2]))
+                                                as i32);
+                                    }
+                                    state.libsys
+                                        .sysv_sems
+                                        .insert(id, values);
+                                    ret_i64(gate, 0);
+                                }
+                            }
+                            1 | 2 | 10 | 11 | 12 => {
+                                fail(core, &mut state,
+                                     gate, ENOTSUP);
+                            }
+                            _ => {
+                                fail(core, &mut state,
+                                     gate, EINVAL);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        f::SENDFILE | f::SETBUF | f::SETBUFFER
+        | f::SETCONTEXT | f::SETGRFILE
+        | f::SETGROUPENT => {
+            // sendfile(fd, s, offset, &len,
+            // hdtr, flags): copy file bytes
+            // from offset to the output
+            // descriptor, header and trailer
+            // iovecs from hdtr around them.
+            // *len in is the byte count (0
+            // sends to EOF), out is the file
+            // bytes actually sent, headers
+            // and trailers not counted; the
+            // input offset is left where it
+            // was. NULL len or a negative
+            // offset EINVAL, an unknown or
+            // non-file input EBADF/EINVAL,
+            // unknown flag bits EINVAL; a
+            // write error mid-copy answers
+            // -1 with *len at the partial
+            // count.
+            // setbuf(stream, buf) /
+            // setbuffer(stream, buf, size):
+            // record full buffering on the
+            // guest buffer (BUFSIZ for
+            // setbuf) or unbuffered for a
+            // NULL buffer; void, an unknown
+            // stream is ignored.
+            // setcontext(ucp): no context can
+            // be resumed into here, matching
+            // getcontext: NULL or unmapped
+            // EFAULT, otherwise -1 ENOTSUP
+            // with the buffer untouched.
+            // setgrfile(file): only the
+            // modelled default group file
+            // can be selected: "/etc/group"
+            // rewinds and answers 1, another
+            // existing file 0 ENOTSUP, a
+            // missing one 0 ENOENT, NULL 0
+            // EINVAL. setgroupent() rewinds
+            // the group iteration, answers 1.
+            match index {
+                f::SENDFILE => {
+                    let mut state = cell.borrow_mut();
+                    state.libsys.ensure_files(core);
+                    let in_fd = x[0] as i32;
+                    let out_fd = x[1] as i32;
+                    let offset = x[2] as i64;
+                    if x[3] == 0 || offset < 0 {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                    } else if x[5] & !0x7 != 0 {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                    } else if !matches!(
+                        state.libsys.fds.get(&in_fd),
+                        Some(Fd::File(_)))
+                    {
+                        let known = state.libsys.fds
+                            .contains_key(&in_fd);
+                        fail(core, &mut state, gate,
+                             if known { EINVAL }
+                             else { EBADF });
+                    } else {
+                        let want = core.read_u64(x[3])
+                            .unwrap_or(0) as i64;
+                        let mut parts: Vec<Vec<u8>> =
+                            Vec::new();
+                        let mut hdtr_ok = true;
+                        if x[4] != 0 {
+                            // struct sf_hdtr:
+                            // headers ptr, hdr_cnt,
+                            // trailers ptr, trl_cnt
+                            // (counts are int at
+                            // +8 and +24).
+                            for (ptr_at, cnt_at) in
+                                [(0u64, 8u64),
+                                 (16, 24)]
+                            {
+                                let ptr = core
+                                    .read_u64(x[4] + ptr_at)
+                                    .unwrap_or(0);
+                                let cnt = core
+                                    .read_u64(x[4] + cnt_at)
+                                    .unwrap_or(0)
+                                    as u32 as i32;
+                                if cnt < 0
+                                    || (cnt > 0 && ptr == 0)
+                                {
+                                    hdtr_ok = false;
+                                    break;
+                                }
+                                for i in 0..cnt as u64 {
+                                    let base = ptr + i * 16;
+                                    let p = core
+                                        .read_u64(base)
+                                        .unwrap_or(0);
+                                    let n = core
+                                        .read_u64(base + 8)
+                                        .unwrap_or(0)
+                                        as usize;
+                                    parts.push(
+                                        guest_bytes(
+                                            core, p,
+                                            n.min(1 << 20)));
+                                }
+                                if ptr_at == 0 {
+                                    parts.push(Vec::new());
+                                }
+                            }
+                        } else {
+                            parts.push(Vec::new());
+                        }
+                        if !hdtr_ok {
+                            fail(core, &mut state,
+                                 gate, EINVAL);
+                        } else {
+                            // File bytes into the
+                            // marked middle part,
+                            // offset restored after.
+                            let mut sent: i64 = 0;
+                            let mut failure: Option<i32> =
+                                None;
+                            {
+                                let Some(Fd::File(file)) =
+                                    state.libsys.fds
+                                        .get_mut(&in_fd)
+                                else {
+                                    unreachable!()
+                                };
+                                let saved = file
+                                    .seek(SeekFrom::Current(0))
+                                    .unwrap_or(0);
+                                let _ = file.seek(
+                                    SeekFrom::Start(
+                                        offset as u64));
+                                let limit = if want <= 0 {
+                                    usize::MAX
+                                } else {
+                                    want as usize
+                                };
+                                let mut buf = vec![
+                                    0u8;
+                                    limit.min(1 << 20)];
+                                match file.read(&mut buf) {
+                                    Ok(n) => {
+                                        buf.truncate(n);
+                                        sent = n as i64;
+                                        let slot = parts
+                                            .iter_mut()
+                                            .find(|p| {
+                                                p.is_empty()
+                                            })
+                                            .unwrap();
+                                        *slot = buf;
+                                    }
+                                    Err(e) => {
+                                        failure =
+                                            Some(errno_of(&e));
+                                    }
+                                }
+                                let _ = file.seek(
+                                    SeekFrom::Start(saved));
+                            }
+                            if failure.is_none() {
+                                let HleState {
+                                    libsys, log_lines, ..
+                                } = &mut *state;
+                                for part in &parts {
+                                    if part.is_empty() {
+                                        continue;
+                                    }
+                                    if let Err(e) = libsys
+                                        .fd_write_errno(
+                                            log_lines,
+                                            out_fd, part)
+                                    {
+                                        failure = Some(e);
+                                        break;
+                                    }
+                                }
+                            }
+                            core.write_u64(
+                                x[3], sent as u64);
+                            match failure {
+                                None => ret_i64(gate, 0),
+                                Some(e) => fail(
+                                    core, &mut state,
+                                    gate, e),
+                            }
+                        }
+                    }
+                }
+                f::SETBUF | f::SETBUFFER => {
+                    let mut state = cell.borrow_mut();
+                    state.libsys.ensure_files(core);
+                    if state.libsys.files
+                        .contains_key(&x[0])
+                    {
+                        let size = if index == f::SETBUF
+                        {
+                            1024
+                        } else {
+                            x[2] as i64
+                        };
+                        let mode = if x[1] == 0
+                            || size <= 0
+                        {
+                            2
+                        } else {
+                            0
+                        };
+                        state.libsys.file_buffering
+                            .insert(x[0],
+                                    (mode, x[1], size));
+                    }
+                    ret(gate, 0);
+                }
+                f::SETCONTEXT => {
+                    let mut state = cell.borrow_mut();
+                    if x[0] == 0
+                        || core.read_bytes(x[0], 8)
+                            .is_err()
+                    {
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                    } else {
+                        fail(core, &mut state, gate,
+                             ENOTSUP);
+                    }
+                }
+                f::SETGRFILE => {
+                    let mut state = cell.borrow_mut();
+                    if x[0] == 0 {
+                        state.libsys
+                            .set_errno(core, EINVAL);
+                        ret_i64(gate, 0);
+                    } else {
+                        let path =
+                            read_cstr_lossy(core, x[0]);
+                        if path == "/etc/group" {
+                            state.libsys.grent_cursor = 0;
+                            ret_i64(gate, 1);
+                        } else {
+                            match state.libsys
+                                .resolve_path_checked(
+                                    &path, true)
+                            {
+                                Ok((host, _))
+                                    if host.exists() =>
+                                {
+                                    state.libsys
+                                        .set_errno(
+                                            core, ENOTSUP);
+                                    ret_i64(gate, 0);
+                                }
+                                Ok(_) => {
+                                    state.libsys
+                                        .set_errno(
+                                            core, ENOENT);
+                                    ret_i64(gate, 0);
+                                }
+                                Err(e) => {
+                                    state.libsys
+                                        .set_errno(core, e);
+                                    ret_i64(gate, 0);
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    let mut state = cell.borrow_mut();
+                    state.libsys.grent_cursor = 0;
+                    ret_i64(gate, 1);
+                }
+            }
+        }
+
+        f::SETIOPOLICY_NP | f::SETIPV4SOURCEFILTER
+        | f::SETJMP | f::SETKEY | f::SETLCID
+        | f::SETLINEBUF => {
+            // setiopolicy_np(iotype, scope,
+            // policy): record the disk IO
+            // policy getiopolicy_np reads
+            // back (type 1, scopes 0-2,
+            // policies 0-3); no throttling
+            // is applied, the record is the
+            // contract, as with nice.
+            // setipv4sourcefilter mirrors
+            // getipv4sourcefilter: no
+            // multicast membership exists,
+            // so a valid call is ENOTSUP.
+            // setjmp(env) answers 0, the
+            // first-return value; no guest
+            // context can be resumed by
+            // this bridge, so longjmp
+            // aborts as before, stated
+            // plainly. setkey(key) records
+            // the 64-byte 0/1 DES key;
+            // encrypt still runs no cipher.
+            // setlcid mirrors getlcid.
+            // setlinebuf records line
+            // buffering (_IOLBF 1) per FILE.
+            match index {
+                f::SETIOPOLICY_NP => {
+                    let mut state = cell.borrow_mut();
+                    if x[0] as i32 == 1
+                        && matches!(x[1] as i32, 0 | 1 | 2)
+                        && matches!(x[2] as i32, 0 | 1 | 2 | 3)
+                    {
+                        state.libsys.io_policy.insert(
+                            (x[0] as i32, x[1] as i32),
+                            x[2] as i32);
+                        ret_i64(gate, 0);
+                    } else {
+                        fail(core, &mut state, gate, EINVAL);
+                    }
+                }
+                f::SETIPV4SOURCEFILTER => {
+                    let mut state = cell.borrow_mut();
+                    let sock = match sock_of(&state, x[0] as i32) {
+                        Ok(sock) => sock,
+                        Err(e) => {
+                            fail(core, &mut state, gate, e);
+                            return Ok(());
+                        }
+                    };
+                    let (family, socktype) = {
+                        let sock = sock.borrow();
+                        (sock.family(), sock.socktype())
+                    };
+                    use crate::guest_sockets as gs;
+                    if family != gs::AF_INET {
+                        fail(core, &mut state, gate,
+                             gs::EAFNOSUPPORT);
+                    } else if socktype != gs::SOCK_DGRAM {
+                        fail(core, &mut state, gate,
+                             gs::EOPNOTSUPP);
+                    } else if !(224..=239)
+                        .contains(&((x[2] & 0xff) as u8))
+                    {
+                        fail(core, &mut state, gate, EINVAL);
+                    } else if !matches!(x[3] as i32, 1 | 2)
+                        || (x[4] as i32) < 0
+                    {
+                        fail(core, &mut state, gate, EINVAL);
+                    } else if x[4] as i32 > 0
+                        && (x[5] == 0
+                            || core.read_bytes(
+                                x[5],
+                                (x[4] as usize).min(1024) * 4)
+                                .is_err())
+                    {
+                        fail(core, &mut state, gate, EFAULT);
+                    } else {
+                        fail(core, &mut state, gate, ENOTSUP);
+                    }
+                }
+                f::SETJMP => {
+                    let mut state = cell.borrow_mut();
+                    if x[0] == 0
+                        || core.read_bytes(x[0], 8).is_err()
+                    {
+                        fail(core, &mut state, gate, EFAULT);
+                    } else {
+                        ret_i64(gate, 0);
+                    }
+                }
+                f::SETKEY => {
+                    let mut state = cell.borrow_mut();
+                    match if x[0] == 0 {
+                        Err(())
+                    } else {
+                        core.read_bytes(x[0], 64).map_err(|_| ())
+                    } {
+                        Err(_) => {
+                            state.libsys.set_errno(core, EFAULT);
+                        }
+                        Ok(key) if key.iter().any(|b| *b > 1) => {
+                            state.libsys.set_errno(core, EINVAL);
+                        }
+                        Ok(key) => {
+                            let mut stored = [0u8; 64];
+                            stored.copy_from_slice(&key);
+                            state.libsys.encrypt_key = Some(stored);
+                        }
+                    }
+                    ret(gate, 0);
+                }
+                f::SETLCID => {
+                    let mut state = cell.borrow_mut();
+                    let pid = x[0] as i32;
+                    if pid == 0
+                        || pid == std::process::id() as i32
+                    {
+                        fail(core, &mut state, gate, ENOTSUP);
+                    } else {
+                        fail(core, &mut state, gate, ESRCH);
+                    }
+                }
+                _ => {
+                    let mut state = cell.borrow_mut();
+                    state.libsys.ensure_files(core);
+                    if state.libsys.files.contains_key(&x[0]) {
+                        state.libsys.file_buffering
+                            .insert(x[0], (1, 0, 0));
+                    }
+                    ret(gate, 0);
+                }
+            }
+        }
+
+        f::SETRGID | f::SETRPCENT | f::SETRUID
+        | f::SETSGROUPS_NP | f::SETSOURCEFILTER
+        | f::SETVBUF => {
+            // setrgid/setruid: the guest
+            // identity (gid 20, uid 501)
+            // cannot move for a non-root
+            // guest; naming the current id
+            // is a no-op success, any other
+            // EPERM, as setgid/setuid.
+            // setrpcent(stayopen) rewinds
+            // the rpc iteration.
+            // setsgroups_np(ngroups, uuids):
+            // supplementary UUID groups
+            // cannot move either; the exact
+            // current list (everyone 12,
+            // localaccounts 61) succeeds,
+            // any other list EPERM.
+            // setsourcefilter mirrors
+            // getsourcefilter: no multicast
+            // membership, valid is ENOTSUP.
+            // setvbuf(stream, buf, mode,
+            // size) records buffering mode
+            // _IOFBF 0/_IOLBF 1/_IONBF 2
+            // per FILE; bad mode or unknown
+            // stream -1 EINVAL.
+            match index {
+                f::SETRGID | f::SETRUID => {
+                    let mut state = cell.borrow_mut();
+                    let current = if index == f::SETRGID {
+                        20
+                    } else {
+                        501
+                    };
+                    if x[0] as u32 == current {
+                        ret_i64(gate, 0);
+                    } else {
+                        fail(core, &mut state, gate, EPERM);
+                    }
+                }
+                f::SETRPCENT => {
+                    let mut state = cell.borrow_mut();
+                    state.libsys.rpcent_cursor = 0;
+                    ret(gate, 0);
+                }
+                f::SETSGROUPS_NP => {
+                    let mut state = cell.borrow_mut();
+                    let count = x[0] as i32;
+                    if count < 0 {
+                        fail(core, &mut state, gate, EINVAL);
+                    } else if count > 0
+                        && (x[1] == 0
+                            || core.read_bytes(
+                                x[1], count as usize * 16)
+                                .is_err())
+                    {
+                        fail(core, &mut state, gate, EFAULT);
+                    } else {
+                        let mut want: Vec<u8> = Vec::new();
+                        for gid in state.libsys.guest_groups
+                            .iter().copied()
+                            .filter(|gid| *gid != 20)
+                        {
+                            want.extend_from_slice(&[
+                                0xff, 0xff, 0xee, 0xee,
+                                0xdd, 0xdd, 0xcc, 0xcc,
+                                0xbb, 0xbb, 0xaa, 0xaa,
+                                0x00, 0x00,
+                                (gid >> 8) as u8, gid as u8]);
+                        }
+                        let given = if count == 0 {
+                            Vec::new()
+                        } else {
+                            guest_bytes(core, x[1],
+                                        count as usize * 16)
+                        };
+                        if given == want {
+                            ret_i64(gate, 0);
+                        } else {
+                            fail(core, &mut state, gate, EPERM);
+                        }
+                    }
+                }
+                f::SETSOURCEFILTER => {
+                    let mut state = cell.borrow_mut();
+                    let sock = match sock_of(&state, x[0] as i32) {
+                        Ok(sock) => sock,
+                        Err(e) => {
+                            fail(core, &mut state, gate, e);
+                            return Ok(());
+                        }
+                    };
+                    let (family, socktype) = {
+                        let sock = sock.borrow();
+                        (sock.family(), sock.socktype())
+                    };
+                    use crate::guest_sockets as gs;
+                    let grouplen = x[3] as i32;
+                    let group = if x[2] != 0 && grouplen >= 2 {
+                        guest_bytes(core, x[2],
+                                    (grouplen as usize).min(128))
+                    } else {
+                        Vec::new()
+                    };
+                    if socktype != gs::SOCK_DGRAM {
+                        fail(core, &mut state, gate,
+                             gs::EOPNOTSUPP);
+                    } else if group.len() < 2 {
+                        fail(core, &mut state, gate, EFAULT);
+                    } else if i32::from(group[1]) != family {
+                        fail(core, &mut state, gate,
+                             gs::EAFNOSUPPORT);
+                    } else if !matches!(x[4] as i32, 1 | 2)
+                        || (x[5] as i32) < 0
+                    {
+                        fail(core, &mut state, gate, EINVAL);
+                    } else if x[5] as i32 > 0
+                        && (x[6] == 0
+                            || core.read_bytes(x[6], 16).is_err())
+                    {
+                        fail(core, &mut state, gate, EFAULT);
+                    } else {
+                        // Multicast check: IPv4
+                        // 224-239 at +4, IPv6 ff
+                        // at +8.
+                        let multicast = if family == gs::AF_INET {
+                            group.len() >= 8
+                                && (224..=239).contains(&group[4])
+                        } else {
+                            group.len() >= 24 && group[8] == 0xff
+                        };
+                        if multicast {
+                            fail(core, &mut state, gate, ENOTSUP);
+                        } else {
+                            fail(core, &mut state, gate, EINVAL);
+                        }
+                    }
+                }
+                _ => {
+                    let mut state = cell.borrow_mut();
+                    state.libsys.ensure_files(core);
+                    if !matches!(x[2] as i32, 0 | 1 | 2)
+                        || !state.libsys.files
+                            .contains_key(&x[0])
+                    {
+                        fail(core, &mut state, gate, EINVAL);
+                    } else {
+                        state.libsys.file_buffering.insert(
+                            x[0],
+                            (x[2] as i32, x[1], x[3] as i64));
+                        ret_i64(gate, 0);
+                    }
+                }
+            }
+        }
+
+        f::SETWGROUPS_NP | f::SHMAT | f::SHMCTL
+        | f::SHMDT | f::SHMGET | f::SHMSYS => {
+            // setwgroups_np(ngroups, uuids):
+            // no workgroup membership is
+            // modelled (getwgroups_np is
+            // the empty list), so the empty
+            // list succeeds and joining a
+            // workgroup is EPERM.
+            // SysV shared memory in guest
+            // state, like the sem sets:
+            // shmget(key, size, flags)
+            // mints or finds a segment
+            // backed by a real guest heap
+            // block, shmat attaches it at
+            // that block (NULL address, or
+            // the block itself; another
+            // address cannot be mapped
+            // over by this bridge and is
+            // ENOTSUP, stated plainly),
+            // shmdt detaches, bytes persist
+            // across detach. shmctl
+            // IPC_RMID removes (deferred
+            // to detach while attached),
+            // IPC_STAT/IPC_SET ENOTSUP as
+            // the ds struct is not modelled
+            // (the semctl rule). shmsys is
+            // the internal dispatcher, ENOSYS.
+            match index {
+                f::SETWGROUPS_NP => {
+                    let mut state = cell.borrow_mut();
+                    let count = x[0] as i32;
+                    if count < 0 {
+                        fail(core, &mut state, gate, EINVAL);
+                    } else if count > 0
+                        && (x[1] == 0
+                            || core.read_bytes(
+                                x[1], count as usize * 16)
+                                .is_err())
+                    {
+                        fail(core, &mut state, gate, EFAULT);
+                    } else if count == 0 {
+                        ret_i64(gate, 0);
+                    } else {
+                        fail(core, &mut state, gate, EPERM);
+                    }
+                }
+                f::SHMGET => {
+                    let mut state = cell.borrow_mut();
+                    let key = x[0] as i32;
+                    let size = x[1];
+                    let flags = x[2] as i32;
+                    const IPC_CREAT: i32 = 0o1000;
+                    const IPC_EXCL: i32 = 0o2000;
+                    let existing = if key == 0 {
+                        None
+                    } else {
+                        state.libsys.sysv_shms.iter()
+                            .find(|(_, seg)| seg.0 == key)
+                            .map(|(id, seg)| (*id, seg.1))
+                    };
+                    match existing {
+                        Some((id, have)) => {
+                            if flags & IPC_CREAT != 0
+                                && flags & IPC_EXCL != 0
+                            {
+                                fail(core, &mut state, gate,
+                                     EEXIST);
+                            } else if size > have {
+                                fail(core, &mut state, gate,
+                                     EINVAL);
+                            } else {
+                                ret_i64(gate, i64::from(id));
+                            }
+                        }
+                        None => {
+                            if key != 0 && flags & IPC_CREAT == 0 {
+                                fail(core, &mut state, gate,
+                                     ENOENT);
+                            } else if size == 0 {
+                                fail(core, &mut state, gate,
+                                     EINVAL);
+                            } else if size > (64 << 20) {
+                                fail(core, &mut state, gate,
+                                     ENOMEM);
+                            } else {
+                                let addr = core.data_alloc(
+                                    size as usize, 16);
+                                let id = state.libsys
+                                    .sysv_shm_next;
+                                state.libsys.sysv_shm_next += 1;
+                                state.libsys.sysv_shms.insert(
+                                    id, (key, size, addr,
+                                         false, false));
+                                ret_i64(gate, i64::from(id));
+                            }
+                        }
+                    }
+                }
+                f::SHMAT => {
+                    let mut state = cell.borrow_mut();
+                    let id = x[0] as i32;
+                    match state.libsys.sysv_shms
+                        .get_mut(&id)
+                    {
+                        None => {
+                            fail(core, &mut state, gate, EINVAL);
+                        }
+                        Some(seg) => {
+                            if x[1] != 0 && x[1] != seg.2 {
+                                fail(core, &mut state, gate,
+                                     ENOTSUP);
+                            } else {
+                                seg.3 = true;
+                                ret(gate, seg.2);
+                            }
+                        }
+                    }
+                }
+                f::SHMDT => {
+                    let mut state = cell.borrow_mut();
+                    let found = state.libsys.sysv_shms.iter()
+                        .find(|(_, seg)| seg.2 == x[0] && seg.3)
+                        .map(|(id, _)| *id);
+                    match found {
+                        None => {
+                            fail(core, &mut state, gate, EINVAL);
+                        }
+                        Some(id) => {
+                            let seg = state.libsys.sysv_shms
+                                .get_mut(&id).unwrap();
+                            seg.3 = false;
+                            let remove = seg.4;
+                            if remove {
+                                state.libsys.sysv_shms
+                                    .remove(&id);
+                            }
+                            ret_i64(gate, 0);
+                        }
+                    }
+                }
+                f::SHMCTL => {
+                    let mut state = cell.borrow_mut();
+                    let id = x[0] as i32;
+                    let cmd = x[1] as i32;
+                    if !state.libsys.sysv_shms
+                        .contains_key(&id)
+                    {
+                        fail(core, &mut state, gate, EINVAL);
+                    } else if cmd == 0 {
+                        // IPC_RMID.
+                        let seg = state.libsys.sysv_shms
+                            .get_mut(&id).unwrap();
+                        if seg.3 {
+                            seg.4 = true;
+                        } else {
+                            state.libsys.sysv_shms.remove(&id);
+                        }
+                        ret_i64(gate, 0);
+                    } else if cmd == 1 || cmd == 2 {
+                        fail(core, &mut state, gate, ENOTSUP);
+                    } else {
+                        fail(core, &mut state, gate, EINVAL);
+                    }
+                }
+                _ => {
+                    let mut state = cell.borrow_mut();
+                    fail(core, &mut state, gate, ENOSYS);
+                }
+            }
+        }
+
+        f::SIGALTSTACK | f::SIGINTERRUPT
+        | f::SIGLONGJMP | f::SIGNIFICAND
+        | f::SIGPAUSE | f::SIGSETJMP => {
+            // sigaltstack(ss, oss): record
+            // the alternate signal stack
+            // (stack_t ss_sp/ss_size/
+            // ss_flags at +0/+8/+16) and
+            // report the previous one;
+            // no signal is ever delivered
+            // on it here, the record is
+            // the contract. SS_DISABLE is
+            // 0x0004, a stack under
+            // MINSIGSTKSZ 32768 is ENOMEM,
+            // both pointers NULL EINVAL.
+            // siginterrupt(sig, flag)
+            // records the SA_RESTART
+            // inversion per signal; no
+            // handler runs to restart.
+            // siglongjmp aborts like
+            // longjmp: no resumable
+            // context exists. significand
+            // is the mantissa in [1,2).
+            // sigpause(mask) follows pause:
+            // no delivery model, -1 EINTR
+            // at once, mask restored.
+            // sigsetjmp answers 0 like
+            // setjmp.
+            match index {
+                f::SIGALTSTACK => {
+                    let mut state = cell.borrow_mut();
+                    if x[0] == 0 && x[1] == 0 {
+                        fail(core, &mut state, gate, EINVAL);
+                        return Ok(());
+                    }
+                    for ptr in [x[0], x[1]] {
+                        if ptr != 0
+                            && core.read_bytes(ptr, 24).is_err()
+                        {
+                            fail(core, &mut state, gate,
+                                 EFAULT);
+                            return Ok(());
+                        }
+                    }
+                    if x[1] != 0 {
+                        let (sp, size, flags) = state.libsys
+                            .sig_altstack
+                            .unwrap_or((0, 0, 0x0004));
+                        core.write_u64(x[1], sp);
+                        core.write_u64(x[1] + 8, size);
+                        put_bytes(core, x[1] + 16,
+                                  &flags.to_le_bytes());
+                    }
+                    if x[0] != 0 {
+                        let sp = core.read_u64(x[0])
+                            .unwrap_or(0);
+                        let size = core.read_u64(x[0] + 8)
+                            .unwrap_or(0);
+                        let flags = i32::from_le_bytes(
+                            guest_bytes(core, x[0] + 16, 4)
+                                .try_into().unwrap());
+                        if flags & 0x0004 != 0 {
+                            state.libsys.sig_altstack = None;
+                            ret_i64(gate, 0);
+                        } else if sp == 0 {
+                            fail(core, &mut state, gate,
+                                 EINVAL);
+                        } else if size < 32768 {
+                            fail(core, &mut state, gate,
+                                 ENOMEM);
+                        } else {
+                            state.libsys.sig_altstack =
+                                Some((sp, size, flags));
+                            ret_i64(gate, 0);
+                        }
+                    } else {
+                        ret_i64(gate, 0);
+                    }
+                }
+                f::SIGINTERRUPT => {
+                    let mut state = cell.borrow_mut();
+                    let signo = x[0] as i32;
+                    if !(1..=31).contains(&signo) {
+                        fail(core, &mut state, gate, EINVAL);
+                    } else {
+                        state.libsys.sig_interrupt.insert(
+                            signo, x[1] as i32 != 0);
+                        ret_i64(gate, 0);
+                    }
+                }
+                f::SIGLONGJMP => {
+                    return Err(BridgeError::Dispatch(
+                        "guest siglongjmp with no wired \
+                         sigsetjmp context".into()));
+                }
+                f::SIGNIFICAND => {
+                    let value = arg_f64(gate, 0);
+                    let result = if value == 0.0
+                        || !value.is_finite()
+                    {
+                        if value == 0.0 { value } else { f64::NAN }
+                    } else {
+                        let exp = value.abs().log2().floor();
+                        value / exp.exp2()
+                    };
+                    ret_f64(gate, result);
+                }
+                f::SIGPAUSE => {
+                    let mut state = cell.borrow_mut();
+                    // Mask applies only during
+                    // the wait and is restored
+                    // on return; with no signal
+                    // delivery the wait ends at
+                    // once, so the mask never
+                    // observably moves.
+                    fail(core, &mut state, gate, EINTR);
+                }
+                _ => {
+                    let mut state = cell.borrow_mut();
+                    if x[0] == 0
+                        || core.read_bytes(x[0], 8).is_err()
+                    {
+                        fail(core, &mut state, gate, EFAULT);
+                    } else {
+                        ret_i64(gate, 0);
+                    }
                 }
             }
         }
@@ -96487,7 +100423,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96785,7 +100721,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97197,7 +101133,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97734,7 +101670,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -98104,7 +102040,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -102575,7 +106511,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104418,7 +108354,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104778,7 +108714,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105193,7 +109129,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105314,7 +109250,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105412,7 +109348,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105597,7 +109533,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105721,7 +109657,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105843,7 +109779,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105976,7 +109912,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106638,7 +110574,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107196,7 +111132,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107304,7 +111240,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107400,7 +111336,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107564,7 +111500,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107873,7 +111809,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::SIGSETJMP);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -108052,7 +111988,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::SIGSETJMP);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -108212,7 +112148,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::SIGSETJMP);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -108340,7 +112276,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::SIGSETJMP);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -108451,7 +112387,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::SIGSETJMP);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -108608,7 +112544,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::SIGSETJMP);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -108966,7 +112902,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        assert_eq!(f::LAST, f::SIGSETJMP);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -109082,7 +113018,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        assert_eq!(f::LAST, f::SIGSETJMP);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -109234,7 +113170,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109343,7 +113279,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        assert_eq!(f::LAST, f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109480,7 +113416,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        assert_eq!(f::LAST, f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109573,7 +113509,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109693,7 +113629,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        assert_eq!(f::LAST, f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109829,7 +113765,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        assert_eq!(f::LAST, f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109963,7 +113899,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -110101,7 +114037,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        assert_eq!(f::LAST, f::SIGSETJMP);
         // property_* were not already wired in
         // objc-runtime either.
         for symbol in ["_property_copyAttributeList",
@@ -110282,7 +114218,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         // Skipped between them: already wired in
         // objc-runtime.
         for symbol in [
@@ -110551,7 +114487,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        assert_eq!(f::LAST, f::SIGSETJMP);
         // Skipped between them: already wired.
         assert!(objc_runtime::direct::stub_for_symbol(
             "_protocol_getName").is_some());
@@ -110781,7 +114717,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         // Skipped before them: already wired.
         assert_eq!(
             libsys_fn_for_symbol("_pthread_attr_destroy"),
@@ -110913,7 +114849,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         // Skipped between them: already wired.
         for symbol in ["_pthread_attr_init",
                        "_pthread_attr_setdetachstate",
@@ -111115,7 +115051,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_attr_setstacksize"),
@@ -111349,7 +115285,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::SIGSETJMP);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_create", f::PTHREAD_CREATE),
@@ -111489,4 +115425,2724 @@ mod tests {
             [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
     }
 
+    #[test]
+    fn pthread_jit_write_with_callback_kill_mutex_prioceiling_mutexattr_getpolicy_getprioceiling_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_pthread_jit_write_with_callback_np",
+             f::PTHREAD_JIT_WRITE_WITH_CALLBACK_NP),
+            ("_pthread_kill", f::PTHREAD_KILL),
+            ("_pthread_mutex_getprioceiling",
+             f::PTHREAD_MUTEX_GETPRIOCEILING),
+            ("_pthread_mutex_setprioceiling",
+             f::PTHREAD_MUTEX_SETPRIOCEILING),
+            ("_pthread_mutexattr_getpolicy_np",
+             f::PTHREAD_MUTEXATTR_GETPOLICY_NP),
+            ("_pthread_mutexattr_getprioceiling",
+             f::PTHREAD_MUTEXATTR_GETPRIOCEILING),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST,
+                   f::SIGSETJMP);
+        // Skipped between them: already wired.
+        for (symbol, index) in [
+            ("_pthread_join", f::PTHREAD_JOIN),
+            ("_pthread_key_create",
+             f::PTHREAD_KEY_CREATE),
+            ("_pthread_key_delete",
+             f::PTHREAD_KEY_DELETE),
+            ("_pthread_mach_thread_np",
+             f::PTHREAD_MACH_THREAD_NP),
+            ("_pthread_main_np", f::PTHREAD_MAIN_NP),
+            ("_pthread_mutex_destroy",
+             f::PTHREAD_MUTEX_DESTROY),
+            ("_pthread_mutex_init",
+             f::PTHREAD_MUTEX_INIT),
+            ("_pthread_mutex_lock",
+             f::PTHREAD_MUTEX_LOCK),
+            ("_pthread_mutex_trylock",
+             f::PTHREAD_MUTEX_TRYLOCK),
+            ("_pthread_mutex_unlock",
+             f::PTHREAD_MUTEX_UNLOCK),
+            ("_pthread_mutexattr_destroy",
+             f::PTHREAD_ATTR),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        // jit_write_with_callback_np: no
+        // W^X toggling (supported is 0),
+        // so the callback runs directly
+        // with ctx and its int result is
+        // returned; NULL callback is
+        // EINVAL. Probe guest execution
+        // first; callback asserts only
+        // count when it really ran.
+        assert_eq!(call(&mut core,
+            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_JIT_WRITE_WITH_CALLBACK_NP,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        let ctx = core.data_alloc(16, 8);
+        core.write_u64(ctx, 41);
+        // callback(ctx): (*ctx) += 1;
+        // return 42.
+        let cb = core.data_alloc(64, 8);
+        for (i, w) in [
+            0xf940_0001u32, // ldr x1, [x0]
+            0x9100_0421,    // add x1, x1, #1
+            0xf900_0001,    // str x1, [x0]
+            0x5280_0540,    // mov w0, #42
+            0xd65f_03c0,    // ret
+        ].iter().enumerate() {
+            core.write_bytes(
+                cb + (i * 4) as u64,
+                &w.to_le_bytes()).unwrap();
+        }
+        let guest_runs = core
+            .call_guest_fn(cb, &[ctx], &[])
+            .map(|r| r as i32 == 42)
+            .unwrap_or(false)
+            && core.read_u64(ctx).unwrap() == 42;
+        if guest_runs {
+            core.write_u64(ctx, 41);
+            assert_eq!(call(&mut core,
+                f::PTHREAD_JIT_WRITE_WITH_CALLBACK_NP,
+                [cb, ctx, 0, 0, 0, 0, 0, 0, 0]), 42);
+            assert_eq!(core.read_u64(ctx).unwrap(), 42);
+        }
+        // pthread_kill: only main (1)
+        // exists, signo 0..=31 valid
+        // (0 is the existence probe),
+        // posts nothing like kill/raise.
+        assert_eq!(call(&mut core, f::PTHREAD_SELF,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        for signo in [0u64, 1, 9, 31] {
+            assert_eq!(call(&mut core, f::PTHREAD_KILL,
+                [1, signo, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        for thread in [0u64, 2, 0xdead] {
+            assert_eq!(call(&mut core, f::PTHREAD_KILL,
+                [thread, 9, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(ESRCH));
+        }
+        for signo in [32u64, u64::MAX] {
+            assert_eq!(call(&mut core, f::PTHREAD_KILL,
+                [1, signo, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        // Mutex protocol is PRIO_NONE, so
+        // get/setprioceiling fail EINVAL
+        // (POSIX) with outs untouched and
+        // the lock count unchanged: a
+        // trylock after still succeeds.
+        let mutex = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEX_INIT,
+            [mutex, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let out = core.data_alloc(16, 8);
+        core.write_u64(out, 0xaaaa);
+        for x in [[mutex, out, 0, 0, 0, 0, 0, 0, 0],
+                  [0, out, 0, 0, 0, 0, 0, 0, 0],
+                  [mutex, 0, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_MUTEX_GETPRIOCEILING, x),
+                i64::from(EINVAL));
+        }
+        assert_eq!(core.read_u64(out).unwrap(), 0xaaaa);
+        for x in [[mutex, 31, out, 0, 0, 0, 0, 0, 0],
+                  [mutex, 0, out, 0, 0, 0, 0, 0, 0],
+                  [mutex, 99, out, 0, 0, 0, 0, 0, 0],
+                  [0, 31, out, 0, 0, 0, 0, 0, 0],
+                  [mutex, 31, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_MUTEX_SETPRIOCEILING, x),
+                i64::from(EINVAL));
+        }
+        assert_eq!(core.read_u64(out).unwrap(), 0xaaaa);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEX_TRYLOCK,
+            [mutex, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEX_UNLOCK,
+            [mutex, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // mutexattr getters: zeroed init
+        // attr means policy FAIRSHARE
+        // (1) and no ceiling set (0);
+        // stored nonzero fields at
+        // offsets 8/12 read back as
+        // stored; NULL attr/out is
+        // EINVAL with out untouched.
+        let mattr = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::PTHREAD_ATTR,
+            [mattr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        core.write_u64(out, 0xaaaa);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_GETPOLICY_NP,
+            [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&mut core, out, 4)
+                .try_into().unwrap()), 1);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING,
+            [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&mut core, out, 4)
+                .try_into().unwrap()), 0);
+        put_bytes(&mut core, mattr + 8,
+                  &2i32.to_le_bytes());
+        put_bytes(&mut core, mattr + 12,
+                  &31i32.to_le_bytes());
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_GETPOLICY_NP,
+            [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&mut core, out, 4)
+                .try_into().unwrap()), 2);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING,
+            [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&mut core, out, 4)
+                .try_into().unwrap()), 31);
+        core.write_u64(out, 0xaaaa);
+        for index in [
+            f::PTHREAD_MUTEXATTR_GETPOLICY_NP,
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING,
+        ] {
+            for x in [[0, out, 0, 0, 0, 0, 0, 0, 0],
+                      [mattr, 0, 0, 0, 0, 0, 0, 0, 0]] {
+                assert_eq!(call(&mut core, index, x),
+                    i64::from(EINVAL));
+            }
+        }
+        assert_eq!(core.read_u64(out).unwrap(), 0xaaaa);
+    }
+
+
+    #[test]
+    fn pthread_mutexattr_getprotocol_getpshared_gettype_setpolicy_setprioceiling_setprotocol_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_pthread_mutexattr_getprotocol",
+             f::PTHREAD_MUTEXATTR_GETPROTOCOL),
+            ("_pthread_mutexattr_getpshared",
+             f::PTHREAD_MUTEXATTR_GETPSHARED),
+            ("_pthread_mutexattr_gettype",
+             f::PTHREAD_MUTEXATTR_GETTYPE),
+            ("_pthread_mutexattr_setpolicy_np",
+             f::PTHREAD_MUTEXATTR_SETPOLICY_NP),
+            ("_pthread_mutexattr_setprioceiling",
+             f::PTHREAD_MUTEXATTR_SETPRIOCEILING),
+            ("_pthread_mutexattr_setprotocol",
+             f::PTHREAD_MUTEXATTR_SETPROTOCOL),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST,
+                   f::SIGSETJMP);
+        // Skipped between them: already wired.
+        assert_eq!(libsys_fn_for_symbol(
+            "_pthread_mutexattr_init"),
+            Some(f::PTHREAD_ATTR));
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let read32 = |core: &mut BridgeCore, at: u64| -> i32 {
+            i32::from_le_bytes(
+                guest_bytes(core, at, 4)
+                    .try_into().unwrap())
+        };
+        // Zeroed init attr is the Darwin
+        // defaults: protocol PRIO_NONE
+        // (0), process-private (1), type
+        // NORMAL (0).
+        let mattr = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::PTHREAD_ATTR,
+            [mattr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let out = core.data_alloc(16, 8);
+        for (index, want) in [
+            (f::PTHREAD_MUTEXATTR_GETPROTOCOL, 0),
+            (f::PTHREAD_MUTEXATTR_GETPSHARED, 1),
+            (f::PTHREAD_MUTEXATTR_GETTYPE, 0),
+        ] {
+            core.write_u64(out, 0xaaaa);
+            assert_eq!(call(&mut core, index,
+                [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(read32(&mut core, out), want);
+        }
+        // Stored nonzero fields at
+        // offsets 16/20/24 read back as
+        // stored.
+        put_bytes(&mut core, mattr + 16,
+                  &2i32.to_le_bytes());
+        put_bytes(&mut core, mattr + 20,
+                  &2i32.to_le_bytes());
+        put_bytes(&mut core, mattr + 24,
+                  &2i32.to_le_bytes());
+        for index in [
+            f::PTHREAD_MUTEXATTR_GETPROTOCOL,
+            f::PTHREAD_MUTEXATTR_GETPSHARED,
+            f::PTHREAD_MUTEXATTR_GETTYPE,
+        ] {
+            assert_eq!(call(&mut core, index,
+                [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(read32(&mut core, out), 2);
+        }
+        // Setters record into the fields
+        // the getters read and round-trip:
+        // setprotocol through
+        // getprotocol, setpolicy_np and
+        // setprioceiling through the
+        // 2539/2540 getters.
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_SETPROTOCOL,
+            [mattr, 1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_GETPROTOCOL,
+            [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 1);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_SETPOLICY_NP,
+            [mattr, 1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_GETPOLICY_NP,
+            [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 1);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_SETPRIOCEILING,
+            [mattr, 31, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING,
+            [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 31);
+        // Invalid values and NULL attr
+        // are EINVAL with the attr
+        // untouched: the recorded
+        // protocol/policy/ceiling still
+        // read back after every failure.
+        for (index, value) in [
+            (f::PTHREAD_MUTEXATTR_SETPOLICY_NP, 2u64),
+            (f::PTHREAD_MUTEXATTR_SETPOLICY_NP,
+             u64::MAX),
+            (f::PTHREAD_MUTEXATTR_SETPRIOCEILING, 14),
+            (f::PTHREAD_MUTEXATTR_SETPRIOCEILING, 48),
+            (f::PTHREAD_MUTEXATTR_SETPRIOCEILING, 0),
+            (f::PTHREAD_MUTEXATTR_SETPROTOCOL, 3),
+            (f::PTHREAD_MUTEXATTR_SETPROTOCOL,
+             u64::MAX),
+        ] {
+            assert_eq!(call(&mut core, index,
+                [mattr, value, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+            assert_eq!(call(&mut core, index,
+                [0, 1, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        assert_eq!(read32(&mut core, mattr + 8), 1);
+        assert_eq!(read32(&mut core, mattr + 12), 31);
+        assert_eq!(read32(&mut core, mattr + 16), 1);
+        // NULL attr/out on the getters is
+        // EINVAL with out untouched.
+        core.write_u64(out, 0xaaaa);
+        for index in [
+            f::PTHREAD_MUTEXATTR_GETPROTOCOL,
+            f::PTHREAD_MUTEXATTR_GETPSHARED,
+            f::PTHREAD_MUTEXATTR_GETTYPE,
+        ] {
+            for x in [[0, out, 0, 0, 0, 0, 0, 0, 0],
+                      [mattr, 0, 0, 0, 0, 0, 0, 0, 0]] {
+                assert_eq!(call(&mut core, index, x),
+                    i64::from(EINVAL));
+            }
+        }
+        assert_eq!(core.read_u64(out).unwrap(), 0xaaaa);
+    }
+
+
+    #[test]
+    fn pthread_mutexattr_setpshared_rwlock_tryrdlock_trywrlock_rwlockattr_getpshared_setpshared_setcancelstate_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_pthread_mutexattr_setpshared",
+             f::PTHREAD_MUTEXATTR_SETPSHARED),
+            ("_pthread_rwlock_tryrdlock",
+             f::PTHREAD_RWLOCK_TRYRDLOCK),
+            ("_pthread_rwlock_trywrlock",
+             f::PTHREAD_RWLOCK_TRYWRLOCK),
+            ("_pthread_rwlockattr_getpshared",
+             f::PTHREAD_RWLOCKATTR_GETPSHARED),
+            ("_pthread_rwlockattr_setpshared",
+             f::PTHREAD_RWLOCKATTR_SETPSHARED),
+            ("_pthread_setcancelstate",
+             f::PTHREAD_SETCANCELSTATE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST,
+                   f::SIGSETJMP);
+        // Skipped between them: already wired.
+        for (symbol, index) in [
+            ("_pthread_mutexattr_settype", f::PTHREAD_ATTR),
+            ("_pthread_once", f::PTHREAD_ONCE),
+            ("_pthread_rwlock_destroy",
+             f::PTHREAD_RWLOCK_DESTROY),
+            ("_pthread_rwlock_init", f::PTHREAD_RWLOCK_INIT),
+            ("_pthread_rwlock_rdlock",
+             f::PTHREAD_RWLOCK_RDLOCK),
+            ("_pthread_rwlock_unlock",
+             f::PTHREAD_RWLOCK_UNLOCK),
+            ("_pthread_rwlock_wrlock",
+             f::PTHREAD_RWLOCK_WRLOCK),
+            ("_pthread_rwlockattr_destroy", f::PTHREAD_ATTR),
+            ("_pthread_rwlockattr_init", f::PTHREAD_ATTR),
+            ("_pthread_self", f::PTHREAD_SELF),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let read32 = |core: &mut BridgeCore, at: u64| -> i32 {
+            i32::from_le_bytes(
+                guest_bytes(core, at, 4)
+                    .try_into().unwrap())
+        };
+        let out = core.data_alloc(16, 8);
+        // mutexattr setpshared records the
+        // field getpshared reads (offset
+        // 20); private (1) round-trips,
+        // shared (2) is ENOTSUP and other
+        // values/NULL EINVAL, attr
+        // untouched on every failure.
+        let mattr = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::PTHREAD_ATTR,
+            [mattr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_SETPSHARED,
+            [mattr, 1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_GETPSHARED,
+            [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 1);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_SETPSHARED,
+            [mattr, 2, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(ENOTSUP));
+        for x in [[mattr, 0, 0, 0, 0, 0, 0, 0, 0],
+                  [mattr, 3, 0, 0, 0, 0, 0, 0, 0],
+                  [mattr, u64::MAX, 0, 0, 0, 0, 0, 0, 0],
+                  [0, 1, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_MUTEXATTR_SETPSHARED, x),
+                i64::from(EINVAL));
+        }
+        assert_eq!(read32(&mut core, mattr + 20), 1);
+        // rwlockattr: zeroed init attr
+        // defaults process-private (1),
+        // setpshared private records at
+        // offset 8 and round-trips,
+        // shared is ENOTSUP, invalid/NULL
+        // EINVAL with attr/out untouched.
+        let rattr = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::PTHREAD_ATTR,
+            [rattr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCKATTR_GETPSHARED,
+            [rattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 1);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCKATTR_SETPSHARED,
+            [rattr, 1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCKATTR_GETPSHARED,
+            [rattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 1);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCKATTR_SETPSHARED,
+            [rattr, 2, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(ENOTSUP));
+        for x in [[rattr, 0, 0, 0, 0, 0, 0, 0, 0],
+                  [rattr, 3, 0, 0, 0, 0, 0, 0, 0],
+                  [0, 1, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_RWLOCKATTR_SETPSHARED, x),
+                i64::from(EINVAL));
+        }
+        assert_eq!(read32(&mut core, rattr + 8), 1);
+        core.write_u64(out, 0xaaaa);
+        for x in [[0, out, 0, 0, 0, 0, 0, 0, 0],
+                  [rattr, 0, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_RWLOCKATTR_GETPSHARED, x),
+                i64::from(EINVAL));
+        }
+        assert_eq!(core.read_u64(out).unwrap(), 0xaaaa);
+        // tryrdlock takes a free lock and
+        // joins a reader hold; trywrlock
+        // is EBUSY under any hold and
+        // takes the lock once unlocked,
+        // after which tryrdlock and
+        // trywrlock are both EBUSY.
+        let lock = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::PTHREAD_RWLOCK_INIT,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCK_TRYRDLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCK_TRYRDLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCK_TRYWRLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 16);
+        assert_eq!(call(&mut core, f::PTHREAD_RWLOCK_UNLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCK_TRYWRLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 16);
+        assert_eq!(call(&mut core, f::PTHREAD_RWLOCK_UNLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCK_TRYWRLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCK_TRYRDLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 16);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCK_TRYWRLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 16);
+        assert_eq!(call(&mut core, f::PTHREAD_RWLOCK_UNLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // A blocking wrlock also excludes
+        // tryrdlock; NULL is EINVAL.
+        assert_eq!(call(&mut core, f::PTHREAD_RWLOCK_WRLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCK_TRYRDLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 16);
+        assert_eq!(call(&mut core, f::PTHREAD_RWLOCK_UNLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        for index in [f::PTHREAD_RWLOCK_TRYRDLOCK,
+                      f::PTHREAD_RWLOCK_TRYWRLOCK] {
+            assert_eq!(call(&mut core, index,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        // setcancelstate: ENABLE (0) at
+        // startup, DISABLE (1) records
+        // and reads back as oldstate,
+        // NULL oldstate is fine, invalid
+        // values are EINVAL with state
+        // and oldstate untouched.
+        assert_eq!(call(&mut core,
+            f::PTHREAD_SETCANCELSTATE,
+            [1, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_SETCANCELSTATE,
+            [0, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 1);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_SETCANCELSTATE,
+            [1, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        core.write_u64(out, 0xaaaa);
+        for value in [2u64, u64::MAX] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_SETCANCELSTATE,
+                [value, out, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        assert_eq!(core.read_u64(out).unwrap(), 0xaaaa);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_SETCANCELSTATE,
+            [0, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 1);
+    }
+
+
+    #[test]
+    fn pthread_setcanceltype_testcancel_ptrauth_string_discriminator_putwc_putwchar_qos_class_main_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_pthread_setcanceltype",
+             f::PTHREAD_SETCANCELTYPE),
+            ("_pthread_testcancel", f::PTHREAD_TESTCANCEL),
+            ("_ptrauth_string_discriminator",
+             f::PTRAUTH_STRING_DISCRIMINATOR),
+            ("_putwc", f::PUTWC),
+            ("_putwchar", f::PUTWCHAR),
+            ("_qos_class_main", f::QOS_CLASS_MAIN),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::SIGSETJMP);
+        // Skipped between them: already wired.
+        for symbol in ["_pthread_setconcurrency",
+                       "_pthread_setname_np",
+                       "_pthread_setschedparam",
+                       "_pthread_setspecific",
+                       "_pthread_sigmask",
+                       "_pthread_threadid_np",
+                       "_pthread_yield_np", "_ptsname",
+                       "_ptsname_r", "_putc",
+                       "_putc_unlocked", "_putchar",
+                       "_putchar_unlocked", "_putenv",
+                       "_puts", "_pututxline", "_putw",
+                       "_pwrite", "_pwritev",
+                       "_qos_class_self"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let read32 = |core: &mut BridgeCore, at: u64| -> i32 {
+            i32::from_le_bytes(
+                guest_bytes(core, at, 4)
+                    .try_into().unwrap())
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let out = core.data_alloc(16, 8);
+        // setcanceltype: DEFERRED (0) at
+        // startup, ASYNCHRONOUS (1)
+        // records and reads back as
+        // oldtype, NULL oldtype is fine,
+        // invalid values are EINVAL with
+        // state and oldtype untouched.
+        assert_eq!(call(&mut core,
+            f::PTHREAD_SETCANCELTYPE,
+            [1, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_SETCANCELTYPE,
+            [0, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 1);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_SETCANCELTYPE,
+            [1, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        core.write_u64(out, 0xaaaa);
+        for value in [2u64, u64::MAX] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_SETCANCELTYPE,
+                [value, out, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        assert_eq!(core.read_u64(out).unwrap(), 0xaaaa);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_SETCANCELTYPE,
+            [0, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 1);
+        // testcancel: void, nothing
+        // pending, returns.
+        assert_eq!(call(&mut core, f::PTHREAD_TESTCANCEL,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // ptrauth_string_discriminator:
+        // the ABI SipHash-2-4 16-bit
+        // values for known strings,
+        // never zero; NULL hashes as
+        // the empty string.
+        for (text, want) in [("", 0xE793i64),
+                             ("strlen", 0xF468),
+                             ("isa", 0x6AE1),
+                             ("objc_class:superclass",
+                              0xB5AB)] {
+            let addr = write_cstr(&mut core, text);
+            assert_eq!(call(&mut core,
+                f::PTRAUTH_STRING_DISCRIMINATOR,
+                [addr, 0, 0, 0, 0, 0, 0, 0, 0]), want,
+                "{text}");
+        }
+        assert_eq!(call(&mut core,
+            f::PTRAUTH_STRING_DISCRIMINATOR,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0xE793);
+        // putwc writes UTF-8 to the
+        // stream and returns the wide
+        // character; an invalid scalar
+        // is WEOF/EILSEQ with nothing
+        // written, an unknown FILE
+        // WEOF/EBADF.
+        let bufp = core.data_alloc(8, 8);
+        let sizep = core.data_alloc(8, 8);
+        let stream = call(&mut core, f::OPEN_MEMSTREAM,
+            [bufp, sizep, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(stream, 0);
+        assert_eq!(call(&mut core, f::PUTWC,
+            [0xe9, stream, 0, 0, 0, 0, 0, 0, 0]), 0xe9);
+        assert_eq!(call(&mut core, f::PUTWC,
+            [u64::MAX, stream, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EILSEQ);
+        assert_eq!(call(&mut core, f::PUTWC,
+            [0x41, 0xdead, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        assert_eq!(call(&mut core, f::FFLUSH,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(sizep).unwrap(), 2);
+        let buf = core.read_u64(bufp).unwrap();
+        assert_eq!(guest_bytes(&core, buf, 3),
+                   [0xc3, 0xa9, 0]);
+        assert_eq!(call(&mut core, f::FCLOSE,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // putwchar writes to stdout and
+        // returns the character; an
+        // invalid scalar is WEOF/EILSEQ.
+        assert_eq!(call(&mut core, f::PUTWCHAR,
+            [0x41, 0, 0, 0, 0, 0, 0, 0, 0]), 0x41);
+        assert_eq!(call(&mut core, f::PUTWCHAR,
+            [0xd800, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EILSEQ);
+        // qos_class_main is main's class,
+        // the same DEFAULT qos_class_self
+        // answers for the one thread.
+        assert_eq!(call(&mut core, f::QOS_CLASS_MAIN,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0x15);
+        assert_eq!(call(&mut core, f::QOS_CLASS_SELF,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0x15);
+    }
+
+    #[test]
+    fn rb_tree_count_find_node_geq_leq_insert_node_iterate_guest_round_trip() {
+        // Guest comparators run where guest
+        // code can run (x86_64 host propagates
+        // UnsupportedHost, same as qsort); the
+        // empty-tree and first-insert paths
+        // need no comparator and assert
+        // everywhere.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_rb_tree_count", f::RB_TREE_COUNT),
+            ("_rb_tree_find_node",
+             f::RB_TREE_FIND_NODE),
+            ("_rb_tree_find_node_geq",
+             f::RB_TREE_FIND_NODE_GEQ),
+            ("_rb_tree_find_node_leq",
+             f::RB_TREE_FIND_NODE_LEQ),
+            ("_rb_tree_insert_node",
+             f::RB_TREE_INSERT_NODE),
+            ("_rb_tree_iterate", f::RB_TREE_ITERATE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::SIGSETJMP);
+        // Skipped between them: already wired.
+        for symbol in ["_qsort", "_qsort_b", "_qsort_r",
+                       "_querylocale", "_quotactl",
+                       "_radixsort", "_raise", "_rand",
+                       "_rand_r", "_random"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let try_call = |core: &mut BridgeCore,
+                        index: u32,
+                        x: [u64; 9]|
+         -> Result<u64, BridgeError> {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)?;
+            Ok(gate.x[0])
+        };
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> u64 {
+            try_call(core, index, x).unwrap()
+        };
+        // Guest comparator for both ops:
+        // (context, a, b) with the i64 key
+        // at item+0 and the key pointer
+        // likewise: ldr x3,[x1]; ldr x4,[x2];
+        // sub x0,x3,x4; ret.
+        let cmp = core.data_alloc(16, 8);
+        for (i, w) in [0xf940_0023u32, 0xf940_0044,
+                       0xcb04_0060, 0xd65f_03c0]
+            .iter().enumerate()
+        {
+            core.write_bytes(cmp + (i * 4) as u64,
+                             &w.to_le_bytes()).unwrap();
+        }
+        // Item: key at +0, rb_node_t at +8
+        // (24 bytes), 32 total.
+        let mk_item = |core: &mut BridgeCore,
+                       key: i64| -> u64 {
+            let item = core.data_alloc(32, 8);
+            for off in (0..32).step_by(8) {
+                core.write_u64(item + off, 0);
+            }
+            core.write_u64(item, key as u64);
+            item
+        };
+        // Ops: compare_nodes, compare_key,
+        // node_offset 8, context 0.
+        let ops = core.data_alloc(32, 8);
+        core.write_u64(ops, cmp);
+        core.write_u64(ops + 8, cmp);
+        core.write_u64(ops + 16, 8);
+        core.write_u64(ops + 24, 0);
+        // Tree: rb_tree_t opaque[8], zeroed
+        // with ops stored, as rb_tree_init
+        // (not in this batch) leaves it.
+        let tree = core.data_alloc(64, 8);
+        for off in (0..64).step_by(8) {
+            core.write_u64(tree + off, 0);
+        }
+        core.write_u64(tree, ops);
+        let keyp = core.data_alloc(8, 8);
+        let find = |core: &mut BridgeCore,
+                    index: u32, key: i64| -> u64 {
+            core.write_u64(keyp, key as u64);
+            call(core, index,
+                 [tree, keyp, 0, 0, 0, 0, 0, 0, 0])
+        };
+        // Empty tree: count 0, find/geq/leq
+        // and iterate both ways NULL, no
+        // comparator called.
+        assert_eq!(call(&mut core, f::RB_TREE_COUNT,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        for index in [f::RB_TREE_FIND_NODE,
+                      f::RB_TREE_FIND_NODE_GEQ,
+                      f::RB_TREE_FIND_NODE_LEQ] {
+            assert_eq!(find(&mut core, index, 20), 0);
+        }
+        for dir in [0u64, 1] {
+            assert_eq!(call(&mut core, f::RB_TREE_ITERATE,
+                [tree, 0, dir, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        // NULL tree and NULL object answer
+        // NULL/0; a bad direction is NULL.
+        for index in [f::RB_TREE_COUNT,
+                      f::RB_TREE_FIND_NODE,
+                      f::RB_TREE_INSERT_NODE,
+                      f::RB_TREE_ITERATE] {
+            assert_eq!(call(&mut core, index,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        assert_eq!(call(&mut core, f::RB_TREE_INSERT_NODE,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::RB_TREE_ITERATE,
+            [tree, 0, 2, 0, 0, 0, 0, 0, 0]), 0);
+        // First insert needs no comparator:
+        // root, count 1, MIN and MAX are
+        // it, no successor or predecessor.
+        let item20 = mk_item(&mut core, 20);
+        assert_eq!(call(&mut core, f::RB_TREE_INSERT_NODE,
+            [tree, item20, 0, 0, 0, 0, 0, 0, 0]), item20);
+        assert_eq!(call(&mut core, f::RB_TREE_COUNT,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        for dir in [0u64, 1] {
+            assert_eq!(call(&mut core, f::RB_TREE_ITERATE,
+                [tree, 0, dir, 0, 0, 0, 0, 0, 0]), item20);
+            assert_eq!(call(&mut core, f::RB_TREE_ITERATE,
+                [tree, item20, dir, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        // Second insert runs the guest
+        // comparator. Where guest code
+        // cannot run it errors before
+        // linking, count still 1, and the
+        // rest is skipped like qsort.
+        let item10 = mk_item(&mut core, 10);
+        if try_call(&mut core, f::RB_TREE_INSERT_NODE,
+            [tree, item10, 0, 0, 0, 0, 0, 0, 0]).is_err()
+        {
+            assert_eq!(call(&mut core, f::RB_TREE_COUNT,
+                [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+            return;
+        }
+        let mut items = vec![(20i64, item20), (10, item10)];
+        for key in [30i64, 5, 15, 25, 35, 3, 7, 12, 17] {
+            let item = mk_item(&mut core, key);
+            assert_eq!(call(&mut core,
+                f::RB_TREE_INSERT_NODE,
+                [tree, item, 0, 0, 0, 0, 0, 0, 0]), item);
+            items.push((key, item));
+        }
+        assert_eq!(call(&mut core, f::RB_TREE_COUNT,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 11);
+        let by_key = |key: i64| -> u64 {
+            items.iter().find(|(k, _)| *k == key)
+                .unwrap().1
+        };
+        // Duplicate insert returns the
+        // existing item, links nothing.
+        let dup = mk_item(&mut core, 15);
+        assert_eq!(call(&mut core, f::RB_TREE_INSERT_NODE,
+            [tree, dup, 0, 0, 0, 0, 0, 0, 0]), by_key(15));
+        assert_eq!(call(&mut core, f::RB_TREE_COUNT,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 11);
+        // Find exact and miss; geq/leq
+        // interior and past both ends.
+        assert_eq!(find(&mut core, f::RB_TREE_FIND_NODE,
+                        17), by_key(17));
+        assert_eq!(find(&mut core, f::RB_TREE_FIND_NODE,
+                        16), 0);
+        assert_eq!(find(&mut core,
+                        f::RB_TREE_FIND_NODE_GEQ, 14),
+                   by_key(15));
+        assert_eq!(find(&mut core,
+                        f::RB_TREE_FIND_NODE_GEQ, 15),
+                   by_key(15));
+        assert_eq!(find(&mut core,
+                        f::RB_TREE_FIND_NODE_GEQ, 0),
+                   by_key(3));
+        assert_eq!(find(&mut core,
+                        f::RB_TREE_FIND_NODE_GEQ, 36), 0);
+        assert_eq!(find(&mut core,
+                        f::RB_TREE_FIND_NODE_LEQ, 14),
+                   by_key(12));
+        assert_eq!(find(&mut core,
+                        f::RB_TREE_FIND_NODE_LEQ, 100),
+                   by_key(35));
+        assert_eq!(find(&mut core,
+                        f::RB_TREE_FIND_NODE_LEQ, 2), 0);
+        // Iterate forward from MIN
+        // (NULL+RIGHT) and reverse from
+        // MAX (NULL+LEFT): sorted keys.
+        let mut forward = Vec::new();
+        let mut cur = call(&mut core, f::RB_TREE_ITERATE,
+            [tree, 0, 1, 0, 0, 0, 0, 0, 0]);
+        while cur != 0 {
+            forward.push(
+                core.read_u64(cur).unwrap() as i64);
+            cur = call(&mut core, f::RB_TREE_ITERATE,
+                [tree, cur, 1, 0, 0, 0, 0, 0, 0]);
+        }
+        assert_eq!(forward,
+                   [3, 5, 7, 10, 12, 15, 17, 20, 25,
+                    30, 35]);
+        let mut reverse = Vec::new();
+        let mut cur = call(&mut core, f::RB_TREE_ITERATE,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]);
+        while cur != 0 {
+            reverse.push(
+                core.read_u64(cur).unwrap() as i64);
+            cur = call(&mut core, f::RB_TREE_ITERATE,
+                [tree, cur, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        assert_eq!(reverse,
+                   [35, 30, 25, 20, 17, 15, 12, 10, 7,
+                    5, 3]);
+    }
+
+    #[test]
+    fn rb_tree_remove_node_rcmd_rcmd_af_readdir_r_readpassphrase_reboot_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_rb_tree_remove_node",
+             f::RB_TREE_REMOVE_NODE),
+            ("_rcmd", f::RCMD),
+            ("_rcmd_af", f::RCMD_AF),
+            ("_readdir_r", f::READDIR_R),
+            ("_readpassphrase", f::READPASSPHRASE),
+            ("_reboot", f::REBOOT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::SIGSETJMP);
+        for symbol in ["_read", "_readdir", "_readlink",
+                       "_readlinkat", "_readv", "_realloc",
+                       "_reallocf", "_realpath"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // Hand-linked tree, no comparator
+        // needed: root 20 black, left 10 and
+        // right 30 black, node at item+8.
+        let ops = core.data_alloc(32, 8);
+        for off in (0..32).step_by(8) {
+            core.write_u64(ops + off, 0);
+        }
+        core.write_u64(ops + 16, 8);
+        let tree = core.data_alloc(64, 8);
+        for off in (0..64).step_by(8) {
+            core.write_u64(tree + off, 0);
+        }
+        core.write_u64(tree, ops);
+        let mk = |core: &mut BridgeCore, key: i64| -> u64 {
+            let item = core.data_alloc(32, 8);
+            for off in (0..32).step_by(8) {
+                core.write_u64(item + off, 0);
+            }
+            core.write_u64(item, key as u64);
+            item
+        };
+        let i20 = mk(&mut core, 20);
+        let i10 = mk(&mut core, 10);
+        let i30 = mk(&mut core, 30);
+        core.write_u64(tree + 8, i20 + 8);
+        core.write_u64(tree + 16, i10 + 8);
+        core.write_u64(tree + 24, i30 + 8);
+        core.write_u64(i20 + 8, i10 + 8);
+        core.write_u64(i20 + 16, i30 + 8);
+        core.write_u64(i20 + 24, tree + 8);
+        core.write_u64(i10 + 24, (i20 + 8) | 0);
+        core.write_u64(i30 + 24, (i20 + 8) | 2);
+        let stray = mk(&mut core, 99);
+        assert_eq!(call(&mut core, f::RB_TREE_COUNT,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 3);
+        // Unlinked, NULL object, NULL tree.
+        for x in [[tree, stray, 0, 0, 0, 0, 0, 0, 0],
+                  [tree, 0, 0, 0, 0, 0, 0, 0, 0],
+                  [0, i20, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::RB_TREE_REMOVE_NODE, x), 0);
+        }
+        assert_eq!(call(&mut core, f::RB_TREE_COUNT,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 3);
+        // Remove the root: successor 30 takes
+        // its place, order and count hold.
+        assert_eq!(call(&mut core, f::RB_TREE_REMOVE_NODE,
+            [tree, i20, 0, 0, 0, 0, 0, 0, 0]) as u64, i20);
+        assert_eq!(call(&mut core, f::RB_TREE_COUNT,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::RB_TREE_ITERATE,
+            [tree, 0, 1, 0, 0, 0, 0, 0, 0]) as u64, i10);
+        assert_eq!(call(&mut core, f::RB_TREE_ITERATE,
+            [tree, i10, 1, 0, 0, 0, 0, 0, 0]) as u64, i30);
+        assert_eq!(call(&mut core, f::RB_TREE_ITERATE,
+            [tree, i30, 1, 0, 0, 0, 0, 0, 0]), 0);
+        // Removing it again is NULL; removing
+        // the black leaf then the last node
+        // empties the tree.
+        assert_eq!(call(&mut core, f::RB_TREE_REMOVE_NODE,
+            [tree, i20, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::RB_TREE_REMOVE_NODE,
+            [tree, i10, 0, 0, 0, 0, 0, 0, 0]) as u64, i10);
+        assert_eq!(call(&mut core, f::RB_TREE_REMOVE_NODE,
+            [tree, i30, 0, 0, 0, 0, 0, 0, 0]) as u64, i30);
+        assert_eq!(call(&mut core, f::RB_TREE_COUNT,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::RB_TREE_ITERATE,
+            [tree, 0, 1, 0, 0, 0, 0, 0, 0]), 0);
+        // rcmd/rcmd_af: well-formed is EACCES
+        // (no privileged port), NULL pieces
+        // EINVAL, bad family EAFNOSUPPORT,
+        // fd2p untouched throughout.
+        let host = write_cstr(&mut core, "example.invalid");
+        let ahost = core.data_alloc(8, 8);
+        core.write_u64(ahost, host);
+        let user = write_cstr(&mut core, "guest");
+        let cmd = write_cstr(&mut core, "true");
+        let fd2p = core.data_alloc(8, 8);
+        core.write_u64(fd2p, 0xaaaa);
+        assert_eq!(call(&mut core, f::RCMD,
+            [ahost, 514, user, user, cmd, fd2p,
+             0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EACCES);
+        assert_eq!(call(&mut core, f::RCMD_AF,
+            [ahost, 514, user, user, cmd, fd2p,
+             30, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EACCES);
+        assert_eq!(call(&mut core, f::RCMD_AF,
+            [ahost, 514, user, user, cmd, fd2p,
+             99, 0, 0]), -1);
+        assert_eq!(errno(&mut core), 47);
+        for x in [[0, 514, user, user, cmd, fd2p, 0, 0, 0],
+                  [ahost, 514, 0, user, cmd, fd2p, 0, 0, 0],
+                  [ahost, 514, user, 0, cmd, fd2p, 0, 0, 0],
+                  [ahost, 514, user, user, 0, fd2p, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::RCMD, x), -1);
+            assert_eq!(errno(&mut core), EINVAL);
+        }
+        assert_eq!(core.read_u64(fd2p).unwrap(), 0xaaaa);
+        // readdir_r over a one-file sandbox:
+        // ".", "..", the file, then result
+        // NULL with return 0; errors are the
+        // error number itself.
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-readdir-r-test-{}",
+            std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("only.txt"), b"x").unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let slash = write_cstr(&mut core, "/");
+        let dirp = call(&mut core, f::OPENDIR,
+            [slash, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(dirp, 0);
+        let entry = core.data_alloc(1048, 8);
+        let result = core.data_alloc(8, 8);
+        let mut names = Vec::new();
+        loop {
+            core.write_u64(result, 0xbbbb);
+            assert_eq!(call(&mut core, f::READDIR_R,
+                [dirp, entry, result, 0, 0, 0, 0, 0, 0]),
+                0);
+            let got = core.read_u64(result).unwrap();
+            if got == 0 {
+                break;
+            }
+            assert_eq!(got, entry);
+            names.push(String::from_utf8_lossy(
+                &read_cstr_bytes(&core, entry + 21,
+                                 usize::MAX)).to_string());
+        }
+        assert_eq!(names, [".", "..", "only.txt"]);
+        assert_eq!(call(&mut core, f::READDIR_R,
+            [0xdead, entry, result, 0, 0, 0, 0, 0, 0]),
+            i64::from(EBADF));
+        for x in [[dirp, 0, result, 0, 0, 0, 0, 0, 0],
+                  [dirp, entry, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::READDIR_R, x),
+                       i64::from(EINVAL));
+        }
+        assert_eq!(call(&mut core, f::CLOSEDIR,
+            [dirp, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let _ = std::fs::remove_dir_all(&root);
+        // readpassphrase: no guest terminal,
+        // NULL/ENXIO, invalid buffer
+        // NULL/EINVAL, buffer untouched.
+        let prompt = write_cstr(&mut core, "Password: ");
+        let buf = core.data_alloc(64, 8);
+        core.write_u64(buf, 0xcccc);
+        assert_eq!(call(&mut core, f::READPASSPHRASE,
+            [prompt, buf, 64, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), 6);
+        for x in [[prompt, 0, 64, 0, 0, 0, 0, 0, 0],
+                  [prompt, buf, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::READPASSPHRASE, x), 0);
+            assert_eq!(errno(&mut core), EINVAL);
+        }
+        assert_eq!(core.read_u64(buf).unwrap(), 0xcccc);
+        // reboot: not the superuser, EPERM.
+        for howto in [0u64, 1, u64::MAX] {
+            assert_eq!(call(&mut core, f::REBOOT,
+                [howto, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+            assert_eq!(errno(&mut core), EPERM);
+        }
+    }
+
+    #[test]
+    fn register_printf_domain_function_render_std_regncomp_regnexec_regwcomp_regwexec_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_register_printf_domain_function",
+             f::REGISTER_PRINTF_DOMAIN_FUNCTION),
+            ("_register_printf_domain_render_std",
+             f::REGISTER_PRINTF_DOMAIN_RENDER_STD),
+            ("_regncomp", f::REGNCOMP),
+            ("_regnexec", f::REGNEXEC),
+            ("_regwcomp", f::REGWCOMP),
+            ("_regwexec", f::REGWEXEC),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::SIGSETJMP);
+        for symbol in ["_recv", "_recvfrom", "_recvmsg",
+                       "_regerror", "_regexec", "_regfree"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // Printf domain registration on a
+        // minted domain; unknown domain, NULL
+        // render, and a non-standard spec for
+        // render_std are -1/EINVAL.
+        let domain = call(&mut core, f::NEW_PRINTF_DOMAIN,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(domain, 0);
+        assert_eq!(call(&mut core,
+            f::REGISTER_PRINTF_DOMAIN_FUNCTION,
+            [domain, 'Q' as u64, 0x1234, 0x5678, 16,
+             0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::REGISTER_PRINTF_DOMAIN_RENDER_STD,
+            [domain, 'd' as u64, 0, 0, 0, 0, 0, 0, 0]), 0);
+        for (index, x) in [
+            (f::REGISTER_PRINTF_DOMAIN_FUNCTION,
+             [0x9999, 'Q' as u64, 0x1234, 0, 0, 0, 0, 0, 0]),
+            (f::REGISTER_PRINTF_DOMAIN_FUNCTION,
+             [domain, 'Q' as u64, 0, 0, 0, 0, 0, 0, 0]),
+            (f::REGISTER_PRINTF_DOMAIN_RENDER_STD,
+             [domain, 'Q' as u64, 0, 0, 0, 0, 0, 0, 0]),
+            (f::REGISTER_PRINTF_DOMAIN_RENDER_STD,
+             [0x9999, 'd' as u64, 0, 0, 0, 0, 0, 0, 0]),
+        ] {
+            assert_eq!(call(&mut core, index, x), -1);
+            assert_eq!(errno(&mut core), EINVAL);
+        }
+        // regncomp/regnexec over exactly len
+        // bytes: pattern "a(b+)c" inside a
+        // longer buffer, string "xabbc" cut
+        // to 5, offsets relative to the cut.
+        let preg = core.data_alloc(64, 8);
+        let pat = write_cstr(&mut core, "a(b+)cZZZ");
+        assert_eq!(call(&mut core, f::REGNCOMP,
+            [preg, pat, 6, 1, 0, 0, 0, 0, 0]), 0);
+        let text = write_cstr(&mut core, "xabbcZZZ");
+        let pmatch = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::REGNEXEC,
+            [preg, text, 5, 2, pmatch, 0, 0, 0, 0]), 0);
+        let off = |core: &BridgeCore, at: u64| -> i64 {
+            i64::from_le_bytes(guest_bytes(core, at, 8)
+                .try_into().unwrap())
+        };
+        assert_eq!(off(&core, pmatch), 1);
+        assert_eq!(off(&core, pmatch + 8), 5);
+        assert_eq!(off(&core, pmatch + 16), 2);
+        assert_eq!(off(&core, pmatch + 24), 4);
+        // Shorter cut cannot match; NULL and
+        // uncompiled preg are REG_BADPAT.
+        assert_eq!(call(&mut core, f::REGNEXEC,
+            [preg, text, 4, 2, pmatch, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, f::REGNCOMP,
+            [0, pat, 6, 1, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::REGNEXEC,
+            [0x7777, text, 5, 2, pmatch, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::REGFREE,
+            [preg, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // regwcomp/regwexec: wide pattern with
+        // a two-byte UTF-8 scalar; offsets in
+        // wide characters, not bytes.
+        let wpat = core.data_alloc(64, 8);
+        for (i, wc) in [0xe9u32, b'(' as u32, b'x' as u32,
+                        b'+' as u32, b')' as u32, 0]
+            .iter().enumerate()
+        {
+            put_bytes(&mut core, wpat + 4 * i as u64,
+                      &wc.to_le_bytes());
+        }
+        assert_eq!(call(&mut core, f::REGWCOMP,
+            [preg, wpat, 1, 0, 0, 0, 0, 0, 0]), 0);
+        let wtext = core.data_alloc(64, 8);
+        for (i, wc) in [b'z' as u32, 0xe9, b'x' as u32,
+                        b'x' as u32, 0].iter().enumerate()
+        {
+            put_bytes(&mut core, wtext + 4 * i as u64,
+                      &wc.to_le_bytes());
+        }
+        assert_eq!(call(&mut core, f::REGWEXEC,
+            [preg, wtext, 2, pmatch, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(off(&core, pmatch), 1);
+        assert_eq!(off(&core, pmatch + 8), 4);
+        assert_eq!(off(&core, pmatch + 16), 2);
+        assert_eq!(off(&core, pmatch + 24), 4);
+        // Invalid wide scalar: BADPAT compile,
+        // NOMATCH exec; NULL pattern BADPAT.
+        put_bytes(&mut core, wpat, &0xd800u32.to_le_bytes());
+        assert_eq!(call(&mut core, f::REGWCOMP,
+            [preg, wpat, 1, 0, 0, 0, 0, 0, 0]), 2);
+        put_bytes(&mut core, wtext, &0xd800u32.to_le_bytes());
+        assert_eq!(call(&mut core, f::REGWEXEC,
+            [preg, wtext, 2, pmatch, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, f::REGWCOMP,
+            [preg, 0, 1, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::REGFREE,
+            [preg, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
+    #[test]
+    fn regwncomp_regwnexec_remainderl_remquol_revoke_rintl_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_regwncomp", f::REGWNCOMP),
+            ("_regwnexec", f::REGWNEXEC),
+            ("_remainderl", f::REMAINDERL),
+            ("_remquol", f::REMQUOL),
+            ("_revoke", f::REVOKE),
+            ("_rintl", f::RINTL),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::SIGSETJMP);
+        for symbol in ["_remainder", "_remove",
+                       "_removexattr", "_remque",
+                       "_remquo", "_rename", "_rewind",
+                       "_rindex", "_rint"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call_f = |core: &mut BridgeCore, index: u32,
+                      a: f64, b: f64, x2: u64| -> f64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x: [0, 0, x2, 0, 0, 0, 0, 0, 0],
+                _pad: 0,
+                v: [a.to_bits() as u128,
+                    b.to_bits() as u128,
+                    0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            f64::from_bits(gate.v[0] as u64)
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // Wide counted pair: pattern cut to
+        // 6 wide chars inside a longer buffer,
+        // string cut to 5, wide offsets.
+        let preg = core.data_alloc(64, 8);
+        let wpat = core.data_alloc(64, 8);
+        for (i, wc) in [b'a' as u32, b'(' as u32,
+                        b'b' as u32, b'+' as u32,
+                        b')' as u32, b'c' as u32,
+                        b'Z' as u32, 0]
+            .iter().enumerate()
+        {
+            put_bytes(&mut core, wpat + 4 * i as u64,
+                      &wc.to_le_bytes());
+        }
+        assert_eq!(call(&mut core, f::REGWNCOMP,
+            [preg, wpat, 6, 1, 0, 0, 0, 0, 0]), 0);
+        let wtext = core.data_alloc(64, 8);
+        for (i, wc) in [b'x' as u32, b'a' as u32,
+                        b'b' as u32, b'b' as u32,
+                        b'c' as u32, b'Z' as u32, 0]
+            .iter().enumerate()
+        {
+            put_bytes(&mut core, wtext + 4 * i as u64,
+                      &wc.to_le_bytes());
+        }
+        let pmatch = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::REGWNEXEC,
+            [preg, wtext, 5, 2, pmatch, 0, 0, 0, 0]), 0);
+        let off = |core: &BridgeCore, at: u64| -> i64 {
+            i64::from_le_bytes(guest_bytes(core, at, 8)
+                .try_into().unwrap())
+        };
+        assert_eq!(off(&core, pmatch), 1);
+        assert_eq!(off(&core, pmatch + 8), 5);
+        assert_eq!(off(&core, pmatch + 16), 2);
+        assert_eq!(off(&core, pmatch + 24), 4);
+        assert_eq!(call(&mut core, f::REGWNEXEC,
+            [preg, wtext, 4, 2, pmatch, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, f::REGWNCOMP,
+            [0, wpat, 6, 1, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::REGWNEXEC,
+            [0x7777, wtext, 5, 2, pmatch, 0, 0, 0, 0]), 2);
+        put_bytes(&mut core, wpat, &0xd800u32.to_le_bytes());
+        assert_eq!(call(&mut core, f::REGWNCOMP,
+            [preg, wpat, 6, 1, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::REGFREE,
+            [preg, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // remainderl/remquol: ties to even
+        // quotient, quotient stored, domain
+        // cases NaN, infinite divisor keeps x.
+        assert_eq!(call_f(&mut core, f::REMAINDERL,
+            5.0, 2.0, 0), 1.0);
+        assert_eq!(call_f(&mut core, f::REMAINDERL,
+            7.0, 2.0, 0), -1.0);
+        assert_eq!(call_f(&mut core, f::REMAINDERL,
+            -7.0, 2.0, 0), 1.0);
+        let quo = core.data_alloc(8, 8);
+        assert_eq!(call_f(&mut core, f::REMQUOL,
+            7.0, 2.0, quo), -1.0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&core, quo, 4).try_into().unwrap()),
+            4);
+        assert_eq!(call_f(&mut core, f::REMQUOL,
+            -7.0, 2.0, quo), 1.0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&core, quo, 4).try_into().unwrap()),
+            -4);
+        assert!(call_f(&mut core, f::REMAINDERL,
+            f64::INFINITY, 2.0, 0).is_nan());
+        assert!(call_f(&mut core, f::REMAINDERL,
+            5.0, 0.0, 0).is_nan());
+        assert_eq!(call_f(&mut core, f::REMAINDERL,
+            5.0, f64::INFINITY, 0), 5.0);
+        // revoke: existing sandbox path is
+        // ENOTTY, missing ENOENT, NULL EINVAL.
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-revoke-test-{}",
+            std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("file.txt"), b"x").unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let there = write_cstr(&mut core, "/file.txt");
+        assert_eq!(call(&mut core, f::REVOKE,
+            [there, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTTY);
+        let missing = write_cstr(&mut core, "/nope.txt");
+        assert_eq!(call(&mut core, f::REVOKE,
+            [missing, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOENT);
+        assert_eq!(call(&mut core, f::REVOKE,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        let _ = std::fs::remove_dir_all(&root);
+        // rintl ties to even, sign of zero.
+        assert_eq!(call_f(&mut core, f::RINTL, 2.5, 0.0, 0),
+                   2.0);
+        assert_eq!(call_f(&mut core, f::RINTL, 3.5, 0.0, 0),
+                   4.0);
+        assert_eq!(call_f(&mut core, f::RINTL, -2.5, 0.0, 0),
+                   -2.0);
+        assert_eq!(call_f(&mut core, f::RINTL, -0.4, 0.0, 0)
+            .to_bits(), 1u64 << 63);
+        assert_eq!(call_f(&mut core, f::RINTL,
+            f64::INFINITY, 0.0, 0), f64::INFINITY);
+    }
+
+    #[test]
+    fn rinttol_roundl_roundtol_rresvport_rresvport_af_ruserok_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_rinttol", f::RINTTOL),
+            ("_roundl", f::ROUNDL),
+            ("_roundtol", f::ROUNDTOL),
+            ("_rresvport", f::RRESVPORT),
+            ("_rresvport_af", f::RRESVPORT_AF),
+            ("_ruserok", f::RUSEROK),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::SIGSETJMP);
+        for symbol in ["_rmdir", "_round", "_roundf",
+                       "_rpmatch", "_sbrk"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call_f = |core: &mut BridgeCore, index: u32,
+                      a: f64| -> (i64, f64) {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x: [0; 9],
+                _pad: 0,
+                v: [a.to_bits() as u128, 0, 0, 0, 0, 0,
+                    0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            (gate.x[0] as i64,
+             f64::from_bits(gate.v[0] as u64))
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // rinttol ties to even, roundtol and
+        // roundl half away from zero.
+        for (a, want) in [(2.5, 2), (3.5, 4), (-2.5, -2),
+                          (2.4, 2), (2.6, 3)] {
+            assert_eq!(call_f(&mut core, f::RINTTOL, a).0,
+                       want, "{a}");
+        }
+        for (a, want) in [(2.5, 3), (-2.5, -3), (2.4, 2)] {
+            assert_eq!(call_f(&mut core, f::ROUNDTOL, a).0,
+                       want, "{a}");
+            assert_eq!(call_f(&mut core, f::ROUNDL, a).1,
+                       want as f64, "{a}");
+        }
+        assert_eq!(call_f(&mut core, f::ROUNDL, -0.4).1
+            .to_bits(), 1u64 << 63);
+        assert_eq!(call_f(&mut core, f::ROUNDL,
+            f64::INFINITY).1, f64::INFINITY);
+        // rresvport pair: EACCES, *port
+        // untouched, NULL EINVAL, bad family
+        // EAFNOSUPPORT.
+        let port = core.data_alloc(8, 8);
+        put_bytes(&mut core, port, &600i32.to_le_bytes());
+        assert_eq!(call(&mut core, f::RRESVPORT,
+            [port, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EACCES);
+        assert_eq!(call(&mut core, f::RRESVPORT_AF,
+            [port, 30, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EACCES);
+        assert_eq!(call(&mut core, f::RRESVPORT_AF,
+            [port, 99, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), 47);
+        assert_eq!(call(&mut core, f::RRESVPORT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&core, port, 4).try_into().unwrap()),
+            600);
+        // ruserok: no trust files, never 0.
+        let host = write_cstr(&mut core, "example.invalid");
+        let user = write_cstr(&mut core, "guest");
+        for x in [[host, 0, user, user, 0, 0, 0, 0, 0],
+                  [host, 1, user, user, 0, 0, 0, 0, 0],
+                  [0, 0, user, user, 0, 0, 0, 0, 0],
+                  [host, 0, 0, user, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::RUSEROK, x), -1);
+        }
+    }
+
+
+    #[test]
+    fn sandbox_free_error_sandbox_init_scalb_scalbln_scalblnf_scalblnl_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_sandbox_free_error", f::SANDBOX_FREE_ERROR),
+            ("_sandbox_init", f::SANDBOX_INIT),
+            ("_scalb", f::SCALB),
+            ("_scalbln", f::SCALBLN),
+            ("_scalblnf", f::SCALBLNF),
+            ("_scalblnl", f::SCALBLNL),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::SIGSETJMP);
+        // Skipped between them: already wired.
+        assert!(libsys_fn_for_symbol("_sbrk").is_some());
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call_ff = |core: &mut BridgeCore,
+                       index: u32, a: f64, b: f64| -> f64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x: [0; 9],
+                _pad: 0,
+                v: [a.to_bits() as u128,
+                    b.to_bits() as u128, 0, 0, 0, 0,
+                    0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            f64::from_bits(gate.v[0] as u64)
+        };
+        let call_fn = |core: &mut BridgeCore,
+                       index: u32, a: f64, n: i64| -> f64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x: [0, n as u64, 0, 0, 0, 0, 0, 0, 0],
+                _pad: 0,
+                v: [a.to_bits() as u128, 0, 0, 0, 0, 0,
+                    0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            f64::from_bits(gate.v[0] as u64)
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // sandbox_init cannot stack a profile
+        // from inside the guest: -1 ENOTSUP
+        // with a heap error string the guest
+        // frees through sandbox_free_error;
+        // NULL profile EINVAL, NULL errorbuf
+        // still just -1.
+        let profile = write_cstr(&mut core, "no-internet");
+        let errbuf = core.data_alloc(8, 8);
+        put_bytes(&mut core, errbuf, &0u64.to_le_bytes());
+        assert_eq!(call(&mut core, f::SANDBOX_INIT,
+            [profile, 1, errbuf, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        let message = u64::from_le_bytes(
+            guest_bytes(&core, errbuf, 8).try_into().unwrap());
+        assert!(message != 0);
+        assert!(read_cstr_lossy(&core, message)
+            .contains("sandbox_init"));
+        call(&mut core, f::SANDBOX_FREE_ERROR,
+             [message, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::SANDBOX_FREE_ERROR,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, f::SANDBOX_INIT,
+            [0, 1, errbuf, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        let message = u64::from_le_bytes(
+            guest_bytes(&core, errbuf, 8).try_into().unwrap());
+        assert!(message != 0);
+        call(&mut core, f::SANDBOX_FREE_ERROR,
+             [message, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, f::SANDBOX_INIT,
+            [profile, 1, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        // scalb/scalbln/scalblnl scale by a
+        // power of two exactly; zero and
+        // infinity keep sign, overflow is
+        // infinity, underflow signed zero.
+        assert_eq!(call_ff(&mut core, f::SCALB, 3.0, 4.0),
+                   48.0);
+        assert_eq!(call_ff(&mut core, f::SCALB, 3.0, -2.0),
+                   0.75);
+        assert_eq!(call_ff(&mut core, f::SCALB, -0.0, 100.0)
+            .to_bits(), 1u64 << 63);
+        assert_eq!(call_ff(&mut core, f::SCALB, 1.0, 2000.0),
+                   f64::INFINITY);
+        assert_eq!(call_ff(&mut core, f::SCALB, -1.0, -2000.0)
+            .to_bits(), 1u64 << 63);
+        assert!(call_ff(&mut core, f::SCALB, 1.0, f64::NAN)
+            .is_nan());
+        for index in [f::SCALBLN, f::SCALBLNL] {
+            assert_eq!(call_fn(&mut core, index, 1.5, 10),
+                       1536.0);
+            assert_eq!(call_fn(&mut core, index, 1.5, -1),
+                       0.75);
+            assert_eq!(call_fn(&mut core, index, 0.0, 5000),
+                       0.0);
+            assert_eq!(call_fn(&mut core, index, -2.0, 5000),
+                       f64::NEG_INFINITY);
+            assert_eq!(call_fn(&mut core, index,
+                f64::INFINITY, -5000), f64::INFINITY);
+        }
+        // scalblnf in float precision.
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::SCALBLNF as u64,
+            x: [0, 3, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0,
+            v: [(1.25f32.to_bits() as u64) as u128,
+                0, 0, 0, 0, 0, 0, 0],
+            sp: 0, lr: 0,
+        };
+        call_libsys_fn(&cell, &mut core, f::SCALBLNF,
+                       &mut gate).unwrap();
+        assert_eq!(f32::from_bits(gate.v[0] as u32), 10.0);
+    }
+
+
+    #[test]
+    fn scalbnl_scanf_searchfs_sel_get_uid_sel_is_mapped_sem_destroy_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_scalbnl", f::SCALBNL),
+            ("_scanf", f::SCANF),
+            ("_searchfs", f::SEARCHFS),
+            ("_sel_getUid", f::SEL_GET_UID),
+            ("_sel_isMapped", f::SEL_IS_MAPPED),
+            ("_sem_destroy", f::SEM_DESTROY),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::SIGSETJMP);
+        // Skipped between them: already wired
+        // in the bridge or objc-runtime.
+        for symbol in ["_scalbn", "_scalbnf", "_scandir",
+                       "_scandir_b", "_sched_yield",
+                       "_seed48", "_seekdir", "_select",
+                       "_sem_close"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        for symbol in ["_sel_getName", "_sel_isEqual",
+                       "_sel_registerName"] {
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_some(), "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // scalbnl exact power-of-two scaling.
+        let call_fn = |core: &mut BridgeCore,
+                       a: f64, n: i64| -> f64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: f::SCALBNL as u64,
+                x: [0, n as u64, 0, 0, 0, 0, 0, 0, 0],
+                _pad: 0,
+                v: [a.to_bits() as u128, 0, 0, 0, 0, 0,
+                    0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, f::SCALBNL,
+                           &mut gate).unwrap();
+            f64::from_bits(gate.v[0] as u64)
+        };
+        assert_eq!(call_fn(&mut core, 1.5, 10), 1536.0);
+        assert_eq!(call_fn(&mut core, -0.0, 10).to_bits(),
+                   1u64 << 63);
+        assert_eq!(call_fn(&mut core, 2.0, 5000),
+                   f64::INFINITY);
+        assert_eq!(call_fn(&mut core, -2.0, -5000).to_bits(),
+                   1u64 << 63);
+        // scanf reads stdin through the same
+        // conversions as fscanf: two ints
+        // assigned, the tail pushed back for
+        // the next call, EOF at end of input.
+        {
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(&mut core);
+            let stdin = state.libsys.stdin_file;
+            state.libsys.file_pushback.insert(
+                stdin, b"42 7 tail".to_vec());
+        }
+        let out1 = core.data_alloc(8, 8);
+        let out2 = core.data_alloc(8, 8);
+        let stack = core.data_alloc(64, 16);
+        core.write_u64(stack, out1);
+        core.write_u64(stack + 8, out2);
+        let format = write_cstr(&mut core, "%d %d");
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::SCANF as u64,
+            x: [format, 0, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: stack, lr: 0,
+        };
+        call_libsys_fn(&cell, &mut core, f::SCANF,
+                       &mut gate).unwrap();
+        assert_eq!(gate.x[0] as i64, 2);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&core, out1, 4).try_into().unwrap()),
+            42);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&core, out2, 4).try_into().unwrap()),
+            7);
+        let word = core.data_alloc(32, 8);
+        core.write_u64(stack, word);
+        let format = write_cstr(&mut core, "%s");
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::SCANF as u64,
+            x: [format, 0, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: stack, lr: 0,
+        };
+        call_libsys_fn(&cell, &mut core, f::SCANF,
+                       &mut gate).unwrap();
+        assert_eq!(gate.x[0] as i64, 1);
+        assert_eq!(read_cstr_lossy(&core, word), "tail");
+        let format = write_cstr(&mut core, "%d");
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::SCANF as u64,
+            x: [format, 0, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: stack, lr: 0,
+        };
+        call_libsys_fn(&cell, &mut core, f::SCANF,
+                       &mut gate).unwrap();
+        assert_eq!(gate.x[0] as i64, -1);
+        assert_eq!(call(&mut core, f::SCANF,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // searchfs: no HFS catalog in the
+        // guest filesystem.
+        let root = write_cstr(&mut core, "/");
+        assert_eq!(call(&mut core, f::SEARCHFS,
+            [root, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        let missing = write_cstr(&mut core, "/nope-xyz");
+        assert_eq!(call(&mut core, f::SEARCHFS,
+            [missing, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOENT);
+        assert_eq!(call(&mut core, f::SEARCHFS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // sel_getUid registers and answers a
+        // stable SEL; sel_isMapped knows it,
+        // and only it.
+        let name = write_cstr(&mut core, "doThing:");
+        let sel = call(&mut core, f::SEL_GET_UID,
+            [name, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(sel != 0);
+        assert_eq!(read_cstr_lossy(&core, sel), "doThing:");
+        assert_eq!(call(&mut core, f::SEL_GET_UID,
+            [name, 0, 0, 0, 0, 0, 0, 0, 0]) as u64, sel);
+        assert_eq!(call(&mut core, f::SEL_IS_MAPPED,
+            [sel, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, f::SEL_IS_MAPPED,
+            [name, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SEL_IS_MAPPED,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SEL_GET_UID,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // sem_destroy: unnamed semaphores are
+        // not implemented on Darwin.
+        let sem = core.data_alloc(32, 8);
+        assert_eq!(call(&mut core, f::SEM_DESTROY,
+            [sem, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOSYS);
+        assert_eq!(call(&mut core, f::SEM_DESTROY,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+    }
+
+
+    #[test]
+    fn sem_getvalue_sem_init_semctl_semget_semop_semsys_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_sem_getvalue", f::SEM_GETVALUE),
+            ("_sem_init", f::SEM_INIT),
+            ("_semctl", f::SEMCTL),
+            ("_semget", f::SEMGET),
+            ("_semop", f::SEMOP),
+            ("_semsys", f::SEMSYS),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::SIGSETJMP);
+        // Skipped between them: already wired.
+        for symbol in ["_sem_open", "_sem_post",
+                       "_sem_trywait", "_sem_unlink",
+                       "_sem_wait", "_semaphore_create",
+                       "_semaphore_signal",
+                       "_semaphore_wait"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // Unnamed POSIX semaphores: ENOSYS on
+        // Darwin, NULL pieces EINVAL, the
+        // value out-parameter untouched.
+        let sem = core.data_alloc(32, 8);
+        let value = core.data_alloc(8, 8);
+        put_bytes(&mut core, value, &77i32.to_le_bytes());
+        assert_eq!(call(&mut core, f::SEM_INIT,
+            [sem, 0, 1, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOSYS);
+        assert_eq!(call(&mut core, f::SEM_INIT,
+            [0, 0, 1, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::SEM_GETVALUE,
+            [sem, value, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOSYS);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&core, value, 4).try_into().unwrap()),
+            77);
+        assert_eq!(call(&mut core, f::SEMSYS,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOSYS);
+        // SysV set lifecycle: create by key,
+        // find it again, EXCL conflict,
+        // values through semctl and semop.
+        let id = call(&mut core, f::SEMGET,
+            [4242, 3, 0o1000 | 0o600, 0, 0, 0, 0, 0, 0]);
+        assert!(id > 0);
+        assert_eq!(call(&mut core, f::SEMGET,
+            [4242, 3, 0, 0, 0, 0, 0, 0, 0]), id);
+        assert_eq!(call(&mut core, f::SEMGET,
+            [4242, 3, 0o1000 | 0o2000, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EEXIST);
+        assert_eq!(call(&mut core, f::SEMGET,
+            [4242, 4, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::SEMGET,
+            [0, 0, 0o1000, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // GETVAL starts at zero, SETVAL and
+        // GETALL/SETALL move real values.
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 1, 5, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 1, 7, 9, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 1, 5, 0, 0, 0, 0, 0, 0]), 9);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 1, 7, 40000, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ERANGE);
+        let array = core.data_alloc(16, 8);
+        put_bytes(&mut core, array, &5u16.to_le_bytes());
+        put_bytes(&mut core, array + 2, &6u16.to_le_bytes());
+        put_bytes(&mut core, array + 4, &7u16.to_le_bytes());
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 8, array, 0, 0, 0, 0, 0]), 0);
+        let out = core.data_alloc(16, 8);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 6, out, 0, 0, 0, 0, 0]), 0);
+        for (i, want) in [(0u64, 5u16), (1, 6), (2, 7)] {
+            assert_eq!(u16::from_le_bytes(
+                guest_bytes(&core, out + i * 2, 2)
+                    .try_into().unwrap()), want);
+        }
+        // semop applies atomically: +2 on
+        // sem 0 and -3 on sem 1 land, a
+        // would-block step applies nothing.
+        let sops = core.data_alloc(32, 8);
+        let put_op = |core: &mut BridgeCore, at: u64,
+                      num: u16, op: i16| {
+            put_bytes(core, at, &num.to_le_bytes());
+            put_bytes(core, at + 2, &op.to_le_bytes());
+            put_bytes(core, at + 4, &0i16.to_le_bytes());
+        };
+        put_op(&mut core, sops, 0, 2);
+        put_op(&mut core, sops + 6, 1, -3);
+        assert_eq!(call(&mut core, f::SEMOP,
+            [id as u64, sops, 2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 5, 0, 0, 0, 0, 0, 0]), 7);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 1, 5, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 4, 0, 0, 0, 0, 0, 0]), 1);
+        put_op(&mut core, sops, 0, 1);
+        put_op(&mut core, sops + 6, 1, -99);
+        assert_eq!(call(&mut core, f::SEMOP,
+            [id as u64, sops, 2, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EAGAIN);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 5, 0, 0, 0, 0, 0, 0]), 7);
+        put_op(&mut core, sops, 9, 1);
+        assert_eq!(call(&mut core, f::SEMOP,
+            [id as u64, sops, 1, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::SEMOP,
+            [9999, sops, 1, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // Waiter counts are zero, stat is
+        // honestly ENOTSUP, RMID removes.
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 3, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 9, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 2, out, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SEMCTL,
+            [id as u64, 0, 5, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // The key is free again after RMID.
+        let id2 = call(&mut core, f::SEMGET,
+            [4242, 1, 0o1000 | 0o2000, 0, 0, 0, 0, 0, 0]);
+        assert!(id2 > 0 && id2 != id);
+    }
+
+
+    #[test]
+    fn sendfile_setbuf_setbuffer_setcontext_setgrfile_setgroupent_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_sendfile", f::SENDFILE),
+            ("_setbuf", f::SETBUF),
+            ("_setbuffer", f::SETBUFFER),
+            ("_setcontext", f::SETCONTEXT),
+            ("_setgrfile", f::SETGRFILE),
+            ("_setgroupent", f::SETGROUPENT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::SIGSETJMP);
+        // Skipped between them: already wired.
+        for symbol in ["_send", "_sendmsg", "_sendto",
+                       "_setattrlist", "_setdomainname",
+                       "_setenv", "_setfsent", "_setgid",
+                       "_setgrent"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // sendfile copies real file bytes at
+        // an offset, header iovec first,
+        // *len out counts file bytes only,
+        // input offset restored.
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-sendfile-test-{}",
+            std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("in.txt"),
+                       b"0123456789abcdef").unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let in_path = write_cstr(&mut core, "/in.txt");
+        let in_fd = call(&mut core, f::OPEN,
+            [in_path, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(in_fd >= 0, "open in {in_fd}");
+        let out_path = write_cstr(&mut core, "/out.txt");
+        // O_WRONLY | O_CREAT | O_TRUNC, 0644.
+        let out_fd = call(&mut core, f::OPEN,
+            [out_path, 1 | 0x200 | 0x400, 0o644,
+             0, 0, 0, 0, 0, 0]);
+        assert!(out_fd >= 0, "open out {out_fd}");
+        let header = write_cstr(&mut core, "HDR:");
+        let iov = core.data_alloc(16, 8);
+        core.write_u64(iov, header);
+        core.write_u64(iov + 8, 4);
+        let hdtr = core.data_alloc(32, 8);
+        core.write_u64(hdtr, iov);
+        core.write_u64(hdtr + 8, 1);
+        core.write_u64(hdtr + 16, 0);
+        core.write_u64(hdtr + 24, 0);
+        let lenp = core.data_alloc(8, 8);
+        core.write_u64(lenp, 6);
+        assert_eq!(call(&mut core, f::SENDFILE,
+            [in_fd as u64, out_fd as u64, 4, lenp, hdtr,
+             0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(lenp).unwrap(), 6);
+        assert_eq!(call(&mut core, f::LSEEK,
+            [in_fd as u64, 0, 1, 0, 0, 0, 0, 0, 0]), 0);
+        // *len 0 sends to EOF from offset.
+        core.write_u64(lenp, 0);
+        assert_eq!(call(&mut core, f::SENDFILE,
+            [in_fd as u64, out_fd as u64, 14, lenp, 0,
+             0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(lenp).unwrap(), 2);
+        assert_eq!(std::fs::read(root.join("out.txt"))
+            .unwrap(), b"HDR:456789ef");
+        assert_eq!(call(&mut core, f::SENDFILE,
+            [in_fd as u64, out_fd as u64, 0, 0, 0,
+             0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::SENDFILE,
+            [9999, out_fd as u64, 0, lenp, 0,
+             0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        let _ = std::fs::remove_dir_all(&root);
+        // setbuf/setbuffer record buffering
+        // on a real stream, ignore unknown
+        // streams, never fault on NULL.
+        let (stdout, stdin) = {
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(&mut core);
+            (state.libsys.stdout_file,
+             state.libsys.stdin_file)
+        };
+        let buf = core.data_alloc(1024, 8);
+        call(&mut core, f::SETBUF,
+             [stdout, buf, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(cell.borrow().libsys.file_buffering
+            .get(&stdout).copied(), Some((0, buf, 1024)));
+        call(&mut core, f::SETBUF,
+             [stdout, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(cell.borrow().libsys.file_buffering
+            .get(&stdout).copied(), Some((2, 0, 1024)));
+        call(&mut core, f::SETBUFFER,
+             [stdin, buf, 4096, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(cell.borrow().libsys.file_buffering
+            .get(&stdin).copied(), Some((0, buf, 4096)));
+        call(&mut core, f::SETBUF,
+             [0x7777, buf, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::SETBUFFER,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // setcontext mirrors getcontext.
+        let ucp = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::SETCONTEXT,
+            [ucp, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert_eq!(call(&mut core, f::SETCONTEXT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // Group iteration: one entry, then
+        // NULL, setgroupent rewinds,
+        // setgrfile only takes the default.
+        let ent = call(&mut core, f::GETGRENT, [0; 9]);
+        assert!(ent != 0);
+        assert_eq!(call(&mut core, f::GETGRENT, [0; 9]), 0);
+        assert_eq!(call(&mut core, f::SETGROUPENT,
+            [0; 9]), 1);
+        assert!(call(&mut core, f::GETGRENT, [0; 9]) != 0);
+        let default = write_cstr(&mut core, "/etc/group");
+        assert_eq!(call(&mut core, f::SETGRFILE,
+            [default, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert!(call(&mut core, f::GETGRENT, [0; 9]) != 0);
+        let missing = write_cstr(&mut core, "/nope-group");
+        assert_eq!(call(&mut core, f::SETGRFILE,
+            [missing, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), ENOENT);
+        assert_eq!(call(&mut core, f::SETGRFILE,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+    }
+
+
+    #[test]
+    fn setiopolicy_np_setipv4sourcefilter_setjmp_setkey_setlcid_setlinebuf_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_setiopolicy_np", f::SETIOPOLICY_NP),
+            ("_setipv4sourcefilter", f::SETIPV4SOURCEFILTER),
+            ("_setjmp", f::SETJMP),
+            ("_setkey", f::SETKEY),
+            ("_setlcid", f::SETLCID),
+            ("_setlinebuf", f::SETLINEBUF),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::SIGSETJMP);
+        for symbol in ["_setgroups", "_sethostent",
+                       "_sethostid", "_sethostname",
+                       "_setitimer"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // setiopolicy_np records, getiopolicy_np
+        // reads it back per scope.
+        assert_eq!(call(&mut core, f::GETIOPOLICY_NP,
+            [1, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SETIOPOLICY_NP,
+            [1, 0, 2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::GETIOPOLICY_NP,
+            [1, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::GETIOPOLICY_NP,
+            [1, 1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SETIOPOLICY_NP,
+            [1, 0, 9, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::SETIOPOLICY_NP,
+            [7, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // setipv4sourcefilter: valid datagram
+        // socket and multicast group ENOTSUP,
+        // bad pieces EINVAL/EBADF.
+        let sock = call(&mut core, f::SOCKET,
+            [2, 2, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(sock >= 0, "socket {sock}");
+        let group = u32::from_le_bytes([239, 1, 2, 3]) as u64;
+        let slist = core.data_alloc(16, 8);
+        assert_eq!(call(&mut core, f::SETIPV4SOURCEFILTER,
+            [sock as u64, 0, group, 1, 1, slist, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert_eq!(call(&mut core, f::SETIPV4SOURCEFILTER,
+            [sock as u64, 0, group, 9, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::SETIPV4SOURCEFILTER,
+            [9999, 0, group, 1, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        // setjmp first return 0, NULL EFAULT.
+        let env = core.data_alloc(256, 16);
+        assert_eq!(call(&mut core, f::SETJMP,
+            [env, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SETJMP,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // setkey records a 0/1 key, rejects a
+        // byte past 1 and NULL.
+        let key = core.data_alloc(64, 8);
+        put_bytes(&mut core, key, &[1u8; 64]);
+        call(&mut core, f::SETKEY,
+             [key, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(cell.borrow().libsys.encrypt_key,
+                   Some([1u8; 64]));
+        put_bytes(&mut core, key, &[2u8]);
+        call(&mut core, f::SETKEY,
+             [key, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(cell.borrow().libsys.encrypt_key,
+                   Some([1u8; 64]));
+        call(&mut core, f::SETKEY, [0; 9]);
+        assert_eq!(errno(&mut core), EFAULT);
+        // setlcid mirrors getlcid.
+        assert_eq!(call(&mut core, f::SETLCID,
+            [0, 42, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert_eq!(call(&mut core, f::SETLCID,
+            [999999, 42, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ESRCH);
+        // setlinebuf records line buffering.
+        let stdout = {
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(&mut core);
+            state.libsys.stdout_file
+        };
+        call(&mut core, f::SETLINEBUF,
+             [stdout, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(cell.borrow().libsys.file_buffering
+            .get(&stdout).copied(), Some((1, 0, 0)));
+        call(&mut core, f::SETLINEBUF,
+             [0x7777, 0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn setrgid_setrpcent_setruid_setsgroups_np_setsourcefilter_setvbuf_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_setrgid", f::SETRGID),
+            ("_setrpcent", f::SETRPCENT),
+            ("_setruid", f::SETRUID),
+            ("_setsgroups_np", f::SETSGROUPS_NP),
+            ("_setsourcefilter", f::SETSOURCEFILTER),
+            ("_setvbuf", f::SETVBUF),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::SIGSETJMP);
+        for symbol in ["_setlocale", "_setlogin",
+                       "_setnetent", "_setpgid",
+                       "_setpriority", "_setprotoent",
+                       "_setpwent", "_setregid",
+                       "_setreuid", "_setservent",
+                       "_setsid", "_setsockopt",
+                       "_setstate", "_setuid",
+                       "_setutxent"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // Identity cannot move.
+        assert_eq!(call(&mut core, f::SETRGID,
+            [20, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SETRGID,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EPERM);
+        assert_eq!(call(&mut core, f::SETRUID,
+            [501, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SETRUID,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EPERM);
+        // setrpcent rewinds rpc iteration.
+        let first = call(&mut core, f::GETRPCENT, [0; 9]);
+        assert!(first != 0);
+        call(&mut core, f::SETRPCENT,
+             [1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, f::GETRPCENT, [0; 9]),
+                   first);
+        // setsgroups_np: exact current UUID
+        // list succeeds, empty/other EPERM,
+        // NULL with count EFAULT.
+        let groups = core.data_alloc(64, 8);
+        let ngroups = core.data_alloc(8, 8);
+        put_bytes(&mut core, ngroups, &2i32.to_le_bytes());
+        assert_eq!(call(&mut core, f::GETSGROUPS_NP,
+            [ngroups, groups, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SETSGROUPS_NP,
+            [2, groups, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SETSGROUPS_NP,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EPERM);
+        assert_eq!(call(&mut core, f::SETSGROUPS_NP,
+            [1, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call(&mut core, f::SETSGROUPS_NP,
+            [(-1i64) as u64, groups, 0, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // setsourcefilter: valid multicast
+        // ENOTSUP, non-multicast EINVAL.
+        let sock = call(&mut core, f::SOCKET,
+            [2, 2, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(sock >= 0);
+        let group = core.data_alloc(16, 8);
+        put_bytes(&mut core, group,
+                  &[16, 2, 0, 0, 239, 1, 2, 3]);
+        assert_eq!(call(&mut core, f::SETSOURCEFILTER,
+            [sock as u64, 0, group, 16, 1, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        put_bytes(&mut core, group + 4, &[10]);
+        assert_eq!(call(&mut core, f::SETSOURCEFILTER,
+            [sock as u64, 0, group, 16, 1, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::SETSOURCEFILTER,
+            [9999, 0, group, 16, 1, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        // setvbuf records mode/buffer/size,
+        // bad mode and unknown stream EINVAL.
+        let stdout = {
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(&mut core);
+            state.libsys.stdout_file
+        };
+        let buf = core.data_alloc(4096, 8);
+        assert_eq!(call(&mut core, f::SETVBUF,
+            [stdout, buf, 0, 4096, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys.file_buffering
+            .get(&stdout).copied(), Some((0, buf, 4096)));
+        assert_eq!(call(&mut core, f::SETVBUF,
+            [stdout, 0, 2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys.file_buffering
+            .get(&stdout).copied(), Some((2, 0, 0)));
+        assert_eq!(call(&mut core, f::SETVBUF,
+            [stdout, buf, 9, 4096, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::SETVBUF,
+            [0x7777, buf, 0, 4096, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+    }
+
+    #[test]
+    fn setwgroups_np_shmat_shmctl_shmdt_shmget_shmsys_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_setwgroups_np", f::SETWGROUPS_NP),
+            ("_shmat", f::SHMAT),
+            ("_shmctl", f::SHMCTL),
+            ("_shmdt", f::SHMDT),
+            ("_shmget", f::SHMGET),
+            ("_shmsys", f::SHMSYS),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::SIGSETJMP);
+        for symbol in ["_setxattr", "_shm_open",
+                       "_shm_unlink"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // Workgroups: empty succeeds, joining
+        // EPERM, NULL with count EFAULT.
+        let uuids = core.data_alloc(32, 8);
+        assert_eq!(call(&mut core, f::SETWGROUPS_NP,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SETWGROUPS_NP,
+            [1, uuids, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EPERM);
+        assert_eq!(call(&mut core, f::SETWGROUPS_NP,
+            [1, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // Segment lifecycle by key.
+        assert_eq!(call(&mut core, f::SHMGET,
+            [777, 4096, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOENT);
+        let id = call(&mut core, f::SHMGET,
+            [777, 4096, 0o1000 | 0o600, 0, 0, 0, 0, 0, 0]);
+        assert!(id > 0);
+        assert_eq!(call(&mut core, f::SHMGET,
+            [777, 1024, 0, 0, 0, 0, 0, 0, 0]), id);
+        assert_eq!(call(&mut core, f::SHMGET,
+            [777, 8192, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::SHMGET,
+            [777, 4096, 0o1000 | 0o2000, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EEXIST);
+        assert_eq!(call(&mut core, f::SHMGET,
+            [0, 0, 0o1000, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // Attach, write, detach, reattach:
+        // bytes persist at the same block.
+        let addr = call(&mut core, f::SHMAT,
+            [id as u64, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(addr != 0 && addr != u64::MAX);
+        put_bytes(&mut core, addr, b"shm-bytes");
+        assert_eq!(call(&mut core, f::SHMAT,
+            [id as u64, 0x12340000, 0, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert_eq!(call(&mut core, f::SHMDT,
+            [addr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SHMDT,
+            [addr, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        let addr2 = call(&mut core, f::SHMAT,
+            [id as u64, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_eq!(addr2, addr);
+        assert_eq!(&guest_bytes(&core, addr2, 9),
+                   b"shm-bytes");
+        // IPC_STAT ENOTSUP, bad cmd/id EINVAL,
+        // RMID while attached defers to detach.
+        assert_eq!(call(&mut core, f::SHMCTL,
+            [id as u64, 2, uuids, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert_eq!(call(&mut core, f::SHMCTL,
+            [id as u64, 99, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::SHMCTL,
+            [9999, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::SHMAT,
+            [9999, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::SHMCTL,
+            [id as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SHMDT,
+            [addr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SHMGET,
+            [777, 4096, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOENT);
+        let id2 = call(&mut core, f::SHMGET,
+            [777, 4096, 0o1000 | 0o2000, 0, 0, 0, 0, 0, 0]);
+        assert!(id2 > 0 && id2 != id);
+        assert_eq!(call(&mut core, f::SHMSYS, [0; 9]), -1);
+        assert_eq!(errno(&mut core), ENOSYS);
+    }
+
+    #[test]
+    fn sigaltstack_siginterrupt_siglongjmp_significand_sigpause_sigsetjmp_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_sigaltstack", f::SIGALTSTACK),
+            ("_siginterrupt", f::SIGINTERRUPT),
+            ("_siglongjmp", f::SIGLONGJMP),
+            ("_significand", f::SIGNIFICAND),
+            ("_sigpause", f::SIGPAUSE),
+            ("_sigsetjmp", f::SIGSETJMP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::SIGSETJMP);
+        for symbol in ["_shutdown", "_sigaction",
+                       "_sigaddset", "_sigblock",
+                       "_sigemptyset", "_sighold",
+                       "_sigignore", "_sigismember",
+                       "_sigpending", "_sigprocmask",
+                       "_sigrelse"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // sigaltstack: disabled at first,
+        // install, query back, disable,
+        // undersize ENOMEM, both NULL EINVAL.
+        let oss = core.data_alloc(32, 8);
+        assert_eq!(call(&mut core, f::SIGALTSTACK,
+            [0, oss, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&core, oss + 16, 4)
+                .try_into().unwrap()), 0x0004);
+        let stack = core.data_alloc(65536, 16);
+        let ss = core.data_alloc(32, 8);
+        core.write_u64(ss, stack);
+        core.write_u64(ss + 8, 65536);
+        put_bytes(&mut core, ss + 16, &0i32.to_le_bytes());
+        assert_eq!(call(&mut core, f::SIGALTSTACK,
+            [ss, oss, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SIGALTSTACK,
+            [0, oss, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(oss).unwrap(), stack);
+        assert_eq!(core.read_u64(oss + 8).unwrap(), 65536);
+        core.write_u64(ss + 8, 1024);
+        assert_eq!(call(&mut core, f::SIGALTSTACK,
+            [ss, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOMEM);
+        core.write_u64(ss + 8, 65536);
+        put_bytes(&mut core, ss + 16,
+                  &0x0004i32.to_le_bytes());
+        assert_eq!(call(&mut core, f::SIGALTSTACK,
+            [ss, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SIGALTSTACK,
+            [0, oss, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&core, oss + 16, 4)
+                .try_into().unwrap()), 0x0004);
+        assert_eq!(call(&mut core, f::SIGALTSTACK,
+            [0; 9]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // siginterrupt records per signal.
+        assert_eq!(call(&mut core, f::SIGINTERRUPT,
+            [2, 1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys.sig_interrupt
+            .get(&2).copied(), Some(true));
+        assert_eq!(call(&mut core, f::SIGINTERRUPT,
+            [99, 1, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // siglongjmp aborts the dispatch.
+        let env = core.data_alloc(256, 16);
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::SIGLONGJMP as u64,
+            x: [env, 1, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: 0, lr: 0,
+        };
+        assert!(call_libsys_fn(&cell, &mut core,
+                f::SIGLONGJMP, &mut gate).is_err());
+        // significand mantissa in [1,2).
+        let call_f = |core: &mut BridgeCore, a: f64| -> f64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: f::SIGNIFICAND as u64, x: [0; 9],
+                _pad: 0,
+                v: [a.to_bits() as u128, 0, 0, 0, 0, 0,
+                    0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, f::SIGNIFICAND,
+                           &mut gate).unwrap();
+            f64::from_bits(gate.v[0] as u64)
+        };
+        assert_eq!(call_f(&mut core, 12.0), 1.5);
+        assert_eq!(call_f(&mut core, -0.375), -1.5);
+        assert_eq!(call_f(&mut core, 1.0), 1.0);
+        assert_eq!(call_f(&mut core, 0.0), 0.0);
+        assert!(call_f(&mut core, f64::INFINITY).is_nan());
+        // sigpause -1 EINTR, mask unmoved.
+        let before = cell.borrow().libsys.sigmask;
+        assert_eq!(call(&mut core, f::SIGPAUSE,
+            [0xffff, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINTR);
+        assert_eq!(cell.borrow().libsys.sigmask, before);
+        // sigsetjmp first return 0.
+        assert_eq!(call(&mut core, f::SIGSETJMP,
+            [env, 1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::SIGSETJMP,
+            [0, 1, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+    }
 }
