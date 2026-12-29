@@ -147,3 +147,35 @@
     return [NSString stringWithFormat:@"<AVGroupExperienceCoordinator: session=%p groupExperience=%p>", _session, _groupExperience];
 }
 @end
+
+@implementation AVInputPickerInteraction
+// audio session handle, delegate handle held real as set. No picker is presented and no input is picked.
+- (id)init {
+    self = [super init];
+    if (self) { _audioSession = nil; _delegate = nil; }
+    return self;
+}
+- (id)audioSession { return _audioSession; }
+- (void)setAudioSession:(id)value { _audioSession = value; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVInputPickerInteraction: audioSession=%p delegate=%p>", _audioSession, _delegate];
+}
+@end
+
+@implementation AVInterfaceAlbumArtwork
+// url handle, content type handle held real as set. No artwork is loaded and no image is shown.
+- (id)init {
+    self = [super init];
+    if (self) { _url = nil; _contentType = nil; }
+    return self;
+}
+- (id)url { return _url; }
+- (void)setUrl:(id)value { _url = value; }
+- (id)contentType { return _contentType; }
+- (void)setContentType:(id)value { _contentType = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVInterfaceAlbumArtwork: url=%p contentType=%p>", _url, _contentType];
+}
+@end

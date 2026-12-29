@@ -1095,3 +1095,5 @@ build_one avcaptureeventsound GateAVCaptureEventSoundApp com.example.gate.avcapt
 build_one avcontentproposal GateAVContentProposalApp com.example.gate.avcontentproposal arm64 "-framework AVKit"
 build_one avdisplaymanager GateAVDisplayManagerApp com.example.gate.avdisplaymanager arm64 "-framework AVKit"
 build_one avgroupexperiencecoordinator GateAVGroupExperienceCoordinatorApp com.example.gate.avgroupexperiencecoordinator arm64 "-framework AVKit"
+build_one avinputpickerinteraction GateAVInputPickerInteractionApp com.example.gate.avinputpickerinteraction arm64 "-framework AVKit"
+build_one avinterfacealbumartwork GateAVInterfaceAlbumArtworkApp com.example.gate.avinterfacealbumartwork arm64 "-framework AVKit"

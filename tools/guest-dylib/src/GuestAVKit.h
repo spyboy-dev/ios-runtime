@@ -125,4 +125,30 @@
 - (NSString *)description;
 @end
 
+@interface AVInputPickerInteraction : NSObject {
+@public
+    id _audioSession;
+    id _delegate;
+}
+- (id)init;
+- (id)audioSession;
+- (void)setAudioSession:(id)value;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVInterfaceAlbumArtwork : NSObject {
+@public
+    id _url;
+    id _contentType;
+}
+- (id)init;
+- (id)url;
+- (void)setUrl:(id)value;
+- (id)contentType;
+- (void)setContentType:(id)value;
+- (NSString *)description;
+@end
+
 #endif

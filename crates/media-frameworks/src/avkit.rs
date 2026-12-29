@@ -398,6 +398,42 @@ impl AVGroupExperienceCoordinator {
     }
 }
 
+/// `AVInputPickerInteraction`: audio session handle, delegate handle held real as set. No picker is presented and no input is picked.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVInputPickerInteraction {
+    audio_session: u64,
+    delegate: u64,
+}
+
+impl AVInputPickerInteraction {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_audio_session(&mut self, value: u64) { self.audio_session = value; }
+    pub fn audio_session(&self) -> u64 { self.audio_session }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn description(&self) -> String {
+        format!("<AVInputPickerInteraction: audioSession={} delegate={}>", self.audio_session, self.delegate)
+    }
+}
+
+/// `AVInterfaceAlbumArtwork`: url handle, content type handle held real as set. No artwork is loaded and no image is shown.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVInterfaceAlbumArtwork {
+    url: u64,
+    content_type: u64,
+}
+
+impl AVInterfaceAlbumArtwork {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_url(&mut self, value: u64) { self.url = value; }
+    pub fn url(&self) -> u64 { self.url }
+    pub fn set_content_type(&mut self, value: u64) { self.content_type = value; }
+    pub fn content_type(&self) -> u64 { self.content_type }
+    pub fn description(&self) -> String {
+        format!("<AVInterfaceAlbumArtwork: url={} contentType={}>", self.url, self.content_type)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -643,5 +679,33 @@ mod tests {
         other.set_group_experience(0);
         assert_eq!(other.group_experience(), 0);
         assert!(other.description().contains("AVGroupExperienceCoordinator"));
+    }
+
+    #[test]
+    fn input_picker_interaction_and_interface_album_artwork_hold_real_values() {
+        let mut subject = AVInputPickerInteraction::new();
+        assert_eq!(subject.audio_session(), 0);
+        assert_eq!(subject.delegate(), 0);
+        subject.set_audio_session(11);
+        assert_eq!(subject.audio_session(), 11);
+        subject.set_delegate(22);
+        assert_eq!(subject.delegate(), 22);
+        subject.set_audio_session(0);
+        assert_eq!(subject.audio_session(), 0);
+        subject.set_delegate(0);
+        assert_eq!(subject.delegate(), 0);
+        assert!(subject.description().contains("AVInputPickerInteraction"));
+        let mut other = AVInterfaceAlbumArtwork::new();
+        assert_eq!(other.url(), 0);
+        assert_eq!(other.content_type(), 0);
+        other.set_url(11);
+        assert_eq!(other.url(), 11);
+        other.set_content_type(22);
+        assert_eq!(other.content_type(), 22);
+        other.set_url(0);
+        assert_eq!(other.url(), 0);
+        other.set_content_type(0);
+        assert_eq!(other.content_type(), 0);
+        assert!(other.description().contains("AVInterfaceAlbumArtwork"));
     }
 }
