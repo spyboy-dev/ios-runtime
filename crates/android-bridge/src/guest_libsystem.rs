@@ -7459,7 +7459,28 @@ pub mod libsys_fn {
     pub const TASK_GET_STATE: u32 = 2694;
     pub const TASK_IDENTITY_TOKEN_GET_TASK_PORT: u32 = 2695;
     pub const TASK_INSPECT: u32 = 2696;
-    pub const LAST: u32 = 2696;
+    // Next in registry order past
+    // task_inspect, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // task_map_corpse_info,
+    // task_map_corpse_info_64,
+    // task_map_kcdata_object_64,
+    // task_policy_get, task_policy_set,
+    // task_purgable_info.
+    // Skipped already wired between
+    // them: task_name_for_pid,
+    // task_policy.
+    // Handlers follow next; nothing
+    // faked.
+    pub const TASK_MAP_CORPSE_INFO: u32 = 2697;
+    pub const TASK_MAP_CORPSE_INFO_64: u32 = 2698;
+    pub const TASK_MAP_KCDATA_OBJECT_64: u32 = 2699;
+    pub const TASK_POLICY_GET: u32 = 2700;
+    pub const TASK_POLICY_SET: u32 = 2701;
+    pub const TASK_PURGABLE_INFO: u32 = 2702;
+    pub const LAST: u32 = 2702;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9581,6 +9602,16 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_task_identity_token_get_task_port" =>
             f::TASK_IDENTITY_TOKEN_GET_TASK_PORT,
         "_task_inspect" => f::TASK_INSPECT,
+        "_task_map_corpse_info" =>
+            f::TASK_MAP_CORPSE_INFO,
+        "_task_map_corpse_info_64" =>
+            f::TASK_MAP_CORPSE_INFO_64,
+        "_task_map_kcdata_object_64" =>
+            f::TASK_MAP_KCDATA_OBJECT_64,
+        "_task_policy_get" => f::TASK_POLICY_GET,
+        "_task_policy_set" => f::TASK_POLICY_SET,
+        "_task_purgable_info" =>
+            f::TASK_PURGABLE_INFO,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
