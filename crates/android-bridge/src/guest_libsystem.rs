@@ -58687,7 +58687,8 @@ fn call_libsys_fn_tail(
         | f::RB_TREE_FIND_NODE_GEQ
         | f::RB_TREE_FIND_NODE_LEQ
         | f::RB_TREE_INSERT_NODE
-        | f::RB_TREE_ITERATE => {
+        | f::RB_TREE_ITERATE
+        | f::RB_TREE_REMOVE_NODE => {
             // sys/rbtree.h red-black tree in
             // guest memory. Darwin header:
             // rb_node_t is opaque[3] (24
@@ -58942,6 +58943,225 @@ fn call_libsys_fn_tail(
                     }
                     ret(gate, object);
                 }
+                f::RB_TREE_REMOVE_NODE => {
+                    // rb_tree_remove_node(tree,
+                    // object): CLRS deletion in
+                    // guest memory. The node must
+                    // actually be linked (its
+                    // father's slot points at it,
+                    // root's father is &root);
+                    // anything else answers NULL
+                    // and unlinks nothing. A node
+                    // with two children is
+                    // replaced physically by its
+                    // successor, then the
+                    // double-black fixup runs
+                    // with real rotations; NULL
+                    // leaves are black. Min/max
+                    // words are recomputed from
+                    // the new root, the removed
+                    // node's words are cleared,
+                    // and the object is returned.
+                    let object = x[1];
+                    if object == 0 || ops == 0
+                        || root == 0
+                    {
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                    let z = object.wrapping_add(offset);
+                    let (zf, zpos, zred) =
+                        rb_info(core, z);
+                    if zf == 0
+                        || rb_rd(core, zf + zpos * 8)
+                            != z
+                    {
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                    fn rb_red(core: &BridgeCore,
+                              node: u64) -> bool {
+                        node != 0
+                            && (core.read_u64(node + 16)
+                                .unwrap_or(0) & 1) == 1
+                    }
+                    fn rb_set_red(core: &BridgeCore,
+                                  node: u64, red: bool) {
+                        if node == 0 {
+                            return;
+                        }
+                        let info = core
+                            .read_u64(node + 16)
+                            .unwrap_or(0);
+                        core.write_u64(
+                            node + 16,
+                            (info & !1)
+                                | u64::from(red));
+                    }
+                    let zl = rb_rd(core, z);
+                    let zr = rb_rd(core, z + 8);
+                    let (y_red, xnode, mut x_father,
+                         mut x_pos);
+                    if zl == 0 || zr == 0 {
+                        y_red = zred;
+                        xnode = if zl != 0 { zl } else { zr };
+                        x_father = zf;
+                        x_pos = zpos;
+                        rb_wr(core, zf + zpos * 8, xnode);
+                        if xnode != 0 {
+                            let xr = rb_red(core, xnode);
+                            rb_set_info(core, xnode, zf,
+                                        zpos, xr);
+                        }
+                    } else {
+                        let mut succ = zr;
+                        let mut guard = 0u32;
+                        while rb_rd(core, succ) != 0 {
+                            guard += 1;
+                            if guard > 100_000 {
+                                ret(gate, 0);
+                                return Ok(());
+                            }
+                            succ = rb_rd(core, succ);
+                        }
+                        y_red = rb_red(core, succ);
+                        xnode = rb_rd(core, succ + 8);
+                        let (yf, ypos, _) =
+                            rb_info(core, succ);
+                        if yf == z {
+                            x_father = succ;
+                            x_pos = 1;
+                        } else {
+                            x_father = yf;
+                            x_pos = ypos;
+                            rb_wr(core, yf + ypos * 8,
+                                  xnode);
+                            if xnode != 0 {
+                                let xr =
+                                    rb_red(core, xnode);
+                                rb_set_info(core, xnode,
+                                            yf, ypos, xr);
+                            }
+                            rb_wr(core, succ + 8, zr);
+                            let zrr = rb_red(core, zr);
+                            rb_set_info(core, zr, succ,
+                                        1, zrr);
+                        }
+                        rb_wr(core, zf + zpos * 8, succ);
+                        rb_set_info(core, succ, zf,
+                                    zpos, zred);
+                        rb_wr(core, succ, zl);
+                        let zlr = rb_red(core, zl);
+                        rb_set_info(core, zl, succ, 0,
+                                    zlr);
+                    }
+                    if !y_red {
+                        let mut xcur = xnode;
+                        let mut guard = 0u32;
+                        while xcur != rb_rd(core, tree + 8)
+                            && !rb_red(core, xcur)
+                        {
+                            guard += 1;
+                            if guard > 100_000 {
+                                break;
+                            }
+                            let parent = x_father;
+                            if parent == tree + 8 {
+                                break;
+                            }
+                            let mut sibling = rb_rd(
+                                core,
+                                parent + (1 - x_pos) * 8);
+                            if rb_red(core, sibling) {
+                                rb_set_red(core, sibling,
+                                           false);
+                                rb_set_red(core, parent,
+                                           true);
+                                rb_rotate(core, sibling);
+                                sibling = rb_rd(
+                                    core,
+                                    parent
+                                        + (1 - x_pos)
+                                            * 8);
+                            }
+                            let near = if sibling == 0 {
+                                0
+                            } else {
+                                rb_rd(core,
+                                      sibling + x_pos * 8)
+                            };
+                            let far = if sibling == 0 {
+                                0
+                            } else {
+                                rb_rd(
+                                    core,
+                                    sibling
+                                        + (1 - x_pos) * 8)
+                            };
+                            if !rb_red(core, near)
+                                && !rb_red(core, far)
+                            {
+                                rb_set_red(core, sibling,
+                                           true);
+                                xcur = parent;
+                                let (pf, ppos, _) =
+                                    rb_info(core, parent);
+                                x_father = pf;
+                                x_pos = ppos;
+                                continue;
+                            }
+                            let mut sib = sibling;
+                            if !rb_red(core, far) {
+                                rb_set_red(core, near,
+                                           false);
+                                rb_set_red(core, sib,
+                                           true);
+                                rb_rotate(core, near);
+                                sib = rb_rd(
+                                    core,
+                                    parent
+                                        + (1 - x_pos)
+                                            * 8);
+                            }
+                            let pred =
+                                rb_red(core, parent);
+                            rb_set_red(core, sib, pred);
+                            rb_set_red(core, parent,
+                                       false);
+                            let far2 = rb_rd(
+                                core,
+                                sib + (1 - x_pos) * 8);
+                            rb_set_red(core, far2,
+                                       false);
+                            rb_rotate(core, sib);
+                            xcur = rb_rd(core, tree + 8);
+                        }
+                        rb_set_red(core, xcur, false);
+                    }
+                    let new_root = rb_rd(core, tree + 8);
+                    rb_set_red(core, new_root, false);
+                    for (slot, step) in
+                        [(16u64, 0u64), (24, 8)]
+                    {
+                        let mut node = new_root;
+                        let mut guard = 0u32;
+                        while node != 0
+                            && rb_rd(core, node + step)
+                                != 0
+                        {
+                            guard += 1;
+                            if guard > 100_000 {
+                                break;
+                            }
+                            node = rb_rd(core, node + step);
+                        }
+                        rb_wr(core, tree + slot, node);
+                    }
+                    rb_wr(core, z, 0);
+                    rb_wr(core, z + 8, 0);
+                    rb_wr(core, z + 16, 0);
+                    ret(gate, object);
+                }
                 f::RB_TREE_ITERATE => {
                     let dir = x[2];
                     if ops == 0 || dir > 1 {
@@ -59066,6 +59286,134 @@ fn call_libsys_fn_tail(
                     } else {
                         last.wrapping_sub(offset)
                     });
+                }
+            }
+        }
+        f::RCMD | f::RCMD_AF | f::READDIR_R
+        | f::READPASSPHRASE | f::REBOOT => {
+            // rcmd(ahost, rport, locuser,
+            // remuser, cmd, fd2p) and
+            // rcmd_af(..., family): the BSD
+            // rsh client needs a privileged
+            // reserved port, which the guest
+            // identity (501, not the
+            // superuser) cannot bind, so a
+            // well-formed call answers -1
+            // EACCES before any connection,
+            // fd2p untouched. NULL host/user/
+            // command pointers are EINVAL;
+            // rcmd_af with a family other
+            // than AF_INET (2) or AF_INET6
+            // (30) is EAFNOSUPPORT (47).
+            // readdir_r(dirp, entry, result):
+            // 0 with *result = entry, 0 with
+            // *result = NULL at end of
+            // directory, else the error
+            // number itself (EBADF unknown
+            // dir, EINVAL NULL entry/result),
+            // entry filled in the same BSD
+            // dirent layout readdir writes.
+            // readpassphrase(prompt, buf,
+            // bufsiz, flags): the guest has
+            // no terminal to read a passphrase
+            // from, so a usable buffer still
+            // answers NULL with ENXIO (6);
+            // NULL buf or zero bufsiz is
+            // NULL/EINVAL, buffer untouched.
+            // reboot(howto): only the
+            // superuser may reboot; the guest
+            // is not, so -1 EPERM always.
+            const EAFNOSUPPORT: i32 = 47;
+            const ENXIO: i32 = 6;
+            match index {
+                f::RCMD | f::RCMD_AF => {
+                    let mut state = cell.borrow_mut();
+                    if index == f::RCMD_AF
+                        && x[6] != 2 && x[6] != 30
+                    {
+                        fail(core, &mut state, gate,
+                             EAFNOSUPPORT);
+                    } else if x[0] == 0
+                        || core.read_u64(x[0])
+                            .unwrap_or(0) == 0
+                        || x[2] == 0 || x[3] == 0
+                        || x[4] == 0
+                    {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                    } else {
+                        fail(core, &mut state, gate,
+                             EACCES);
+                    }
+                }
+                f::READDIR_R => {
+                    if x[1] == 0 || x[2] == 0 {
+                        ret_i64(gate, i64::from(EINVAL));
+                        return Ok(());
+                    }
+                    let mut state = cell.borrow_mut();
+                    match state.libsys.dir_handles
+                        .get_mut(&x[0])
+                    {
+                        Some(dir) => {
+                            if dir.index
+                                >= dir.entries.len()
+                            {
+                                core.write_u64(x[2], 0);
+                                ret(gate, 0);
+                                return Ok(());
+                            }
+                            let (name, dtype) = dir
+                                .entries[dir.index]
+                                .clone();
+                            let seekoff = dir.index as u64;
+                            dir.index += 1;
+                            let mut b = vec![0u8; 1048];
+                            let ino = name.bytes().fold(
+                                0xcbf29ce484222325u64,
+                                |h, c| {
+                                    (h ^ c as u64)
+                                        .wrapping_mul(
+                                            0x100000001b3)
+                                });
+                            b[0..8].copy_from_slice(
+                                &ino.to_le_bytes());
+                            b[8..16].copy_from_slice(
+                                &seekoff.to_le_bytes());
+                            b[16..18].copy_from_slice(
+                                &1048u16.to_le_bytes());
+                            b[18..20].copy_from_slice(
+                                &(name.len() as u16)
+                                    .to_le_bytes());
+                            b[20] = dtype;
+                            let nb = name.as_bytes();
+                            let n = nb.len().min(1023);
+                            b[21..21 + n]
+                                .copy_from_slice(&nb[..n]);
+                            put_bytes(core, x[1], &b);
+                            core.write_u64(x[2], x[1]);
+                            ret(gate, 0);
+                        }
+                        None => {
+                            ret_i64(gate,
+                                    i64::from(EBADF))
+                        }
+                    }
+                }
+                f::READPASSPHRASE => {
+                    let mut state = cell.borrow_mut();
+                    if x[1] == 0 || x[2] == 0 {
+                        state.libsys
+                            .set_errno(core, EINVAL);
+                    } else {
+                        state.libsys
+                            .set_errno(core, ENXIO);
+                    }
+                    ret(gate, 0);
+                }
+                _ => {
+                    let mut state = cell.borrow_mut();
+                    fail(core, &mut state, gate, EPERM);
                 }
             }
         }
@@ -97018,7 +97366,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97316,7 +97664,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97728,7 +98076,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98265,7 +98613,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -98635,7 +98983,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103106,7 +103454,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104949,7 +105297,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -105309,7 +105657,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105724,7 +106072,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105845,7 +106193,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RB_TREE_ITERATE);
+            f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105943,7 +106291,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106128,7 +106476,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106252,7 +106600,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106374,7 +106722,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106507,7 +106855,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107169,7 +107517,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RB_TREE_ITERATE);
+            f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107727,7 +108075,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RB_TREE_ITERATE);
+            f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107835,7 +108183,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RB_TREE_ITERATE);
+            f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107931,7 +108279,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RB_TREE_ITERATE);
+            f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -108095,7 +108443,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RB_TREE_ITERATE);
+            f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -108404,7 +108752,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RB_TREE_ITERATE);
+            f::REBOOT);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -108583,7 +108931,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RB_TREE_ITERATE);
+            f::REBOOT);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -108743,7 +109091,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RB_TREE_ITERATE);
+            f::REBOOT);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -108871,7 +109219,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RB_TREE_ITERATE);
+            f::REBOOT);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -108982,7 +109330,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RB_TREE_ITERATE);
+            f::REBOOT);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -109139,7 +109487,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::RB_TREE_ITERATE);
+            f::REBOOT);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -109497,7 +109845,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
+        assert_eq!(f::LAST, f::REBOOT);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -109613,7 +109961,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
+        assert_eq!(f::LAST, f::REBOOT);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -109765,7 +110113,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109874,7 +110222,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
+        assert_eq!(f::LAST, f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -110011,7 +110359,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
+        assert_eq!(f::LAST, f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -110104,7 +110452,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -110224,7 +110572,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
+        assert_eq!(f::LAST, f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -110360,7 +110708,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
+        assert_eq!(f::LAST, f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -110494,7 +110842,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -110632,7 +110980,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
+        assert_eq!(f::LAST, f::REBOOT);
         // property_* were not already wired in
         // objc-runtime either.
         for symbol in ["_property_copyAttributeList",
@@ -110813,7 +111161,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         // Skipped between them: already wired in
         // objc-runtime.
         for symbol in [
@@ -111082,7 +111430,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
+        assert_eq!(f::LAST, f::REBOOT);
         // Skipped between them: already wired.
         assert!(objc_runtime::direct::stub_for_symbol(
             "_protocol_getName").is_some());
@@ -111312,7 +111660,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         // Skipped before them: already wired.
         assert_eq!(
             libsys_fn_for_symbol("_pthread_attr_destroy"),
@@ -111444,7 +111792,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         // Skipped between them: already wired.
         for symbol in ["_pthread_attr_init",
                        "_pthread_attr_setdetachstate",
@@ -111646,7 +111994,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_attr_setstacksize"),
@@ -111880,7 +112228,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_create", f::PTHREAD_CREATE),
@@ -112043,7 +112391,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_join", f::PTHREAD_JOIN),
@@ -112259,7 +112607,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_mutexattr_init"),
@@ -112413,7 +112761,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::RB_TREE_ITERATE);
+                   f::REBOOT);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_mutexattr_settype", f::PTHREAD_ATTR),
@@ -112624,7 +112972,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
+        assert_eq!(f::LAST, f::REBOOT);
         // Skipped between them: already wired.
         for symbol in ["_pthread_setconcurrency",
                        "_pthread_setname_np",
@@ -112787,7 +113135,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::RB_TREE_ITERATE);
+        assert_eq!(f::LAST, f::REBOOT);
         // Skipped between them: already wired.
         for symbol in ["_qsort", "_qsort_b", "_qsort_r",
                        "_querylocale", "_quotactl",
@@ -112988,6 +113336,217 @@ mod tests {
         assert_eq!(reverse,
                    [35, 30, 25, 20, 17, 15, 12, 10, 7,
                     5, 3]);
+    }
+
+    #[test]
+    fn rb_tree_remove_node_rcmd_rcmd_af_readdir_r_readpassphrase_reboot_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_rb_tree_remove_node",
+             f::RB_TREE_REMOVE_NODE),
+            ("_rcmd", f::RCMD),
+            ("_rcmd_af", f::RCMD_AF),
+            ("_readdir_r", f::READDIR_R),
+            ("_readpassphrase", f::READPASSPHRASE),
+            ("_reboot", f::REBOOT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::REBOOT);
+        for symbol in ["_read", "_readdir", "_readlink",
+                       "_readlinkat", "_readv", "_realloc",
+                       "_reallocf", "_realpath"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // Hand-linked tree, no comparator
+        // needed: root 20 black, left 10 and
+        // right 30 black, node at item+8.
+        let ops = core.data_alloc(32, 8);
+        for off in (0..32).step_by(8) {
+            core.write_u64(ops + off, 0);
+        }
+        core.write_u64(ops + 16, 8);
+        let tree = core.data_alloc(64, 8);
+        for off in (0..64).step_by(8) {
+            core.write_u64(tree + off, 0);
+        }
+        core.write_u64(tree, ops);
+        let mk = |core: &mut BridgeCore, key: i64| -> u64 {
+            let item = core.data_alloc(32, 8);
+            for off in (0..32).step_by(8) {
+                core.write_u64(item + off, 0);
+            }
+            core.write_u64(item, key as u64);
+            item
+        };
+        let i20 = mk(&mut core, 20);
+        let i10 = mk(&mut core, 10);
+        let i30 = mk(&mut core, 30);
+        core.write_u64(tree + 8, i20 + 8);
+        core.write_u64(tree + 16, i10 + 8);
+        core.write_u64(tree + 24, i30 + 8);
+        core.write_u64(i20 + 8, i10 + 8);
+        core.write_u64(i20 + 16, i30 + 8);
+        core.write_u64(i20 + 24, tree + 8);
+        core.write_u64(i10 + 24, (i20 + 8) | 0);
+        core.write_u64(i30 + 24, (i20 + 8) | 2);
+        let stray = mk(&mut core, 99);
+        assert_eq!(call(&mut core, f::RB_TREE_COUNT,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 3);
+        // Unlinked, NULL object, NULL tree.
+        for x in [[tree, stray, 0, 0, 0, 0, 0, 0, 0],
+                  [tree, 0, 0, 0, 0, 0, 0, 0, 0],
+                  [0, i20, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::RB_TREE_REMOVE_NODE, x), 0);
+        }
+        assert_eq!(call(&mut core, f::RB_TREE_COUNT,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 3);
+        // Remove the root: successor 30 takes
+        // its place, order and count hold.
+        assert_eq!(call(&mut core, f::RB_TREE_REMOVE_NODE,
+            [tree, i20, 0, 0, 0, 0, 0, 0, 0]) as u64, i20);
+        assert_eq!(call(&mut core, f::RB_TREE_COUNT,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::RB_TREE_ITERATE,
+            [tree, 0, 1, 0, 0, 0, 0, 0, 0]) as u64, i10);
+        assert_eq!(call(&mut core, f::RB_TREE_ITERATE,
+            [tree, i10, 1, 0, 0, 0, 0, 0, 0]) as u64, i30);
+        assert_eq!(call(&mut core, f::RB_TREE_ITERATE,
+            [tree, i30, 1, 0, 0, 0, 0, 0, 0]), 0);
+        // Removing it again is NULL; removing
+        // the black leaf then the last node
+        // empties the tree.
+        assert_eq!(call(&mut core, f::RB_TREE_REMOVE_NODE,
+            [tree, i20, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::RB_TREE_REMOVE_NODE,
+            [tree, i10, 0, 0, 0, 0, 0, 0, 0]) as u64, i10);
+        assert_eq!(call(&mut core, f::RB_TREE_REMOVE_NODE,
+            [tree, i30, 0, 0, 0, 0, 0, 0, 0]) as u64, i30);
+        assert_eq!(call(&mut core, f::RB_TREE_COUNT,
+            [tree, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::RB_TREE_ITERATE,
+            [tree, 0, 1, 0, 0, 0, 0, 0, 0]), 0);
+        // rcmd/rcmd_af: well-formed is EACCES
+        // (no privileged port), NULL pieces
+        // EINVAL, bad family EAFNOSUPPORT,
+        // fd2p untouched throughout.
+        let host = write_cstr(&mut core, "example.invalid");
+        let ahost = core.data_alloc(8, 8);
+        core.write_u64(ahost, host);
+        let user = write_cstr(&mut core, "guest");
+        let cmd = write_cstr(&mut core, "true");
+        let fd2p = core.data_alloc(8, 8);
+        core.write_u64(fd2p, 0xaaaa);
+        assert_eq!(call(&mut core, f::RCMD,
+            [ahost, 514, user, user, cmd, fd2p,
+             0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EACCES);
+        assert_eq!(call(&mut core, f::RCMD_AF,
+            [ahost, 514, user, user, cmd, fd2p,
+             30, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EACCES);
+        assert_eq!(call(&mut core, f::RCMD_AF,
+            [ahost, 514, user, user, cmd, fd2p,
+             99, 0, 0]), -1);
+        assert_eq!(errno(&mut core), 47);
+        for x in [[0, 514, user, user, cmd, fd2p, 0, 0, 0],
+                  [ahost, 514, 0, user, cmd, fd2p, 0, 0, 0],
+                  [ahost, 514, user, 0, cmd, fd2p, 0, 0, 0],
+                  [ahost, 514, user, user, 0, fd2p, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::RCMD, x), -1);
+            assert_eq!(errno(&mut core), EINVAL);
+        }
+        assert_eq!(core.read_u64(fd2p).unwrap(), 0xaaaa);
+        // readdir_r over a one-file sandbox:
+        // ".", "..", the file, then result
+        // NULL with return 0; errors are the
+        // error number itself.
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-readdir-r-test-{}",
+            std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("only.txt"), b"x").unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let slash = write_cstr(&mut core, "/");
+        let dirp = call(&mut core, f::OPENDIR,
+            [slash, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(dirp, 0);
+        let entry = core.data_alloc(1048, 8);
+        let result = core.data_alloc(8, 8);
+        let mut names = Vec::new();
+        loop {
+            core.write_u64(result, 0xbbbb);
+            assert_eq!(call(&mut core, f::READDIR_R,
+                [dirp, entry, result, 0, 0, 0, 0, 0, 0]),
+                0);
+            let got = core.read_u64(result).unwrap();
+            if got == 0 {
+                break;
+            }
+            assert_eq!(got, entry);
+            names.push(String::from_utf8_lossy(
+                &read_cstr_bytes(&core, entry + 21,
+                                 usize::MAX)).to_string());
+        }
+        assert_eq!(names, [".", "..", "only.txt"]);
+        assert_eq!(call(&mut core, f::READDIR_R,
+            [0xdead, entry, result, 0, 0, 0, 0, 0, 0]),
+            i64::from(EBADF));
+        for x in [[dirp, 0, result, 0, 0, 0, 0, 0, 0],
+                  [dirp, entry, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::READDIR_R, x),
+                       i64::from(EINVAL));
+        }
+        assert_eq!(call(&mut core, f::CLOSEDIR,
+            [dirp, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let _ = std::fs::remove_dir_all(&root);
+        // readpassphrase: no guest terminal,
+        // NULL/ENXIO, invalid buffer
+        // NULL/EINVAL, buffer untouched.
+        let prompt = write_cstr(&mut core, "Password: ");
+        let buf = core.data_alloc(64, 8);
+        core.write_u64(buf, 0xcccc);
+        assert_eq!(call(&mut core, f::READPASSPHRASE,
+            [prompt, buf, 64, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), 6);
+        for x in [[prompt, 0, 64, 0, 0, 0, 0, 0, 0],
+                  [prompt, buf, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::READPASSPHRASE, x), 0);
+            assert_eq!(errno(&mut core), EINVAL);
+        }
+        assert_eq!(core.read_u64(buf).unwrap(), 0xcccc);
+        // reboot: not the superuser, EPERM.
+        for howto in [0u64, 1, u64::MAX] {
+            assert_eq!(call(&mut core, f::REBOOT,
+                [howto, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+            assert_eq!(errno(&mut core), EPERM);
+        }
     }
 
 }
