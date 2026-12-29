@@ -282,7 +282,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: probe-${{ matrix.probe }}${{ matrix.shard && format('-{0}', matrix.shard) || '' }}-log
+          name: probe-${{ matrix.probe }}${{ matrix.shard && format('-shard{0}', matrix.job-index) || '' }}-log
           path: probe.log
 
   launcher-tests:

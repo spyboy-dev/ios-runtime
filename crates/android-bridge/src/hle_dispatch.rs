@@ -3589,7 +3589,7 @@ fn call_guest_imp(
 fn hfa_members(return_type: &str) -> Option<usize> {
     let inner = return_type.strip_prefix('{')?;
     let (_, fields) = inner.split_once('=')?;
-    let fields = fields.strip_suffix('}')?;
+    let fields = fields.split('}').next()?;
     if (2..=4).contains(&fields.len())
         && fields.chars().all(|c| c == 'f' || c == 'd')
     {
