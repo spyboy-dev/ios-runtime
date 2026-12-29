@@ -1179,3 +1179,64 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAssetVariantVideoAttributes: codecTypes=%p presentationSize=%p videoRange=%p nominalFrameRate=%f>", _codecTypes, _presentationSize, _videoRange, _nominalFrameRate];
 }
 @end
+
+@implementation AVAssetWriterInput
+// media type, output settings, source format hint, language code, metadata and transform handles, expects-real-time, marks-track-enabled, ready and finished flags, media time scale and preferred volume held real as set. No media is written.
+- (id)init {
+    self = [super init];
+    if (self) { _mediaType = nil; _outputSettings = nil; _sourceFormatHint = nil; _languageCode = nil; _metadata = nil; _transform = nil; _expectsMediaDataInRealTime = NO; _marksOutputTrackAsEnabled = NO; _readyForMoreMediaData = NO; _finished = NO; _mediaTimeScale = 0; _preferredVolume = 0; }
+    return self;
+}
+- (id)initWithMediaType:(id)mediaType {
+    self = [self init];
+    if (self) { _mediaType = mediaType; }
+    return self;
+}
+- (id)mediaType { return _mediaType; }
+- (id)outputSettings { return _outputSettings; }
+- (void)setOutputSettings:(id)value { _outputSettings = value; }
+- (id)sourceFormatHint { return _sourceFormatHint; }
+- (void)setSourceFormatHint:(id)value { _sourceFormatHint = value; }
+- (id)languageCode { return _languageCode; }
+- (void)setLanguageCode:(id)value { _languageCode = value; }
+- (id)metadata { return _metadata; }
+- (void)setMetadata:(id)value { _metadata = value; }
+- (id)transform { return _transform; }
+- (void)setTransform:(id)value { _transform = value; }
+- (BOOL)expectsMediaDataInRealTime { return _expectsMediaDataInRealTime; }
+- (void)setExpectsMediaDataInRealTime:(BOOL)value { _expectsMediaDataInRealTime = value; }
+- (BOOL)marksOutputTrackAsEnabled { return _marksOutputTrackAsEnabled; }
+- (void)setMarksOutputTrackAsEnabled:(BOOL)value { _marksOutputTrackAsEnabled = value; }
+- (BOOL)readyForMoreMediaData { return _readyForMoreMediaData; }
+- (void)setReadyForMoreMediaData:(BOOL)value { _readyForMoreMediaData = value; }
+- (BOOL)finished { return _finished; }
+- (void)setFinished:(BOOL)value { _finished = value; }
+- (NSInteger)mediaTimeScale { return _mediaTimeScale; }
+- (void)setMediaTimeScale:(NSInteger)value { _mediaTimeScale = value; }
+- (double)preferredVolume { return _preferredVolume; }
+- (void)setPreferredVolume:(double)value { _preferredVolume = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetWriterInput: mediaType=%p outputSettings=%p sourceFormatHint=%p languageCode=%p metadata=%p transform=%p expectsMediaDataInRealTime=%d marksOutputTrackAsEnabled=%d readyForMoreMediaData=%d finished=%d mediaTimeScale=%ld preferredVolume=%f>", _mediaType, _outputSettings, _sourceFormatHint, _languageCode, _metadata, _transform, (int)_expectsMediaDataInRealTime, (int)_marksOutputTrackAsEnabled, (int)_readyForMoreMediaData, (int)_finished, (long)_mediaTimeScale, _preferredVolume];
+}
+@end
+
+@implementation AVAssetWriterInputCaptionAdaptor
+// asset writer input handle and appended caption count held real as set. No caption is written.
+- (id)init {
+    self = [super init];
+    if (self) { _assetWriterInput = nil; _appendedCaptionCount = 0; }
+    return self;
+}
+- (id)initWithAssetWriterInput:(id)assetWriterInput {
+    self = [self init];
+    if (self) { _assetWriterInput = assetWriterInput; }
+    return self;
+}
++ (id)assetWriterInputCaptionAdaptorWithAssetWriterInput:(id)assetWriterInput { return [[AVAssetWriterInputCaptionAdaptor alloc] initWithAssetWriterInput:assetWriterInput]; }
+- (id)assetWriterInput { return _assetWriterInput; }
+- (NSInteger)appendedCaptionCount { return _appendedCaptionCount; }
+- (void)setAppendedCaptionCount:(NSInteger)value { _appendedCaptionCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetWriterInputCaptionAdaptor: assetWriterInput=%p appendedCaptionCount=%ld>", _assetWriterInput, (long)_appendedCaptionCount];
+}
+@end

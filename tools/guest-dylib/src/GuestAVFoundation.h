@@ -722,4 +722,61 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVAssetWriterInput : NSObject {
+@public
+    id _mediaType;
+    id _outputSettings;
+    id _sourceFormatHint;
+    id _languageCode;
+    id _metadata;
+    id _transform;
+    BOOL _expectsMediaDataInRealTime;
+    BOOL _marksOutputTrackAsEnabled;
+    BOOL _readyForMoreMediaData;
+    BOOL _finished;
+    NSInteger _mediaTimeScale;
+    double _preferredVolume;
+}
+- (id)init;
+- (id)initWithMediaType:(id)mediaType;
+- (id)mediaType;
+- (id)outputSettings;
+- (void)setOutputSettings:(id)value;
+- (id)sourceFormatHint;
+- (void)setSourceFormatHint:(id)value;
+- (id)languageCode;
+- (void)setLanguageCode:(id)value;
+- (id)metadata;
+- (void)setMetadata:(id)value;
+- (id)transform;
+- (void)setTransform:(id)value;
+- (BOOL)expectsMediaDataInRealTime;
+- (void)setExpectsMediaDataInRealTime:(BOOL)value;
+- (BOOL)marksOutputTrackAsEnabled;
+- (void)setMarksOutputTrackAsEnabled:(BOOL)value;
+- (BOOL)readyForMoreMediaData;
+- (void)setReadyForMoreMediaData:(BOOL)value;
+- (BOOL)finished;
+- (void)setFinished:(BOOL)value;
+- (NSInteger)mediaTimeScale;
+- (void)setMediaTimeScale:(NSInteger)value;
+- (double)preferredVolume;
+- (void)setPreferredVolume:(double)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetWriterInputCaptionAdaptor : NSObject {
+@public
+    id _assetWriterInput;
+    NSInteger _appendedCaptionCount;
+}
+- (id)init;
+- (id)initWithAssetWriterInput:(id)assetWriterInput;
++ (id)assetWriterInputCaptionAdaptorWithAssetWriterInput:(id)assetWriterInput;
+- (id)assetWriterInput;
+- (NSInteger)appendedCaptionCount;
+- (void)setAppendedCaptionCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif

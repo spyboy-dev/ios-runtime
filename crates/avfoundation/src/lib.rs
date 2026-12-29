@@ -1266,6 +1266,73 @@ impl AVAssetVariantVideoAttributes {
     }
 }
 
+/// `AVAssetWriterInput`: media type, output settings, source format hint, language code, metadata and transform handles, expects-real-time, marks-track-enabled, ready and finished flags, media time scale and preferred volume held real as set. No media is written.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetWriterInput {
+    media_type: u64,
+    output_settings: u64,
+    source_format_hint: u64,
+    language_code: u64,
+    metadata: u64,
+    transform: u64,
+    expects_media_data_in_real_time: bool,
+    marks_output_track_as_enabled: bool,
+    ready_for_more_media_data: bool,
+    finished: bool,
+    media_time_scale: i64,
+    preferred_volume: f64,
+}
+
+impl AVAssetWriterInput {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_with_media_type(media_type: u64) -> Self { Self { media_type, ..Self::default() } }
+    pub fn media_type(&self) -> u64 { self.media_type }
+    pub fn set_output_settings(&mut self, value: u64) { self.output_settings = value; }
+    pub fn output_settings(&self) -> u64 { self.output_settings }
+    pub fn set_source_format_hint(&mut self, value: u64) { self.source_format_hint = value; }
+    pub fn source_format_hint(&self) -> u64 { self.source_format_hint }
+    pub fn set_language_code(&mut self, value: u64) { self.language_code = value; }
+    pub fn language_code(&self) -> u64 { self.language_code }
+    pub fn set_metadata(&mut self, value: u64) { self.metadata = value; }
+    pub fn metadata(&self) -> u64 { self.metadata }
+    pub fn set_transform(&mut self, value: u64) { self.transform = value; }
+    pub fn transform(&self) -> u64 { self.transform }
+    pub fn set_expects_media_data_in_real_time(&mut self, value: bool) { self.expects_media_data_in_real_time = value; }
+    pub fn expects_media_data_in_real_time(&self) -> bool { self.expects_media_data_in_real_time }
+    pub fn set_marks_output_track_as_enabled(&mut self, value: bool) { self.marks_output_track_as_enabled = value; }
+    pub fn marks_output_track_as_enabled(&self) -> bool { self.marks_output_track_as_enabled }
+    pub fn set_ready_for_more_media_data(&mut self, value: bool) { self.ready_for_more_media_data = value; }
+    pub fn ready_for_more_media_data(&self) -> bool { self.ready_for_more_media_data }
+    pub fn set_finished(&mut self, value: bool) { self.finished = value; }
+    pub fn finished(&self) -> bool { self.finished }
+    pub fn set_media_time_scale(&mut self, value: i64) { self.media_time_scale = value; }
+    pub fn media_time_scale(&self) -> i64 { self.media_time_scale }
+    pub fn set_preferred_volume(&mut self, value: f64) { self.preferred_volume = value; }
+    pub fn preferred_volume(&self) -> f64 { self.preferred_volume }
+    pub fn description(&self) -> String {
+        format!("<AVAssetWriterInput: mediaType={} outputSettings={} sourceFormatHint={} languageCode={} metadata={} transform={} expectsMediaDataInRealTime={} marksOutputTrackAsEnabled={} readyForMoreMediaData={} finished={} mediaTimeScale={} preferredVolume={}>", self.media_type, self.output_settings, self.source_format_hint, self.language_code, self.metadata, self.transform, self.expects_media_data_in_real_time, self.marks_output_track_as_enabled, self.ready_for_more_media_data, self.finished, self.media_time_scale, self.preferred_volume)
+    }
+}
+
+/// `AVAssetWriterInputCaptionAdaptor`: asset writer input handle and appended caption count held real as set. No caption is written.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetWriterInputCaptionAdaptor {
+    asset_writer_input: u64,
+    appended_caption_count: i64,
+}
+
+impl AVAssetWriterInputCaptionAdaptor {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_with_asset_writer_input(asset_writer_input: u64) -> Self { Self { asset_writer_input, ..Self::default() } }
+    pub fn asset_writer_input_caption_adaptor_with_asset_writer_input(asset_writer_input: u64) -> Self { Self::new_with_asset_writer_input(asset_writer_input) }
+    pub fn asset_writer_input(&self) -> u64 { self.asset_writer_input }
+    pub fn set_appended_caption_count(&mut self, value: i64) { self.appended_caption_count = value; }
+    pub fn appended_caption_count(&self) -> i64 { self.appended_caption_count }
+    pub fn description(&self) -> String {
+        format!("<AVAssetWriterInputCaptionAdaptor: assetWriterInput={} appendedCaptionCount={}>", self.asset_writer_input, self.appended_caption_count)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -2574,5 +2641,77 @@ mod integration {
         other.set_nominal_frame_rate(0.0);
         assert_eq!(other.nominal_frame_rate(), 0.0);
         assert!(other.description().contains("AVAssetVariantVideoAttributes"));
+    }
+
+    #[test]
+    fn asset_writer_input_and_asset_writer_input_caption_adaptor_hold_real_values() {
+        let mut subject = AVAssetWriterInput::new_with_media_type(11);
+        assert_eq!(subject.media_type(), 11);
+        assert_eq!(subject.output_settings(), 0);
+        assert_eq!(subject.source_format_hint(), 0);
+        assert_eq!(subject.language_code(), 0);
+        assert_eq!(subject.metadata(), 0);
+        assert_eq!(subject.transform(), 0);
+        assert!(!subject.expects_media_data_in_real_time());
+        assert!(!subject.marks_output_track_as_enabled());
+        assert!(!subject.ready_for_more_media_data());
+        assert!(!subject.finished());
+        assert_eq!(subject.media_time_scale(), 0);
+        assert_eq!(subject.preferred_volume(), 0.0);
+        subject.set_output_settings(21);
+        assert_eq!(subject.output_settings(), 21);
+        subject.set_source_format_hint(31);
+        assert_eq!(subject.source_format_hint(), 31);
+        subject.set_language_code(41);
+        assert_eq!(subject.language_code(), 41);
+        subject.set_metadata(51);
+        assert_eq!(subject.metadata(), 51);
+        subject.set_transform(61);
+        assert_eq!(subject.transform(), 61);
+        subject.set_expects_media_data_in_real_time(true);
+        assert!(subject.expects_media_data_in_real_time());
+        subject.set_marks_output_track_as_enabled(true);
+        assert!(subject.marks_output_track_as_enabled());
+        subject.set_ready_for_more_media_data(true);
+        assert!(subject.ready_for_more_media_data());
+        subject.set_finished(true);
+        assert!(subject.finished());
+        subject.set_media_time_scale(12);
+        assert_eq!(subject.media_time_scale(), 12);
+        subject.set_preferred_volume(121.0);
+        assert_eq!(subject.preferred_volume(), 121.0);
+        subject.set_output_settings(0);
+        assert_eq!(subject.output_settings(), 0);
+        subject.set_source_format_hint(0);
+        assert_eq!(subject.source_format_hint(), 0);
+        subject.set_language_code(0);
+        assert_eq!(subject.language_code(), 0);
+        subject.set_metadata(0);
+        assert_eq!(subject.metadata(), 0);
+        subject.set_transform(0);
+        assert_eq!(subject.transform(), 0);
+        subject.set_expects_media_data_in_real_time(false);
+        assert!(!subject.expects_media_data_in_real_time());
+        subject.set_marks_output_track_as_enabled(false);
+        assert!(!subject.marks_output_track_as_enabled());
+        subject.set_ready_for_more_media_data(false);
+        assert!(!subject.ready_for_more_media_data());
+        subject.set_finished(false);
+        assert!(!subject.finished());
+        subject.set_media_time_scale(0);
+        assert_eq!(subject.media_time_scale(), 0);
+        subject.set_preferred_volume(0.0);
+        assert_eq!(subject.preferred_volume(), 0.0);
+        assert!(subject.description().contains("AVAssetWriterInput"));
+        let mut other = AVAssetWriterInputCaptionAdaptor::new_with_asset_writer_input(11);
+        assert_eq!(other.asset_writer_input(), 11);
+        assert_eq!(other.appended_caption_count(), 0);
+        other.set_appended_caption_count(3);
+        assert_eq!(other.appended_caption_count(), 3);
+        let made1 = AVAssetWriterInputCaptionAdaptor::asset_writer_input_caption_adaptor_with_asset_writer_input(61);
+        assert_eq!(made1.asset_writer_input(), 61);
+        other.set_appended_caption_count(0);
+        assert_eq!(other.appended_caption_count(), 0);
+        assert!(other.description().contains("AVAssetWriterInputCaptionAdaptor"));
     }
 }
