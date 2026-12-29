@@ -700,4 +700,41 @@ typedef struct GuestBeatRange { double start; double length; } GuestBeatRange;
 - (NSString *)description;
 @end
 
+@interface AVSpeechSynthesisProviderVoice : NSObject {
+@public
+    id _name;
+    id _identifier;
+    id _primaryLanguages;
+    id _supportedLanguages;
+    long _age;
+    long _gender;
+    id _version;
+    long _voiceSize;
+    long _updateCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithName:(id)name identifier:(id)identifier primaryLanguages:(id)primary supportedLanguages:(id)supported;
+- (id)name;
+- (void)setName:(id)value;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (id)primaryLanguages;
+- (void)setPrimaryLanguages:(id)value;
+- (id)supportedLanguages;
+- (void)setSupportedLanguages:(id)value;
+- (long)age;
+- (void)setAge:(long)value;
+- (long)gender;
+- (void)setGender:(long)value;
+- (id)version;
+- (void)setVersion:(id)value;
+- (long)voiceSize;
+- (void)setVoiceSize:(long)value;
+- (void)updateSpeechVoices;
++ (void)updateSpeechVoices;
+- (long)updateCount;
+- (NSString *)description;
+@end
+
 #endif

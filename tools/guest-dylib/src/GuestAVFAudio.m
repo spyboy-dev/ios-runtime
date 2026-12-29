@@ -927,3 +927,40 @@
     return [NSString stringWithFormat:@"<AVSpeechSynthesisProviderRequest: ssmlRepresentation=%p voice=%p>", _ssmlRepresentation, _voice];
 }
 @end
+
+@implementation AVSpeechSynthesisProviderVoice
+// Values held real as set. No speech voice is registered or synthesized.
+- (id)init {
+    self = [super init];
+    if (self) { _name = nil; _identifier = nil; _primaryLanguages = nil; _supportedLanguages = nil; _age = 0; _gender = 0; _version = nil; _voiceSize = 0; _updateCount = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder { (void)coder; return [self init]; }
+- (id)initWithName:(id)name identifier:(id)identifier primaryLanguages:(id)primary supportedLanguages:(id)supported {
+    self = [self init];
+    if (self) { _name = name; _identifier = identifier; _primaryLanguages = primary; _supportedLanguages = supported; }
+    return self;
+}
+- (id)name { return _name; }
+- (void)setName:(id)value { _name = value; }
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (id)primaryLanguages { return _primaryLanguages; }
+- (void)setPrimaryLanguages:(id)value { _primaryLanguages = value; }
+- (id)supportedLanguages { return _supportedLanguages; }
+- (void)setSupportedLanguages:(id)value { _supportedLanguages = value; }
+- (long)age { return _age; }
+- (void)setAge:(long)value { _age = value; }
+- (long)gender { return _gender; }
+- (void)setGender:(long)value { _gender = value; }
+- (id)version { return _version; }
+- (void)setVersion:(id)value { _version = value; }
+- (long)voiceSize { return _voiceSize; }
+- (void)setVoiceSize:(long)value { _voiceSize = value; }
+- (void)updateSpeechVoices { _updateCount += 1; }
++ (void)updateSpeechVoices { }
+- (long)updateCount { return _updateCount; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSpeechSynthesisProviderVoice: name=%p identifier=%p>", _name, _identifier];
+}
+@end

@@ -580,6 +580,47 @@ impl AVAsset {
     }
 }
 
+
+/// `AVAssetCache`: offline-playable flag plus media presentation language/settings and media selection option handles held real as set; queries record their argument handle and return the held handle. No media is downloaded or cached.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetCache {
+    playable_offline: bool,
+    presentation_languages: u64,
+    presentation_settings: u64,
+    selection_options: u64,
+    last_query: u64,
+}
+
+impl AVAssetCache {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_playable_offline(&mut self, value: bool) { self.playable_offline = value; }
+    pub fn is_playable_offline(&self) -> bool { self.playable_offline }
+    pub fn playable_offline(&self) -> bool { self.playable_offline }
+    pub fn set_presentation_languages(&mut self, value: u64) { self.presentation_languages = value; }
+    pub fn media_presentation_languages_for(&mut self, query: u64) -> u64 {
+        self.last_query = query;
+        self.presentation_languages
+    }
+    pub fn set_presentation_settings(&mut self, value: u64) { self.presentation_settings = value; }
+    pub fn media_presentation_settings_for(&mut self, query: u64) -> u64 {
+        self.last_query = query;
+        self.presentation_settings
+    }
+    pub fn set_selection_options(&mut self, value: u64) { self.selection_options = value; }
+    pub fn media_selection_options_in(&mut self, query: u64) -> u64 {
+        self.last_query = query;
+        self.selection_options
+    }
+    pub fn media_selection_options_in_media_selection_group(&mut self, query: u64) -> u64 {
+        self.last_query = query;
+        self.selection_options
+    }
+    pub fn last_query(&self) -> u64 { self.last_query }
+    pub fn description(&self) -> String {
+        format!("<AVAssetCache: playableOffline={}>", self.playable_offline)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -1293,5 +1334,32 @@ mod integration {
         // The flow returns 42: the frame index plus the
         // pasteboard number, gated on the undo landing on 21.
         assert_eq!(frame.index as i64 + pasted, 42);
+    }
+
+    #[test]
+    fn asset_cache_holds_real_values() {
+        let mut subject = AVAssetCache::new();
+        assert!(!subject.is_playable_offline());
+        assert!(!subject.playable_offline());
+        assert_eq!(subject.last_query(), 0);
+        assert_eq!(subject.media_presentation_languages_for(11), 0);
+        assert_eq!(subject.last_query(), 11);
+        subject.set_playable_offline(true);
+        assert!(subject.is_playable_offline());
+        assert!(subject.playable_offline());
+        subject.set_presentation_languages(21);
+        assert_eq!(subject.media_presentation_languages_for(31), 21);
+        assert_eq!(subject.last_query(), 31);
+        subject.set_presentation_settings(41);
+        assert_eq!(subject.media_presentation_settings_for(51), 41);
+        subject.set_selection_options(61);
+        assert_eq!(subject.media_selection_options_in(71), 61);
+        assert_eq!(subject.media_selection_options_in_media_selection_group(81), 61);
+        assert_eq!(subject.last_query(), 81);
+        subject.set_playable_offline(false);
+        assert!(!subject.is_playable_offline());
+        subject.set_presentation_languages(0);
+        assert_eq!(subject.media_presentation_languages_for(0), 0);
+        assert!(subject.description().contains("AVAssetCache"));
     }
 }

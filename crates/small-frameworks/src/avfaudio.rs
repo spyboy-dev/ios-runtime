@@ -840,6 +840,48 @@ impl AVSpeechSynthesisProviderRequest {
     }
 }
 
+/// An `AVSpeechSynthesisProviderVoice`: name, identifier, primary/supported language handles plus age, gender, version and voice size held real as set. No speech voice is registered or synthesized.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSpeechSynthesisProviderVoice {
+    name: u64,
+    identifier: u64,
+    primary_languages: u64,
+    supported_languages: u64,
+    age: i64,
+    gender: i64,
+    version: u64,
+    voice_size: i64,
+    update_count: u64,
+}
+
+impl AVSpeechSynthesisProviderVoice {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_with_name(name: u64, identifier: u64, primary_languages: u64, supported_languages: u64) -> Self {
+        Self { name, identifier, primary_languages, supported_languages, ..Self::default() }
+    }
+    pub fn set_name(&mut self, value: u64) { self.name = value; }
+    pub fn name(&self) -> u64 { self.name }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_primary_languages(&mut self, value: u64) { self.primary_languages = value; }
+    pub fn primary_languages(&self) -> u64 { self.primary_languages }
+    pub fn set_supported_languages(&mut self, value: u64) { self.supported_languages = value; }
+    pub fn supported_languages(&self) -> u64 { self.supported_languages }
+    pub fn set_age(&mut self, value: i64) { self.age = value; }
+    pub fn age(&self) -> i64 { self.age }
+    pub fn set_gender(&mut self, value: i64) { self.gender = value; }
+    pub fn gender(&self) -> i64 { self.gender }
+    pub fn set_version(&mut self, value: u64) { self.version = value; }
+    pub fn version(&self) -> u64 { self.version }
+    pub fn set_voice_size(&mut self, value: i64) { self.voice_size = value; }
+    pub fn voice_size(&self) -> i64 { self.voice_size }
+    pub fn update_speech_voices(&mut self) { self.update_count += 1; }
+    pub fn update_count(&self) -> u64 { self.update_count }
+    pub fn description(&self) -> String {
+        format!("<AVSpeechSynthesisProviderVoice: name={} identifier={}>", self.name, self.identifier)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1495,6 +1537,48 @@ mod tests {
         other.set_voice(0);
         assert_eq!(other.voice(), 0);
         assert!(other.description().contains("AVSpeechSynthesisProviderRequest"));
+    }
+
+    #[test]
+    fn speech_synthesis_provider_voice_holds_real_values() {
+        let mut subject = AVSpeechSynthesisProviderVoice::new();
+        assert_eq!(subject.name(), 0);
+        assert_eq!(subject.identifier(), 0);
+        assert_eq!(subject.primary_languages(), 0);
+        assert_eq!(subject.supported_languages(), 0);
+        assert_eq!(subject.age(), 0);
+        assert_eq!(subject.gender(), 0);
+        assert_eq!(subject.version(), 0);
+        assert_eq!(subject.voice_size(), 0);
+        assert_eq!(subject.update_count(), 0);
+        subject.set_name(11);
+        assert_eq!(subject.name(), 11);
+        subject.set_identifier(21);
+        assert_eq!(subject.identifier(), 21);
+        subject.set_primary_languages(31);
+        assert_eq!(subject.primary_languages(), 31);
+        subject.set_supported_languages(41);
+        assert_eq!(subject.supported_languages(), 41);
+        subject.set_age(2);
+        assert_eq!(subject.age(), 2);
+        subject.set_gender(1);
+        assert_eq!(subject.gender(), 1);
+        subject.set_version(51);
+        assert_eq!(subject.version(), 51);
+        subject.set_voice_size(3);
+        assert_eq!(subject.voice_size(), 3);
+        subject.update_speech_voices();
+        assert_eq!(subject.update_count(), 1);
+        let made = AVSpeechSynthesisProviderVoice::new_with_name(61, 71, 81, 91);
+        assert_eq!(made.name(), 61);
+        assert_eq!(made.identifier(), 71);
+        assert_eq!(made.primary_languages(), 81);
+        assert_eq!(made.supported_languages(), 91);
+        subject.set_name(0);
+        assert_eq!(subject.name(), 0);
+        subject.set_identifier(0);
+        assert_eq!(subject.identifier(), 0);
+        assert!(subject.description().contains("AVSpeechSynthesisProviderVoice"));
     }
 
 }

@@ -28,6 +28,7 @@ mkdir -p "$WORK/stub-libs/GuestFoundation.framework" \
   "$WORK/stub-libs/os.framework" \
   "$WORK/stub-libs/ARKit.framework" \
   "$WORK/stub-libs/AVFAudio.framework" \
+  "$WORK/stub-libs/AVFoundation.framework" \
   "$WORK/stub-libs/CoreFoundation.framework" \
   "$WORK/stub-libs/Foundation.framework"
 cp "$DIR/stub-libs/GuestFoundation.tbd" "$WORK/stub-libs/GuestFoundation.framework/GuestFoundation.tbd"
@@ -45,6 +46,7 @@ cp "$DIR/stub-libs/iAd.tbd" "$WORK/stub-libs/iAd.framework/iAd.tbd"
 cp "$DIR/stub-libs/os.tbd" "$WORK/stub-libs/os.framework/os.tbd"
 cp "$DIR/stub-libs/ARKit.tbd" "$WORK/stub-libs/ARKit.framework/ARKit.tbd"
 cp "$DIR/stub-libs/AVFAudio.tbd" "$WORK/stub-libs/AVFAudio.framework/AVFAudio.tbd"
+cp "$DIR/stub-libs/AVFoundation.tbd" "$WORK/stub-libs/AVFoundation.framework/AVFoundation.tbd"
 cp "$DIR/../build-calculator/stub-libs/CoreFoundation.tbd" "$WORK/stub-libs/CoreFoundation.framework/CoreFoundation.tbd"
 cp "$DIR/../build-calculator/stub-libs/Foundation.tbd" "$WORK/stub-libs/Foundation.framework/Foundation.tbd"
 if ! grep -q "OBJC_CLASS_\$_NSURLRequest," "$WORK/stub-libs/Foundation.framework/Foundation.tbd"; then
@@ -927,3 +929,5 @@ build_one avmusicevent GateAVMusicEventApp com.example.gate.avmusicevent arm64 "
 build_one avmusictrack GateAVMusicTrackApp com.example.gate.avmusictrack arm64 "-framework AVFAudio"
 build_one avspeechsynthesismarker GateAVSpeechSynthesisMarkerApp com.example.gate.avspeechsynthesismarker arm64 "-framework AVFAudio"
 build_one avspeechsynthesisproviderrequest GateAVSpeechSynthesisProviderRequestApp com.example.gate.avspeechsynthesisproviderrequest arm64 "-framework AVFAudio"
+build_one avspeechsynthesisprovidervoice GateAVSpeechSynthesisProviderVoiceApp com.example.gate.avspeechsynthesisprovidervoice arm64 "-framework AVFAudio"
+build_one avassetcache GateAVAssetCacheApp com.example.gate.avassetcache arm64 "-framework AVFoundation"

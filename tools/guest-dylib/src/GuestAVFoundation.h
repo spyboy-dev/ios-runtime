@@ -206,4 +206,27 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (float)outputVolume;
 @end
 
+@interface AVAssetCache : NSObject {
+@public
+    BOOL _playableOffline;
+    id _presentationLanguages;
+    id _presentationSettings;
+    id _selectionOptions;
+    id _lastQuery;
+}
+- (id)init;
+- (BOOL)isPlayableOffline;
+- (BOOL)playableOffline;
+- (void)setPlayableOffline:(BOOL)value;
+- (void)setPresentationLanguages:(id)value;
+- (id)mediaPresentationLanguagesFor:(id)query;
+- (void)setPresentationSettings:(id)value;
+- (id)mediaPresentationSettingsFor:(id)query;
+- (void)setSelectionOptions:(id)value;
+- (id)mediaSelectionOptionsIn:(id)query;
+- (id)mediaSelectionOptionsInMediaSelectionGroup:(id)query;
+- (id)lastQuery;
+- (NSString *)description;
+@end
+
 #endif
