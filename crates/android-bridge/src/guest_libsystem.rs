@@ -7716,7 +7716,26 @@ pub mod libsys_fn {
     pub const VM_PURGABLE_CONTROL: u32 = 2766;
     pub const VM_READ_LIST: u32 = 2767;
     pub const VM_REMAP: u32 = 2768;
-    pub const LAST: u32 = 2768;
+    // Next in registry order past
+    // vm_remap, re-verified registry-
+    // only and unwired (not in
+    // guest_libsystem, not in objc-
+    // runtime direct):
+    // vm_remap_new, vm_stats, void,
+    // voucher_mach_msg_adopt,
+    // voucher_mach_msg_clear,
+    // voucher_mach_msg_revert.
+    // Skipped already wired between
+    // them: vm_wire, vm_write.
+    // Handlers follow next; nothing
+    // faked.
+    pub const VM_REMAP_NEW: u32 = 2769;
+    pub const VM_STATS: u32 = 2770;
+    pub const VOID: u32 = 2771;
+    pub const VOUCHER_MACH_MSG_ADOPT: u32 = 2772;
+    pub const VOUCHER_MACH_MSG_CLEAR: u32 = 2773;
+    pub const VOUCHER_MACH_MSG_REVERT: u32 = 2774;
+    pub const LAST: u32 = 2774;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9939,6 +9958,15 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::VM_PURGABLE_CONTROL,
         "_vm_read_list" => f::VM_READ_LIST,
         "_vm_remap" => f::VM_REMAP,
+        "_vm_remap_new" => f::VM_REMAP_NEW,
+        "_vm_stats" => f::VM_STATS,
+        "_void" => f::VOID,
+        "_voucher_mach_msg_adopt" =>
+            f::VOUCHER_MACH_MSG_ADOPT,
+        "_voucher_mach_msg_clear" =>
+            f::VOUCHER_MACH_MSG_CLEAR,
+        "_voucher_mach_msg_revert" =>
+            f::VOUCHER_MACH_MSG_REVERT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
