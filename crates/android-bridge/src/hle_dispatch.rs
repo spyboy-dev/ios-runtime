@@ -1690,6 +1690,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVSampleBufferRequest" => "NSObject",
         "AVSampleBufferVideoRenderer" => "NSObject",
         "AVSampleCursor" => "NSObject",
+        "AVSemanticSegmentationMatte" => "NSObject",
+        "AVSpatialVideoConfiguration" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

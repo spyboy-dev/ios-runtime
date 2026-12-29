@@ -3788,6 +3788,50 @@ impl AVSampleCursor {
     }
 }
 
+
+/// `AVSemanticSegmentationMatte`: matte type handle, matting image handle, pixel format type handle held real as set. No matte is segmented and no image is matted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSemanticSegmentationMatte {
+    matte_type: u64,
+    matting_image: u64,
+    pixel_format_type: u64,
+}
+
+impl AVSemanticSegmentationMatte {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_matte_type(&mut self, value: u64) { self.matte_type = value; }
+    pub fn matte_type(&self) -> u64 { self.matte_type }
+    pub fn set_matting_image(&mut self, value: u64) { self.matting_image = value; }
+    pub fn matting_image(&self) -> u64 { self.matting_image }
+    pub fn set_pixel_format_type(&mut self, value: u64) { self.pixel_format_type = value; }
+    pub fn pixel_format_type(&self) -> u64 { self.pixel_format_type }
+    pub fn description(&self) -> String {
+        format!("<AVSemanticSegmentationMatte: matteType={} mattingImage={} pixelFormatType={}>", self.matte_type, self.matting_image, self.pixel_format_type)
+    }
+}
+
+
+/// `AVSpatialVideoConfiguration`: camera calibration data lens collection handle, camera system baseline handle, disparity adjustment handle held real as set. No spatial video is configured and no disparity is adjusted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSpatialVideoConfiguration {
+    camera_calibration_data_lens_collection: u64,
+    camera_system_baseline: u64,
+    disparity_adjustment: u64,
+}
+
+impl AVSpatialVideoConfiguration {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_camera_calibration_data_lens_collection(&mut self, value: u64) { self.camera_calibration_data_lens_collection = value; }
+    pub fn camera_calibration_data_lens_collection(&self) -> u64 { self.camera_calibration_data_lens_collection }
+    pub fn set_camera_system_baseline(&mut self, value: u64) { self.camera_system_baseline = value; }
+    pub fn camera_system_baseline(&self) -> u64 { self.camera_system_baseline }
+    pub fn set_disparity_adjustment(&mut self, value: u64) { self.disparity_adjustment = value; }
+    pub fn disparity_adjustment(&self) -> u64 { self.disparity_adjustment }
+    pub fn description(&self) -> String {
+        format!("<AVSpatialVideoConfiguration: cameraCalibrationDataLensCollection={} cameraSystemBaseline={} disparityAdjustment={}>", self.camera_calibration_data_lens_collection, self.camera_system_baseline, self.disparity_adjustment)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -7303,5 +7347,42 @@ mod integration {
         other.set_samples_required_for_decoder_refresh(0);
         assert_eq!(other.samples_required_for_decoder_refresh(), 0);
         assert!(other.description().contains("AVSampleCursor"));
+    }
+    #[test]
+    fn semantic_segmentation_matte_and_spatial_video_configuration_hold_real_values() {
+        let mut subject = AVSemanticSegmentationMatte::new();
+        assert_eq!(subject.matte_type(), 0);
+        assert_eq!(subject.matting_image(), 0);
+        assert_eq!(subject.pixel_format_type(), 0);
+        subject.set_matte_type(11);
+        assert_eq!(subject.matte_type(), 11);
+        subject.set_matting_image(22);
+        assert_eq!(subject.matting_image(), 22);
+        subject.set_pixel_format_type(33);
+        assert_eq!(subject.pixel_format_type(), 33);
+        subject.set_matte_type(0);
+        assert_eq!(subject.matte_type(), 0);
+        subject.set_matting_image(0);
+        assert_eq!(subject.matting_image(), 0);
+        subject.set_pixel_format_type(0);
+        assert_eq!(subject.pixel_format_type(), 0);
+        assert!(subject.description().contains("AVSemanticSegmentationMatte"));
+        let mut other = AVSpatialVideoConfiguration::new();
+        assert_eq!(other.camera_calibration_data_lens_collection(), 0);
+        assert_eq!(other.camera_system_baseline(), 0);
+        assert_eq!(other.disparity_adjustment(), 0);
+        other.set_camera_calibration_data_lens_collection(11);
+        assert_eq!(other.camera_calibration_data_lens_collection(), 11);
+        other.set_camera_system_baseline(22);
+        assert_eq!(other.camera_system_baseline(), 22);
+        other.set_disparity_adjustment(33);
+        assert_eq!(other.disparity_adjustment(), 33);
+        other.set_camera_calibration_data_lens_collection(0);
+        assert_eq!(other.camera_calibration_data_lens_collection(), 0);
+        other.set_camera_system_baseline(0);
+        assert_eq!(other.camera_system_baseline(), 0);
+        other.set_disparity_adjustment(0);
+        assert_eq!(other.disparity_adjustment(), 0);
+        assert!(other.description().contains("AVSpatialVideoConfiguration"));
     }
 }

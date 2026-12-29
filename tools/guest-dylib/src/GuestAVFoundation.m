@@ -3404,3 +3404,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVSampleCursor: currentChunkInfo=%p currentSampleIndexInChunk=%p samplesRequiredForDecoderRefresh=%p>", _currentChunkInfo, _currentSampleIndexInChunk, _samplesRequiredForDecoderRefresh];
 }
 @end
+
+
+@implementation AVSemanticSegmentationMatte
+// matte type handle, matting image handle, pixel format type handle held real as set. No matte is segmented and no image is matted.
+- (id)init {
+    self = [super init];
+    if (self) { _matteType = nil; _mattingImage = nil; _pixelFormatType = nil; }
+    return self;
+}
+- (id)matteType { return _matteType; }
+- (void)setMatteType:(id)value { _matteType = value; }
+- (id)mattingImage { return _mattingImage; }
+- (void)setMattingImage:(id)value { _mattingImage = value; }
+- (id)pixelFormatType { return _pixelFormatType; }
+- (void)setPixelFormatType:(id)value { _pixelFormatType = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSemanticSegmentationMatte: matteType=%p mattingImage=%p pixelFormatType=%p>", _matteType, _mattingImage, _pixelFormatType];
+}
+@end
+
+
+@implementation AVSpatialVideoConfiguration
+// camera calibration data lens collection handle, camera system baseline handle, disparity adjustment handle held real as set. No spatial video is configured and no disparity is adjusted.
+- (id)init {
+    self = [super init];
+    if (self) { _cameraCalibrationDataLensCollection = nil; _cameraSystemBaseline = nil; _disparityAdjustment = nil; }
+    return self;
+}
+- (id)cameraCalibrationDataLensCollection { return _cameraCalibrationDataLensCollection; }
+- (void)setCameraCalibrationDataLensCollection:(id)value { _cameraCalibrationDataLensCollection = value; }
+- (id)cameraSystemBaseline { return _cameraSystemBaseline; }
+- (void)setCameraSystemBaseline:(id)value { _cameraSystemBaseline = value; }
+- (id)disparityAdjustment { return _disparityAdjustment; }
+- (void)setDisparityAdjustment:(id)value { _disparityAdjustment = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSpatialVideoConfiguration: cameraCalibrationDataLensCollection=%p cameraSystemBaseline=%p disparityAdjustment=%p>", _cameraCalibrationDataLensCollection, _cameraSystemBaseline, _disparityAdjustment];
+}
+@end

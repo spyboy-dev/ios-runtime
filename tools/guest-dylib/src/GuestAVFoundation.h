@@ -2638,4 +2638,39 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 @end
 
 
+
+@interface AVSemanticSegmentationMatte : NSObject {
+@public
+    id _matteType;
+    id _mattingImage;
+    id _pixelFormatType;
+}
+- (id)init;
+- (id)matteType;
+- (void)setMatteType:(id)value;
+- (id)mattingImage;
+- (void)setMattingImage:(id)value;
+- (id)pixelFormatType;
+- (void)setPixelFormatType:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVSpatialVideoConfiguration : NSObject {
+@public
+    id _cameraCalibrationDataLensCollection;
+    id _cameraSystemBaseline;
+    id _disparityAdjustment;
+}
+- (id)init;
+- (id)cameraCalibrationDataLensCollection;
+- (void)setCameraCalibrationDataLensCollection:(id)value;
+- (id)cameraSystemBaseline;
+- (void)setCameraSystemBaseline:(id)value;
+- (id)disparityAdjustment;
+- (void)setDisparityAdjustment:(id)value;
+- (NSString *)description;
+@end
+
+
 #endif

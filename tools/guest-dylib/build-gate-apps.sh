@@ -1073,3 +1073,5 @@ build_one avsamplebufferrendersynchronizer GateAVSampleBufferRenderSynchronizerA
 build_one avsamplebufferrequest GateAVSampleBufferRequestApp com.example.gate.avsamplebufferrequest arm64 "-framework AVFoundation"
 build_one avsamplebuffervideorenderer GateAVSampleBufferVideoRendererApp com.example.gate.avsamplebuffervideorenderer arm64 "-framework AVFoundation"
 build_one avsamplecursor GateAVSampleCursorApp com.example.gate.avsamplecursor arm64 "-framework AVFoundation"
+build_one avsemanticsegmentationmatte GateAVSemanticSegmentationMatteApp com.example.gate.avsemanticsegmentationmatte arm64 "-framework AVFoundation"
+build_one avspatialvideoconfiguration GateAVSpatialVideoConfigurationApp com.example.gate.avspatialvideoconfiguration arm64 "-framework AVFoundation"
