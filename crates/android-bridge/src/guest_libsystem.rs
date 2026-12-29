@@ -10603,6 +10603,11 @@ pub struct LibSysState {
     /// so this is the recorded state guest
     /// code reads back as oldstate.
     cancel_state: i32,
+    /// Main thread cancellation type
+    /// (pthread_setcanceltype): DEFERRED
+    /// (0) at startup, guest-owned after
+    /// that, recorded like cancel_state.
+    cancel_type: i32,
     semaphores: HashMap<u64, i64>,
     /// POSIX named semaphores: the round5 shared world
     /// (name map and objects) plus this process's open
@@ -11377,6 +11382,7 @@ impl LibSysState {
             mutex_counts: HashMap::new(),
             rwlock_writer: HashSet::new(),
             cancel_state: 0,
+            cancel_type: 0,
             semaphores: HashMap::new(),
             posix_sem_world: Rc::new(RefCell::new(
                 darwin_kernel::round5::NamedSemWorld5::new(),
@@ -58429,6 +58435,191 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+        f::PTHREAD_SETCANCELTYPE
+        | f::PTHREAD_TESTCANCEL
+        | f::PTRAUTH_STRING_DISCRIMINATOR
+        | f::PUTWC
+        | f::PUTWCHAR
+        | f::QOS_CLASS_MAIN => {
+            // setcanceltype records
+            // DEFERRED (0) /
+            // ASYNCHRONOUS (1) for main
+            // and writes the previous
+            // type through oldtype when
+            // non-NULL, like
+            // setcancelstate above; any
+            // other value is EINVAL with
+            // state and oldtype
+            // untouched. testcancel is
+            // void: no cancellation can
+            // be pending (pthread_cancel
+            // of main is ENOTSUP), so it
+            // returns without acting,
+            // never faking a cancel.
+            // ptrauth_string_discriminator
+            // is the ABI-stable 16-bit
+            // discriminator the compiler
+            // computes for the same
+            // string: SipHash-2-4 with
+            // the ptrauth key, reduced
+            // (hash % 0xFFFF) + 1 so it
+            // is never zero; a NULL
+            // string hashes as the empty
+            // string. putwc/putwchar are
+            // the wide putc/putchar:
+            // one wide character written
+            // UTF-8 encoded like fputwc,
+            // to the given stream or to
+            // stdout; a wc that is not
+            // a Unicode scalar is
+            // WEOF/EILSEQ with nothing
+            // written, an unknown FILE
+            // WEOF/EBADF. qos_class_main
+            // is the main thread's QoS
+            // class: the guest has one
+            // thread, main, so it is
+            // qos_class_self's DEFAULT
+            // (0x15).
+            match index {
+                f::PTHREAD_SETCANCELTYPE => {
+                    let value = x[0] as i32;
+                    if ![0, 1].contains(&value) {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        let old = {
+                            let mut state =
+                                cell.borrow_mut();
+                            let old =
+                                state.libsys.cancel_type;
+                            state.libsys.cancel_type =
+                                value;
+                            old
+                        };
+                        if x[1] != 0 {
+                            put_bytes(core, x[1],
+                                &old.to_le_bytes());
+                        }
+                        ret(gate, 0);
+                    }
+                }
+                f::PTHREAD_TESTCANCEL => ret(gate, 0),
+                f::PTRAUTH_STRING_DISCRIMINATOR => {
+                    let bytes =
+                        read_cstr_bytes(core, x[0], 4096);
+                    // SipHash-2-4, ptrauth key.
+                    let k: [u8; 16] = [
+                        0xb5, 0xd4, 0xc9, 0xeb,
+                        0x79, 0x10, 0x4a, 0x79,
+                        0x6f, 0xec, 0x8b, 0x1b,
+                        0x42, 0x87, 0x81, 0xd4,
+                    ];
+                    let k0 = u64::from_le_bytes(
+                        k[0..8].try_into().unwrap());
+                    let k1 = u64::from_le_bytes(
+                        k[8..16].try_into().unwrap());
+                    let (mut v0, mut v1, mut v2, mut v3) = (
+                        0x736f6d6570736575u64 ^ k0,
+                        0x646f72616e646f6du64 ^ k1,
+                        0x6c7967656e657261u64 ^ k0,
+                        0x7465646279746573u64 ^ k1,
+                    );
+                    macro_rules! sipround {
+                        () => {{
+                            v0 = v0.wrapping_add(v1);
+                            v1 = v1.rotate_left(13) ^ v0;
+                            v0 = v0.rotate_left(32);
+                            v2 = v2.wrapping_add(v3);
+                            v3 = v3.rotate_left(16) ^ v2;
+                            v0 = v0.wrapping_add(v3);
+                            v3 = v3.rotate_left(21) ^ v0;
+                            v2 = v2.wrapping_add(v1);
+                            v1 = v1.rotate_left(17) ^ v2;
+                            v2 = v2.rotate_left(32);
+                        }};
+                    }
+                    let mut chunks =
+                        bytes.chunks_exact(8);
+                    for chunk in &mut chunks {
+                        let m = u64::from_le_bytes(
+                            chunk.try_into().unwrap());
+                        v3 ^= m;
+                        sipround!();
+                        sipround!();
+                        v0 ^= m;
+                    }
+                    let mut b =
+                        (bytes.len() as u64) << 56;
+                    for (i, &byte) in
+                        chunks.remainder().iter().enumerate()
+                    {
+                        b |= (byte as u64) << (8 * i);
+                    }
+                    v3 ^= b;
+                    sipround!();
+                    sipround!();
+                    v0 ^= b;
+                    v2 ^= 0xff;
+                    for _ in 0..4 {
+                        sipround!();
+                    }
+                    let hash = v0 ^ v1 ^ v2 ^ v3;
+                    ret(gate, (hash % 0xFFFF) + 1);
+                }
+                f::PUTWC | f::PUTWCHAR => {
+                    let mut state = cell.borrow_mut();
+                    let wc = x[0] as i32;
+                    match u32::try_from(wc)
+                        .ok()
+                        .and_then(char::from_u32)
+                    {
+                        None => {
+                            state.libsys
+                                .set_errno(core, EILSEQ);
+                            ret_i64(gate, -1);
+                        }
+                        Some(ch) => {
+                            let stream = if index
+                                == f::PUTWCHAR
+                            {
+                                state.libsys
+                                    .ensure_files(core);
+                                state.libsys.stdout_file
+                            } else {
+                                x[1]
+                            };
+                            let mut buf = [0u8; 4];
+                            let bytes: Vec<u8> = ch
+                                .encode_utf8(&mut buf)
+                                .as_bytes()
+                                .to_vec();
+                            match write_file_bytes_errno(
+                                &mut state, stream,
+                                &bytes,
+                            ) {
+                                Ok(n)
+                                    if n == bytes.len() =>
+                                {
+                                    ret_i64(gate,
+                                            wc as i64)
+                                }
+                                Ok(_) => {
+                                    state.libsys.set_errno(
+                                        core, EIO);
+                                    ret_i64(gate, -1);
+                                }
+                                Err(e) => {
+                                    state.libsys.set_errno(
+                                        core, e);
+                                    ret_i64(gate, -1);
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => ret(gate, 0x15), // qos_class_main
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -96378,7 +96569,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96676,7 +96867,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97088,7 +97279,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97625,7 +97816,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97995,7 +98186,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -102466,7 +102657,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104309,7 +104500,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104669,7 +104860,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105084,7 +105275,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105205,7 +105396,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_SETCANCELSTATE);
+            f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105303,7 +105494,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105488,7 +105679,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105612,7 +105803,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105734,7 +105925,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105867,7 +106058,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106529,7 +106720,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_SETCANCELSTATE);
+            f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107087,7 +107278,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_SETCANCELSTATE);
+            f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107195,7 +107386,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_SETCANCELSTATE);
+            f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107291,7 +107482,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_SETCANCELSTATE);
+            f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107455,7 +107646,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_SETCANCELSTATE);
+            f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107764,7 +107955,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_SETCANCELSTATE);
+            f::QOS_CLASS_MAIN);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -107943,7 +108134,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_SETCANCELSTATE);
+            f::QOS_CLASS_MAIN);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -108103,7 +108294,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_SETCANCELSTATE);
+            f::QOS_CLASS_MAIN);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -108231,7 +108422,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_SETCANCELSTATE);
+            f::QOS_CLASS_MAIN);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -108342,7 +108533,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_SETCANCELSTATE);
+            f::QOS_CLASS_MAIN);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -108499,7 +108690,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_SETCANCELSTATE);
+            f::QOS_CLASS_MAIN);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -108857,7 +109048,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_SETCANCELSTATE);
+        assert_eq!(f::LAST, f::QOS_CLASS_MAIN);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -108973,7 +109164,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_SETCANCELSTATE);
+        assert_eq!(f::LAST, f::QOS_CLASS_MAIN);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -109125,7 +109316,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109234,7 +109425,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_SETCANCELSTATE);
+        assert_eq!(f::LAST, f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109371,7 +109562,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_SETCANCELSTATE);
+        assert_eq!(f::LAST, f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109464,7 +109655,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109584,7 +109775,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_SETCANCELSTATE);
+        assert_eq!(f::LAST, f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109720,7 +109911,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_SETCANCELSTATE);
+        assert_eq!(f::LAST, f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109854,7 +110045,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109992,7 +110183,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_SETCANCELSTATE);
+        assert_eq!(f::LAST, f::QOS_CLASS_MAIN);
         // property_* were not already wired in
         // objc-runtime either.
         for symbol in ["_property_copyAttributeList",
@@ -110173,7 +110364,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         // Skipped between them: already wired in
         // objc-runtime.
         for symbol in [
@@ -110442,7 +110633,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::PTHREAD_SETCANCELSTATE);
+        assert_eq!(f::LAST, f::QOS_CLASS_MAIN);
         // Skipped between them: already wired.
         assert!(objc_runtime::direct::stub_for_symbol(
             "_protocol_getName").is_some());
@@ -110672,7 +110863,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         // Skipped before them: already wired.
         assert_eq!(
             libsys_fn_for_symbol("_pthread_attr_destroy"),
@@ -110804,7 +110995,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         // Skipped between them: already wired.
         for symbol in ["_pthread_attr_init",
                        "_pthread_attr_setdetachstate",
@@ -111006,7 +111197,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_attr_setstacksize"),
@@ -111240,7 +111431,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_create", f::PTHREAD_CREATE),
@@ -111403,7 +111594,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_join", f::PTHREAD_JOIN),
@@ -111619,7 +111810,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_mutexattr_init"),
@@ -111773,7 +111964,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_SETCANCELSTATE);
+                   f::QOS_CLASS_MAIN);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_mutexattr_settype", f::PTHREAD_ATTR),
@@ -111962,6 +112153,162 @@ mod tests {
             f::PTHREAD_SETCANCELSTATE,
             [0, out, 0, 0, 0, 0, 0, 0, 0]), 0);
         assert_eq!(read32(&mut core, out), 1);
+    }
+
+
+    #[test]
+    fn pthread_setcanceltype_testcancel_ptrauth_string_discriminator_putwc_putwchar_qos_class_main_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_pthread_setcanceltype",
+             f::PTHREAD_SETCANCELTYPE),
+            ("_pthread_testcancel", f::PTHREAD_TESTCANCEL),
+            ("_ptrauth_string_discriminator",
+             f::PTRAUTH_STRING_DISCRIMINATOR),
+            ("_putwc", f::PUTWC),
+            ("_putwchar", f::PUTWCHAR),
+            ("_qos_class_main", f::QOS_CLASS_MAIN),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::QOS_CLASS_MAIN);
+        // Skipped between them: already wired.
+        for symbol in ["_pthread_setconcurrency",
+                       "_pthread_setname_np",
+                       "_pthread_setschedparam",
+                       "_pthread_setspecific",
+                       "_pthread_sigmask",
+                       "_pthread_threadid_np",
+                       "_pthread_yield_np", "_ptsname",
+                       "_ptsname_r", "_putc",
+                       "_putc_unlocked", "_putchar",
+                       "_putchar_unlocked", "_putenv",
+                       "_puts", "_pututxline", "_putw",
+                       "_pwrite", "_pwritev",
+                       "_qos_class_self"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let read32 = |core: &mut BridgeCore, at: u64| -> i32 {
+            i32::from_le_bytes(
+                guest_bytes(core, at, 4)
+                    .try_into().unwrap())
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let out = core.data_alloc(16, 8);
+        // setcanceltype: DEFERRED (0) at
+        // startup, ASYNCHRONOUS (1)
+        // records and reads back as
+        // oldtype, NULL oldtype is fine,
+        // invalid values are EINVAL with
+        // state and oldtype untouched.
+        assert_eq!(call(&mut core,
+            f::PTHREAD_SETCANCELTYPE,
+            [1, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_SETCANCELTYPE,
+            [0, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 1);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_SETCANCELTYPE,
+            [1, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        core.write_u64(out, 0xaaaa);
+        for value in [2u64, u64::MAX] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_SETCANCELTYPE,
+                [value, out, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        assert_eq!(core.read_u64(out).unwrap(), 0xaaaa);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_SETCANCELTYPE,
+            [0, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 1);
+        // testcancel: void, nothing
+        // pending, returns.
+        assert_eq!(call(&mut core, f::PTHREAD_TESTCANCEL,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // ptrauth_string_discriminator:
+        // the ABI SipHash-2-4 16-bit
+        // values for known strings,
+        // never zero; NULL hashes as
+        // the empty string.
+        for (text, want) in [("", 0xE793i64),
+                             ("strlen", 0xF468),
+                             ("isa", 0x6AE1),
+                             ("objc_class:superclass",
+                              0xB5AB)] {
+            let addr = write_cstr(&mut core, text);
+            assert_eq!(call(&mut core,
+                f::PTRAUTH_STRING_DISCRIMINATOR,
+                [addr, 0, 0, 0, 0, 0, 0, 0, 0]), want,
+                "{text}");
+        }
+        assert_eq!(call(&mut core,
+            f::PTRAUTH_STRING_DISCRIMINATOR,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0xE793);
+        // putwc writes UTF-8 to the
+        // stream and returns the wide
+        // character; an invalid scalar
+        // is WEOF/EILSEQ with nothing
+        // written, an unknown FILE
+        // WEOF/EBADF.
+        let bufp = core.data_alloc(8, 8);
+        let sizep = core.data_alloc(8, 8);
+        let stream = call(&mut core, f::OPEN_MEMSTREAM,
+            [bufp, sizep, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(stream, 0);
+        assert_eq!(call(&mut core, f::PUTWC,
+            [0xe9, stream, 0, 0, 0, 0, 0, 0, 0]), 0xe9);
+        assert_eq!(call(&mut core, f::PUTWC,
+            [u64::MAX, stream, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EILSEQ);
+        assert_eq!(call(&mut core, f::PUTWC,
+            [0x41, 0xdead, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        assert_eq!(call(&mut core, f::FFLUSH,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(sizep).unwrap(), 2);
+        let buf = core.read_u64(bufp).unwrap();
+        assert_eq!(guest_bytes(&core, buf, 3),
+                   [0xc3, 0xa9, 0]);
+        assert_eq!(call(&mut core, f::FCLOSE,
+            [stream, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // putwchar writes to stdout and
+        // returns the character; an
+        // invalid scalar is WEOF/EILSEQ.
+        assert_eq!(call(&mut core, f::PUTWCHAR,
+            [0x41, 0, 0, 0, 0, 0, 0, 0, 0]), 0x41);
+        assert_eq!(call(&mut core, f::PUTWCHAR,
+            [0xd800, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EILSEQ);
+        // qos_class_main is main's class,
+        // the same DEFAULT qos_class_self
+        // answers for the one thread.
+        assert_eq!(call(&mut core, f::QOS_CLASS_MAIN,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0x15);
+        assert_eq!(call(&mut core, f::QOS_CLASS_SELF,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0x15);
     }
 
 }
