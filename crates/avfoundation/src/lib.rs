@@ -3568,6 +3568,50 @@ impl AVPortraitEffectsMatte {
     }
 }
 
+
+/// `AVProVideoStorage`: initial capacity handle, remaining capacity handle, busy reasons handle held real as set. No storage is adjusted and no capacity is replenished.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVProVideoStorage {
+    initial_capacity: u64,
+    remaining_capacity: u64,
+    busy_reasons: u64,
+}
+
+impl AVProVideoStorage {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_initial_capacity(&mut self, value: u64) { self.initial_capacity = value; }
+    pub fn initial_capacity(&self) -> u64 { self.initial_capacity }
+    pub fn set_remaining_capacity(&mut self, value: u64) { self.remaining_capacity = value; }
+    pub fn remaining_capacity(&self) -> u64 { self.remaining_capacity }
+    pub fn set_busy_reasons(&mut self, value: u64) { self.busy_reasons = value; }
+    pub fn busy_reasons(&self) -> u64 { self.busy_reasons }
+    pub fn description(&self) -> String {
+        format!("<AVProVideoStorage: initialCapacity={} remainingCapacity={} busyReasons={}>", self.initial_capacity, self.remaining_capacity, self.busy_reasons)
+    }
+}
+
+
+/// `AVRenderedCaptionImage`: pixel buffer handle, position handle, read only pixel buffer handle held real as set. No caption is rendered and no image is produced.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVRenderedCaptionImage {
+    pixel_buffer: u64,
+    position: u64,
+    read_only_pixel_buffer: u64,
+}
+
+impl AVRenderedCaptionImage {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_pixel_buffer(&mut self, value: u64) { self.pixel_buffer = value; }
+    pub fn pixel_buffer(&self) -> u64 { self.pixel_buffer }
+    pub fn set_position(&mut self, value: u64) { self.position = value; }
+    pub fn position(&self) -> u64 { self.position }
+    pub fn set_read_only_pixel_buffer(&mut self, value: u64) { self.read_only_pixel_buffer = value; }
+    pub fn read_only_pixel_buffer(&self) -> u64 { self.read_only_pixel_buffer }
+    pub fn description(&self) -> String {
+        format!("<AVRenderedCaptionImage: pixelBuffer={} position={} readOnlyPixelBuffer={}>", self.pixel_buffer, self.position, self.read_only_pixel_buffer)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -6898,5 +6942,42 @@ mod integration {
         other.set_exif_orientation(0);
         assert_eq!(other.exif_orientation(), 0);
         assert!(other.description().contains("AVPortraitEffectsMatte"));
+    }
+    #[test]
+    fn pro_video_storage_and_rendered_caption_image_hold_real_values() {
+        let mut subject = AVProVideoStorage::new();
+        assert_eq!(subject.initial_capacity(), 0);
+        assert_eq!(subject.remaining_capacity(), 0);
+        assert_eq!(subject.busy_reasons(), 0);
+        subject.set_initial_capacity(11);
+        assert_eq!(subject.initial_capacity(), 11);
+        subject.set_remaining_capacity(22);
+        assert_eq!(subject.remaining_capacity(), 22);
+        subject.set_busy_reasons(33);
+        assert_eq!(subject.busy_reasons(), 33);
+        subject.set_initial_capacity(0);
+        assert_eq!(subject.initial_capacity(), 0);
+        subject.set_remaining_capacity(0);
+        assert_eq!(subject.remaining_capacity(), 0);
+        subject.set_busy_reasons(0);
+        assert_eq!(subject.busy_reasons(), 0);
+        assert!(subject.description().contains("AVProVideoStorage"));
+        let mut other = AVRenderedCaptionImage::new();
+        assert_eq!(other.pixel_buffer(), 0);
+        assert_eq!(other.position(), 0);
+        assert_eq!(other.read_only_pixel_buffer(), 0);
+        other.set_pixel_buffer(11);
+        assert_eq!(other.pixel_buffer(), 11);
+        other.set_position(22);
+        assert_eq!(other.position(), 22);
+        other.set_read_only_pixel_buffer(33);
+        assert_eq!(other.read_only_pixel_buffer(), 33);
+        other.set_pixel_buffer(0);
+        assert_eq!(other.pixel_buffer(), 0);
+        other.set_position(0);
+        assert_eq!(other.position(), 0);
+        other.set_read_only_pixel_buffer(0);
+        assert_eq!(other.read_only_pixel_buffer(), 0);
+        assert!(other.description().contains("AVRenderedCaptionImage"));
     }
 }

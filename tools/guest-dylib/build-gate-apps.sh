@@ -1063,3 +1063,5 @@ build_one avplayeritemtrack GateAVPlayerItemTrackApp com.example.gate.avplayerit
 build_one avplayermediaselectioncriteria GateAVPlayerMediaSelectionCriteriaApp com.example.gate.avplayermediaselectioncriteria arm64 "-framework AVFoundation"
 build_one avplayervideooutput GateAVPlayerVideoOutputApp com.example.gate.avplayervideooutput arm64 "-framework AVFoundation"
 build_one avportraiteffectsmatte GateAVPortraitEffectsMatteApp com.example.gate.avportraiteffectsmatte arm64 "-framework AVFoundation"
+build_one avprovideostorage GateAVProVideoStorageApp com.example.gate.avprovideostorage arm64 "-framework AVFoundation"
+build_one avrenderedcaptionimage GateAVRenderedCaptionImageApp com.example.gate.avrenderedcaptionimage arm64 "-framework AVFoundation"

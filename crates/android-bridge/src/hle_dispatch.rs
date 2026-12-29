@@ -1680,6 +1680,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVPlayerMediaSelectionCriteria" => "NSObject",
         "AVPlayerVideoOutput" => "NSObject",
         "AVPortraitEffectsMatte" => "NSObject",
+        "AVProVideoStorage" => "NSObject",
+        "AVRenderedCaptionImage" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

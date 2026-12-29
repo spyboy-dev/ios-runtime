@@ -3214,3 +3214,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVPortraitEffectsMatte: mattingImage=%p pixelFormatType=%p exifOrientation=%p>", _mattingImage, _pixelFormatType, _exifOrientation];
 }
 @end
+
+
+@implementation AVProVideoStorage
+// initial capacity handle, remaining capacity handle, busy reasons handle held real as set. No storage is adjusted and no capacity is replenished.
+- (id)init {
+    self = [super init];
+    if (self) { _initialCapacity = nil; _remainingCapacity = nil; _busyReasons = nil; }
+    return self;
+}
+- (id)initialCapacity { return _initialCapacity; }
+- (void)setInitialCapacity:(id)value { _initialCapacity = value; }
+- (id)remainingCapacity { return _remainingCapacity; }
+- (void)setRemainingCapacity:(id)value { _remainingCapacity = value; }
+- (id)busyReasons { return _busyReasons; }
+- (void)setBusyReasons:(id)value { _busyReasons = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVProVideoStorage: initialCapacity=%p remainingCapacity=%p busyReasons=%p>", _initialCapacity, _remainingCapacity, _busyReasons];
+}
+@end
+
+
+@implementation AVRenderedCaptionImage
+// pixel buffer handle, position handle, read only pixel buffer handle held real as set. No caption is rendered and no image is produced.
+- (id)init {
+    self = [super init];
+    if (self) { _pixelBuffer = nil; _position = nil; _readOnlyPixelBuffer = nil; }
+    return self;
+}
+- (id)pixelBuffer { return _pixelBuffer; }
+- (void)setPixelBuffer:(id)value { _pixelBuffer = value; }
+- (id)position { return _position; }
+- (void)setPosition:(id)value { _position = value; }
+- (id)readOnlyPixelBuffer { return _readOnlyPixelBuffer; }
+- (void)setReadOnlyPixelBuffer:(id)value { _readOnlyPixelBuffer = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVRenderedCaptionImage: pixelBuffer=%p position=%p readOnlyPixelBuffer=%p>", _pixelBuffer, _position, _readOnlyPixelBuffer];
+}
+@end

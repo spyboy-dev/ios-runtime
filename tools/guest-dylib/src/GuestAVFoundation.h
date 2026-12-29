@@ -2468,4 +2468,38 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVProVideoStorage : NSObject {
+@public
+    id _initialCapacity;
+    id _remainingCapacity;
+    id _busyReasons;
+}
+- (id)init;
+- (id)initialCapacity;
+- (void)setInitialCapacity:(id)value;
+- (id)remainingCapacity;
+- (void)setRemainingCapacity:(id)value;
+- (id)busyReasons;
+- (void)setBusyReasons:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVRenderedCaptionImage : NSObject {
+@public
+    id _pixelBuffer;
+    id _position;
+    id _readOnlyPixelBuffer;
+}
+- (id)init;
+- (id)pixelBuffer;
+- (void)setPixelBuffer:(id)value;
+- (id)position;
+- (void)setPosition:(id)value;
+- (id)readOnlyPixelBuffer;
+- (void)setReadOnlyPixelBuffer:(id)value;
+- (NSString *)description;
+@end
+
+
 #endif
