@@ -7692,7 +7692,31 @@ pub mod libsys_fn {
     pub const VM_MACHINE_ATTRIBUTE: u32 = 2760;
     pub const VM_MAP: u32 = 2761;
     pub const VM_MAP_64: u32 = 2762;
-    pub const LAST: u32 = 2762;
+    // Next in registry order past
+    // vm_map_64, re-verified registry-
+    // only and unwired (not in
+    // guest_libsystem, not in objc-
+    // runtime direct):
+    // vm_map_exec_lockdown,
+    // vm_map_page_query,
+    // vm_mapped_pages_info,
+    // vm_purgable_control,
+    // vm_read_list, vm_remap.
+    // Skipped already wired between
+    // them: vm_msync, vm_protect,
+    // vm_read, vm_read_overwrite,
+    // vm_region, vm_region_64,
+    // vm_region_recurse,
+    // vm_region_recurse_64.
+    // Handlers follow next; nothing
+    // faked.
+    pub const VM_MAP_EXEC_LOCKDOWN: u32 = 2763;
+    pub const VM_MAP_PAGE_QUERY: u32 = 2764;
+    pub const VM_MAPPED_PAGES_INFO: u32 = 2765;
+    pub const VM_PURGABLE_CONTROL: u32 = 2766;
+    pub const VM_READ_LIST: u32 = 2767;
+    pub const VM_REMAP: u32 = 2768;
+    pub const LAST: u32 = 2768;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9905,6 +9929,16 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_vm_machine_attribute" => f::VM_MACHINE_ATTRIBUTE,
         "_vm_map" => f::VM_MAP,
         "_vm_map_64" => f::VM_MAP_64,
+        "_vm_map_exec_lockdown" =>
+            f::VM_MAP_EXEC_LOCKDOWN,
+        "_vm_map_page_query" =>
+            f::VM_MAP_PAGE_QUERY,
+        "_vm_mapped_pages_info" =>
+            f::VM_MAPPED_PAGES_INFO,
+        "_vm_purgable_control" =>
+            f::VM_PURGABLE_CONTROL,
+        "_vm_read_list" => f::VM_READ_LIST,
+        "_vm_remap" => f::VM_REMAP,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
