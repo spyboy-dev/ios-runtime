@@ -959,6 +959,69 @@ impl AVAssetResourceLoadingContentInformationRequest {
     }
 }
 
+/// `AVAssetResourceLoadingDataRequest`: requested offset, requested length and current offset, requests-all-data flag and responded data handle held real as set. No resource is loaded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetResourceLoadingDataRequest {
+    requested_offset: i64,
+    requested_length: i64,
+    current_offset: i64,
+    requests_all_data_to_end_of_resource: bool,
+    responded_data: u64,
+}
+
+impl AVAssetResourceLoadingDataRequest {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_requested_offset(&mut self, value: i64) { self.requested_offset = value; }
+    pub fn requested_offset(&self) -> i64 { self.requested_offset }
+    pub fn set_requested_length(&mut self, value: i64) { self.requested_length = value; }
+    pub fn requested_length(&self) -> i64 { self.requested_length }
+    pub fn set_current_offset(&mut self, value: i64) { self.current_offset = value; }
+    pub fn current_offset(&self) -> i64 { self.current_offset }
+    pub fn set_requests_all_data_to_end_of_resource(&mut self, value: bool) { self.requests_all_data_to_end_of_resource = value; }
+    pub fn requests_all_data_to_end_of_resource(&self) -> bool { self.requests_all_data_to_end_of_resource }
+    pub fn set_responded_data(&mut self, value: u64) { self.responded_data = value; }
+    pub fn responded_data(&self) -> u64 { self.responded_data }
+    pub fn description(&self) -> String {
+        format!("<AVAssetResourceLoadingDataRequest: requestedOffset={} requestedLength={} currentOffset={} requestsAllDataToEndOfResource={} respondedData={}>", self.requested_offset, self.requested_length, self.current_offset, self.requests_all_data_to_end_of_resource, self.responded_data)
+    }
+}
+
+/// `AVAssetResourceLoadingRequest`: request, content information request, data request, redirect, response and requestor handles and cancelled and finished flags held real as set. No resource is loaded and no content key is requested.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetResourceLoadingRequest {
+    request: u64,
+    content_information_request: u64,
+    data_request: u64,
+    redirect: u64,
+    response: u64,
+    requestor: u64,
+    cancelled: bool,
+    finished: bool,
+}
+
+impl AVAssetResourceLoadingRequest {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_request(&mut self, value: u64) { self.request = value; }
+    pub fn request(&self) -> u64 { self.request }
+    pub fn set_content_information_request(&mut self, value: u64) { self.content_information_request = value; }
+    pub fn content_information_request(&self) -> u64 { self.content_information_request }
+    pub fn set_data_request(&mut self, value: u64) { self.data_request = value; }
+    pub fn data_request(&self) -> u64 { self.data_request }
+    pub fn set_redirect(&mut self, value: u64) { self.redirect = value; }
+    pub fn redirect(&self) -> u64 { self.redirect }
+    pub fn set_response(&mut self, value: u64) { self.response = value; }
+    pub fn response(&self) -> u64 { self.response }
+    pub fn set_requestor(&mut self, value: u64) { self.requestor = value; }
+    pub fn requestor(&self) -> u64 { self.requestor }
+    pub fn set_cancelled(&mut self, value: bool) { self.cancelled = value; }
+    pub fn cancelled(&self) -> bool { self.cancelled }
+    pub fn set_finished(&mut self, value: bool) { self.finished = value; }
+    pub fn finished(&self) -> bool { self.finished }
+    pub fn description(&self) -> String {
+        format!("<AVAssetResourceLoadingRequest: request={} contentInformationRequest={} dataRequest={} redirect={} response={} requestor={} cancelled={} finished={}>", self.request, self.content_information_request, self.data_request, self.redirect, self.response, self.requestor, self.cancelled, self.finished)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -1983,5 +2046,78 @@ mod integration {
         other.set_entire_length_available_on_demand(false);
         assert!(!other.entire_length_available_on_demand());
         assert!(other.description().contains("AVAssetResourceLoadingContentInformationRequest"));
+    }
+
+    #[test]
+    fn asset_resource_loading_data_request_and_asset_resource_loading_request_hold_real_values() {
+        let mut subject = AVAssetResourceLoadingDataRequest::new();
+        assert_eq!(subject.requested_offset(), 0);
+        assert_eq!(subject.requested_length(), 0);
+        assert_eq!(subject.current_offset(), 0);
+        assert!(!subject.requests_all_data_to_end_of_resource());
+        assert_eq!(subject.responded_data(), 0);
+        subject.set_requested_offset(2);
+        assert_eq!(subject.requested_offset(), 2);
+        subject.set_requested_length(3);
+        assert_eq!(subject.requested_length(), 3);
+        subject.set_current_offset(4);
+        assert_eq!(subject.current_offset(), 4);
+        subject.set_requests_all_data_to_end_of_resource(true);
+        assert!(subject.requests_all_data_to_end_of_resource());
+        subject.set_responded_data(51);
+        assert_eq!(subject.responded_data(), 51);
+        subject.set_requested_offset(0);
+        assert_eq!(subject.requested_offset(), 0);
+        subject.set_requested_length(0);
+        assert_eq!(subject.requested_length(), 0);
+        subject.set_current_offset(0);
+        assert_eq!(subject.current_offset(), 0);
+        subject.set_requests_all_data_to_end_of_resource(false);
+        assert!(!subject.requests_all_data_to_end_of_resource());
+        subject.set_responded_data(0);
+        assert_eq!(subject.responded_data(), 0);
+        assert!(subject.description().contains("AVAssetResourceLoadingDataRequest"));
+        let mut other = AVAssetResourceLoadingRequest::new();
+        assert_eq!(other.request(), 0);
+        assert_eq!(other.content_information_request(), 0);
+        assert_eq!(other.data_request(), 0);
+        assert_eq!(other.redirect(), 0);
+        assert_eq!(other.response(), 0);
+        assert_eq!(other.requestor(), 0);
+        assert!(!other.cancelled());
+        assert!(!other.finished());
+        other.set_request(11);
+        assert_eq!(other.request(), 11);
+        other.set_content_information_request(21);
+        assert_eq!(other.content_information_request(), 21);
+        other.set_data_request(31);
+        assert_eq!(other.data_request(), 31);
+        other.set_redirect(41);
+        assert_eq!(other.redirect(), 41);
+        other.set_response(51);
+        assert_eq!(other.response(), 51);
+        other.set_requestor(61);
+        assert_eq!(other.requestor(), 61);
+        other.set_cancelled(true);
+        assert!(other.cancelled());
+        other.set_finished(true);
+        assert!(other.finished());
+        other.set_request(0);
+        assert_eq!(other.request(), 0);
+        other.set_content_information_request(0);
+        assert_eq!(other.content_information_request(), 0);
+        other.set_data_request(0);
+        assert_eq!(other.data_request(), 0);
+        other.set_redirect(0);
+        assert_eq!(other.redirect(), 0);
+        other.set_response(0);
+        assert_eq!(other.response(), 0);
+        other.set_requestor(0);
+        assert_eq!(other.requestor(), 0);
+        other.set_cancelled(false);
+        assert!(!other.cancelled());
+        other.set_finished(false);
+        assert!(!other.finished());
+        assert!(other.description().contains("AVAssetResourceLoadingRequest"));
     }
 }

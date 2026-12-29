@@ -914,3 +914,53 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAssetResourceLoadingContentInformationRequest: contentType=%p allowedContentTypes=%p renewalDate=%p contentLength=%ld byteRangeAccessSupported=%d entireLengthAvailableOnDemand=%d>", _contentType, _allowedContentTypes, _renewalDate, (long)_contentLength, (int)_byteRangeAccessSupported, (int)_entireLengthAvailableOnDemand];
 }
 @end
+
+@implementation AVAssetResourceLoadingDataRequest
+// requested offset, requested length and current offset, requests-all-data flag and responded data handle held real as set. No resource is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _requestedOffset = 0; _requestedLength = 0; _currentOffset = 0; _requestsAllDataToEndOfResource = NO; _respondedData = nil; }
+    return self;
+}
+- (NSInteger)requestedOffset { return _requestedOffset; }
+- (void)setRequestedOffset:(NSInteger)value { _requestedOffset = value; }
+- (NSInteger)requestedLength { return _requestedLength; }
+- (void)setRequestedLength:(NSInteger)value { _requestedLength = value; }
+- (NSInteger)currentOffset { return _currentOffset; }
+- (void)setCurrentOffset:(NSInteger)value { _currentOffset = value; }
+- (BOOL)requestsAllDataToEndOfResource { return _requestsAllDataToEndOfResource; }
+- (void)setRequestsAllDataToEndOfResource:(BOOL)value { _requestsAllDataToEndOfResource = value; }
+- (id)respondedData { return _respondedData; }
+- (void)setRespondedData:(id)value { _respondedData = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetResourceLoadingDataRequest: requestedOffset=%ld requestedLength=%ld currentOffset=%ld requestsAllDataToEndOfResource=%d respondedData=%p>", (long)_requestedOffset, (long)_requestedLength, (long)_currentOffset, (int)_requestsAllDataToEndOfResource, _respondedData];
+}
+@end
+
+@implementation AVAssetResourceLoadingRequest
+// request, content information request, data request, redirect, response and requestor handles and cancelled and finished flags held real as set. No resource is loaded and no content key is requested.
+- (id)init {
+    self = [super init];
+    if (self) { _request = nil; _contentInformationRequest = nil; _dataRequest = nil; _redirect = nil; _response = nil; _requestor = nil; _cancelled = NO; _finished = NO; }
+    return self;
+}
+- (id)request { return _request; }
+- (void)setRequest:(id)value { _request = value; }
+- (id)contentInformationRequest { return _contentInformationRequest; }
+- (void)setContentInformationRequest:(id)value { _contentInformationRequest = value; }
+- (id)dataRequest { return _dataRequest; }
+- (void)setDataRequest:(id)value { _dataRequest = value; }
+- (id)redirect { return _redirect; }
+- (void)setRedirect:(id)value { _redirect = value; }
+- (id)response { return _response; }
+- (void)setResponse:(id)value { _response = value; }
+- (id)requestor { return _requestor; }
+- (void)setRequestor:(id)value { _requestor = value; }
+- (BOOL)cancelled { return _cancelled; }
+- (void)setCancelled:(BOOL)value { _cancelled = value; }
+- (BOOL)finished { return _finished; }
+- (void)setFinished:(BOOL)value { _finished = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetResourceLoadingRequest: request=%p contentInformationRequest=%p dataRequest=%p redirect=%p response=%p requestor=%p cancelled=%d finished=%d>", _request, _contentInformationRequest, _dataRequest, _redirect, _response, _requestor, (int)_cancelled, (int)_finished];
+}
+@end

@@ -485,4 +485,57 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVAssetResourceLoadingDataRequest : NSObject {
+@public
+    NSInteger _requestedOffset;
+    NSInteger _requestedLength;
+    NSInteger _currentOffset;
+    BOOL _requestsAllDataToEndOfResource;
+    id _respondedData;
+}
+- (id)init;
+- (NSInteger)requestedOffset;
+- (void)setRequestedOffset:(NSInteger)value;
+- (NSInteger)requestedLength;
+- (void)setRequestedLength:(NSInteger)value;
+- (NSInteger)currentOffset;
+- (void)setCurrentOffset:(NSInteger)value;
+- (BOOL)requestsAllDataToEndOfResource;
+- (void)setRequestsAllDataToEndOfResource:(BOOL)value;
+- (id)respondedData;
+- (void)setRespondedData:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetResourceLoadingRequest : NSObject {
+@public
+    id _request;
+    id _contentInformationRequest;
+    id _dataRequest;
+    id _redirect;
+    id _response;
+    id _requestor;
+    BOOL _cancelled;
+    BOOL _finished;
+}
+- (id)init;
+- (id)request;
+- (void)setRequest:(id)value;
+- (id)contentInformationRequest;
+- (void)setContentInformationRequest:(id)value;
+- (id)dataRequest;
+- (void)setDataRequest:(id)value;
+- (id)redirect;
+- (void)setRedirect:(id)value;
+- (id)response;
+- (void)setResponse:(id)value;
+- (id)requestor;
+- (void)setRequestor:(id)value;
+- (BOOL)cancelled;
+- (void)setCancelled:(BOOL)value;
+- (BOOL)finished;
+- (void)setFinished:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif
