@@ -2174,6 +2174,48 @@ impl AVCaptureOutput {
     }
 }
 
+/// `AVCapturePhoto`: constant color fallback photo flag, depth data and camera calibration data handles held real as set. No capture photo is taken.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCapturePhoto {
+    constant_color_fallback_photo: bool,
+    depth_data: u64,
+    camera_calibration_data: u64,
+}
+
+impl AVCapturePhoto {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_constant_color_fallback_photo(&mut self, value: bool) { self.constant_color_fallback_photo = value; }
+    pub fn is_constant_color_fallback_photo(&self) -> bool { self.constant_color_fallback_photo }
+    pub fn set_depth_data(&mut self, value: u64) { self.depth_data = value; }
+    pub fn depth_data(&self) -> u64 { self.depth_data }
+    pub fn set_camera_calibration_data(&mut self, value: u64) { self.camera_calibration_data = value; }
+    pub fn camera_calibration_data(&self) -> u64 { self.camera_calibration_data }
+    pub fn description(&self) -> String {
+        format!("<AVCapturePhoto: isConstantColorFallbackPhoto={} depthData={} cameraCalibrationData={}>", self.constant_color_fallback_photo, self.depth_data, self.camera_calibration_data)
+    }
+}
+
+/// `AVCapturePhotoOutputReadinessCoordinator`: tracking flag, delegate handle and capture readiness held real as set. No photo output readiness is tracked.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCapturePhotoOutputReadinessCoordinator {
+    tracking: bool,
+    delegate: u64,
+    capture_readiness: i64,
+}
+
+impl AVCapturePhotoOutputReadinessCoordinator {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_tracking(&mut self, value: bool) { self.tracking = value; }
+    pub fn tracking(&self) -> bool { self.tracking }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn set_capture_readiness(&mut self, value: i64) { self.capture_readiness = value; }
+    pub fn capture_readiness(&self) -> i64 { self.capture_readiness }
+    pub fn description(&self) -> String {
+        format!("<AVCapturePhotoOutputReadinessCoordinator: tracking={} delegate={} captureReadiness={}>", self.tracking, self.delegate, self.capture_readiness)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -4316,5 +4358,43 @@ mod integration {
         other.set_connection_count(0);
         assert_eq!(other.connection_count(), 0);
         assert!(other.description().contains("AVCaptureOutput"));
+    }
+
+    #[test]
+    fn capture_photo_and_capture_photo_output_readiness_coordinator_hold_real_values() {
+        let mut subject = AVCapturePhoto::new();
+        assert!(!subject.is_constant_color_fallback_photo());
+        assert_eq!(subject.depth_data(), 0);
+        assert_eq!(subject.camera_calibration_data(), 0);
+        subject.set_constant_color_fallback_photo(true);
+        assert!(subject.is_constant_color_fallback_photo());
+        subject.set_depth_data(11);
+        assert_eq!(subject.depth_data(), 11);
+        subject.set_camera_calibration_data(21);
+        assert_eq!(subject.camera_calibration_data(), 21);
+        subject.set_constant_color_fallback_photo(false);
+        assert!(!subject.is_constant_color_fallback_photo());
+        subject.set_depth_data(0);
+        assert_eq!(subject.depth_data(), 0);
+        subject.set_camera_calibration_data(0);
+        assert_eq!(subject.camera_calibration_data(), 0);
+        assert!(subject.description().contains("AVCapturePhoto"));
+        let mut other = AVCapturePhotoOutputReadinessCoordinator::new();
+        assert!(!other.tracking());
+        assert_eq!(other.delegate(), 0);
+        assert_eq!(other.capture_readiness(), 0);
+        other.set_tracking(true);
+        assert!(other.tracking());
+        other.set_delegate(31);
+        assert_eq!(other.delegate(), 31);
+        other.set_capture_readiness(41);
+        assert_eq!(other.capture_readiness(), 41);
+        other.set_tracking(false);
+        assert!(!other.tracking());
+        other.set_delegate(0);
+        assert_eq!(other.delegate(), 0);
+        other.set_capture_readiness(0);
+        assert_eq!(other.capture_readiness(), 0);
+        assert!(other.description().contains("AVCapturePhotoOutputReadinessCoordinator"));
     }
 }

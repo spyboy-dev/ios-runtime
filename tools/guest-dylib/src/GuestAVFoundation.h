@@ -1430,4 +1430,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCapturePhoto : NSObject {
+@public
+    BOOL _constantColorFallbackPhoto;
+    id _depthData;
+    id _cameraCalibrationData;
+}
+- (id)init;
+- (BOOL)isConstantColorFallbackPhoto;
+- (void)setConstantColorFallbackPhoto:(BOOL)value;
+- (id)depthData;
+- (void)setDepthData:(id)value;
+- (id)cameraCalibrationData;
+- (void)setCameraCalibrationData:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCapturePhotoOutputReadinessCoordinator : NSObject {
+@public
+    BOOL _tracking;
+    id _delegate;
+    NSInteger _captureReadiness;
+}
+- (id)init;
+- (BOOL)tracking;
+- (void)setTracking:(BOOL)value;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (NSInteger)captureReadiness;
+- (void)setCaptureReadiness:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif

@@ -1985,3 +1985,39 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVCaptureOutput: isDeferredStartEnabled=%d connections=%p connectionCount=%ld>", (int)_deferredStartEnabled, _connections, (long)_connectionCount];
 }
 @end
+
+@implementation AVCapturePhoto
+// constant color fallback photo flag, depth data and camera calibration data handles held real as set. No capture photo is taken.
+- (id)init {
+    self = [super init];
+    if (self) { _constantColorFallbackPhoto = NO; _depthData = nil; _cameraCalibrationData = nil; }
+    return self;
+}
+- (BOOL)isConstantColorFallbackPhoto { return _constantColorFallbackPhoto; }
+- (void)setConstantColorFallbackPhoto:(BOOL)value { _constantColorFallbackPhoto = value; }
+- (id)depthData { return _depthData; }
+- (void)setDepthData:(id)value { _depthData = value; }
+- (id)cameraCalibrationData { return _cameraCalibrationData; }
+- (void)setCameraCalibrationData:(id)value { _cameraCalibrationData = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCapturePhoto: isConstantColorFallbackPhoto=%d depthData=%p cameraCalibrationData=%p>", (int)_constantColorFallbackPhoto, _depthData, _cameraCalibrationData];
+}
+@end
+
+@implementation AVCapturePhotoOutputReadinessCoordinator
+// tracking flag, delegate handle and capture readiness held real as set. No photo output readiness is tracked.
+- (id)init {
+    self = [super init];
+    if (self) { _tracking = NO; _delegate = nil; _captureReadiness = 0; }
+    return self;
+}
+- (BOOL)tracking { return _tracking; }
+- (void)setTracking:(BOOL)value { _tracking = value; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (NSInteger)captureReadiness { return _captureReadiness; }
+- (void)setCaptureReadiness:(NSInteger)value { _captureReadiness = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCapturePhotoOutputReadinessCoordinator: tracking=%d delegate=%p captureReadiness=%ld>", (int)_tracking, _delegate, (long)_captureReadiness];
+}
+@end
