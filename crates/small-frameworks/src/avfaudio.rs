@@ -388,6 +388,68 @@ impl AVAudioSessionDataSourceDescription {
     }
 }
 
+
+/// An `AVAudioSessionPortDescription`: UID, bluetooth microphone extension, channels, data sources, port name, port type, preferred and selected data source handles and hardware voice-call-processing and spatial-audio flags held real as set. No port is described or queried from hardware.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioSessionPortDescription {
+    uid: u64,
+    bluetooth_microphone_extension: u64,
+    channels: u64,
+    data_sources: u64,
+    has_hardware_voice_call_processing: bool,
+    spatial_audio_enabled: bool,
+    port_name: u64,
+    port_type: u64,
+    preferred_data_source: u64,
+    selected_data_source: u64,
+}
+
+impl AVAudioSessionPortDescription {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_uid(&mut self, value: u64) { self.uid = value; }
+    pub fn uid(&self) -> u64 { self.uid }
+    pub fn set_bluetooth_microphone_extension(&mut self, value: u64) { self.bluetooth_microphone_extension = value; }
+    pub fn bluetooth_microphone_extension(&self) -> u64 { self.bluetooth_microphone_extension }
+    pub fn set_channels(&mut self, value: u64) { self.channels = value; }
+    pub fn channels(&self) -> u64 { self.channels }
+    pub fn set_data_sources(&mut self, value: u64) { self.data_sources = value; }
+    pub fn data_sources(&self) -> u64 { self.data_sources }
+    pub fn set_has_hardware_voice_call_processing(&mut self, value: bool) { self.has_hardware_voice_call_processing = value; }
+    pub fn has_hardware_voice_call_processing(&self) -> bool { self.has_hardware_voice_call_processing }
+    pub fn set_spatial_audio_enabled(&mut self, value: bool) { self.spatial_audio_enabled = value; }
+    pub fn spatial_audio_enabled(&self) -> bool { self.spatial_audio_enabled }
+    pub fn is_spatial_audio_enabled(&self) -> bool { self.spatial_audio_enabled }
+    pub fn set_port_name(&mut self, value: u64) { self.port_name = value; }
+    pub fn port_name(&self) -> u64 { self.port_name }
+    pub fn set_port_type(&mut self, value: u64) { self.port_type = value; }
+    pub fn port_type(&self) -> u64 { self.port_type }
+    pub fn set_preferred_data_source(&mut self, value: u64) -> bool { self.preferred_data_source = value; true }
+    pub fn preferred_data_source(&self) -> u64 { self.preferred_data_source }
+    pub fn set_selected_data_source(&mut self, value: u64) { self.selected_data_source = value; }
+    pub fn selected_data_source(&self) -> u64 { self.selected_data_source }
+    pub fn description(&self) -> String {
+        format!("<AVAudioSessionPortDescription: spatialAudioEnabled={}>", self.spatial_audio_enabled)
+    }
+}
+
+/// An `AVAudioSessionPortExtensionBluetoothMicrophone`: far-field capture and high-quality recording handles held real as set. No bluetooth microphone is queried from hardware.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioSessionPortExtensionBluetoothMicrophone {
+    far_field_capture: u64,
+    high_quality_recording: u64,
+}
+
+impl AVAudioSessionPortExtensionBluetoothMicrophone {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_far_field_capture(&mut self, value: u64) { self.far_field_capture = value; }
+    pub fn far_field_capture(&self) -> u64 { self.far_field_capture }
+    pub fn set_high_quality_recording(&mut self, value: u64) { self.high_quality_recording = value; }
+    pub fn high_quality_recording(&self) -> u64 { self.high_quality_recording }
+    pub fn description(&self) -> String {
+        format!("<AVAudioSessionPortExtensionBluetoothMicrophone: farFieldCapture={}>", self.far_field_capture)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -660,6 +722,57 @@ mod tests {
         other.set_supported_polar_patterns(51);
         assert_eq!(other.supported_polar_patterns(), 51);
         assert!(other.description().contains("AVAudioSessionDataSourceDescription"));
+    }
+
+    #[test]
+    fn audio_session_port_description_and_audio_session_port_extension_bluetooth_microphone_hold_real_values() {
+        let mut subject = AVAudioSessionPortDescription::new();
+        assert_eq!(subject.uid(), 0);
+        assert_eq!(subject.bluetooth_microphone_extension(), 0);
+        assert_eq!(subject.channels(), 0);
+        assert_eq!(subject.data_sources(), 0);
+        assert_eq!(subject.has_hardware_voice_call_processing(), false);
+        assert_eq!(subject.spatial_audio_enabled(), false);
+        assert_eq!(subject.is_spatial_audio_enabled(), false);
+        assert_eq!(subject.port_name(), 0);
+        assert_eq!(subject.port_type(), 0);
+        assert_eq!(subject.preferred_data_source(), 0);
+        assert_eq!(subject.selected_data_source(), 0);
+        subject.set_uid(11);
+        assert_eq!(subject.uid(), 11);
+        subject.set_bluetooth_microphone_extension(21);
+        assert_eq!(subject.bluetooth_microphone_extension(), 21);
+        subject.set_channels(31);
+        assert_eq!(subject.channels(), 31);
+        subject.set_data_sources(41);
+        assert_eq!(subject.data_sources(), 41);
+        subject.set_has_hardware_voice_call_processing(true);
+        assert_eq!(subject.has_hardware_voice_call_processing(), true);
+        subject.set_spatial_audio_enabled(true);
+        assert_eq!(subject.spatial_audio_enabled(), true);
+        assert_eq!(subject.is_spatial_audio_enabled(), true);
+        subject.set_port_name(51);
+        assert_eq!(subject.port_name(), 51);
+        subject.set_port_type(61);
+        assert_eq!(subject.port_type(), 61);
+        assert_eq!(subject.set_preferred_data_source(71), true);
+        assert_eq!(subject.preferred_data_source(), 71);
+        assert_eq!(subject.set_preferred_data_source(0), true);
+        assert_eq!(subject.preferred_data_source(), 0);
+        subject.set_selected_data_source(81);
+        assert_eq!(subject.selected_data_source(), 81);
+        assert!(subject.description().contains("AVAudioSessionPortDescription"));
+
+        let mut other = AVAudioSessionPortExtensionBluetoothMicrophone::new();
+        assert_eq!(other.far_field_capture(), 0);
+        assert_eq!(other.high_quality_recording(), 0);
+        other.set_far_field_capture(91);
+        assert_eq!(other.far_field_capture(), 91);
+        other.set_high_quality_recording(101);
+        assert_eq!(other.high_quality_recording(), 101);
+        other.set_far_field_capture(0);
+        assert_eq!(other.far_field_capture(), 0);
+        assert!(other.description().contains("AVAudioSessionPortExtensionBluetoothMicrophone"));
     }
 
 }

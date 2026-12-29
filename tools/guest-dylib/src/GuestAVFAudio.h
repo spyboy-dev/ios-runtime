@@ -311,4 +311,59 @@
 - (NSString *)description;
 @end
 
+@interface AVAudioSessionPortDescription : NSObject {
+@public
+    id _uid;
+    id _bluetoothMicrophoneExtension;
+    id _channels;
+    id _dataSources;
+    BOOL _hasHardwareVoiceCallProcessing;
+    BOOL _spatialAudioEnabled;
+    id _portName;
+    id _portType;
+    id _preferredDataSource;
+    id _selectedDataSource;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)UID;
+- (id)uid;
+- (void)setUID:(id)value;
+- (id)bluetoothMicrophoneExtension;
+- (void)setBluetoothMicrophoneExtension:(id)value;
+- (id)channels;
+- (void)setChannels:(id)value;
+- (id)dataSources;
+- (void)setDataSources:(id)value;
+- (BOOL)hasHardwareVoiceCallProcessing;
+- (void)setHasHardwareVoiceCallProcessing:(BOOL)value;
+- (BOOL)isSpatialAudioEnabled;
+- (BOOL)spatialAudioEnabled;
+- (void)setSpatialAudioEnabled:(BOOL)value;
+- (id)portName;
+- (void)setPortName:(id)value;
+- (id)portType;
+- (void)setPortType:(id)value;
+- (id)preferredDataSource;
+- (void)setPreferredDataSource:(id)value;
+- (BOOL)setPreferredDataSource:(id)value error:(id *)error;
+- (id)selectedDataSource;
+- (void)setSelectedDataSource:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAudioSessionPortExtensionBluetoothMicrophone : NSObject {
+@public
+    id _farFieldCapture;
+    id _highQualityRecording;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)farFieldCapture;
+- (void)setFarFieldCapture:(id)value;
+- (id)highQualityRecording;
+- (void)setHighQualityRecording:(id)value;
+- (NSString *)description;
+@end
+
 #endif

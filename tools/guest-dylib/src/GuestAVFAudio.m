@@ -484,3 +484,82 @@
         @"<AVAudioSessionDataSourceDescription: location=%ld>", (long)_location];
 }
 @end
+
+@implementation AVAudioSessionPortDescription
+// Values held real as set. No port is described or queried from hardware.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _uid = nil;
+        _bluetoothMicrophoneExtension = nil;
+        _channels = nil;
+        _dataSources = nil;
+        _hasHardwareVoiceCallProcessing = NO;
+        _spatialAudioEnabled = NO;
+        _portName = nil;
+        _portType = nil;
+        _preferredDataSource = nil;
+        _selectedDataSource = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)UID { return _uid; }
+- (id)uid { return _uid; }
+- (void)setUID:(id)value { _uid = value; }
+- (id)bluetoothMicrophoneExtension { return _bluetoothMicrophoneExtension; }
+- (void)setBluetoothMicrophoneExtension:(id)value { _bluetoothMicrophoneExtension = value; }
+- (id)channels { return _channels; }
+- (void)setChannels:(id)value { _channels = value; }
+- (id)dataSources { return _dataSources; }
+- (void)setDataSources:(id)value { _dataSources = value; }
+- (BOOL)hasHardwareVoiceCallProcessing { return _hasHardwareVoiceCallProcessing; }
+- (void)setHasHardwareVoiceCallProcessing:(BOOL)value { _hasHardwareVoiceCallProcessing = value; }
+- (BOOL)isSpatialAudioEnabled { return _spatialAudioEnabled; }
+- (BOOL)spatialAudioEnabled { return _spatialAudioEnabled; }
+- (void)setSpatialAudioEnabled:(BOOL)value { _spatialAudioEnabled = value; }
+- (id)portName { return _portName; }
+- (void)setPortName:(id)value { _portName = value; }
+- (id)portType { return _portType; }
+- (void)setPortType:(id)value { _portType = value; }
+- (id)preferredDataSource { return _preferredDataSource; }
+- (void)setPreferredDataSource:(id)value { _preferredDataSource = value; }
+- (BOOL)setPreferredDataSource:(id)value error:(id *)error {
+    if (error) *error = nil;
+    _preferredDataSource = value;
+    return YES;
+}
+- (id)selectedDataSource { return _selectedDataSource; }
+- (void)setSelectedDataSource:(id)value { _selectedDataSource = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<AVAudioSessionPortDescription: spatialAudioEnabled=%d>", _spatialAudioEnabled];
+}
+@end
+
+@implementation AVAudioSessionPortExtensionBluetoothMicrophone
+// Values held real as set. No bluetooth microphone is queried from hardware.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _farFieldCapture = nil;
+        _highQualityRecording = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)farFieldCapture { return _farFieldCapture; }
+- (void)setFarFieldCapture:(id)value { _farFieldCapture = value; }
+- (id)highQualityRecording { return _highQualityRecording; }
+- (void)setHighQualityRecording:(id)value { _highQualityRecording = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<AVAudioSessionPortExtensionBluetoothMicrophone: farFieldCapture=%p>", _farFieldCapture];
+}
+@end
