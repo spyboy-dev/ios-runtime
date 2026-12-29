@@ -7631,7 +7631,25 @@ pub mod libsys_fn {
     pub const TTYUNLOCK: u32 = 2742;
     pub const TZSETWALL: u32 = 2743;
     pub const UDATA: u32 = 2744;
-    pub const LAST: u32 = 2744;
+    // Next in registry order past
+    // udata, re-verified registry-
+    // only and unwired (not in
+    // guest_libsystem, not in objc-
+    // runtime direct): ulimit,
+    // umaskx_np, undelete, ungetwc,
+    // unlockpt, unmount. Skipped
+    // already wired between them:
+    // umask, uname, ungetc, unlink,
+    // unlinkat.
+    // Handlers follow next; nothing
+    // faked.
+    pub const ULIMIT: u32 = 2745;
+    pub const UMASKX_NP: u32 = 2746;
+    pub const UNDELETE: u32 = 2747;
+    pub const UNGETWC: u32 = 2748;
+    pub const UNLOCKPT: u32 = 2749;
+    pub const UNMOUNT: u32 = 2750;
+    pub const LAST: u32 = 2750;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9826,6 +9844,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_ttyunlock" => f::TTYUNLOCK,
         "_tzsetwall" => f::TZSETWALL,
         "_udata" => f::UDATA,
+        "_ulimit" => f::ULIMIT,
+        "_umaskx_np" => f::UMASKX_NP,
+        "_undelete" => f::UNDELETE,
+        "_ungetwc" => f::UNGETWC,
+        "_unlockpt" => f::UNLOCKPT,
+        "_unmount" => f::UNMOUNT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
