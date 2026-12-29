@@ -2280,6 +2280,50 @@ impl AVCaptureResolvedPhotoSettings {
 }
 
 
+/// `AVCaptureSmartFramingMonitor`: monitoring flag, enabled framings handle and recommended framing handle held real as set. No smart framing is monitored.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureSmartFramingMonitor {
+    monitoring: bool,
+    enabled_framings: u64,
+    recommended_framing: u64,
+}
+
+impl AVCaptureSmartFramingMonitor {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_monitoring(&mut self, value: bool) { self.monitoring = value; }
+    pub fn monitoring(&self) -> bool { self.monitoring }
+    pub fn set_enabled_framings(&mut self, value: u64) { self.enabled_framings = value; }
+    pub fn enabled_framings(&self) -> u64 { self.enabled_framings }
+    pub fn set_recommended_framing(&mut self, value: u64) { self.recommended_framing = value; }
+    pub fn recommended_framing(&self) -> u64 { self.recommended_framing }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureSmartFramingMonitor: monitoring={} enabledFramings={} recommendedFraming={}>", self.monitoring, self.enabled_framings, self.recommended_framing)
+    }
+}
+
+
+/// `AVCaptureSpatialAudioMetadataSampleGenerator`: timed metadata sample buffer format description handle, sample count and reset count held real as set. No spatial audio metadata is generated.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureSpatialAudioMetadataSampleGenerator {
+    timed_metadata_sample_buffer_format_description: u64,
+    sample_count: i64,
+    reset_count: i64,
+}
+
+impl AVCaptureSpatialAudioMetadataSampleGenerator {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_timed_metadata_sample_buffer_format_description(&mut self, value: u64) { self.timed_metadata_sample_buffer_format_description = value; }
+    pub fn timed_metadata_sample_buffer_format_description(&self) -> u64 { self.timed_metadata_sample_buffer_format_description }
+    pub fn set_sample_count(&mut self, value: i64) { self.sample_count = value; }
+    pub fn sample_count(&self) -> i64 { self.sample_count }
+    pub fn set_reset_count(&mut self, value: i64) { self.reset_count = value; }
+    pub fn reset_count(&self) -> i64 { self.reset_count }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureSpatialAudioMetadataSampleGenerator: timedMetadataSampleBufferFormatDescription={} sampleCount={} resetCount={}>", self.timed_metadata_sample_buffer_format_description, self.sample_count, self.reset_count)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -4550,5 +4594,42 @@ mod integration {
         other.set_connections_handle(0);
         assert_eq!(other.connections_handle(), 0);
         assert!(other.description().contains("AVCaptureSession"));
+    }
+    #[test]
+    fn capture_smart_framing_monitor_and_capture_spatial_audio_metadata_sample_generator_hold_real_values() {
+        let mut subject = AVCaptureSmartFramingMonitor::new();
+        assert!(!subject.monitoring());
+        assert_eq!(subject.enabled_framings(), 0);
+        assert_eq!(subject.recommended_framing(), 0);
+        subject.set_monitoring(true);
+        assert!(subject.monitoring());
+        subject.set_enabled_framings(11);
+        assert_eq!(subject.enabled_framings(), 11);
+        subject.set_recommended_framing(21);
+        assert_eq!(subject.recommended_framing(), 21);
+        subject.set_monitoring(false);
+        assert!(!subject.monitoring());
+        subject.set_enabled_framings(0);
+        assert_eq!(subject.enabled_framings(), 0);
+        subject.set_recommended_framing(0);
+        assert_eq!(subject.recommended_framing(), 0);
+        assert!(subject.description().contains("AVCaptureSmartFramingMonitor"));
+        let mut other = AVCaptureSpatialAudioMetadataSampleGenerator::new();
+        assert_eq!(other.timed_metadata_sample_buffer_format_description(), 0);
+        assert_eq!(other.sample_count(), 0);
+        assert_eq!(other.reset_count(), 0);
+        other.set_timed_metadata_sample_buffer_format_description(31);
+        assert_eq!(other.timed_metadata_sample_buffer_format_description(), 31);
+        other.set_sample_count(41);
+        assert_eq!(other.sample_count(), 41);
+        other.set_reset_count(51);
+        assert_eq!(other.reset_count(), 51);
+        other.set_timed_metadata_sample_buffer_format_description(0);
+        assert_eq!(other.timed_metadata_sample_buffer_format_description(), 0);
+        other.set_sample_count(0);
+        assert_eq!(other.sample_count(), 0);
+        other.set_reset_count(0);
+        assert_eq!(other.reset_count(), 0);
+        assert!(other.description().contains("AVCaptureSpatialAudioMetadataSampleGenerator"));
     }
 }

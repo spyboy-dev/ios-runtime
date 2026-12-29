@@ -1526,4 +1526,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCaptureSmartFramingMonitor : NSObject {
+@public
+    BOOL _monitoring;
+    id _enabledFramings;
+    id _recommendedFraming;
+}
+- (id)init;
+- (BOOL)monitoring;
+- (void)setMonitoring:(BOOL)value;
+- (id)enabledFramings;
+- (void)setEnabledFramings:(id)value;
+- (id)recommendedFraming;
+- (void)setRecommendedFraming:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureSpatialAudioMetadataSampleGenerator : NSObject {
+@public
+    id _timedMetadataSampleBufferFormatDescription;
+    NSInteger _sampleCount;
+    NSInteger _resetCount;
+}
+- (id)init;
+- (id)timedMetadataSampleBufferFormatDescription;
+- (void)setTimedMetadataSampleBufferFormatDescription:(id)value;
+- (NSInteger)sampleCount;
+- (void)setSampleCount:(NSInteger)value;
+- (NSInteger)resetCount;
+- (void)setResetCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif

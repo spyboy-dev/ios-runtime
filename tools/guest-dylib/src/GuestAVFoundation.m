@@ -2095,3 +2095,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
 }
 @end
 
+
+@implementation AVCaptureSmartFramingMonitor
+// monitoring flag, enabled framings handle and recommended framing handle held real as set. No smart framing is monitored.
+- (id)init {
+    self = [super init];
+    if (self) { _monitoring = NO; _enabledFramings = nil; _recommendedFraming = nil; }
+    return self;
+}
+- (BOOL)monitoring { return _monitoring; }
+- (void)setMonitoring:(BOOL)value { _monitoring = value; }
+- (id)enabledFramings { return _enabledFramings; }
+- (void)setEnabledFramings:(id)value { _enabledFramings = value; }
+- (id)recommendedFraming { return _recommendedFraming; }
+- (void)setRecommendedFraming:(id)value { _recommendedFraming = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureSmartFramingMonitor: monitoring=%d enabledFramings=%p recommendedFraming=%p>", (int)_monitoring, _enabledFramings, _recommendedFraming];
+}
+@end
+
+
+@implementation AVCaptureSpatialAudioMetadataSampleGenerator
+// timed metadata sample buffer format description handle, sample count and reset count held real as set. No spatial audio metadata is generated.
+- (id)init {
+    self = [super init];
+    if (self) { _timedMetadataSampleBufferFormatDescription = nil; _sampleCount = 0; _resetCount = 0; }
+    return self;
+}
+- (id)timedMetadataSampleBufferFormatDescription { return _timedMetadataSampleBufferFormatDescription; }
+- (void)setTimedMetadataSampleBufferFormatDescription:(id)value { _timedMetadataSampleBufferFormatDescription = value; }
+- (NSInteger)sampleCount { return _sampleCount; }
+- (void)setSampleCount:(NSInteger)value { _sampleCount = value; }
+- (NSInteger)resetCount { return _resetCount; }
+- (void)setResetCount:(NSInteger)value { _resetCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureSpatialAudioMetadataSampleGenerator: timedMetadataSampleBufferFormatDescription=%p sampleCount=%ld resetCount=%ld>", _timedMetadataSampleBufferFormatDescription, (long)_sampleCount, (long)_resetCount];
+}
+@end
+
