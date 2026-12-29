@@ -7113,7 +7113,32 @@ pub mod libsys_fn {
     pub const SEMGET: u32 = 2604;
     pub const SEMOP: u32 = 2605;
     pub const SEMSYS: u32 = 2606;
-    pub const LAST: u32 = 2606;
+    // Next in registry order past
+    // semsys, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // sendfile,
+    // setbuf,
+    // setbuffer,
+    // setcontext,
+    // setgrfile,
+    // setgroupent.
+    // Skipped already wired between
+    // them: send, sendmsg, sendto,
+    // setattrlist, setattrlistat,
+    // setdomainname, setegid,
+    // setenv, seteuid, setfsent,
+    // setgid, setgrent.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SENDFILE: u32 = 2607;
+    pub const SETBUF: u32 = 2608;
+    pub const SETBUFFER: u32 = 2609;
+    pub const SETCONTEXT: u32 = 2610;
+    pub const SETGRFILE: u32 = 2611;
+    pub const SETGROUPENT: u32 = 2612;
+    pub const LAST: u32 = 2612;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9134,6 +9159,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_semget" => f::SEMGET,
         "_semop" => f::SEMOP,
         "_semsys" => f::SEMSYS,
+        "_sendfile" => f::SENDFILE,
+        "_setbuf" => f::SETBUF,
+        "_setbuffer" => f::SETBUFFER,
+        "_setcontext" => f::SETCONTEXT,
+        "_setgrfile" => f::SETGRFILE,
+        "_setgroupent" => f::SETGROUPENT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
