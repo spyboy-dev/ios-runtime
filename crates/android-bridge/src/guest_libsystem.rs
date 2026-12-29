@@ -7161,7 +7161,38 @@ pub mod libsys_fn {
     pub const SETKEY: u32 = 2616;
     pub const SETLCID: u32 = 2617;
     pub const SETLINEBUF: u32 = 2618;
-    pub const LAST: u32 = 2618;
+    // Next in registry order past
+    // setlinebuf, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // setrgid,
+    // setrpcent,
+    // setruid,
+    // setsgroups_np,
+    // setsourcefilter,
+    // setvbuf.
+    // Skipped already wired between
+    // them: setlocale, setlogin,
+    // setlogmask, setmode, setnetent,
+    // setnetgrent, setpassent,
+    // setpgid, setpgrp, setpriority,
+    // setprogname, setprotoent,
+    // setpwent, setregid, setreuid,
+    // setservent, setsid, setsockopt,
+    // setstate, settimeofday,
+    // setttyent, setuid,
+    // setusershell, setutxent,
+    // setutxent_wtmp.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SETRGID: u32 = 2619;
+    pub const SETRPCENT: u32 = 2620;
+    pub const SETRUID: u32 = 2621;
+    pub const SETSGROUPS_NP: u32 = 2622;
+    pub const SETSOURCEFILTER: u32 = 2623;
+    pub const SETVBUF: u32 = 2624;
+    pub const LAST: u32 = 2624;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9194,6 +9225,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_setkey" => f::SETKEY,
         "_setlcid" => f::SETLCID,
         "_setlinebuf" => f::SETLINEBUF,
+        "_setrgid" => f::SETRGID,
+        "_setrpcent" => f::SETRPCENT,
+        "_setruid" => f::SETRUID,
+        "_setsgroups_np" => f::SETSGROUPS_NP,
+        "_setsourcefilter" => f::SETSOURCEFILTER,
+        "_setvbuf" => f::SETVBUF,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
