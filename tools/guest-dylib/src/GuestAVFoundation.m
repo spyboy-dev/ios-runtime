@@ -1769,3 +1769,39 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVCaptureDataOutputSynchronizer: dataOutputs=%p delegate=%p delegateCallbackQueue=%p>", _dataOutputs, _delegate, _delegateCallbackQueue];
 }
 @end
+
+@implementation AVCaptureDeskViewApplication
+// presented flag, launch configuration handle and present count held real as set. No desk view is presented.
+- (id)init {
+    self = [super init];
+    if (self) { _presented = NO; _launchConfiguration = nil; _presentCount = 0; }
+    return self;
+}
+- (BOOL)presented { return _presented; }
+- (void)setPresented:(BOOL)value { _presented = value; }
+- (id)launchConfiguration { return _launchConfiguration; }
+- (void)setLaunchConfiguration:(id)value { _launchConfiguration = value; }
+- (NSInteger)presentCount { return _presentCount; }
+- (void)setPresentCount:(NSInteger)value { _presentCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureDeskViewApplication: presented=%d launchConfiguration=%p presentCount=%ld>", (int)_presented, _launchConfiguration, (long)_presentCount];
+}
+@end
+
+@implementation AVCaptureDeskViewApplicationLaunchConfiguration
+// main window frame handle, requires set up mode completion flag and launch count held real as set. No desk view launch is configured.
+- (id)init {
+    self = [super init];
+    if (self) { _mainWindowFrame = nil; _requiresSetUpModeCompletion = NO; _launchCount = 0; }
+    return self;
+}
+- (id)mainWindowFrame { return _mainWindowFrame; }
+- (void)setMainWindowFrame:(id)value { _mainWindowFrame = value; }
+- (BOOL)requiresSetUpModeCompletion { return _requiresSetUpModeCompletion; }
+- (void)setRequiresSetUpModeCompletion:(BOOL)value { _requiresSetUpModeCompletion = value; }
+- (NSInteger)launchCount { return _launchCount; }
+- (void)setLaunchCount:(NSInteger)value { _launchCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureDeskViewApplicationLaunchConfiguration: mainWindowFrame=%p requiresSetUpModeCompletion=%d launchCount=%ld>", _mainWindowFrame, (int)_requiresSetUpModeCompletion, (long)_launchCount];
+}
+@end

@@ -1238,4 +1238,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCaptureDeskViewApplication : NSObject {
+@public
+    BOOL _presented;
+    id _launchConfiguration;
+    NSInteger _presentCount;
+}
+- (id)init;
+- (BOOL)presented;
+- (void)setPresented:(BOOL)value;
+- (id)launchConfiguration;
+- (void)setLaunchConfiguration:(id)value;
+- (NSInteger)presentCount;
+- (void)setPresentCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureDeskViewApplicationLaunchConfiguration : NSObject {
+@public
+    id _mainWindowFrame;
+    BOOL _requiresSetUpModeCompletion;
+    NSInteger _launchCount;
+}
+- (id)init;
+- (id)mainWindowFrame;
+- (void)setMainWindowFrame:(id)value;
+- (BOOL)requiresSetUpModeCompletion;
+- (void)setRequiresSetUpModeCompletion:(BOOL)value;
+- (NSInteger)launchCount;
+- (void)setLaunchCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif

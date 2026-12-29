@@ -1922,6 +1922,48 @@ impl AVCaptureDataOutputSynchronizer {
     }
 }
 
+/// `AVCaptureDeskViewApplication`: presented flag, launch configuration handle and present count held real as set. No desk view is presented.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureDeskViewApplication {
+    presented: bool,
+    launch_configuration: u64,
+    present_count: i64,
+}
+
+impl AVCaptureDeskViewApplication {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_presented(&mut self, value: bool) { self.presented = value; }
+    pub fn presented(&self) -> bool { self.presented }
+    pub fn set_launch_configuration(&mut self, value: u64) { self.launch_configuration = value; }
+    pub fn launch_configuration(&self) -> u64 { self.launch_configuration }
+    pub fn set_present_count(&mut self, value: i64) { self.present_count = value; }
+    pub fn present_count(&self) -> i64 { self.present_count }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureDeskViewApplication: presented={} launchConfiguration={} presentCount={}>", self.presented, self.launch_configuration, self.present_count)
+    }
+}
+
+/// `AVCaptureDeskViewApplicationLaunchConfiguration`: main window frame handle, requires set up mode completion flag and launch count held real as set. No desk view launch is configured.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureDeskViewApplicationLaunchConfiguration {
+    main_window_frame: u64,
+    requires_set_up_mode_completion: bool,
+    launch_count: i64,
+}
+
+impl AVCaptureDeskViewApplicationLaunchConfiguration {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_main_window_frame(&mut self, value: u64) { self.main_window_frame = value; }
+    pub fn main_window_frame(&self) -> u64 { self.main_window_frame }
+    pub fn set_requires_set_up_mode_completion(&mut self, value: bool) { self.requires_set_up_mode_completion = value; }
+    pub fn requires_set_up_mode_completion(&self) -> bool { self.requires_set_up_mode_completion }
+    pub fn set_launch_count(&mut self, value: i64) { self.launch_count = value; }
+    pub fn launch_count(&self) -> i64 { self.launch_count }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureDeskViewApplicationLaunchConfiguration: mainWindowFrame={} requiresSetUpModeCompletion={} launchCount={}>", self.main_window_frame, self.requires_set_up_mode_completion, self.launch_count)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -3836,5 +3878,43 @@ mod integration {
         other.set_delegate_callback_queue(0);
         assert_eq!(other.delegate_callback_queue(), 0);
         assert!(other.description().contains("AVCaptureDataOutputSynchronizer"));
+    }
+
+    #[test]
+    fn capture_desk_view_application_and_capture_desk_view_application_launch_configuration_hold_real_values() {
+        let mut subject = AVCaptureDeskViewApplication::new();
+        assert!(!subject.presented());
+        assert_eq!(subject.launch_configuration(), 0);
+        assert_eq!(subject.present_count(), 0);
+        subject.set_presented(true);
+        assert!(subject.presented());
+        subject.set_launch_configuration(11);
+        assert_eq!(subject.launch_configuration(), 11);
+        subject.set_present_count(4);
+        assert_eq!(subject.present_count(), 4);
+        subject.set_presented(false);
+        assert!(!subject.presented());
+        subject.set_launch_configuration(0);
+        assert_eq!(subject.launch_configuration(), 0);
+        subject.set_present_count(0);
+        assert_eq!(subject.present_count(), 0);
+        assert!(subject.description().contains("AVCaptureDeskViewApplication"));
+        let mut other = AVCaptureDeskViewApplicationLaunchConfiguration::new();
+        assert_eq!(other.main_window_frame(), 0);
+        assert!(!other.requires_set_up_mode_completion());
+        assert_eq!(other.launch_count(), 0);
+        other.set_main_window_frame(21);
+        assert_eq!(other.main_window_frame(), 21);
+        other.set_requires_set_up_mode_completion(true);
+        assert!(other.requires_set_up_mode_completion());
+        other.set_launch_count(3);
+        assert_eq!(other.launch_count(), 3);
+        other.set_main_window_frame(0);
+        assert_eq!(other.main_window_frame(), 0);
+        other.set_requires_set_up_mode_completion(false);
+        assert!(!other.requires_set_up_mode_completion());
+        other.set_launch_count(0);
+        assert_eq!(other.launch_count(), 0);
+        assert!(other.description().contains("AVCaptureDeskViewApplicationLaunchConfiguration"));
     }
 }
