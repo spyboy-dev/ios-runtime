@@ -69020,6 +69020,289 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+        f::XATTR_FLAGS_FROM_NAME
+        | f::XATTR_INTENT_WITH_FLAGS
+        | f::XATTR_NAME_WITH_FLAGS
+        | f::XATTR_NAME_WITHOUT_FLAGS
+        | f::XPRINTF | f::XPRINTF_EXEC => {
+            // xattr_flags_from_name(name):
+            // flags encoded after '#' in
+            // an xattr name (P no-export,
+            // C content-dependent, N
+            // never-preserve, S syncable,
+            // B only-backup, X
+            // only-saving; uppercase sets,
+            // lowercase clears), over the
+            // predefined defaults for
+            // well-known com.apple names;
+            // a plain unknown name is 0,
+            // NULL 0/EFAULT.
+            // xattr_intent_with_flags(
+            // intent, flags): 1 when the
+            // xattr is preserved for the
+            // intent (1 copy, 2 save, 3
+            // share, 4 sync, 5 backup),
+            // else 0; N never preserves,
+            // B backup only, X save/backup
+            // only, C blocks save, P
+            // blocks share, sync needs S;
+            // unknown intent 0/EINVAL.
+            // xattr_name_with_flags(name,
+            // flags) / xattr_name_without_
+            // flags(name): malloc'd name
+            // with the '#'-encoded flags
+            // replaced by flags (bare
+            // when flags is 0) / stripped;
+            // NULL NULL/EFAULT.
+            // xprintf(domain, loc, format,
+            // ...): vxprintf with the
+            // variadic slots at gate.sp to
+            // stdout; NULL domain runs
+            // standard conversions,
+            // non-NULL -1/ENOTSUP, loc
+            // must be NULL,
+            // LC_GLOBAL_LOCALE, or a C
+            // locale else -1/EINVAL,
+            // NULL/unmapped format
+            // -1/EFAULT; return is bytes
+            // written.
+            // xprintf_exec(comp, ...):
+            // executes a printf_comp_t; no
+            // new_printf_comp is wired,
+            // so every comp fails
+            // -1/EINVAL, nothing written.
+            const XF_P: u32 = 0x01;
+            const XF_C: u32 = 0x02;
+            const XF_N: u32 = 0x04;
+            const XF_S: u32 = 0x08;
+            const XF_B: u32 = 0x10;
+            const XF_X: u32 = 0x20;
+            fn xf_defaults(bare: &str) -> u32 {
+                match bare {
+                    "com.apple.quarantine"
+                    | "com.apple.ResourceFork"
+                    | "com.apple.FinderInfo" => {
+                        XF_P | XF_C | XF_S
+                    }
+                    "com.apple.TextEncoding" => {
+                        XF_C | XF_S
+                    }
+                    "com.apple.root.installed" => {
+                        XF_P | XF_C
+                    }
+                    "com.apple.metadata:\
+                     kMDItemCollaborationIdentifier" => {
+                        XF_B
+                    }
+                    _ if bare.starts_with(
+                        "com.apple.metadata:") =>
+                    {
+                        XF_P | XF_S
+                    }
+                    _ if bare.starts_with(
+                        "com.apple.security.") =>
+                    {
+                        XF_S
+                    }
+                    _ => 0,
+                }
+            }
+            fn xf_bit(ch: char) -> Option<u32> {
+                match ch.to_ascii_uppercase() {
+                    'P' => Some(XF_P),
+                    'C' => Some(XF_C),
+                    'N' => Some(XF_N),
+                    'S' => Some(XF_S),
+                    'B' => Some(XF_B),
+                    'X' => Some(XF_X),
+                    _ => None,
+                }
+            }
+            // (bare name, effective flags)
+            fn xf_parse(name: &str) -> (&str, u32) {
+                if let Some((bare, suffix)) =
+                    name.rsplit_once('#')
+                {
+                    if !bare.is_empty()
+                        && !suffix.is_empty()
+                        && suffix.chars().all(
+                            |ch| xf_bit(ch).is_some())
+                    {
+                        let mut flags =
+                            xf_defaults(bare);
+                        for ch in suffix.chars() {
+                            let bit =
+                                xf_bit(ch).unwrap();
+                            if ch.is_ascii_uppercase() {
+                                flags |= bit;
+                            } else {
+                                flags &= !bit;
+                            }
+                        }
+                        return (bare, flags);
+                    }
+                }
+                (name, xf_defaults(name))
+            }
+            match index {
+                f::XATTR_FLAGS_FROM_NAME => {
+                    if x[0] == 0
+                        || core.read_bytes(x[0], 1)
+                            .is_err()
+                    {
+                        let mut state =
+                            cell.borrow_mut();
+                        state.libsys.set_errno(
+                            core, EFAULT);
+                        ret(gate, 0);
+                    } else {
+                        let name =
+                            read_cstr_lossy(core, x[0]);
+                        ret(gate,
+                            u64::from(xf_parse(&name).1));
+                    }
+                }
+                f::XATTR_INTENT_WITH_FLAGS => {
+                    let flags = x[1] as u32;
+                    let keep = match x[0] {
+                        1 => Some(flags
+                            & (XF_N | XF_B | XF_X)
+                            == 0),
+                        2 => Some(flags
+                            & (XF_N | XF_C | XF_B)
+                            == 0),
+                        3 => Some(flags
+                            & (XF_N | XF_P | XF_B
+                                | XF_X)
+                            == 0),
+                        4 => Some(flags & XF_S != 0
+                            && flags
+                                & (XF_N | XF_B | XF_X)
+                                == 0),
+                        5 => Some(flags & XF_N == 0),
+                        _ => None,
+                    };
+                    match keep {
+                        Some(keep) => {
+                            ret(gate, u64::from(keep))
+                        }
+                        None => {
+                            let mut state =
+                                cell.borrow_mut();
+                            state.libsys.set_errno(
+                                core, EINVAL);
+                            ret(gate, 0);
+                        }
+                    }
+                }
+                f::XATTR_NAME_WITH_FLAGS
+                | f::XATTR_NAME_WITHOUT_FLAGS => {
+                    if x[0] == 0
+                        || core.read_bytes(x[0], 1)
+                            .is_err()
+                    {
+                        let mut state =
+                            cell.borrow_mut();
+                        state.libsys.set_errno(
+                            core, EFAULT);
+                        ret(gate, 0);
+                    } else {
+                        let name =
+                            read_cstr_lossy(core, x[0]);
+                        let bare =
+                            xf_parse(&name).0.to_owned();
+                        let flags = if index
+                            == f::XATTR_NAME_WITH_FLAGS
+                        {
+                            x[1] as u32
+                        } else {
+                            0
+                        };
+                        let mut text = bare;
+                        if flags != 0 {
+                            text.push('#');
+                            for (bit, ch) in [
+                                (XF_P, 'P'),
+                                (XF_C, 'C'),
+                                (XF_N, 'N'),
+                                (XF_S, 'S'),
+                                (XF_B, 'B'),
+                                (XF_X, 'X'),
+                            ] {
+                                if flags & bit != 0 {
+                                    text.push(ch);
+                                }
+                            }
+                            if text.ends_with('#') {
+                                text.pop();
+                            }
+                        }
+                        let mut state =
+                            cell.borrow_mut();
+                        let addr = state.libsys
+                            .heap_alloc(
+                                core,
+                                text.len() as u64 + 1,
+                                16);
+                        if addr == 0 {
+                            state.libsys.set_errno(
+                                core, ENOMEM);
+                        } else {
+                            write_cstr(
+                                core, addr, &text,
+                                text.len() + 1);
+                        }
+                        ret(gate, addr);
+                    }
+                }
+                f::XPRINTF_EXEC => {
+                    let mut state = cell.borrow_mut();
+                    fail(core, &mut state,
+                         gate, EINVAL);
+                }
+                _ => {
+                    // XPRINTF
+                    let mut state =
+                        cell.borrow_mut();
+                    state.libsys.ensure_files(core);
+                    let stdout =
+                        state.libsys.stdout_file;
+                    if x[0] != 0 {
+                        fail(core, &mut state,
+                             gate, ENOTSUP);
+                    } else if x[1] != 0
+                        && x[1] != u64::MAX
+                        && guest_bytes(core, x[1], 8)
+                            != b"ioslocC\0"
+                    {
+                        fail(core, &mut state,
+                             gate, EINVAL);
+                    } else if x[2] == 0
+                        || core.read_bytes(x[2], 1)
+                            .is_err()
+                    {
+                        fail(core, &mut state,
+                             gate, EFAULT);
+                    } else {
+                        drop(state);
+                        let text = format_c(
+                            core, x[2], gate.sp);
+                        let mut state =
+                            cell.borrow_mut();
+                        match write_file_bytes_errno(
+                            &mut state, stdout,
+                            text.as_bytes(),
+                        ) {
+                            Ok(n) => ret_i64(
+                                gate, n as i64),
+                            Err(e) => fail(
+                                core, &mut state,
+                                gate, e),
+                        }
+                    }
+                }
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -129359,5 +129642,196 @@ mod tests {
         assert_eq!(call_sp(&mut core, f::WSCANF,
             [0, 0, 0, 0, 0, 0, 0, 0, 0], va).0, -1);
         assert_eq!(errno(&mut core), 14); // EFAULT
+    }
+    #[test]
+    fn xattr_flags_from_name_xattr_intent_with_flags_xattr_name_with_flags_xattr_name_without_flags_xprintf_xprintf_exec_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_xattr_flags_from_name",
+             f::XATTR_FLAGS_FROM_NAME),
+            ("_xattr_intent_with_flags",
+             f::XATTR_INTENT_WITH_FLAGS),
+            ("_xattr_name_with_flags",
+             f::XATTR_NAME_WITH_FLAGS),
+            ("_xattr_name_without_flags",
+             f::XATTR_NAME_WITHOUT_FLAGS),
+            ("_xprintf", f::XPRINTF),
+            ("_xprintf_exec", f::XPRINTF_EXEC),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::XPRINTF_EXEC);
+        assert_eq!(f::LAST, 2798);
+        // Skipped between/after them: wired.
+        for symbol in ["_wtmpxname", "_y0", "_y1",
+                       "_yn"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call_sp = |core: &mut BridgeCore,
+                       index: u32, x: [u64; 9],
+                       sp: u64| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            call_sp(core, index, x, 0)
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let out = core.data_alloc(8192, 8);
+        let cstr = |core: &mut BridgeCore, at: u64,
+                    text: &str| -> u64 {
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(at, &bytes).unwrap();
+            at
+        };
+        // xattr_flags_from_name: encoded
+        // flags, predefined defaults,
+        // lowercase clearing, plain 0,
+        // NULL 0/EFAULT. P=1 C=2 N=4 S=8.
+        let name = cstr(&mut core, out,
+                        "com.example.foo#PS");
+        assert_eq!(call(&mut core,
+            f::XATTR_FLAGS_FROM_NAME,
+            [name, 0, 0, 0, 0, 0, 0, 0, 0]), 1 | 8);
+        let name = cstr(&mut core, out + 256,
+                        "com.apple.quarantine");
+        assert_eq!(call(&mut core,
+            f::XATTR_FLAGS_FROM_NAME,
+            [name, 0, 0, 0, 0, 0, 0, 0, 0]),
+            1 | 2 | 8);
+        let name = cstr(&mut core, out + 512,
+                        "com.apple.quarantine#p");
+        assert_eq!(call(&mut core,
+            f::XATTR_FLAGS_FROM_NAME,
+            [name, 0, 0, 0, 0, 0, 0, 0, 0]), 2 | 8);
+        let name = cstr(&mut core, out + 768,
+            "com.apple.metadata:kMDItemFinderComment");
+        assert_eq!(call(&mut core,
+            f::XATTR_FLAGS_FROM_NAME,
+            [name, 0, 0, 0, 0, 0, 0, 0, 0]), 1 | 8);
+        let name = cstr(&mut core, out + 1024,
+                        "com.example.plain");
+        assert_eq!(call(&mut core,
+            f::XATTR_FLAGS_FROM_NAME,
+            [name, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::XATTR_FLAGS_FROM_NAME,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), 14); // EFAULT
+        // xattr_intent_with_flags: copy 1,
+        // save 2, share 3, sync 4, backup
+        // 5; N=4 never, B=16 backup only,
+        // X=32 save/backup only.
+        for (intent, flags, keep) in [
+            (1u64, 4u64, 0i64), (1, 11, 1),
+            (2, 11, 0), (2, 9, 1), (3, 9, 0),
+            (3, 10, 1), (4, 10, 1), (4, 3, 0),
+            (5, 16, 1), (1, 16, 0), (2, 32, 1),
+            (1, 32, 0), (5, 4, 0),
+        ] {
+            assert_eq!(call(&mut core,
+                f::XATTR_INTENT_WITH_FLAGS,
+                [intent, flags, 0, 0, 0, 0, 0, 0, 0]),
+                keep, "intent {intent} flags {flags}");
+        }
+        assert_eq!(call(&mut core,
+            f::XATTR_INTENT_WITH_FLAGS,
+            [99, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), 22); // EINVAL
+        // xattr_name_with_flags: encode,
+        // replace existing, bare at 0,
+        // NULL NULL/EFAULT.
+        let name = cstr(&mut core, out + 1280,
+                        "com.example.foo");
+        let got = call(&mut core,
+            f::XATTR_NAME_WITH_FLAGS,
+            [name, 1 | 8, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(got > 0);
+        assert_eq!(read_cstr_lossy(&core, got as u64),
+                   "com.example.foo#PS");
+        let name = cstr(&mut core, out + 1536,
+                        "com.example.foo#N");
+        let got = call(&mut core,
+            f::XATTR_NAME_WITH_FLAGS,
+            [name, 2, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(read_cstr_lossy(&core, got as u64),
+                   "com.example.foo#C");
+        let got = call(&mut core,
+            f::XATTR_NAME_WITH_FLAGS,
+            [name, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(read_cstr_lossy(&core, got as u64),
+                   "com.example.foo");
+        assert_eq!(call(&mut core,
+            f::XATTR_NAME_WITH_FLAGS,
+            [0, 1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), 14); // EFAULT
+        // xattr_name_without_flags: strip
+        // encoded flags, plain unchanged.
+        let name = cstr(&mut core, out + 1792,
+                        "com.example.foo#PS");
+        let got = call(&mut core,
+            f::XATTR_NAME_WITHOUT_FLAGS,
+            [name, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(read_cstr_lossy(&core, got as u64),
+                   "com.example.foo");
+        let name = cstr(&mut core, out + 2048,
+                        "com.example.plain");
+        let got = call(&mut core,
+            f::XATTR_NAME_WITHOUT_FLAGS,
+            [name, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(read_cstr_lossy(&core, got as u64),
+                   "com.example.plain");
+        // xprintf: standard conversions to
+        // stdout through variadic slots,
+        // non-NULL domain -1/ENOTSUP, bad
+        // loc -1/EINVAL, NULL format
+        // -1/EFAULT.
+        let fmt = cstr(&mut core, out + 2304,
+                       "x %s %d\n");
+        let word = cstr(&mut core, out + 2560, "wide");
+        let va = out + 2816;
+        core.write_u64(va, word);
+        core.write_u64(va + 8, 7);
+        assert_eq!(call_sp(&mut core, f::XPRINTF,
+            [0, 0, fmt, 0, 0, 0, 0, 0, 0], va), 9);
+        assert!(cell.borrow().log_lines.iter()
+            .any(|l| l.contains("x wide 7")),
+            "{:?}", cell.borrow().log_lines);
+        assert_eq!(call_sp(&mut core, f::XPRINTF,
+            [fmt, 0, fmt, 0, 0, 0, 0, 0, 0], va), -1);
+        assert_eq!(errno(&mut core), 45); // ENOTSUP
+        assert_eq!(call_sp(&mut core, f::XPRINTF,
+            [0, fmt, fmt, 0, 0, 0, 0, 0, 0], va), -1);
+        assert_eq!(errno(&mut core), 22); // EINVAL
+        assert_eq!(call_sp(&mut core, f::XPRINTF,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0], va), -1);
+        assert_eq!(errno(&mut core), 14); // EFAULT
+        // xprintf_exec: no comp can exist,
+        // every comp -1/EINVAL.
+        for comp in [0u64, fmt] {
+            assert_eq!(call_sp(&mut core,
+                f::XPRINTF_EXEC,
+                [comp, 0, 0, 0, 0, 0, 0, 0, 0], va),
+                -1);
+            assert_eq!(errno(&mut core), 22);
+        }
     }
 }
