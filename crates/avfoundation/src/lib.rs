@@ -1514,6 +1514,48 @@ impl AVAsynchronousVideoCompositionRequest {
     }
 }
 
+/// `AVAudioMix`: input parameters handle held real as set. No audio is mixed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioMix {
+    input_parameters: u64,
+}
+
+impl AVAudioMix {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_input_parameters(&mut self, value: u64) { self.input_parameters = value; }
+    pub fn input_parameters(&self) -> u64 { self.input_parameters }
+    pub fn description(&self) -> String {
+        format!("<AVAudioMix: inputParameters={}>", self.input_parameters)
+    }
+}
+
+/// `AVAudioMixInputParameters`: audio tap processor and audio time pitch algorithm handles, track ID and volume ramp start and end values held real as set. No audio is mixed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAudioMixInputParameters {
+    audio_tap_processor: u64,
+    audio_time_pitch_algorithm: u64,
+    track_id: i64,
+    volume_ramp_start: f64,
+    volume_ramp_end: f64,
+}
+
+impl AVAudioMixInputParameters {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_audio_tap_processor(&mut self, value: u64) { self.audio_tap_processor = value; }
+    pub fn audio_tap_processor(&self) -> u64 { self.audio_tap_processor }
+    pub fn set_audio_time_pitch_algorithm(&mut self, value: u64) { self.audio_time_pitch_algorithm = value; }
+    pub fn audio_time_pitch_algorithm(&self) -> u64 { self.audio_time_pitch_algorithm }
+    pub fn set_track_id(&mut self, value: i64) { self.track_id = value; }
+    pub fn track_id(&self) -> i64 { self.track_id }
+    pub fn set_volume_ramp_start(&mut self, value: f64) { self.volume_ramp_start = value; }
+    pub fn volume_ramp_start(&self) -> f64 { self.volume_ramp_start }
+    pub fn set_volume_ramp_end(&mut self, value: f64) { self.volume_ramp_end = value; }
+    pub fn volume_ramp_end(&self) -> f64 { self.volume_ramp_end }
+    pub fn description(&self) -> String {
+        format!("<AVAudioMixInputParameters: audioTapProcessor={} audioTimePitchAlgorithm={} trackID={} volumeRampStart={} volumeRampEnd={}>", self.audio_tap_processor, self.audio_time_pitch_algorithm, self.track_id, self.volume_ramp_start, self.volume_ramp_end)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -3052,5 +3094,43 @@ mod integration {
         other.set_cancelled(false);
         assert!(!other.cancelled());
         assert!(other.description().contains("AVAsynchronousVideoCompositionRequest"));
+    }
+
+    #[test]
+    fn audio_mix_and_audio_mix_input_parameters_hold_real_values() {
+        let mut subject = AVAudioMix::new();
+        assert_eq!(subject.input_parameters(), 0);
+        subject.set_input_parameters(11);
+        assert_eq!(subject.input_parameters(), 11);
+        subject.set_input_parameters(0);
+        assert_eq!(subject.input_parameters(), 0);
+        assert!(subject.description().contains("AVAudioMix"));
+        let mut other = AVAudioMixInputParameters::new();
+        assert_eq!(other.audio_tap_processor(), 0);
+        assert_eq!(other.audio_time_pitch_algorithm(), 0);
+        assert_eq!(other.track_id(), 0);
+        assert_eq!(other.volume_ramp_start(), 0.0);
+        assert_eq!(other.volume_ramp_end(), 0.0);
+        other.set_audio_tap_processor(11);
+        assert_eq!(other.audio_tap_processor(), 11);
+        other.set_audio_time_pitch_algorithm(21);
+        assert_eq!(other.audio_time_pitch_algorithm(), 21);
+        other.set_track_id(4);
+        assert_eq!(other.track_id(), 4);
+        other.set_volume_ramp_start(41.0);
+        assert_eq!(other.volume_ramp_start(), 41.0);
+        other.set_volume_ramp_end(51.0);
+        assert_eq!(other.volume_ramp_end(), 51.0);
+        other.set_audio_tap_processor(0);
+        assert_eq!(other.audio_tap_processor(), 0);
+        other.set_audio_time_pitch_algorithm(0);
+        assert_eq!(other.audio_time_pitch_algorithm(), 0);
+        other.set_track_id(0);
+        assert_eq!(other.track_id(), 0);
+        other.set_volume_ramp_start(0.0);
+        assert_eq!(other.volume_ramp_start(), 0.0);
+        other.set_volume_ramp_end(0.0);
+        assert_eq!(other.volume_ramp_end(), 0.0);
+        assert!(other.description().contains("AVAudioMixInputParameters"));
     }
 }

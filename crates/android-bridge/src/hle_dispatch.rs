@@ -1584,6 +1584,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVAssetWritingPlannerProgress" => "NSObject",
         "AVAsynchronousCIImageFilteringRequest" => "NSObject",
         "AVAsynchronousVideoCompositionRequest" => "NSObject",
+        "AVAudioMix" => "NSObject",
+        "AVAudioMixInputParameters" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

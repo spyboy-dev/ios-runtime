@@ -1409,3 +1409,39 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAsynchronousVideoCompositionRequest: compositionTime=%ld renderContext=%p videoCompositionInstruction=%p sourceTrackIDs=%p finishedPixelBuffer=%p error=%p cancelled=%d>", (long)_compositionTime, _renderContext, _videoCompositionInstruction, _sourceTrackIDs, _finishedPixelBuffer, _error, (int)_cancelled];
 }
 @end
+
+@implementation AVAudioMix
+// input parameters handle held real as set. No audio is mixed.
+- (id)init {
+    self = [super init];
+    if (self) { _inputParameters = nil; }
+    return self;
+}
+- (id)inputParameters { return _inputParameters; }
+- (void)setInputParameters:(id)value { _inputParameters = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAudioMix: inputParameters=%p>", _inputParameters];
+}
+@end
+
+@implementation AVAudioMixInputParameters
+// audio tap processor and audio time pitch algorithm handles, track ID and volume ramp start and end values held real as set. No audio is mixed.
+- (id)init {
+    self = [super init];
+    if (self) { _audioTapProcessor = nil; _audioTimePitchAlgorithm = nil; _trackID = 0; _volumeRampStart = 0; _volumeRampEnd = 0; }
+    return self;
+}
+- (id)audioTapProcessor { return _audioTapProcessor; }
+- (void)setAudioTapProcessor:(id)value { _audioTapProcessor = value; }
+- (id)audioTimePitchAlgorithm { return _audioTimePitchAlgorithm; }
+- (void)setAudioTimePitchAlgorithm:(id)value { _audioTimePitchAlgorithm = value; }
+- (NSInteger)trackID { return _trackID; }
+- (void)setTrackID:(NSInteger)value { _trackID = value; }
+- (double)volumeRampStart { return _volumeRampStart; }
+- (void)setVolumeRampStart:(double)value { _volumeRampStart = value; }
+- (double)volumeRampEnd { return _volumeRampEnd; }
+- (void)setVolumeRampEnd:(double)value { _volumeRampEnd = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAudioMixInputParameters: audioTapProcessor=%p audioTimePitchAlgorithm=%p trackID=%ld volumeRampStart=%f volumeRampEnd=%f>", _audioTapProcessor, _audioTimePitchAlgorithm, (long)_trackID, _volumeRampStart, _volumeRampEnd];
+}
+@end

@@ -920,4 +920,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVAudioMix : NSObject {
+@public
+    id _inputParameters;
+}
+- (id)init;
+- (id)inputParameters;
+- (void)setInputParameters:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAudioMixInputParameters : NSObject {
+@public
+    id _audioTapProcessor;
+    id _audioTimePitchAlgorithm;
+    NSInteger _trackID;
+    double _volumeRampStart;
+    double _volumeRampEnd;
+}
+- (id)init;
+- (id)audioTapProcessor;
+- (void)setAudioTapProcessor:(id)value;
+- (id)audioTimePitchAlgorithm;
+- (void)setAudioTimePitchAlgorithm:(id)value;
+- (NSInteger)trackID;
+- (void)setTrackID:(NSInteger)value;
+- (double)volumeRampStart;
+- (void)setVolumeRampStart:(double)value;
+- (double)volumeRampEnd;
+- (void)setVolumeRampEnd:(double)value;
+- (NSString *)description;
+@end
+
 #endif

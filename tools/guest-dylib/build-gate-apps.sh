@@ -967,3 +967,5 @@ build_one avassetwritingplanner GateAVAssetWritingPlannerApp com.example.gate.av
 build_one avassetwritingplannerprogress GateAVAssetWritingPlannerProgressApp com.example.gate.avassetwritingplannerprogress arm64 "-framework AVFoundation"
 build_one avasynchronousciimagefilteringrequest GateAVAsynchronousCIImageFilteringRequestApp com.example.gate.avasynchronousciimagefilteringrequest arm64 "-framework AVFoundation"
 build_one avasynchronousvideocompositionrequest GateAVAsynchronousVideoCompositionRequestApp com.example.gate.avasynchronousvideocompositionrequest arm64 "-framework AVFoundation"
+build_one avaudiomix GateAVAudioMixApp com.example.gate.avaudiomix arm64 "-framework AVFoundation"
+build_one avaudiomixinputparameters GateAVAudioMixInputParametersApp com.example.gate.avaudiomixinputparameters arm64 "-framework AVFoundation"
