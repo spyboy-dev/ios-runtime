@@ -538,4 +538,27 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVAssetResourceLoadingRequestor : NSObject {
+@public
+    BOOL _providesExpiredSessionReports;
+}
+- (id)init;
+- (BOOL)providesExpiredSessionReports;
+- (void)setProvidesExpiredSessionReports:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetSegmentReport : NSObject {
+@public
+    id _segmentType;
+    id _trackReports;
+}
+- (id)init;
+- (id)segmentType;
+- (void)setSegmentType:(id)value;
+- (id)trackReports;
+- (void)setTrackReports:(id)value;
+- (NSString *)description;
+@end
+
 #endif

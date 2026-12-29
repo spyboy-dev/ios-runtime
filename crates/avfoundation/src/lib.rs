@@ -1022,6 +1022,39 @@ impl AVAssetResourceLoadingRequest {
     }
 }
 
+/// `AVAssetResourceLoadingRequestor`: provides-expired-session-reports flag held real as set. No session report is provided.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetResourceLoadingRequestor {
+    provides_expired_session_reports: bool,
+}
+
+impl AVAssetResourceLoadingRequestor {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_provides_expired_session_reports(&mut self, value: bool) { self.provides_expired_session_reports = value; }
+    pub fn provides_expired_session_reports(&self) -> bool { self.provides_expired_session_reports }
+    pub fn description(&self) -> String {
+        format!("<AVAssetResourceLoadingRequestor: providesExpiredSessionReports={}>", self.provides_expired_session_reports)
+    }
+}
+
+/// `AVAssetSegmentReport`: segment type and track reports handles held real as set. No segment is read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetSegmentReport {
+    segment_type: u64,
+    track_reports: u64,
+}
+
+impl AVAssetSegmentReport {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_segment_type(&mut self, value: u64) { self.segment_type = value; }
+    pub fn segment_type(&self) -> u64 { self.segment_type }
+    pub fn set_track_reports(&mut self, value: u64) { self.track_reports = value; }
+    pub fn track_reports(&self) -> u64 { self.track_reports }
+    pub fn description(&self) -> String {
+        format!("<AVAssetSegmentReport: segmentType={} trackReports={}>", self.segment_type, self.track_reports)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -2119,5 +2152,28 @@ mod integration {
         other.set_finished(false);
         assert!(!other.finished());
         assert!(other.description().contains("AVAssetResourceLoadingRequest"));
+    }
+
+    #[test]
+    fn asset_resource_loading_requestor_and_asset_segment_report_hold_real_values() {
+        let mut subject = AVAssetResourceLoadingRequestor::new();
+        assert!(!subject.provides_expired_session_reports());
+        subject.set_provides_expired_session_reports(true);
+        assert!(subject.provides_expired_session_reports());
+        subject.set_provides_expired_session_reports(false);
+        assert!(!subject.provides_expired_session_reports());
+        assert!(subject.description().contains("AVAssetResourceLoadingRequestor"));
+        let mut other = AVAssetSegmentReport::new();
+        assert_eq!(other.segment_type(), 0);
+        assert_eq!(other.track_reports(), 0);
+        other.set_segment_type(11);
+        assert_eq!(other.segment_type(), 11);
+        other.set_track_reports(21);
+        assert_eq!(other.track_reports(), 21);
+        other.set_segment_type(0);
+        assert_eq!(other.segment_type(), 0);
+        other.set_track_reports(0);
+        assert_eq!(other.track_reports(), 0);
+        assert!(other.description().contains("AVAssetSegmentReport"));
     }
 }

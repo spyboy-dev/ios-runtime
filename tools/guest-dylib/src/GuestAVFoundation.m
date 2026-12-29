@@ -964,3 +964,33 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAssetResourceLoadingRequest: request=%p contentInformationRequest=%p dataRequest=%p redirect=%p response=%p requestor=%p cancelled=%d finished=%d>", _request, _contentInformationRequest, _dataRequest, _redirect, _response, _requestor, (int)_cancelled, (int)_finished];
 }
 @end
+
+@implementation AVAssetResourceLoadingRequestor
+// provides-expired-session-reports flag held real as set. No session report is provided.
+- (id)init {
+    self = [super init];
+    if (self) { _providesExpiredSessionReports = NO; }
+    return self;
+}
+- (BOOL)providesExpiredSessionReports { return _providesExpiredSessionReports; }
+- (void)setProvidesExpiredSessionReports:(BOOL)value { _providesExpiredSessionReports = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetResourceLoadingRequestor: providesExpiredSessionReports=%d>", (int)_providesExpiredSessionReports];
+}
+@end
+
+@implementation AVAssetSegmentReport
+// segment type and track reports handles held real as set. No segment is read.
+- (id)init {
+    self = [super init];
+    if (self) { _segmentType = nil; _trackReports = nil; }
+    return self;
+}
+- (id)segmentType { return _segmentType; }
+- (void)setSegmentType:(id)value { _segmentType = value; }
+- (id)trackReports { return _trackReports; }
+- (void)setTrackReports:(id)value { _trackReports = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetSegmentReport: segmentType=%p trackReports=%p>", _segmentType, _trackReports];
+}
+@end

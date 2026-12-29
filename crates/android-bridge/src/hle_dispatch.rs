@@ -1562,6 +1562,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVAssetResourceLoadingContentInformationRequest" => "NSObject",
         "AVAssetResourceLoadingDataRequest" => "NSObject",
         "AVAssetResourceLoadingRequest" => "NSObject",
+        "AVAssetResourceLoadingRequestor" => "NSObject",
+        "AVAssetSegmentReport" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",
