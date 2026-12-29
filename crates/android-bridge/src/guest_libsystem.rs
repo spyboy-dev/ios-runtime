@@ -10548,6 +10548,21 @@ pub struct LibSysState {
     once_done: HashSet<u64>,
     once_running: HashSet<u64>,
     mutex_counts: HashMap<u64, u32>,
+    /// Rwlock addresses currently write-held
+    /// (pthread_rwlock_wrlock/trywrlock), so
+    /// tryrdlock can tell a reader hold (which
+    /// it may join) from a writer hold (EBUSY)
+    /// in the shared mutex_counts model.
+    /// Cleared when the count reaches zero.
+    rwlock_writer: HashSet<u64>,
+    /// Main thread cancellation state
+    /// (pthread_setcancelstate): ENABLE (0)
+    /// at startup, guest-owned after that.
+    /// No cancellation is ever delivered
+    /// (pthread_cancel of main is ENOTSUP),
+    /// so this is the recorded state guest
+    /// code reads back as oldstate.
+    cancel_state: i32,
     semaphores: HashMap<u64, i64>,
     /// POSIX named semaphores: the round5 shared world
     /// (name map and objects) plus this process's open
@@ -11320,6 +11335,8 @@ impl LibSysState {
             once_done: HashSet::new(),
             once_running: HashSet::new(),
             mutex_counts: HashMap::new(),
+            rwlock_writer: HashSet::new(),
+            cancel_state: 0,
             semaphores: HashMap::new(),
             posix_sem_world: Rc::new(RefCell::new(
                 darwin_kernel::round5::NamedSemWorld5::new(),
@@ -39289,11 +39306,15 @@ pub fn call_libsys_fn(
             put_bytes(core, x[0], &[0u8; 64]);
             let mut state = cell.borrow_mut();
             state.libsys.mutex_counts.insert(x[0], 0);
+            state.libsys.rwlock_writer.remove(&x[0]);
             ret(gate, 0);
         }
         f::PTHREAD_MUTEX_LOCK | f::PTHREAD_RWLOCK_RDLOCK | f::PTHREAD_RWLOCK_WRLOCK => {
             let mut state = cell.borrow_mut();
             *state.libsys.mutex_counts.entry(x[0]).or_insert(0) += 1;
+            if index == f::PTHREAD_RWLOCK_WRLOCK {
+                state.libsys.rwlock_writer.insert(x[0]);
+            }
             ret(gate, 0);
         }
         f::PTHREAD_MUTEX_TRYLOCK => {
@@ -39310,6 +39331,9 @@ pub fn call_libsys_fn(
             let mut state = cell.borrow_mut();
             let count = state.libsys.mutex_counts.entry(x[0]).or_insert(0);
             *count = count.saturating_sub(1);
+            if *count == 0 {
+                state.libsys.rwlock_writer.remove(&x[0]);
+            }
             ret(gate, 0);
         }
         f::PTHREAD_MUTEX_DESTROY
@@ -58203,6 +58227,164 @@ fn call_libsys_fn_tail(
                         }
                         _ => ret_i64(gate,
                                      i64::from(EINVAL)),
+                    }
+                }
+            }
+        }
+        f::PTHREAD_MUTEXATTR_SETPSHARED
+        | f::PTHREAD_RWLOCK_TRYRDLOCK
+        | f::PTHREAD_RWLOCK_TRYWRLOCK
+        | f::PTHREAD_RWLOCKATTR_GETPSHARED
+        | f::PTHREAD_RWLOCKATTR_SETPSHARED
+        | f::PTHREAD_SETCANCELSTATE => {
+            // mutexattr pshared records at
+            // offset 20, the field
+            // mutexattr_getpshared reads;
+            // rwlockattr is the same
+            // 64-byte opaque our init
+            // zeroes, pshared at offset 8
+            // like condattr. Process-
+            // private (1) is the only
+            // sharing this single guest
+            // process can honor, so
+            // process-shared (2) is
+            // ENOTSUP with the attr
+            // untouched, never recorded
+            // as if cross-process locks
+            // could work; other values
+            // and NULL attr are EINVAL.
+            // A zeroed rwlockattr reads
+            // the Darwin default
+            // process-private (1), a
+            // stored nonzero field as
+            // stored; NULL attr/out is
+            // EINVAL, out untouched.
+            // Rwlocks share the
+            // mutex_counts hold count,
+            // with rwlock_writer marking
+            // a write hold: tryrdlock
+            // joins a reader hold or a
+            // free lock and is EBUSY
+            // (16) under a writer,
+            // trywrlock takes only a
+            // free lock and is EBUSY
+            // under any hold, and the
+            // existing unlock releases
+            // either. NULL lock is
+            // EINVAL, count untouched.
+            // setcancelstate records
+            // ENABLE (0) / DISABLE (1)
+            // for main and writes the
+            // previous state through
+            // oldstate when non-NULL;
+            // any other value is EINVAL
+            // with state and oldstate
+            // untouched. No cancellation
+            // is delivered here
+            // (pthread_cancel of main is
+            // ENOTSUP), so recording the
+            // state fakes no pending
+            // cancel.
+            match index {
+                f::PTHREAD_MUTEXATTR_SETPSHARED
+                | f::PTHREAD_RWLOCKATTR_SETPSHARED => {
+                    let off = if index
+                        == f::PTHREAD_MUTEXATTR_SETPSHARED
+                    {
+                        20
+                    } else {
+                        8
+                    };
+                    if x[0] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else if x[1] as i32 == 1 {
+                        put_bytes(core, x[0] + off,
+                            &1i32.to_le_bytes());
+                        ret(gate, 0);
+                    } else if x[1] as i32 == 2 {
+                        ret_i64(gate,
+                                i64::from(ENOTSUP));
+                    } else {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    }
+                }
+                f::PTHREAD_RWLOCKATTR_GETPSHARED => {
+                    if x[0] == 0 || x[1] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        let stored = i32::from_le_bytes(
+                            guest_bytes(core, x[0] + 8, 4)
+                                .try_into()
+                                .unwrap_or([0; 4]));
+                        let v = if stored == 0 {
+                            1
+                        } else {
+                            stored
+                        };
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                        ret(gate, 0);
+                    }
+                }
+                f::PTHREAD_RWLOCK_TRYRDLOCK
+                | f::PTHREAD_RWLOCK_TRYWRLOCK => {
+                    if x[0] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        let mut state =
+                            cell.borrow_mut();
+                        let count = *state.libsys
+                            .mutex_counts
+                            .get(&x[0]).unwrap_or(&0);
+                        let writer = state.libsys
+                            .rwlock_writer
+                            .contains(&x[0]);
+                        let busy = writer
+                            || (index
+                                == f::PTHREAD_RWLOCK_TRYWRLOCK
+                                && count > 0);
+                        if busy {
+                            ret(gate, 16); // EBUSY
+                        } else {
+                            *state.libsys.mutex_counts
+                                .entry(x[0])
+                                .or_insert(0) += 1;
+                            if index
+                                == f::PTHREAD_RWLOCK_TRYWRLOCK
+                            {
+                                state.libsys
+                                    .rwlock_writer
+                                    .insert(x[0]);
+                            }
+                            ret(gate, 0);
+                        }
+                    }
+                }
+                _ => {
+                    // setcancelstate
+                    let value = x[0] as i32;
+                    if ![0, 1].contains(&value) {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        let old = {
+                            let mut state =
+                                cell.borrow_mut();
+                            let old =
+                                state.libsys.cancel_state;
+                            state.libsys.cancel_state =
+                                value;
+                            old
+                        };
+                        if x[1] != 0 {
+                            put_bytes(core, x[1],
+                                &old.to_le_bytes());
+                        }
+                        ret(gate, 0);
                     }
                 }
             }
@@ -96156,7 +96338,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96454,7 +96636,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96866,7 +97048,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97403,7 +97585,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97773,7 +97955,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -102244,7 +102426,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104087,7 +104269,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104447,7 +104629,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104862,7 +105044,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104983,7 +105165,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+            f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105081,7 +105263,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105266,7 +105448,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105390,7 +105572,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105512,7 +105694,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105645,7 +105827,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106307,7 +106489,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+            f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106865,7 +107047,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+            f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106973,7 +107155,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+            f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107069,7 +107251,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+            f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107233,7 +107415,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+            f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107542,7 +107724,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+            f::PTHREAD_SETCANCELSTATE);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -107721,7 +107903,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+            f::PTHREAD_SETCANCELSTATE);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -107881,7 +108063,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+            f::PTHREAD_SETCANCELSTATE);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -108009,7 +108191,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+            f::PTHREAD_SETCANCELSTATE);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -108120,7 +108302,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+            f::PTHREAD_SETCANCELSTATE);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -108277,7 +108459,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+            f::PTHREAD_SETCANCELSTATE);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -108635,7 +108817,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+        assert_eq!(f::LAST, f::PTHREAD_SETCANCELSTATE);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -108751,7 +108933,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+        assert_eq!(f::LAST, f::PTHREAD_SETCANCELSTATE);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -108903,7 +109085,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109012,7 +109194,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+        assert_eq!(f::LAST, f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109149,7 +109331,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+        assert_eq!(f::LAST, f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109242,7 +109424,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109362,7 +109544,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+        assert_eq!(f::LAST, f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109498,7 +109680,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+        assert_eq!(f::LAST, f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109632,7 +109814,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109770,7 +109952,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+        assert_eq!(f::LAST, f::PTHREAD_SETCANCELSTATE);
         // property_* were not already wired in
         // objc-runtime either.
         for symbol in ["_property_copyAttributeList",
@@ -109951,7 +110133,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         // Skipped between them: already wired in
         // objc-runtime.
         for symbol in [
@@ -110220,7 +110402,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+        assert_eq!(f::LAST, f::PTHREAD_SETCANCELSTATE);
         // Skipped between them: already wired.
         assert!(objc_runtime::direct::stub_for_symbol(
             "_protocol_getName").is_some());
@@ -110450,7 +110632,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         // Skipped before them: already wired.
         assert_eq!(
             libsys_fn_for_symbol("_pthread_attr_destroy"),
@@ -110582,7 +110764,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         // Skipped between them: already wired.
         for symbol in ["_pthread_attr_init",
                        "_pthread_attr_setdetachstate",
@@ -110784,7 +110966,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_attr_setstacksize"),
@@ -111018,7 +111200,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_create", f::PTHREAD_CREATE),
@@ -111181,7 +111363,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_join", f::PTHREAD_JOIN),
@@ -111397,7 +111579,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_MUTEXATTR_SETPROTOCOL);
+                   f::PTHREAD_SETCANCELSTATE);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_mutexattr_init"),
@@ -111524,6 +111706,222 @@ mod tests {
             }
         }
         assert_eq!(core.read_u64(out).unwrap(), 0xaaaa);
+    }
+
+
+    #[test]
+    fn pthread_mutexattr_setpshared_rwlock_tryrdlock_trywrlock_rwlockattr_getpshared_setpshared_setcancelstate_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_pthread_mutexattr_setpshared",
+             f::PTHREAD_MUTEXATTR_SETPSHARED),
+            ("_pthread_rwlock_tryrdlock",
+             f::PTHREAD_RWLOCK_TRYRDLOCK),
+            ("_pthread_rwlock_trywrlock",
+             f::PTHREAD_RWLOCK_TRYWRLOCK),
+            ("_pthread_rwlockattr_getpshared",
+             f::PTHREAD_RWLOCKATTR_GETPSHARED),
+            ("_pthread_rwlockattr_setpshared",
+             f::PTHREAD_RWLOCKATTR_SETPSHARED),
+            ("_pthread_setcancelstate",
+             f::PTHREAD_SETCANCELSTATE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST,
+                   f::PTHREAD_SETCANCELSTATE);
+        // Skipped between them: already wired.
+        for (symbol, index) in [
+            ("_pthread_mutexattr_settype", f::PTHREAD_ATTR),
+            ("_pthread_once", f::PTHREAD_ONCE),
+            ("_pthread_rwlock_destroy",
+             f::PTHREAD_RWLOCK_DESTROY),
+            ("_pthread_rwlock_init", f::PTHREAD_RWLOCK_INIT),
+            ("_pthread_rwlock_rdlock",
+             f::PTHREAD_RWLOCK_RDLOCK),
+            ("_pthread_rwlock_unlock",
+             f::PTHREAD_RWLOCK_UNLOCK),
+            ("_pthread_rwlock_wrlock",
+             f::PTHREAD_RWLOCK_WRLOCK),
+            ("_pthread_rwlockattr_destroy", f::PTHREAD_ATTR),
+            ("_pthread_rwlockattr_init", f::PTHREAD_ATTR),
+            ("_pthread_self", f::PTHREAD_SELF),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let read32 = |core: &mut BridgeCore, at: u64| -> i32 {
+            i32::from_le_bytes(
+                guest_bytes(core, at, 4)
+                    .try_into().unwrap())
+        };
+        let out = core.data_alloc(16, 8);
+        // mutexattr setpshared records the
+        // field getpshared reads (offset
+        // 20); private (1) round-trips,
+        // shared (2) is ENOTSUP and other
+        // values/NULL EINVAL, attr
+        // untouched on every failure.
+        let mattr = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::PTHREAD_ATTR,
+            [mattr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_SETPSHARED,
+            [mattr, 1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_GETPSHARED,
+            [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 1);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_SETPSHARED,
+            [mattr, 2, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(ENOTSUP));
+        for x in [[mattr, 0, 0, 0, 0, 0, 0, 0, 0],
+                  [mattr, 3, 0, 0, 0, 0, 0, 0, 0],
+                  [mattr, u64::MAX, 0, 0, 0, 0, 0, 0, 0],
+                  [0, 1, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_MUTEXATTR_SETPSHARED, x),
+                i64::from(EINVAL));
+        }
+        assert_eq!(read32(&mut core, mattr + 20), 1);
+        // rwlockattr: zeroed init attr
+        // defaults process-private (1),
+        // setpshared private records at
+        // offset 8 and round-trips,
+        // shared is ENOTSUP, invalid/NULL
+        // EINVAL with attr/out untouched.
+        let rattr = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::PTHREAD_ATTR,
+            [rattr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCKATTR_GETPSHARED,
+            [rattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 1);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCKATTR_SETPSHARED,
+            [rattr, 1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCKATTR_GETPSHARED,
+            [rattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 1);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCKATTR_SETPSHARED,
+            [rattr, 2, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(ENOTSUP));
+        for x in [[rattr, 0, 0, 0, 0, 0, 0, 0, 0],
+                  [rattr, 3, 0, 0, 0, 0, 0, 0, 0],
+                  [0, 1, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_RWLOCKATTR_SETPSHARED, x),
+                i64::from(EINVAL));
+        }
+        assert_eq!(read32(&mut core, rattr + 8), 1);
+        core.write_u64(out, 0xaaaa);
+        for x in [[0, out, 0, 0, 0, 0, 0, 0, 0],
+                  [rattr, 0, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_RWLOCKATTR_GETPSHARED, x),
+                i64::from(EINVAL));
+        }
+        assert_eq!(core.read_u64(out).unwrap(), 0xaaaa);
+        // tryrdlock takes a free lock and
+        // joins a reader hold; trywrlock
+        // is EBUSY under any hold and
+        // takes the lock once unlocked,
+        // after which tryrdlock and
+        // trywrlock are both EBUSY.
+        let lock = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::PTHREAD_RWLOCK_INIT,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCK_TRYRDLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCK_TRYRDLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCK_TRYWRLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 16);
+        assert_eq!(call(&mut core, f::PTHREAD_RWLOCK_UNLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCK_TRYWRLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 16);
+        assert_eq!(call(&mut core, f::PTHREAD_RWLOCK_UNLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCK_TRYWRLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCK_TRYRDLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 16);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCK_TRYWRLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 16);
+        assert_eq!(call(&mut core, f::PTHREAD_RWLOCK_UNLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // A blocking wrlock also excludes
+        // tryrdlock; NULL is EINVAL.
+        assert_eq!(call(&mut core, f::PTHREAD_RWLOCK_WRLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_RWLOCK_TRYRDLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 16);
+        assert_eq!(call(&mut core, f::PTHREAD_RWLOCK_UNLOCK,
+            [lock, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        for index in [f::PTHREAD_RWLOCK_TRYRDLOCK,
+                      f::PTHREAD_RWLOCK_TRYWRLOCK] {
+            assert_eq!(call(&mut core, index,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        // setcancelstate: ENABLE (0) at
+        // startup, DISABLE (1) records
+        // and reads back as oldstate,
+        // NULL oldstate is fine, invalid
+        // values are EINVAL with state
+        // and oldstate untouched.
+        assert_eq!(call(&mut core,
+            f::PTHREAD_SETCANCELSTATE,
+            [1, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_SETCANCELSTATE,
+            [0, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 1);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_SETCANCELSTATE,
+            [1, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        core.write_u64(out, 0xaaaa);
+        for value in [2u64, u64::MAX] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_SETCANCELSTATE,
+                [value, out, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        assert_eq!(core.read_u64(out).unwrap(), 0xaaaa);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_SETCANCELSTATE,
+            [0, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&mut core, out), 1);
     }
 
 }
