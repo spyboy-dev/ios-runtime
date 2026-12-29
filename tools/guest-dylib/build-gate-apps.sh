@@ -923,3 +923,5 @@ build_one avaudiounitcomponent GateAVAudioUnitComponentApp com.example.gate.avau
 build_one avaudiounitcomponentmanager GateAVAudioUnitComponentManagerApp com.example.gate.avaudiounitcomponentmanager arm64 "-framework AVFAudio"
 build_one avaudiouniteqfilterparameters GateAVAudioUnitEQFilterParametersApp com.example.gate.avaudiouniteqfilterparameters arm64 "-framework AVFAudio"
 build_one avmidiplayer GateAVMIDIPlayerApp com.example.gate.avmidiplayer arm64 "-framework AVFAudio"
+build_one avmusicevent GateAVMusicEventApp com.example.gate.avmusicevent arm64 "-framework AVFAudio"
+build_one avmusictrack GateAVMusicTrackApp com.example.gate.avmusictrack arm64 "-framework AVFAudio"

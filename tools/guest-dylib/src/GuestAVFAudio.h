@@ -581,4 +581,78 @@ typedef struct GuestAudioComponentDescription { unsigned int componentType; unsi
 - (NSString *)description;
 @end
 
+
+typedef struct GuestBeatRange { double start; double length; } GuestBeatRange;
+
+@interface AVMusicEvent : NSObject {
+@public
+    id _data;
+    long _sizeInBytes;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithData:(id)data;
+- (id)data;
+- (void)setData:(id)value;
+- (long)sizeInBytes;
+- (void)setSizeInBytes:(long)value;
+- (NSString *)description;
+@end
+
+@interface AVMusicTrack : NSObject {
+@public
+    id _destinationAudioUnit;
+    long _destinationMIDIEndpoint;
+    double _lengthInBeats;
+    double _lengthInSeconds;
+    GuestBeatRange _loopRange;
+    BOOL _loopingEnabled;
+    BOOL _muted;
+    BOOL _soloed;
+    long _numberOfLoops;
+    double _offsetTime;
+    long _timeResolution;
+    BOOL _usesAutomatedParameters;
+    long _eventCount;
+    id _lastEvent;
+    double _lastEventBeat;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)destinationAudioUnit;
+- (void)setDestinationAudioUnit:(id)value;
+- (long)destinationMIDIEndpoint;
+- (void)setDestinationMIDIEndpoint:(long)value;
+- (double)lengthInBeats;
+- (void)setLengthInBeats:(double)value;
+- (double)lengthInSeconds;
+- (void)setLengthInSeconds:(double)value;
+- (GuestBeatRange)loopRange;
+- (void)setLoopRange:(GuestBeatRange)value;
+- (BOOL)loopingEnabled;
+- (void)setLoopingEnabled:(BOOL)value;
+- (BOOL)isLoopingEnabled;
+- (BOOL)muted;
+- (void)setMuted:(BOOL)value;
+- (BOOL)isMuted;
+- (BOOL)soloed;
+- (void)setSoloed:(BOOL)value;
+- (BOOL)isSoloed;
+- (long)numberOfLoops;
+- (void)setNumberOfLoops:(long)value;
+- (double)offsetTime;
+- (void)setOffsetTime:(double)value;
+- (long)timeResolution;
+- (void)setTimeResolution:(long)value;
+- (BOOL)usesAutomatedParameters;
+- (void)setUsesAutomatedParameters:(BOOL)value;
+- (void)addEvent:(id)event atBeat:(double)beat;
+- (void)addEvent:(id)event at:(double)time;
+- (void)clearEventsInRange:(GuestBeatRange)range;
+- (long)eventCount;
+- (id)lastEvent;
+- (double)lastEventBeat;
+- (NSString *)description;
+@end
+
 #endif

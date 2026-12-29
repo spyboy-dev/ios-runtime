@@ -1542,6 +1542,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVAudioUnitComponentManager" => "NSObject",
         "AVAudioUnitEQFilterParameters" => "NSObject",
         "AVMIDIPlayer" => "NSObject",
+        "AVMusicEvent" => "NSObject",
+        "AVMusicTrack" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

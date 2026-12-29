@@ -694,6 +694,86 @@ impl AVMIDIPlayer {
     }
 }
 
+
+/// An `AVMusicEvent`: event data handle and size in bytes held real as set. No music event is scheduled or played.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMusicEvent {
+    data: u64,
+    size_in_bytes: i64,
+}
+
+impl AVMusicEvent {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_data(&mut self, value: u64) { self.data = value; }
+    pub fn data(&self) -> u64 { self.data }
+    pub fn set_size_in_bytes(&mut self, value: i64) { self.size_in_bytes = value; }
+    pub fn size_in_bytes(&self) -> i64 { self.size_in_bytes }
+    pub fn description(&self) -> String {
+        format!("<AVMusicEvent: data={} sizeInBytes={}>", self.data, self.size_in_bytes)
+    }
+}
+
+/// An `AVMusicTrack`: destination handles, lengths, loop range/count, mute/solo/looping flags, offset, time resolution and added-event state held real as set. No track is sequenced or played.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMusicTrack {
+    destination_audio_unit: u64,
+    destination_midi_endpoint: i64,
+    length_in_beats: f64,
+    length_in_seconds: f64,
+    loop_start: f64,
+    loop_length: f64,
+    looping_enabled: bool,
+    muted: bool,
+    soloed: bool,
+    number_of_loops: i64,
+    offset_time: f64,
+    time_resolution: i64,
+    uses_automated_parameters: bool,
+    event_count: i64,
+    last_event: u64,
+    last_event_beat: f64,
+}
+
+impl AVMusicTrack {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_destination_audio_unit(&mut self, value: u64) { self.destination_audio_unit = value; }
+    pub fn destination_audio_unit(&self) -> u64 { self.destination_audio_unit }
+    pub fn set_destination_midi_endpoint(&mut self, value: i64) { self.destination_midi_endpoint = value; }
+    pub fn destination_midi_endpoint(&self) -> i64 { self.destination_midi_endpoint }
+    pub fn set_length_in_beats(&mut self, value: f64) { self.length_in_beats = value; }
+    pub fn length_in_beats(&self) -> f64 { self.length_in_beats }
+    pub fn set_length_in_seconds(&mut self, value: f64) { self.length_in_seconds = value; }
+    pub fn length_in_seconds(&self) -> f64 { self.length_in_seconds }
+    pub fn set_loop_range(&mut self, start: f64, length: f64) { self.loop_start = start; self.loop_length = length; }
+    pub fn loop_range(&self) -> (f64, f64) { (self.loop_start, self.loop_length) }
+    pub fn set_looping_enabled(&mut self, value: bool) { self.looping_enabled = value; }
+    pub fn looping_enabled(&self) -> bool { self.looping_enabled }
+    pub fn is_looping_enabled(&self) -> bool { self.looping_enabled }
+    pub fn set_muted(&mut self, value: bool) { self.muted = value; }
+    pub fn muted(&self) -> bool { self.muted }
+    pub fn is_muted(&self) -> bool { self.muted }
+    pub fn set_soloed(&mut self, value: bool) { self.soloed = value; }
+    pub fn soloed(&self) -> bool { self.soloed }
+    pub fn is_soloed(&self) -> bool { self.soloed }
+    pub fn set_number_of_loops(&mut self, value: i64) { self.number_of_loops = value; }
+    pub fn number_of_loops(&self) -> i64 { self.number_of_loops }
+    pub fn set_offset_time(&mut self, value: f64) { self.offset_time = value; }
+    pub fn offset_time(&self) -> f64 { self.offset_time }
+    pub fn set_time_resolution(&mut self, value: i64) { self.time_resolution = value; }
+    pub fn time_resolution(&self) -> i64 { self.time_resolution }
+    pub fn set_uses_automated_parameters(&mut self, value: bool) { self.uses_automated_parameters = value; }
+    pub fn uses_automated_parameters(&self) -> bool { self.uses_automated_parameters }
+    pub fn add_event_at_beat(&mut self, event: u64, beat: f64) { self.last_event = event; self.last_event_beat = beat; self.event_count += 1; }
+    pub fn add_event_at(&mut self, event: u64, time: f64) { self.add_event_at_beat(event, time); }
+    pub fn clear_events_in_range(&mut self, _start: f64, _length: f64) { self.event_count = 0; self.last_event = 0; self.last_event_beat = 0.0; }
+    pub fn event_count(&self) -> i64 { self.event_count }
+    pub fn last_event(&self) -> u64 { self.last_event }
+    pub fn last_event_beat(&self) -> f64 { self.last_event_beat }
+    pub fn description(&self) -> String {
+        format!("<AVMusicTrack: lengthInBeats={} muted={} events={}>", self.length_in_beats, self.muted, self.event_count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1212,6 +1292,83 @@ mod tests {
         other.set_contents_url(0);
         assert_eq!(other.contents_url(), 0);
         assert!(other.description().contains("AVMIDIPlayer"));
+    }
+
+
+    #[test]
+    fn music_event_and_music_track_hold_real_values() {
+        let mut subject = AVMusicEvent::new();
+        assert_eq!(subject.data(), 0);
+        assert_eq!(subject.size_in_bytes(), 0);
+        subject.set_data(11);
+        assert_eq!(subject.data(), 11);
+        subject.set_size_in_bytes(64);
+        assert_eq!(subject.size_in_bytes(), 64);
+        subject.set_data(0);
+        assert_eq!(subject.data(), 0);
+        subject.set_size_in_bytes(0);
+        assert_eq!(subject.size_in_bytes(), 0);
+        assert!(subject.description().contains("AVMusicEvent"));
+
+        let mut other = AVMusicTrack::new();
+        assert_eq!(other.destination_audio_unit(), 0);
+        assert_eq!(other.destination_midi_endpoint(), 0);
+        assert_eq!(other.length_in_beats(), 0.0);
+        assert_eq!(other.length_in_seconds(), 0.0);
+        assert_eq!(other.loop_range(), (0.0, 0.0));
+        assert_eq!(other.looping_enabled(), false);
+        assert_eq!(other.is_looping_enabled(), false);
+        assert_eq!(other.muted(), false);
+        assert_eq!(other.is_muted(), false);
+        assert_eq!(other.soloed(), false);
+        assert_eq!(other.is_soloed(), false);
+        assert_eq!(other.number_of_loops(), 0);
+        assert_eq!(other.offset_time(), 0.0);
+        assert_eq!(other.time_resolution(), 0);
+        assert_eq!(other.uses_automated_parameters(), false);
+        assert_eq!(other.event_count(), 0);
+        other.set_destination_audio_unit(21);
+        assert_eq!(other.destination_audio_unit(), 21);
+        other.set_destination_midi_endpoint(31);
+        assert_eq!(other.destination_midi_endpoint(), 31);
+        other.set_length_in_beats(16.0);
+        assert_eq!(other.length_in_beats(), 16.0);
+        other.set_length_in_seconds(8.0);
+        assert_eq!(other.length_in_seconds(), 8.0);
+        other.set_loop_range(4.0, 2.0);
+        assert_eq!(other.loop_range(), (4.0, 2.0));
+        other.set_looping_enabled(true);
+        assert_eq!(other.looping_enabled(), true);
+        assert_eq!(other.is_looping_enabled(), true);
+        other.set_muted(true);
+        assert_eq!(other.muted(), true);
+        assert_eq!(other.is_muted(), true);
+        other.set_soloed(true);
+        assert_eq!(other.soloed(), true);
+        assert_eq!(other.is_soloed(), true);
+        other.set_number_of_loops(3);
+        assert_eq!(other.number_of_loops(), 3);
+        other.set_offset_time(0.5);
+        assert_eq!(other.offset_time(), 0.5);
+        other.set_time_resolution(480);
+        assert_eq!(other.time_resolution(), 480);
+        other.set_uses_automated_parameters(true);
+        assert_eq!(other.uses_automated_parameters(), true);
+        other.add_event_at_beat(41, 1.5);
+        assert_eq!(other.event_count(), 1);
+        assert_eq!(other.last_event(), 41);
+        assert_eq!(other.last_event_beat(), 1.5);
+        other.add_event_at(51, 2.5);
+        assert_eq!(other.event_count(), 2);
+        assert_eq!(other.last_event(), 51);
+        other.clear_events_in_range(0.0, 16.0);
+        assert_eq!(other.event_count(), 0);
+        assert_eq!(other.last_event(), 0);
+        other.set_muted(false);
+        assert_eq!(other.muted(), false);
+        other.set_destination_audio_unit(0);
+        assert_eq!(other.destination_audio_unit(), 0);
+        assert!(other.description().contains("AVMusicTrack"));
     }
 
 }

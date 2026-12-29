@@ -787,3 +787,71 @@
     return [NSString stringWithFormat:@"<AVMIDIPlayer: duration=%f rate=%f playing=%d>", _duration, _rate, _playing];
 }
 @end
+
+@implementation AVMusicEvent
+// Values held real as set. No music event is scheduled or played.
+- (id)init {
+    self = [super init];
+    if (self) { _data = nil; _sizeInBytes = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder { (void)coder; return [self init]; }
+- (id)initWithData:(id)data {
+    self = [self init];
+    if (self) { _data = data; }
+    return self;
+}
+- (id)data { return _data; }
+- (void)setData:(id)value { _data = value; }
+- (long)sizeInBytes { return _sizeInBytes; }
+- (void)setSizeInBytes:(long)value { _sizeInBytes = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMusicEvent: data=%p sizeInBytes=%ld>", _data, _sizeInBytes];
+}
+@end
+
+@implementation AVMusicTrack
+// Values held real as set. No track is sequenced or played.
+- (id)init {
+    self = [super init];
+    if (self) { _destinationAudioUnit = nil; _destinationMIDIEndpoint = 0; _lengthInBeats = 0; _lengthInSeconds = 0; _loopRange.start = 0; _loopRange.length = 0; _loopingEnabled = NO; _muted = NO; _soloed = NO; _numberOfLoops = 0; _offsetTime = 0; _timeResolution = 0; _usesAutomatedParameters = NO; _eventCount = 0; _lastEvent = nil; _lastEventBeat = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder { (void)coder; return [self init]; }
+- (id)destinationAudioUnit { return _destinationAudioUnit; }
+- (void)setDestinationAudioUnit:(id)value { _destinationAudioUnit = value; }
+- (long)destinationMIDIEndpoint { return _destinationMIDIEndpoint; }
+- (void)setDestinationMIDIEndpoint:(long)value { _destinationMIDIEndpoint = value; }
+- (double)lengthInBeats { return _lengthInBeats; }
+- (void)setLengthInBeats:(double)value { _lengthInBeats = value; }
+- (double)lengthInSeconds { return _lengthInSeconds; }
+- (void)setLengthInSeconds:(double)value { _lengthInSeconds = value; }
+- (GuestBeatRange)loopRange { return _loopRange; }
+- (void)setLoopRange:(GuestBeatRange)value { _loopRange = value; }
+- (BOOL)loopingEnabled { return _loopingEnabled; }
+- (void)setLoopingEnabled:(BOOL)value { _loopingEnabled = value; }
+- (BOOL)isLoopingEnabled { return _loopingEnabled; }
+- (BOOL)muted { return _muted; }
+- (void)setMuted:(BOOL)value { _muted = value; }
+- (BOOL)isMuted { return _muted; }
+- (BOOL)soloed { return _soloed; }
+- (void)setSoloed:(BOOL)value { _soloed = value; }
+- (BOOL)isSoloed { return _soloed; }
+- (long)numberOfLoops { return _numberOfLoops; }
+- (void)setNumberOfLoops:(long)value { _numberOfLoops = value; }
+- (double)offsetTime { return _offsetTime; }
+- (void)setOffsetTime:(double)value { _offsetTime = value; }
+- (long)timeResolution { return _timeResolution; }
+- (void)setTimeResolution:(long)value { _timeResolution = value; }
+- (BOOL)usesAutomatedParameters { return _usesAutomatedParameters; }
+- (void)setUsesAutomatedParameters:(BOOL)value { _usesAutomatedParameters = value; }
+- (void)addEvent:(id)event atBeat:(double)beat { _lastEvent = event; _lastEventBeat = beat; _eventCount++; }
+- (void)addEvent:(id)event at:(double)time { [self addEvent:event atBeat:time]; }
+- (void)clearEventsInRange:(GuestBeatRange)range { (void)range; _eventCount = 0; _lastEvent = nil; _lastEventBeat = 0; }
+- (long)eventCount { return _eventCount; }
+- (id)lastEvent { return _lastEvent; }
+- (double)lastEventBeat { return _lastEventBeat; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMusicTrack: lengthInBeats=%f muted=%d events=%ld>", _lengthInBeats, _muted, _eventCount];
+}
+@end
