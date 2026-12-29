@@ -7240,7 +7240,29 @@ pub mod libsys_fn {
     pub const SIGNIFICAND: u32 = 2634;
     pub const SIGPAUSE: u32 = 2635;
     pub const SIGSETJMP: u32 = 2636;
-    pub const LAST: u32 = 2636;
+    // Next in registry order past
+    // sigsetjmp, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // sigsuspend,
+    // sigvec,
+    // sigwait,
+    // sinhl,
+    // sinl,
+    // sl_add.
+    // Skipped already wired between
+    // them: sigsetmask, sin, sinf,
+    // sinh, sinhf.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SIGSUSPEND: u32 = 2637;
+    pub const SIGVEC: u32 = 2638;
+    pub const SIGWAIT: u32 = 2639;
+    pub const SINHL: u32 = 2640;
+    pub const SINL: u32 = 2641;
+    pub const SL_ADD: u32 = 2642;
+    pub const LAST: u32 = 2642;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9291,6 +9313,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_significand" => f::SIGNIFICAND,
         "_sigpause" => f::SIGPAUSE,
         "_sigsetjmp" => f::SIGSETJMP,
+        "_sigsuspend" => f::SIGSUSPEND,
+        "_sigvec" => f::SIGVEC,
+        "_sigwait" => f::SIGWAIT,
+        "_sinhl" => f::SINHL,
+        "_sinl" => f::SINL,
+        "_sl_add" => f::SL_ADD,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
