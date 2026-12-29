@@ -1805,3 +1805,39 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVCaptureDeskViewApplicationLaunchConfiguration: mainWindowFrame=%p requiresSetUpModeCompletion=%d launchCount=%ld>", _mainWindowFrame, (int)_requiresSetUpModeCompletion, (long)_launchCount];
 }
 @end
+
+@implementation AVCaptureDevice
+// connected flag, position and localized name handle held real as set. No capture device is opened.
+- (id)init {
+    self = [super init];
+    if (self) { _connected = NO; _position = 0; _localizedName = nil; }
+    return self;
+}
+- (BOOL)connected { return _connected; }
+- (void)setConnected:(BOOL)value { _connected = value; }
+- (NSInteger)position { return _position; }
+- (void)setPosition:(NSInteger)value { _position = value; }
+- (id)localizedName { return _localizedName; }
+- (void)setLocalizedName:(id)value { _localizedName = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureDevice: connected=%d position=%ld localizedName=%p>", (int)_connected, (long)_position, _localizedName];
+}
+@end
+
+@implementation AVCaptureDeviceDiscoverySession
+// devices and supported multi cam device sets handles and discovery count held real as set. No device discovery is run.
+- (id)init {
+    self = [super init];
+    if (self) { _devices = nil; _supportedMultiCamDeviceSets = nil; _discoveryCount = 0; }
+    return self;
+}
+- (id)devices { return _devices; }
+- (void)setDevices:(id)value { _devices = value; }
+- (id)supportedMultiCamDeviceSets { return _supportedMultiCamDeviceSets; }
+- (void)setSupportedMultiCamDeviceSets:(id)value { _supportedMultiCamDeviceSets = value; }
+- (NSInteger)discoveryCount { return _discoveryCount; }
+- (void)setDiscoveryCount:(NSInteger)value { _discoveryCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureDeviceDiscoverySession: devices=%p supportedMultiCamDeviceSets=%p discoveryCount=%ld>", _devices, _supportedMultiCamDeviceSets, (long)_discoveryCount];
+}
+@end

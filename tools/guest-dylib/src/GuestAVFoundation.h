@@ -1270,4 +1270,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCaptureDevice : NSObject {
+@public
+    BOOL _connected;
+    NSInteger _position;
+    id _localizedName;
+}
+- (id)init;
+- (BOOL)connected;
+- (void)setConnected:(BOOL)value;
+- (NSInteger)position;
+- (void)setPosition:(NSInteger)value;
+- (id)localizedName;
+- (void)setLocalizedName:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureDeviceDiscoverySession : NSObject {
+@public
+    id _devices;
+    id _supportedMultiCamDeviceSets;
+    NSInteger _discoveryCount;
+}
+- (id)init;
+- (id)devices;
+- (void)setDevices:(id)value;
+- (id)supportedMultiCamDeviceSets;
+- (void)setSupportedMultiCamDeviceSets:(id)value;
+- (NSInteger)discoveryCount;
+- (void)setDiscoveryCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif

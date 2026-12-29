@@ -1604,6 +1604,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVCaptureDataOutputSynchronizer" => "NSObject",
         "AVCaptureDeskViewApplication" => "NSObject",
         "AVCaptureDeskViewApplicationLaunchConfiguration" => "NSObject",
+        "AVCaptureDevice" => "NSObject",
+        "AVCaptureDeviceDiscoverySession" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

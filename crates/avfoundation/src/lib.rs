@@ -1964,6 +1964,48 @@ impl AVCaptureDeskViewApplicationLaunchConfiguration {
     }
 }
 
+/// `AVCaptureDevice`: connected flag, position and localized name handle held real as set. No capture device is opened.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureDevice {
+    connected: bool,
+    position: i64,
+    localized_name: u64,
+}
+
+impl AVCaptureDevice {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_connected(&mut self, value: bool) { self.connected = value; }
+    pub fn connected(&self) -> bool { self.connected }
+    pub fn set_position(&mut self, value: i64) { self.position = value; }
+    pub fn position(&self) -> i64 { self.position }
+    pub fn set_localized_name(&mut self, value: u64) { self.localized_name = value; }
+    pub fn localized_name(&self) -> u64 { self.localized_name }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureDevice: connected={} position={} localizedName={}>", self.connected, self.position, self.localized_name)
+    }
+}
+
+/// `AVCaptureDeviceDiscoverySession`: devices and supported multi cam device sets handles and discovery count held real as set. No device discovery is run.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureDeviceDiscoverySession {
+    devices: u64,
+    supported_multi_cam_device_sets: u64,
+    discovery_count: i64,
+}
+
+impl AVCaptureDeviceDiscoverySession {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_devices(&mut self, value: u64) { self.devices = value; }
+    pub fn devices(&self) -> u64 { self.devices }
+    pub fn set_supported_multi_cam_device_sets(&mut self, value: u64) { self.supported_multi_cam_device_sets = value; }
+    pub fn supported_multi_cam_device_sets(&self) -> u64 { self.supported_multi_cam_device_sets }
+    pub fn set_discovery_count(&mut self, value: i64) { self.discovery_count = value; }
+    pub fn discovery_count(&self) -> i64 { self.discovery_count }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureDeviceDiscoverySession: devices={} supportedMultiCamDeviceSets={} discoveryCount={}>", self.devices, self.supported_multi_cam_device_sets, self.discovery_count)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -3916,5 +3958,43 @@ mod integration {
         other.set_launch_count(0);
         assert_eq!(other.launch_count(), 0);
         assert!(other.description().contains("AVCaptureDeskViewApplicationLaunchConfiguration"));
+    }
+
+    #[test]
+    fn capture_device_and_capture_device_discovery_session_hold_real_values() {
+        let mut subject = AVCaptureDevice::new();
+        assert!(!subject.connected());
+        assert_eq!(subject.position(), 0);
+        assert_eq!(subject.localized_name(), 0);
+        subject.set_connected(true);
+        assert!(subject.connected());
+        subject.set_position(2);
+        assert_eq!(subject.position(), 2);
+        subject.set_localized_name(11);
+        assert_eq!(subject.localized_name(), 11);
+        subject.set_connected(false);
+        assert!(!subject.connected());
+        subject.set_position(0);
+        assert_eq!(subject.position(), 0);
+        subject.set_localized_name(0);
+        assert_eq!(subject.localized_name(), 0);
+        assert!(subject.description().contains("AVCaptureDevice"));
+        let mut other = AVCaptureDeviceDiscoverySession::new();
+        assert_eq!(other.devices(), 0);
+        assert_eq!(other.supported_multi_cam_device_sets(), 0);
+        assert_eq!(other.discovery_count(), 0);
+        other.set_devices(21);
+        assert_eq!(other.devices(), 21);
+        other.set_supported_multi_cam_device_sets(31);
+        assert_eq!(other.supported_multi_cam_device_sets(), 31);
+        other.set_discovery_count(5);
+        assert_eq!(other.discovery_count(), 5);
+        other.set_devices(0);
+        assert_eq!(other.devices(), 0);
+        other.set_supported_multi_cam_device_sets(0);
+        assert_eq!(other.supported_multi_cam_device_sets(), 0);
+        other.set_discovery_count(0);
+        assert_eq!(other.discovery_count(), 0);
+        assert!(other.description().contains("AVCaptureDeviceDiscoverySession"));
     }
 }
