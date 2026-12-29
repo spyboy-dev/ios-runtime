@@ -6561,6 +6561,13 @@ impl BridgeCore {
         self.dispatch_cache.insert(key, resolution);
     }
 
+    /// Whether a SEL value is one this runtime has
+    /// registered (sel_isMapped): an interned selector
+    /// address, not merely a readable name string.
+    pub fn selector_is_mapped(&self, sel: u64) -> bool {
+        sel != 0 && self.selectors.values().any(|&addr| addr == sel)
+    }
+
     /// Intern a selector name: returns a stable SEL pointer.
     pub fn intern_selector(&mut self, name: &str) -> u64 {
         if let Some(&addr) = self.selectors.get(name) {
