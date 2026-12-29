@@ -2910,3 +2910,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVPlaybackCoordinator: delegate=%p participants=%p identifier=%p>", _delegate, _participants, _identifier];
 }
 @end
+
+
+@implementation AVPlayerInterstitialEvent
+// primary item handle, identifier handle, and template items handle held real as set. No interstitial event is scheduled and no primary item is played.
+- (id)init {
+    self = [super init];
+    if (self) { _primaryItem = nil; _identifier = nil; _templateItems = nil; }
+    return self;
+}
+- (id)primaryItem { return _primaryItem; }
+- (void)setPrimaryItem:(id)value { _primaryItem = value; }
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (id)templateItems { return _templateItems; }
+- (void)setTemplateItems:(id)value { _templateItems = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerInterstitialEvent: primaryItem=%p identifier=%p templateItems=%p>", _primaryItem, _identifier, _templateItems];
+}
+@end
+
+
+@implementation AVPlayerInterstitialEventMonitor
+// primary player handle, interstitial player handle, and current event handle held real as set. No interstitial event is monitored and no player is observed.
+- (id)init {
+    self = [super init];
+    if (self) { _primaryPlayer = nil; _interstitialPlayer = nil; _currentEvent = nil; }
+    return self;
+}
+- (id)primaryPlayer { return _primaryPlayer; }
+- (void)setPrimaryPlayer:(id)value { _primaryPlayer = value; }
+- (id)interstitialPlayer { return _interstitialPlayer; }
+- (void)setInterstitialPlayer:(id)value { _interstitialPlayer = value; }
+- (id)currentEvent { return _currentEvent; }
+- (void)setCurrentEvent:(id)value { _currentEvent = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerInterstitialEventMonitor: primaryPlayer=%p interstitialPlayer=%p currentEvent=%p>", _primaryPlayer, _interstitialPlayer, _currentEvent];
+}
+@end

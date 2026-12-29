@@ -2202,4 +2202,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVPlayerInterstitialEvent : NSObject {
+@public
+    id _primaryItem;
+    id _identifier;
+    id _templateItems;
+}
+- (id)init;
+- (id)primaryItem;
+- (void)setPrimaryItem:(id)value;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (id)templateItems;
+- (void)setTemplateItems:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlayerInterstitialEventMonitor : NSObject {
+@public
+    id _primaryPlayer;
+    id _interstitialPlayer;
+    id _currentEvent;
+}
+- (id)init;
+- (id)primaryPlayer;
+- (void)setPrimaryPlayer:(id)value;
+- (id)interstitialPlayer;
+- (void)setInterstitialPlayer:(id)value;
+- (id)currentEvent;
+- (void)setCurrentEvent:(id)value;
+- (NSString *)description;
+@end
+
 #endif

@@ -3216,6 +3216,50 @@ impl AVPlaybackCoordinator {
 }
 
 
+/// `AVPlayerInterstitialEvent`: primary item handle, identifier handle, and template items handle held real as set. No interstitial event is scheduled and no primary item is played.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerInterstitialEvent {
+    primary_item: u64,
+    identifier: u64,
+    template_items: u64,
+}
+
+impl AVPlayerInterstitialEvent {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_primary_item(&mut self, value: u64) { self.primary_item = value; }
+    pub fn primary_item(&self) -> u64 { self.primary_item }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_template_items(&mut self, value: u64) { self.template_items = value; }
+    pub fn template_items(&self) -> u64 { self.template_items }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerInterstitialEvent: primaryItem={} identifier={} templateItems={}>", self.primary_item, self.identifier, self.template_items)
+    }
+}
+
+
+/// `AVPlayerInterstitialEventMonitor`: primary player handle, interstitial player handle, and current event handle held real as set. No interstitial event is monitored and no player is observed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerInterstitialEventMonitor {
+    primary_player: u64,
+    interstitial_player: u64,
+    current_event: u64,
+}
+
+impl AVPlayerInterstitialEventMonitor {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_primary_player(&mut self, value: u64) { self.primary_player = value; }
+    pub fn primary_player(&self) -> u64 { self.primary_player }
+    pub fn set_interstitial_player(&mut self, value: u64) { self.interstitial_player = value; }
+    pub fn interstitial_player(&self) -> u64 { self.interstitial_player }
+    pub fn set_current_event(&mut self, value: u64) { self.current_event = value; }
+    pub fn current_event(&self) -> u64 { self.current_event }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerInterstitialEventMonitor: primaryPlayer={} interstitialPlayer={} currentEvent={}>", self.primary_player, self.interstitial_player, self.current_event)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -6250,5 +6294,42 @@ mod integration {
         other.set_identifier(0);
         assert_eq!(other.identifier(), 0);
         assert!(other.description().contains("AVPlaybackCoordinator"));
+    }
+    #[test]
+    fn player_interstitial_event_and_player_interstitial_event_monitor_hold_real_values() {
+        let mut subject = AVPlayerInterstitialEvent::new();
+        assert_eq!(subject.primary_item(), 0);
+        assert_eq!(subject.identifier(), 0);
+        assert_eq!(subject.template_items(), 0);
+        subject.set_primary_item(11);
+        assert_eq!(subject.primary_item(), 11);
+        subject.set_identifier(22);
+        assert_eq!(subject.identifier(), 22);
+        subject.set_template_items(33);
+        assert_eq!(subject.template_items(), 33);
+        subject.set_primary_item(0);
+        assert_eq!(subject.primary_item(), 0);
+        subject.set_identifier(0);
+        assert_eq!(subject.identifier(), 0);
+        subject.set_template_items(0);
+        assert_eq!(subject.template_items(), 0);
+        assert!(subject.description().contains("AVPlayerInterstitialEvent"));
+        let mut other = AVPlayerInterstitialEventMonitor::new();
+        assert_eq!(other.primary_player(), 0);
+        assert_eq!(other.interstitial_player(), 0);
+        assert_eq!(other.current_event(), 0);
+        other.set_primary_player(11);
+        assert_eq!(other.primary_player(), 11);
+        other.set_interstitial_player(22);
+        assert_eq!(other.interstitial_player(), 22);
+        other.set_current_event(33);
+        assert_eq!(other.current_event(), 33);
+        other.set_primary_player(0);
+        assert_eq!(other.primary_player(), 0);
+        other.set_interstitial_player(0);
+        assert_eq!(other.interstitial_player(), 0);
+        other.set_current_event(0);
+        assert_eq!(other.current_event(), 0);
+        assert!(other.description().contains("AVPlayerInterstitialEventMonitor"));
     }
 }

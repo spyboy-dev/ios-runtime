@@ -1664,6 +1664,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVPlannedSegmentWritingRequest" => "NSObject",
         "AVPlaybackCoordinationMedium" => "NSObject",
         "AVPlaybackCoordinator" => "NSObject",
+        "AVPlayerInterstitialEvent" => "NSObject",
+        "AVPlayerInterstitialEventMonitor" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",
