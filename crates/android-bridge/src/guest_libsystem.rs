@@ -6916,7 +6916,31 @@ pub mod libsys_fn {
     pub const PUTWC: u32 = 2556;
     pub const PUTWCHAR: u32 = 2557;
     pub const QOS_CLASS_MAIN: u32 = 2558;
-    pub const LAST: u32 = 2558;
+    // Next in registry order past
+    // qos_class_main, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // rb_tree_count,
+    // rb_tree_find_node,
+    // rb_tree_find_node_geq,
+    // rb_tree_find_node_leq,
+    // rb_tree_insert_node,
+    // rb_tree_iterate.
+    // Skipped already wired between
+    // them: qsort, qsort_b, qsort_r,
+    // querylocale, quotactl,
+    // radixsort, raise, rand, rand_r,
+    // random.
+    // Handlers follow next; nothing
+    // faked.
+    pub const RB_TREE_COUNT: u32 = 2559;
+    pub const RB_TREE_FIND_NODE: u32 = 2560;
+    pub const RB_TREE_FIND_NODE_GEQ: u32 = 2561;
+    pub const RB_TREE_FIND_NODE_LEQ: u32 = 2562;
+    pub const RB_TREE_INSERT_NODE: u32 = 2563;
+    pub const RB_TREE_ITERATE: u32 = 2564;
+    pub const LAST: u32 = 2564;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8885,6 +8909,16 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_putwc" => f::PUTWC,
         "_putwchar" => f::PUTWCHAR,
         "_qos_class_main" => f::QOS_CLASS_MAIN,
+        "_rb_tree_count" => f::RB_TREE_COUNT,
+        "_rb_tree_find_node" =>
+            f::RB_TREE_FIND_NODE,
+        "_rb_tree_find_node_geq" =>
+            f::RB_TREE_FIND_NODE_GEQ,
+        "_rb_tree_find_node_leq" =>
+            f::RB_TREE_FIND_NODE_LEQ,
+        "_rb_tree_insert_node" =>
+            f::RB_TREE_INSERT_NODE,
+        "_rb_tree_iterate" => f::RB_TREE_ITERATE,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
