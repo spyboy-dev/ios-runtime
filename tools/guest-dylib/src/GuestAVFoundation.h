@@ -2299,4 +2299,37 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+
+@interface AVPlayerItemIntegratedTimeline : NSObject {
+@public
+    id _currentDate;
+    id _currentSnapshot;
+    id _currentTime;
+}
+- (id)init;
+- (id)currentDate;
+- (void)setCurrentDate:(id)value;
+- (id)currentSnapshot;
+- (void)setCurrentSnapshot:(id)value;
+- (id)currentTime;
+- (void)setCurrentTime:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlayerItemIntegratedTimelineSnapshot : NSObject {
+@public
+    id _currentDate;
+    id _currentSegment;
+    id _segments;
+}
+- (id)init;
+- (id)currentDate;
+- (void)setCurrentDate:(id)value;
+- (id)currentSegment;
+- (void)setCurrentSegment:(id)value;
+- (id)segments;
+- (void)setSegments:(id)value;
+- (NSString *)description;
+@end
+
 #endif

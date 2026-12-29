@@ -3348,6 +3348,50 @@ impl AVPlayerItemErrorLogEvent {
     }
 }
 
+
+/// `AVPlayerItemIntegratedTimeline`: current date handle, current snapshot handle, and current time handle held real as set. No timeline is tracked and no snapshot is taken.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemIntegratedTimeline {
+    current_date: u64,
+    current_snapshot: u64,
+    current_time: u64,
+}
+
+impl AVPlayerItemIntegratedTimeline {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_current_date(&mut self, value: u64) { self.current_date = value; }
+    pub fn current_date(&self) -> u64 { self.current_date }
+    pub fn set_current_snapshot(&mut self, value: u64) { self.current_snapshot = value; }
+    pub fn current_snapshot(&self) -> u64 { self.current_snapshot }
+    pub fn set_current_time(&mut self, value: u64) { self.current_time = value; }
+    pub fn current_time(&self) -> u64 { self.current_time }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemIntegratedTimeline: currentDate={} currentSnapshot={} currentTime={}>", self.current_date, self.current_snapshot, self.current_time)
+    }
+}
+
+
+/// `AVPlayerItemIntegratedTimelineSnapshot`: current date handle, current segment handle, and segments handle held real as set. No snapshot is taken and no segment is played.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemIntegratedTimelineSnapshot {
+    current_date: u64,
+    current_segment: u64,
+    segments: u64,
+}
+
+impl AVPlayerItemIntegratedTimelineSnapshot {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_current_date(&mut self, value: u64) { self.current_date = value; }
+    pub fn current_date(&self) -> u64 { self.current_date }
+    pub fn set_current_segment(&mut self, value: u64) { self.current_segment = value; }
+    pub fn current_segment(&self) -> u64 { self.current_segment }
+    pub fn set_segments(&mut self, value: u64) { self.segments = value; }
+    pub fn segments(&self) -> u64 { self.segments }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemIntegratedTimelineSnapshot: currentDate={} currentSegment={} segments={}>", self.current_date, self.current_segment, self.segments)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -6493,5 +6537,42 @@ mod integration {
         other.set_error_comment(0);
         assert_eq!(other.error_comment(), 0);
         assert!(other.description().contains("AVPlayerItemErrorLogEvent"));
+    }
+    #[test]
+    fn player_item_integrated_timeline_and_player_item_integrated_timeline_snapshot_hold_real_values() {
+        let mut subject = AVPlayerItemIntegratedTimeline::new();
+        assert_eq!(subject.current_date(), 0);
+        assert_eq!(subject.current_snapshot(), 0);
+        assert_eq!(subject.current_time(), 0);
+        subject.set_current_date(11);
+        assert_eq!(subject.current_date(), 11);
+        subject.set_current_snapshot(22);
+        assert_eq!(subject.current_snapshot(), 22);
+        subject.set_current_time(33);
+        assert_eq!(subject.current_time(), 33);
+        subject.set_current_date(0);
+        assert_eq!(subject.current_date(), 0);
+        subject.set_current_snapshot(0);
+        assert_eq!(subject.current_snapshot(), 0);
+        subject.set_current_time(0);
+        assert_eq!(subject.current_time(), 0);
+        assert!(subject.description().contains("AVPlayerItemIntegratedTimeline"));
+        let mut other = AVPlayerItemIntegratedTimelineSnapshot::new();
+        assert_eq!(other.current_date(), 0);
+        assert_eq!(other.current_segment(), 0);
+        assert_eq!(other.segments(), 0);
+        other.set_current_date(11);
+        assert_eq!(other.current_date(), 11);
+        other.set_current_segment(22);
+        assert_eq!(other.current_segment(), 22);
+        other.set_segments(33);
+        assert_eq!(other.segments(), 33);
+        other.set_current_date(0);
+        assert_eq!(other.current_date(), 0);
+        other.set_current_segment(0);
+        assert_eq!(other.current_segment(), 0);
+        other.set_segments(0);
+        assert_eq!(other.segments(), 0);
+        assert!(other.description().contains("AVPlayerItemIntegratedTimelineSnapshot"));
     }
 }

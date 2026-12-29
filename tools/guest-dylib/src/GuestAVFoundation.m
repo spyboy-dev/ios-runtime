@@ -3024,3 +3024,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVPlayerItemErrorLogEvent: URI=%p errorDomain=%p errorComment=%p>", _URI, _errorDomain, _errorComment];
 }
 @end
+
+
+@implementation AVPlayerItemIntegratedTimeline
+// current date handle, current snapshot handle, and current time handle held real as set. No timeline is tracked and no snapshot is taken.
+- (id)init {
+    self = [super init];
+    if (self) { _currentDate = nil; _currentSnapshot = nil; _currentTime = nil; }
+    return self;
+}
+- (id)currentDate { return _currentDate; }
+- (void)setCurrentDate:(id)value { _currentDate = value; }
+- (id)currentSnapshot { return _currentSnapshot; }
+- (void)setCurrentSnapshot:(id)value { _currentSnapshot = value; }
+- (id)currentTime { return _currentTime; }
+- (void)setCurrentTime:(id)value { _currentTime = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemIntegratedTimeline: currentDate=%p currentSnapshot=%p currentTime=%p>", _currentDate, _currentSnapshot, _currentTime];
+}
+@end
+
+
+@implementation AVPlayerItemIntegratedTimelineSnapshot
+// current date handle, current segment handle, and segments handle held real as set. No snapshot is taken and no segment is played.
+- (id)init {
+    self = [super init];
+    if (self) { _currentDate = nil; _currentSegment = nil; _segments = nil; }
+    return self;
+}
+- (id)currentDate { return _currentDate; }
+- (void)setCurrentDate:(id)value { _currentDate = value; }
+- (id)currentSegment { return _currentSegment; }
+- (void)setCurrentSegment:(id)value { _currentSegment = value; }
+- (id)segments { return _segments; }
+- (void)setSegments:(id)value { _segments = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemIntegratedTimelineSnapshot: currentDate=%p currentSegment=%p segments=%p>", _currentDate, _currentSegment, _segments];
+}
+@end
