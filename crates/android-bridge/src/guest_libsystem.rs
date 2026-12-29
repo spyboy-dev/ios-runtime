@@ -7138,7 +7138,30 @@ pub mod libsys_fn {
     pub const SETCONTEXT: u32 = 2610;
     pub const SETGRFILE: u32 = 2611;
     pub const SETGROUPENT: u32 = 2612;
-    pub const LAST: u32 = 2612;
+    // Next in registry order past
+    // setgroupent, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // setiopolicy_np,
+    // setipv4sourcefilter,
+    // setjmp,
+    // setkey,
+    // setlcid,
+    // setlinebuf.
+    // Skipped already wired between
+    // them: setgroups, sethostent,
+    // sethostid, sethostname,
+    // setitimer.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SETIOPOLICY_NP: u32 = 2613;
+    pub const SETIPV4SOURCEFILTER: u32 = 2614;
+    pub const SETJMP: u32 = 2615;
+    pub const SETKEY: u32 = 2616;
+    pub const SETLCID: u32 = 2617;
+    pub const SETLINEBUF: u32 = 2618;
+    pub const LAST: u32 = 2618;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9165,6 +9188,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_setcontext" => f::SETCONTEXT,
         "_setgrfile" => f::SETGRFILE,
         "_setgroupent" => f::SETGROUPENT,
+        "_setiopolicy_np" => f::SETIOPOLICY_NP,
+        "_setipv4sourcefilter" => f::SETIPV4SOURCEFILTER,
+        "_setjmp" => f::SETJMP,
+        "_setkey" => f::SETKEY,
+        "_setlcid" => f::SETLCID,
+        "_setlinebuf" => f::SETLINEBUF,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
