@@ -56684,6 +56684,330 @@ fn call_libsys_fn_tail(
             };
             ret(gate, result);
         }
+        f::PROTOCOL_ADD_PROPERTY => {
+            // protocol_addProperty(proto,
+            // name, attributes, count,
+            // isRequired, isInstance): each
+            // attribute is {name, value};
+            // the stored attribute string
+            // joins name+value pairs with
+            // commas (T@"NSString",C,N,
+            // V_title), the form
+            // property_getAttributes reads
+            // back. An unknown protocol,
+            // empty name, an unreadable
+            // attribute array, or an empty
+            // attribute name records
+            // nothing. Void return.
+            let name = read_cstr_lossy(core, x[1]);
+            let count = x[3] as u32 as usize;
+            let raw = if count == 0 {
+                Vec::new()
+            } else if count <= 64 {
+                guest_bytes(core, x[2], count * 16)
+            } else {
+                Vec::new()
+            };
+            if !name.is_empty()
+                && (count == 0 || raw.len() == count * 16)
+            {
+                let mut parts: Vec<String> = Vec::new();
+                let mut valid = true;
+                for i in 0..count {
+                    let at = i * 16;
+                    let keyp = u64::from_le_bytes(
+                        raw[at..at + 8]
+                            .try_into().unwrap());
+                    let valp = u64::from_le_bytes(
+                        raw[at + 8..at + 16]
+                            .try_into().unwrap());
+                    let key =
+                        read_cstr_lossy(core, keyp);
+                    if key.is_empty() {
+                        valid = false;
+                        break;
+                    }
+                    let value =
+                        read_cstr_lossy(core, valp);
+                    parts.push(format!("{key}{value}"));
+                }
+                if valid {
+                    core.protocol_add_property(
+                        x[0], &name,
+                        &parts.join(","),
+                        x[4] != 0, x[5] != 0);
+                }
+            }
+            ret(gate, 0);
+        }
+        f::PROTOCOL_COPY_METHOD_DESCRIPTION_LIST => {
+            // protocol_copyMethodDescription
+            // List(proto, isRequired,
+            // isInstance, &outCount): own
+            // method descriptions added
+            // through
+            // protocol_addMethodDescription,
+            // one heap block of {SEL,
+            // types} entries then the type
+            // strings, so the caller's
+            // single free() releases all.
+            // A known protocol with none
+            // matching is NULL with
+            // *outCount 0; an unknown/NULL
+            // protocol is NULL with
+            // outCount untouched.
+            // Guest-image protocol method
+            // lists are not parsed (stated
+            // limit, as addProperty).
+            match core.protocol_method_descs_of(
+                x[0], x[1] != 0, x[2] != 0)
+            {
+                None => ret(gate, 0),
+                Some(list) => {
+                    if x[3] != 0 {
+                        put_bytes(core, x[3],
+                            &(list.len() as u32)
+                                .to_le_bytes());
+                    }
+                    if list.is_empty() {
+                        ret(gate, 0);
+                    } else {
+                        let strings: u64 = list
+                            .iter()
+                            .map(|(_, t)| {
+                                t.len() as u64 + 1
+                            }).sum();
+                        let block = cell.borrow_mut()
+                            .libsys.heap_alloc(
+                                core,
+                                16 * list.len() as u64
+                                    + strings,
+                                16);
+                        if block == 0 {
+                            ret(gate, 0);
+                        } else {
+                            let mut at = block
+                                + 16 * list.len() as u64;
+                            for (i, (sel, types))
+                                in list.iter()
+                                    .enumerate()
+                            {
+                                let entry = block
+                                    + 16 * i as u64;
+                                let sel_addr = core
+                                    .intern_selector(sel);
+                                put_bytes(
+                                    core, entry,
+                                    &sel_addr
+                                        .to_le_bytes());
+                                put_bytes(
+                                    core, entry + 8,
+                                    &at.to_le_bytes());
+                                put_bytes(core, at,
+                                    types.as_bytes());
+                                put_bytes(
+                                    core,
+                                    at + types.len()
+                                        as u64,
+                                    &[0]);
+                                at += types.len() as u64
+                                    + 1;
+                            }
+                            ret(gate, block);
+                        }
+                    }
+                }
+            }
+        }
+        f::PROTOCOL_COPY_PROPERTY_LIST
+        | f::PROTOCOL_COPY_PROPERTY_LIST2 => {
+            // protocol_copyPropertyList
+            // (proto, &outCount) is the
+            // required instance list;
+            // protocol_copyPropertyList2
+            // (proto, &outCount,
+            // isRequired, isInstance)
+            // filters exactly. Own
+            // properties added through
+            // protocol_addProperty only,
+            // not inherited. The array is
+            // one heap block for free();
+            // each objc_property_t
+            // {name, attributes} and its
+            // strings are arena-backed
+            // runtime handles. Known but
+            // empty is NULL with *outCount
+            // 0; unknown/NULL is NULL with
+            // outCount untouched.
+            let (required, instance) =
+                if index
+                    == f::PROTOCOL_COPY_PROPERTY_LIST
+                {
+                    (true, true)
+                } else {
+                    (x[2] != 0, x[3] != 0)
+                };
+            match core.protocol_properties_of(
+                x[0], required, instance)
+            {
+                None => ret(gate, 0),
+                Some(list) => {
+                    if x[1] != 0 {
+                        put_bytes(core, x[1],
+                            &(list.len() as u32)
+                                .to_le_bytes());
+                    }
+                    if list.is_empty() {
+                        ret(gate, 0);
+                    } else {
+                        let mut handles: Vec<u64> =
+                            Vec::new();
+                        for (name, attrs) in &list {
+                            let namep = core
+                                .data_alloc(
+                                    name.len() + 1, 1);
+                            put_bytes(core, namep,
+                                name.as_bytes());
+                            put_bytes(
+                                core,
+                                namep + name.len()
+                                    as u64,
+                                &[0]);
+                            let attrp = core
+                                .data_alloc(
+                                    attrs.len() + 1, 1);
+                            put_bytes(core, attrp,
+                                attrs.as_bytes());
+                            put_bytes(
+                                core,
+                                attrp + attrs.len()
+                                    as u64,
+                                &[0]);
+                            let prop = core
+                                .data_alloc(16, 8);
+                            core.write_u64(prop, namep);
+                            core.write_u64(
+                                prop + 8, attrp);
+                            handles.push(prop);
+                        }
+                        let block = cell.borrow_mut()
+                            .libsys.heap_alloc(
+                                core,
+                                8 * handles.len() as u64,
+                                16);
+                        if block == 0 {
+                            ret(gate, 0);
+                        } else {
+                            for (i, handle)
+                                in handles.iter()
+                                    .enumerate()
+                            {
+                                put_bytes(
+                                    core,
+                                    block
+                                        + 8 * i as u64,
+                                    &handle
+                                        .to_le_bytes());
+                            }
+                            ret(gate, block);
+                        }
+                    }
+                }
+            }
+        }
+        f::PROTOCOL_COPY_PROTOCOL_LIST => {
+            // protocol_copyProtocolList
+            // (proto, &outCount): adopted
+            // protocols in adoption order,
+            // NULL-terminated heap array
+            // for free(). Known but none
+            // adopted is NULL with
+            // *outCount 0; unknown/NULL is
+            // NULL with outCount
+            // untouched.
+            match core.protocol_parent_addrs(x[0]) {
+                None => ret(gate, 0),
+                Some(list) => {
+                    if x[1] != 0 {
+                        put_bytes(core, x[1],
+                            &(list.len() as u32)
+                                .to_le_bytes());
+                    }
+                    if list.is_empty() {
+                        ret(gate, 0);
+                    } else {
+                        let block = cell.borrow_mut()
+                            .libsys.heap_alloc(
+                                core,
+                                8 * (list.len() as u64
+                                    + 1),
+                                16);
+                        if block == 0 {
+                            ret(gate, 0);
+                        } else {
+                            for (i, addr)
+                                in list.iter()
+                                    .enumerate()
+                            {
+                                put_bytes(
+                                    core,
+                                    block
+                                        + 8 * i as u64,
+                                    &addr.to_le_bytes());
+                            }
+                            put_bytes(
+                                core,
+                                block
+                                    + 8 * list.len()
+                                        as u64,
+                                &0u64.to_le_bytes());
+                            ret(gate, block);
+                        }
+                    }
+                }
+            }
+        }
+        f::PROTOCOL_GET_METHOD_DESCRIPTION => {
+            // protocol_getMethodDescription
+            // (proto, sel, isRequired,
+            // isInstance) returns struct
+            // objc_method_description
+            // {SEL name; char *types} in
+            // x0/x1. Own records first,
+            // then adopted protocols. No
+            // match (including unknown
+            // protocol or selector) is
+            // {NULL, NULL}, never an
+            // invented encoding.
+            let found = core
+                .selector_name_of(x[1])
+                .and_then(|sel| {
+                    core.protocol_method_desc_types(
+                        x[0], &sel,
+                        x[2] != 0, x[3] != 0)
+                        .map(|types| (sel, types))
+                });
+            match found {
+                Some((sel, types)) => {
+                    let sel_addr =
+                        core.intern_selector(&sel);
+                    let typesp = core.data_alloc(
+                        types.len() + 1, 1);
+                    put_bytes(core, typesp,
+                        types.as_bytes());
+                    put_bytes(
+                        core,
+                        typesp + types.len() as u64,
+                        &[0]);
+                    gate.x[1] = typesp;
+                    ret(gate, sel_addr);
+                }
+                None => {
+                    gate.x[1] = 0;
+                    ret(gate, 0);
+                }
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -94618,7 +94942,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROPERTY_GET_NAME);
+                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -94916,7 +95240,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROPERTY_GET_NAME);
+                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -95328,7 +95652,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROPERTY_GET_NAME);
+                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -95865,7 +96189,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROPERTY_GET_NAME);
+                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -96235,7 +96559,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROPERTY_GET_NAME);
+                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -100706,7 +101030,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROPERTY_GET_NAME);
+                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -102549,7 +102873,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROPERTY_GET_NAME);
+                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -102909,7 +103233,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROPERTY_GET_NAME);
+                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103324,7 +103648,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROPERTY_GET_NAME);
+                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103445,7 +103769,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROPERTY_GET_NAME);
+            f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103543,7 +103867,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROPERTY_GET_NAME);
+                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103728,7 +104052,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROPERTY_GET_NAME);
+                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103852,7 +104176,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROPERTY_GET_NAME);
+                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -103974,7 +104298,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROPERTY_GET_NAME);
+                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104107,7 +104431,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROPERTY_GET_NAME);
+                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104769,7 +105093,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROPERTY_GET_NAME);
+            f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105327,7 +105651,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROPERTY_GET_NAME);
+            f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105435,7 +105759,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROPERTY_GET_NAME);
+            f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105531,7 +105855,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROPERTY_GET_NAME);
+            f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105695,7 +106019,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROPERTY_GET_NAME);
+            f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106004,7 +106328,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROPERTY_GET_NAME);
+            f::PROTOCOL_GET_METHOD_DESCRIPTION);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -106183,7 +106507,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROPERTY_GET_NAME);
+            f::PROTOCOL_GET_METHOD_DESCRIPTION);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -106343,7 +106667,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROPERTY_GET_NAME);
+            f::PROTOCOL_GET_METHOD_DESCRIPTION);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -106471,7 +106795,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROPERTY_GET_NAME);
+            f::PROTOCOL_GET_METHOD_DESCRIPTION);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -106582,7 +106906,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROPERTY_GET_NAME);
+            f::PROTOCOL_GET_METHOD_DESCRIPTION);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -106739,7 +107063,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PROPERTY_GET_NAME);
+            f::PROTOCOL_GET_METHOD_DESCRIPTION);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -107097,7 +107421,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PROPERTY_GET_NAME);
+        assert_eq!(f::LAST, f::PROTOCOL_GET_METHOD_DESCRIPTION);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -107213,7 +107537,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PROPERTY_GET_NAME);
+        assert_eq!(f::LAST, f::PROTOCOL_GET_METHOD_DESCRIPTION);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -107365,7 +107689,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROPERTY_GET_NAME);
+                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107474,7 +107798,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PROPERTY_GET_NAME);
+        assert_eq!(f::LAST, f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107611,7 +107935,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PROPERTY_GET_NAME);
+        assert_eq!(f::LAST, f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107704,7 +108028,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROPERTY_GET_NAME);
+                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107824,7 +108148,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PROPERTY_GET_NAME);
+        assert_eq!(f::LAST, f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -107960,7 +108284,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PROPERTY_GET_NAME);
+        assert_eq!(f::LAST, f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108094,7 +108418,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PROPERTY_GET_NAME);
+                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108232,7 +108556,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PROPERTY_GET_NAME);
+        assert_eq!(f::LAST, f::PROTOCOL_GET_METHOD_DESCRIPTION);
         // property_* were not already wired in
         // objc-runtime either.
         for symbol in ["_property_copyAttributeList",
@@ -108386,6 +108710,280 @@ mod tests {
                 f::PROPERTY_COPY_ATTRIBUTE_LIST,
                 [bad, outp, 0, 0, 0, 0, 0, 0, 0]), 0);
             assert_eq!(core.read_u64(outp).unwrap(), 9);
+        }
+    }
+
+    #[test]
+    fn protocol_add_property_copy_method_description_list_copy_property_list_copy_property_list2_copy_protocol_list_get_method_description_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_protocol_addProperty",
+             f::PROTOCOL_ADD_PROPERTY),
+            ("_protocol_copyMethodDescriptionList",
+             f::PROTOCOL_COPY_METHOD_DESCRIPTION_LIST),
+            ("_protocol_copyPropertyList",
+             f::PROTOCOL_COPY_PROPERTY_LIST),
+            ("_protocol_copyPropertyList2",
+             f::PROTOCOL_COPY_PROPERTY_LIST2),
+            ("_protocol_copyProtocolList",
+             f::PROTOCOL_COPY_PROTOCOL_LIST),
+            ("_protocol_getMethodDescription",
+             f::PROTOCOL_GET_METHOD_DESCRIPTION),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST,
+                   f::PROTOCOL_GET_METHOD_DESCRIPTION);
+        // Skipped between them: already wired in
+        // objc-runtime.
+        for symbol in [
+            "_protocol_addMethodDescription",
+            "_protocol_addProtocol",
+            "_protocol_conformsToProtocol",
+            "_protocol_getName",
+        ] {
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_some(), "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let call2 = |core: &mut BridgeCore,
+                     index: u32,
+                     x: [u64; 9]| -> (u64, u64) {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            (gate.x[0], gate.x[1])
+        };
+        // Parent and child protocols, built the
+        // way guest code builds them.
+        let parent = core.allocate_protocol("ZZProtoParent");
+        assert_ne!(parent, 0);
+        core.register_protocol(parent);
+        let child = core.allocate_protocol("ZZProtoChild");
+        assert_ne!(child, 0);
+        core.register_protocol(child);
+        core.protocol_add_protocol(child, parent);
+        let sel = core.intern_selector("parentMethod:");
+        core.protocol_add_method_desc(
+            parent, sel, "v@:@", true, true);
+        let sel = core.intern_selector("optClass");
+        core.protocol_add_method_desc(
+            parent, sel, "@@:", false, false);
+        let sel = core.intern_selector("childMethod:");
+        core.protocol_add_method_desc(
+            child, sel, "i@:q", true, true);
+        let sel = core.intern_selector("makeIt");
+        core.protocol_add_method_desc(
+            child, sel, "@@:", true, false);
+        // addProperty: required instance title,
+        // optional instance count, required
+        // class classProp.
+        let add_prop = |core: &mut BridgeCore,
+                        proto: u64, name: &[u8],
+                        attrs: &[(&[u8], &[u8])],
+                        required: u64, instance: u64| {
+            let namep = write_bytes_nul(core, name);
+            let array = core.data_alloc(
+                attrs.len().max(1) * 16, 8);
+            for (i, (key, value)) in
+                attrs.iter().enumerate()
+            {
+                let keyp = write_bytes_nul(core, key);
+                let valp =
+                    write_bytes_nul(core, value);
+                core.write_u64(
+                    array + 16 * i as u64, keyp);
+                core.write_u64(
+                    array + 16 * i as u64 + 8, valp);
+            }
+            call(core, f::PROTOCOL_ADD_PROPERTY,
+                [proto, namep, array,
+                 attrs.len() as u64, required,
+                 instance, 0, 0, 0])
+        };
+        add_prop(&mut core, child, b"title",
+            &[(b"T", b"@\"NSString\""), (b"C", b""),
+              (b"N", b""), (b"V", b"_title")],
+            1, 1);
+        add_prop(&mut core, child, b"count",
+            &[(b"T", b"q"), (b"N", b"")], 0, 1);
+        add_prop(&mut core, child, b"classProp",
+            &[(b"T", b"@"), (b"R", b"")], 1, 0);
+        // Invalid adds record nothing.
+        add_prop(&mut core, 0x7777, b"ghost",
+            &[(b"T", b"i")], 1, 1);
+        add_prop(&mut core, child, b"",
+            &[(b"T", b"i")], 1, 1);
+        add_prop(&mut core, child, b"bad",
+            &[(b"", b"i")], 1, 1);
+        let outp = core.data_alloc(8, 8);
+        let count_of = |core: &BridgeCore| -> u32 {
+            u32::from_le_bytes(
+                guest_bytes(core, outp, 4)
+                    .try_into().unwrap())
+        };
+        // copyPropertyList: required instance
+        // only, round-trips through
+        // property_getName/getAttributes.
+        core.write_u64(outp, 9);
+        let list = call(&mut core,
+            f::PROTOCOL_COPY_PROPERTY_LIST,
+            [child, outp, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(list, 0);
+        assert_eq!(count_of(&core), 1);
+        let prop = core.read_u64(list).unwrap();
+        let namep = call(&mut core,
+            f::PROPERTY_GET_NAME,
+            [prop, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_eq!(read_cstr_lossy(&core, namep),
+                   "title");
+        let attrp = call(&mut core,
+            f::PROPERTY_GET_ATTRIBUTES,
+            [prop, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_eq!(read_cstr_lossy(&core, attrp),
+                   "T@\"NSString\",C,N,V_title");
+        // copyPropertyList2 filters exactly.
+        for (required, instance, want) in
+            [(0u64, 1u64, "count"),
+             (1, 0, "classProp")]
+        {
+            let list = call(&mut core,
+                f::PROTOCOL_COPY_PROPERTY_LIST2,
+                [child, outp, required, instance,
+                 0, 0, 0, 0, 0]) as u64;
+            assert_ne!(list, 0);
+            assert_eq!(count_of(&core), 1);
+            let prop = core.read_u64(list).unwrap();
+            assert_eq!(read_cstr_lossy(&core,
+                core.read_u64(prop).unwrap()), want);
+        }
+        core.write_u64(outp, 9);
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_COPY_PROPERTY_LIST2,
+            [child, outp, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(count_of(&core), 0);
+        // Duplicate add replaces attributes,
+        // count stays 1.
+        add_prop(&mut core, child, b"title",
+            &[(b"T", b"i"), (b"N", b"")], 1, 1);
+        let list = call(&mut core,
+            f::PROTOCOL_COPY_PROPERTY_LIST,
+            [child, outp, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_eq!(count_of(&core), 1);
+        let prop = core.read_u64(list).unwrap();
+        assert_eq!(read_cstr_lossy(&core,
+            core.read_u64(prop + 8).unwrap()),
+            "Ti,N");
+        // copyMethodDescriptionList: own only,
+        // not inherited.
+        let list = call(&mut core,
+            f::PROTOCOL_COPY_METHOD_DESCRIPTION_LIST,
+            [child, 1, 1, outp, 0, 0, 0, 0, 0])
+            as u64;
+        assert_ne!(list, 0);
+        assert_eq!(count_of(&core), 1);
+        assert_eq!(read_cstr_lossy(&core,
+            core.read_u64(list).unwrap()),
+            "childMethod:");
+        assert_eq!(read_cstr_lossy(&core,
+            core.read_u64(list + 8).unwrap()),
+            "i@:q");
+        let list = call(&mut core,
+            f::PROTOCOL_COPY_METHOD_DESCRIPTION_LIST,
+            [parent, 0, 0, outp, 0, 0, 0, 0, 0])
+            as u64;
+        assert_eq!(count_of(&core), 1);
+        assert_eq!(read_cstr_lossy(&core,
+            core.read_u64(list).unwrap()),
+            "optClass");
+        core.write_u64(outp, 9);
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_COPY_METHOD_DESCRIPTION_LIST,
+            [child, 0, 1, outp, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(count_of(&core), 0);
+        // copyProtocolList: adopted, NULL
+        // terminated; parent adopts none.
+        let list = call(&mut core,
+            f::PROTOCOL_COPY_PROTOCOL_LIST,
+            [child, outp, 0, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert_ne!(list, 0);
+        assert_eq!(count_of(&core), 1);
+        assert_eq!(core.read_u64(list).unwrap(),
+                   parent);
+        assert_eq!(core.read_u64(list + 8).unwrap(),
+                   0);
+        core.write_u64(outp, 9);
+        assert_eq!(call(&mut core,
+            f::PROTOCOL_COPY_PROTOCOL_LIST,
+            [parent, outp, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(count_of(&core), 0);
+        // getMethodDescription: inherited
+        // lookup, struct in x0/x1; misses are
+        // {NULL, NULL}.
+        let sel = core.intern_selector("parentMethod:");
+        let (name, types) = call2(&mut core,
+            f::PROTOCOL_GET_METHOD_DESCRIPTION,
+            [child, sel, 1, 1, 0, 0, 0, 0, 0]);
+        assert_eq!(read_cstr_lossy(&core, name),
+                   "parentMethod:");
+        assert_eq!(read_cstr_lossy(&core, types),
+                   "v@:@");
+        let sel = core.intern_selector("childMethod:");
+        assert_eq!(call2(&mut core,
+            f::PROTOCOL_GET_METHOD_DESCRIPTION,
+            [child, sel, 0, 1, 0, 0, 0, 0, 0]),
+            (0, 0));
+        let sel = core.intern_selector("noSuchMethod");
+        assert_eq!(call2(&mut core,
+            f::PROTOCOL_GET_METHOD_DESCRIPTION,
+            [child, sel, 1, 1, 0, 0, 0, 0, 0]),
+            (0, 0));
+        // Unknown/NULL protocol: NULL from the
+        // copy lists, outCount untouched.
+        for bad in [0u64, 0x7777] {
+            core.write_u64(outp, 9);
+            assert_eq!(call(&mut core,
+                f::PROTOCOL_COPY_PROPERTY_LIST,
+                [bad, outp, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(core.read_u64(outp).unwrap(), 9);
+            assert_eq!(call(&mut core,
+                f::PROTOCOL_COPY_PROPERTY_LIST2,
+                [bad, outp, 1, 1, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(core.read_u64(outp).unwrap(), 9);
+            assert_eq!(call(&mut core,
+                f::PROTOCOL_COPY_METHOD_DESCRIPTION_LIST,
+                [bad, 1, 1, outp, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(core.read_u64(outp).unwrap(), 9);
+            assert_eq!(call(&mut core,
+                f::PROTOCOL_COPY_PROTOCOL_LIST,
+                [bad, outp, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(core.read_u64(outp).unwrap(), 9);
+            let sel =
+                core.intern_selector("childMethod:");
+            assert_eq!(call2(&mut core,
+                f::PROTOCOL_GET_METHOD_DESCRIPTION,
+                [bad, sel, 1, 1, 0, 0, 0, 0, 0]),
+                (0, 0));
         }
     }
 

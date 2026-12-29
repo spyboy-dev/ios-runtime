@@ -1154,6 +1154,12 @@ pub struct BridgeCore {
     /// Method-description records for fabricated protocols:
     /// protocol name to (selector, types, required, instance).
     protocol_method_descs: HashMap<String, Vec<(String, String, bool, bool)>>,
+    /// Property records added through
+    /// protocol_addProperty: protocol name to
+    /// (property name, attribute string, required,
+    /// instance). Guest-image protocol property
+    /// lists are not parsed into this table.
+    protocol_properties: HashMap<String, Vec<(String, String, bool, bool)>>,
     /// Method handles handed out by class_getInstanceMethod:
     /// slot address to (class, selector, is class method).
     method_slots: HashMap<u64, (String, String, bool)>,
@@ -1577,6 +1583,7 @@ impl BridgeCore {
             class_protocols: HashMap::new(),
             protocol_parents: HashMap::new(),
             protocol_method_descs: HashMap::new(),
+            protocol_properties: HashMap::new(),
             method_slots: HashMap::new(),
             dynamic_classes: HashSet::new(),
             dynamic_ivars: HashMap::new(),
@@ -5287,6 +5294,188 @@ impl BridgeCore {
             return;
         };
         self.protocol_parents.entry(name).or_default().push(parent);
+    }
+
+    /// protocol_addProperty: record (name,
+    /// attribute string, required, instance) on a
+    /// known protocol. A repeat of the same
+    /// (name, required, instance) replaces the
+    /// attribute string. Unknown protocol or
+    /// empty name records nothing.
+    pub fn protocol_add_property(
+        &mut self,
+        addr: u64,
+        name: &str,
+        attributes: &str,
+        required: bool,
+        instance: bool,
+    ) {
+        let Some(proto) =
+            self.protocol_names.get(&addr).cloned()
+        else {
+            return;
+        };
+        if name.is_empty() {
+            return;
+        }
+        let list = self
+            .protocol_properties
+            .entry(proto)
+            .or_default();
+        if let Some(slot) = list.iter_mut().find(
+            |(n, _, r, i)| {
+                n == name && *r == required
+                    && *i == instance
+            },
+        ) {
+            slot.1 = attributes.to_string();
+        } else {
+            list.push((
+                name.to_string(),
+                attributes.to_string(),
+                required,
+                instance,
+            ));
+        }
+    }
+
+    /// Own property records of a known protocol
+    /// matching (required, instance), in add
+    /// order. None for an unknown protocol.
+    pub fn protocol_properties_of(
+        &self,
+        addr: u64,
+        required: bool,
+        instance: bool,
+    ) -> Option<Vec<(String, String)>> {
+        let proto = self.protocol_names.get(&addr)?;
+        Some(
+            self.protocol_properties
+                .get(proto)
+                .map(|list| {
+                    list.iter()
+                        .filter(|(_, _, r, i)| {
+                            *r == required
+                                && *i == instance
+                        })
+                        .map(|(n, a, _, _)| {
+                            (n.clone(), a.clone())
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        )
+    }
+
+    /// Own method-description records of a known
+    /// protocol matching (required, instance):
+    /// (selector, types) in add order. None for
+    /// an unknown protocol.
+    pub fn protocol_method_descs_of(
+        &self,
+        addr: u64,
+        required: bool,
+        instance: bool,
+    ) -> Option<Vec<(String, String)>> {
+        let proto = self.protocol_names.get(&addr)?;
+        Some(
+            self.protocol_method_descs
+                .get(proto)
+                .map(|list| {
+                    list.iter()
+                        .filter(|(_, _, r, i)| {
+                            *r == required
+                                && *i == instance
+                        })
+                        .map(|(n, t, _, _)| {
+                            (n.clone(), t.clone())
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        )
+    }
+
+    /// protocol_getMethodDescription lookup:
+    /// own records first, then adopted
+    /// protocols recursively (cycle-guarded).
+    /// Returns the type encoding for selector
+    /// matching (required, instance).
+    pub fn protocol_method_desc_types(
+        &self,
+        addr: u64,
+        selector: &str,
+        required: bool,
+        instance: bool,
+    ) -> Option<String> {
+        let proto = self.protocol_names.get(&addr)?;
+        self.protocol_method_desc_types_named(
+            proto, selector, required, instance, 0,
+        )
+    }
+
+    fn protocol_method_desc_types_named(
+        &self,
+        proto: &str,
+        selector: &str,
+        required: bool,
+        instance: bool,
+        depth: usize,
+    ) -> Option<String> {
+        if depth > 16 {
+            return None;
+        }
+        if let Some(list) =
+            self.protocol_method_descs.get(proto)
+        {
+            if let Some((_, types, _, _)) =
+                list.iter().find(|(n, _, r, i)| {
+                    n == selector && *r == required
+                        && *i == instance
+                })
+            {
+                return Some(types.clone());
+            }
+        }
+        let parents =
+            self.protocol_parents.get(proto)?.clone();
+        parents.iter().find_map(|parent| {
+            self.protocol_method_desc_types_named(
+                parent, selector, required,
+                instance, depth + 1,
+            )
+        })
+    }
+
+    /// Adopted protocol addresses of a known
+    /// protocol, in adoption order, resolved
+    /// through the registered and fabricated
+    /// protocol tables. None for an unknown
+    /// protocol; unresolvable parents are
+    /// omitted, never invented.
+    pub fn protocol_parent_addrs(
+        &self,
+        addr: u64,
+    ) -> Option<Vec<u64>> {
+        let proto = self.protocol_names.get(&addr)?;
+        let parents = self
+            .protocol_parents
+            .get(proto)
+            .cloned()
+            .unwrap_or_default();
+        Some(
+            parents
+                .iter()
+                .filter_map(|name| {
+                    self.protocols.get(name).copied().or_else(|| {
+                        self.protocol_names
+                            .iter()
+                            .find(|(_, n)| *n == name)
+                            .map(|(a, _)| *a)
+                    })
+                })
+                .collect(),
+        )
     }
 
     /// class_addProtocol.
