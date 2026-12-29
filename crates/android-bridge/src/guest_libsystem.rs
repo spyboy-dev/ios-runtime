@@ -7325,7 +7325,97 @@ pub mod libsys_fn {
     pub const STRNVISX: u32 = 2658;
     pub const STRSENVISX: u32 = 2659;
     pub const STRSNVIS: u32 = 2660;
-    pub const LAST: u32 = 2660;
+    // Next in registry order past
+    // strsnvis, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // strsnvisx,
+    // strsvis,
+    // strsvisx,
+    // strtof,
+    // strtofflags,
+    // strtold.
+    // Skipped already wired between
+    // them: strspn, strstr, strtod, strtoimax, strtok, strtok_r, strtol.
+    // Handlers follow next; nothing
+    // faked.
+    pub const STRSNVISX: u32 = 2661;
+    pub const STRSVIS: u32 = 2662;
+    pub const STRSVISX: u32 = 2663;
+    pub const STRTOF: u32 = 2664;
+    pub const STRTOFFLAGS: u32 = 2665;
+    pub const STRTOLD: u32 = 2666;
+    // Next in registry order past
+    // strtold, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // strunvisx,
+    // strvisx,
+    // svis,
+    // swapcontext,
+    // swapon,
+    // swprintf.
+    // Skipped already wired between
+    // them: strtoll, strtonum, strtoq, strtoul, strtoull, strtoumax, strtouq, strunvis, strvis, strxfrm, swab.
+    // Handlers follow next; nothing
+    // faked.
+    pub const STRUNVISX: u32 = 2667;
+    pub const STRVISX: u32 = 2668;
+    pub const SVIS: u32 = 2669;
+    pub const SWAPCONTEXT: u32 = 2670;
+    pub const SWAPON: u32 = 2671;
+    pub const SWPRINTF: u32 = 2672;
+    // Next in registry order past
+    // swprintf, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // swscanf,
+    // swtch,
+    // swtch_pri,
+    // sxprintf,
+    // sxprintf_exec,
+    // sync_volume_np.
+    // Skipped already wired between
+    // them: symlink, symlinkat, sync.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SWSCANF: u32 = 2673;
+    pub const SWTCH: u32 = 2674;
+    pub const SWTCH_PRI: u32 = 2675;
+    pub const SXPRINTF: u32 = 2676;
+    pub const SXPRINTF_EXEC: u32 = 2677;
+    pub const SYNC_VOLUME_NP: u32 = 2678;
+    // Next in registry order past
+    // sync_volume_np, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // syscall,
+    // sysctlnametomib,
+    // t_cp,
+    // tanhl,
+    // tanl,
+    // task_create_identity_token.
+    // Skipped already wired between
+    // them: sysconf, sysctl,
+    // sysctlbyname,
+    // sysdir_start_search_path_enumeration,
+    // sysdir_get_next_search_path_enumeration,
+    // syslog, tan, tanf, tanh, tanhf,
+    // task_assign, task_assign_default,
+    // task_create.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SYSCALL: u32 = 2679;
+    pub const SYSCTLNAMETOMIB: u32 = 2680;
+    pub const T_CP: u32 = 2681;
+    pub const TANHL: u32 = 2682;
+    pub const TANL: u32 = 2683;
+    pub const TASK_CREATE_IDENTITY_TOKEN: u32 = 2684;
+    pub const LAST: u32 = 2684;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9400,6 +9490,31 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_strnvisx" => f::STRNVISX,
         "_strsenvisx" => f::STRSENVISX,
         "_strsnvis" => f::STRSNVIS,
+        "_strsnvisx" => f::STRSNVISX,
+        "_strsvis" => f::STRSVIS,
+        "_strsvisx" => f::STRSVISX,
+        "_strtof" => f::STRTOF,
+        "_strtofflags" => f::STRTOFFLAGS,
+        "_strtold" => f::STRTOLD,
+        "_strunvisx" => f::STRUNVISX,
+        "_strvisx" => f::STRVISX,
+        "_svis" => f::SVIS,
+        "_swapcontext" => f::SWAPCONTEXT,
+        "_swapon" => f::SWAPON,
+        "_swprintf" => f::SWPRINTF,
+        "_swscanf" => f::SWSCANF,
+        "_swtch" => f::SWTCH,
+        "_swtch_pri" => f::SWTCH_PRI,
+        "_sxprintf" => f::SXPRINTF,
+        "_sxprintf_exec" => f::SXPRINTF_EXEC,
+        "_sync_volume_np" => f::SYNC_VOLUME_NP,
+        "_syscall" => f::SYSCALL,
+        "_sysctlnametomib" => f::SYSCTLNAMETOMIB,
+        "_t_cp" => f::T_CP,
+        "_tanhl" => f::TANHL,
+        "_tanl" => f::TANL,
+        "_task_create_identity_token" =>
+            f::TASK_CREATE_IDENTITY_TOKEN,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -11434,6 +11549,12 @@ pub struct LibSysState {
     /// use, allocated once and overwritten.
     getdate_tm_slot: u64,
     getdate_err_slot: u64,
+    /// t_cp data slot: the termcap
+    /// cursor char* global, 0 until
+    /// first resolved, NULL until the
+    /// guest stores into it (no
+    /// tgetent is wired to move it).
+    t_cp_slot: u64,
     /// netdb static result buffers (hostent 32
     /// bytes, servent 32 bytes, protoent 24
     /// bytes, netent 24 bytes), allocated once
@@ -12089,6 +12210,7 @@ impl LibSysState {
             optarg_slot: 0,
             getdate_tm_slot: 0,
             getdate_err_slot: 0,
+            t_cp_slot: 0,
             netdb_hostent: 0,
             netdb_servent: 0,
             netdb_protoent: 0,
@@ -17886,6 +18008,7 @@ pub fn data_symbol(core: &mut BridgeCore, state: &mut HleState, name: &str) -> O
         "_environ" => Some(libsys.ensure_environ(core)),
         "_h_errno" => Some(libsys.ensure_h_errno_slot(core)),
         "_getdate_err" => Some(libsys.ensure_getdate_err_slot(core)),
+        "_t_cp" => Some(libsys.ensure_t_cp_slot(core)),
         "_optind" | "_optopt" | "_opterr" | "_optreset" | "_optarg" => {
             libsys.ensure_getopt_slots(core);
             Some(match name {
@@ -25882,6 +26005,21 @@ impl LibSysState {
             );
         }
         self.getdate_err_slot
+    }
+
+    fn ensure_t_cp_slot(
+        &mut self,
+        core: &mut BridgeCore,
+    ) -> u64 {
+        if self.t_cp_slot == 0 {
+            self.t_cp_slot = core.data_alloc(8, 8);
+            put_bytes(
+                core,
+                self.t_cp_slot,
+                &0u64.to_le_bytes(),
+            );
+        }
+        self.t_cp_slot
     }
 
     fn set_getdate_err(&mut self, core: &mut BridgeCore, code: i32) {
@@ -63098,6 +63236,1034 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+        f::STRSNVISX | f::STRSVIS
+        | f::STRSVISX | f::STRTOF
+        | f::STRTOFFLAGS | f::STRTOLD => {
+            // strsnvisx is the bounded
+            // len-byte s form, strsvis and
+            // strsvisx the unbounded s
+            // forms (cstr and len-byte):
+            // extra-set bytes backslash-
+            // escaped over the same encoder
+            // as strsnvis/strsenvisx, SP/
+            // TAB/NL range flags inert.
+            // Bounded truncation answers
+            // -1/ENOSPC with a NUL-
+            // terminated prefix.
+            // strtof/strtold parse like
+            // strtod (endptr, no-conversion
+            // endptr at the original
+            // pointer); strtof narrows to
+            // float, strtold long double
+            // is double on arm64 Darwin.
+            // Overflow/underflow set
+            // ERANGE with HUGE_VAL(F)/zero.
+            // strtofflags parses the BSD
+            // comma/space flag list into
+            // set/clear masks over the
+            // Darwin UF_*/SF_* bits (the
+            // fflagstostr names, plus the
+            // BSD uappend/archived
+            // spellings); a "no" prefix
+            // clears, "dump" clears
+            // nodump, an unknown name
+            // answers -1 with *stringp at
+            // the offending token.
+            let mut state = cell.borrow_mut();
+            match index {
+                f::STRTOF | f::STRTOLD => {
+                    if x[0] == 0 {
+                        state.libsys.set_errno(
+                            core, EFAULT);
+                        ret_f64(gate, 0.0);
+                        return Ok(());
+                    }
+                    let text =
+                        read_cstr_lossy(core, x[0]);
+                    let (value, consumed) =
+                        parse_float_prefix(&text);
+                    if x[1] != 0 {
+                        core.write_u64(
+                            x[1],
+                            x[0] + consumed as u64,
+                        );
+                    }
+                    let literal = text[..consumed]
+                        .trim_start()
+                        .trim_start_matches(['+', '-'])
+                        .to_lowercase();
+                    let nonzero = literal
+                        .chars()
+                        .take_while(|c| *c != 'e')
+                        .any(|c| ('1'..='9')
+                            .contains(&c));
+                    if index == f::STRTOF {
+                        let narrowed = value as f32;
+                        if consumed > 0
+                            && !literal.starts_with(
+                                "inf")
+                            && (narrowed.is_infinite()
+                                || (narrowed == 0.0
+                                    && nonzero))
+                        {
+                            state.libsys.set_errno(
+                                core, ERANGE);
+                        }
+                        ret_f32(gate, narrowed);
+                    } else {
+                        if consumed > 0
+                            && !literal.starts_with(
+                                "inf")
+                            && (value.is_infinite()
+                                || (value == 0.0
+                                    && nonzero))
+                        {
+                            state.libsys.set_errno(
+                                core, ERANGE);
+                        }
+                        ret_f64(gate, value);
+                    }
+                }
+                f::STRTOFFLAGS => {
+                    const NAMES: &[(&str, u64)] = &[
+                        ("nodump", 0x0000_0001),
+                        ("uchg", 0x0000_0002),
+                        ("uappend", 0x0000_0004),
+                        ("uappnd", 0x0000_0004),
+                        ("opaque", 0x0000_0008),
+                        ("nounlink", 0x0000_0010),
+                        ("compressed", 0x0000_0020),
+                        ("tracked", 0x0000_0040),
+                        ("datavault", 0x0000_0080),
+                        ("hidden", 0x0000_8000),
+                        ("archived", 0x0001_0000),
+                        ("arch", 0x0001_0000),
+                        ("schg", 0x0002_0000),
+                        ("sappnd", 0x0004_0000),
+                        ("restricted", 0x0008_0000),
+                        ("sunlink", 0x0010_0000),
+                        ("snapshot", 0x0020_0000),
+                        ("firmlink", 0x0080_0000),
+                        ("dataless", 0x4000_0000),
+                    ];
+                    let start = if x[0] == 0 {
+                        0
+                    } else {
+                        core.read_u64(x[0])
+                            .unwrap_or(0)
+                    };
+                    if x[0] == 0 || x[1] == 0
+                        || x[2] == 0 || start == 0
+                    {
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                        return Ok(());
+                    }
+                    let text = read_cstr_bytes(
+                        core, start, 1 << 20);
+                    let (mut set, mut clr) =
+                        (0u64, 0u64);
+                    let mut bad: Option<usize> = None;
+                    let mut i = 0usize;
+                    while i < text.len() {
+                        while i < text.len()
+                            && matches!(text[i],
+                                b',' | b' ' | b'\t')
+                        {
+                            i += 1;
+                        }
+                        if i >= text.len() {
+                            break;
+                        }
+                        let tok_start = i;
+                        while i < text.len()
+                            && !matches!(text[i],
+                                b',' | b' ' | b'\t')
+                        {
+                            i += 1;
+                        }
+                        let tok = String::from_utf8_lossy(
+                            &text[tok_start..i])
+                            .to_lowercase();
+                        let lookup = |name: &str| {
+                            NAMES.iter()
+                                .find(|(n, _)| *n == name)
+                                .map(|(_, bit)| *bit)
+                        };
+                        if tok == "dump" {
+                            clr |= 0x0000_0001;
+                        } else if let Some(bit) =
+                            lookup(&tok)
+                        {
+                            set |= bit;
+                        } else if let Some(bit) = tok
+                            .strip_prefix("no")
+                            .and_then(lookup)
+                        {
+                            clr |= bit;
+                        } else {
+                            bad = Some(tok_start);
+                            break;
+                        }
+                    }
+                    core.write_u64(x[1], set);
+                    core.write_u64(x[2], clr);
+                    match bad {
+                        Some(at) => {
+                            core.write_u64(
+                                x[0],
+                                start + at as u64,
+                            );
+                            ret_i64(gate, -1);
+                        }
+                        None => {
+                            core.write_u64(
+                                x[0],
+                                start + text.len() as u64,
+                            );
+                            ret_i64(gate, 0);
+                        }
+                    }
+                }
+                _ => {
+                    // (dst, [dlen,] src, [len,]
+                    // flag, extra) per form.
+                    let (dst, dlen, src, raw, flag,
+                         extra) = match index {
+                        f::STRSNVISX => (
+                            x[0],
+                            Some(x[1] as usize),
+                            x[2],
+                            guest_bytes(
+                                core, x[2],
+                                x[3] as usize),
+                            x[4] as i32,
+                            x[5],
+                        ),
+                        f::STRSVIS => (
+                            x[0],
+                            None,
+                            x[1],
+                            read_cstr_bytes(
+                                core, x[1], 1 << 20),
+                            x[2] as i32,
+                            x[3],
+                        ),
+                        _ => (
+                            x[0],
+                            None,
+                            x[1],
+                            guest_bytes(
+                                core, x[1],
+                                x[2] as usize),
+                            x[3] as i32,
+                            x[4],
+                        ),
+                    };
+                    if src == 0 || dst == 0 {
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                        return Ok(());
+                    }
+                    let extra = if extra == 0 {
+                        Vec::new()
+                    } else {
+                        read_cstr_bytes(
+                            core, extra, 1 << 20)
+                    };
+                    let mut bytes: Vec<u8> =
+                        Vec::new();
+                    for (i, &c) in
+                        raw.iter().enumerate()
+                    {
+                        let nextc = raw
+                            .get(i + 1)
+                            .copied()
+                            .unwrap_or(0);
+                        if extra.contains(&c)
+                            && (0x20..=0x7e)
+                                .contains(&c)
+                        {
+                            bytes.push(b'\\');
+                            bytes.push(c);
+                        } else {
+                            bytes.extend(vis_encode(
+                                c,
+                                flag & !(4 | 8 | 16),
+                                nextc,
+                            ));
+                        }
+                    }
+                    match dlen {
+                        Some(dlen)
+                            if bytes.len() + 1
+                                > dlen =>
+                        {
+                            if dlen > 0 {
+                                put_bytes(
+                                    core, dst,
+                                    &bytes[..dlen - 1],
+                                );
+                                put_bytes(
+                                    core,
+                                    dst + (dlen - 1)
+                                        as u64,
+                                    &[0],
+                                );
+                            }
+                            fail(core, &mut state,
+                                 gate, ENOSPC);
+                        }
+                        _ => {
+                            put_bytes(
+                                core, dst, &bytes);
+                            put_bytes(
+                                core,
+                                dst + bytes.len()
+                                    as u64,
+                                &[0],
+                            );
+                            ret_i64(
+                                gate,
+                                bytes.len() as i64,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        f::STRUNVISX | f::STRVISX | f::SVIS
+        | f::SWAPCONTEXT | f::SWAPON
+        | f::SWPRINTF => {
+            // strunvisx(dst, src, flag) is
+            // strunvis with the style flag
+            // honored: VIS_HTTPSTYLE (128)
+            // decodes %xx, VIS_MIMESTYLE
+            // (256) decodes =XX and drops
+            // the =\n soft break, the
+            // NOESCAPE bit (0x800, as
+            // unvis takes it) keeps
+            // backslashes literal; other
+            // flags decode as strunvis. A
+            // bad escape or bad %xx/=XX is
+            // -1/EINVAL, NULL -1/EFAULT.
+            // strvisx(dst, src, len, flag)
+            // encodes exactly len bytes
+            // (embedded NULs included)
+            // through vis_encode_str.
+            // svis(dst, c, flag, nextc,
+            // extra) is vis with an
+            // extra-set, snvis unbounded:
+            // extra printable bytes are
+            // backslash-escaped, SP/TAB/NL
+            // range flags inert, returns
+            // dst+len, NULL dst is
+            // NULL/EFAULT.
+            // swapcontext(oucp, ucp): no
+            // context can be captured or
+            // resumed here, matching
+            // getcontext/setcontext: NULL
+            // or unmapped either side
+            // EFAULT, otherwise -1/ENOTSUP
+            // with both buffers untouched.
+            // swapon(name): the guest runs
+            // unprivileged and no swap is
+            // modelled, mirroring syscall
+            // 85: NULL EFAULT, otherwise
+            // -1/EPERM, nothing enabled.
+            // swprintf(wcs, n, format, ...)
+            // is fwprintf into wide
+            // storage: %s/%c take wide
+            // arguments, the return counts
+            // wide characters. Output
+            // that cannot fit n wide
+            // characters plus the NUL
+            // writes a truncated
+            // NUL-terminated prefix (when
+            // n > 0) and answers
+            // -1/EOVERFLOW; a NULL format
+            // or a NULL wcs with n > 0 is
+            // -1/EFAULT, an invalid wide
+            // format or %ls/%lc argument
+            // -1/EILSEQ with nothing
+            // written.
+            match index {
+                f::STRUNVISX => {
+                    let mut state = cell.borrow_mut();
+                    if x[0] == 0 || x[1] == 0 {
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                        return Ok(());
+                    }
+                    let raw = read_cstr_bytes(
+                        core, x[1], 1 << 20);
+                    let flag = x[2] as i32;
+                    let decoded: Result<Vec<u8>, ()> =
+                        if flag & 128 != 0 {
+                            let mut out = Vec::new();
+                            let mut i = 0usize;
+                            let mut bad = false;
+                            while i < raw.len() {
+                                if raw[i] == b'%' {
+                                    let hex = |b: u8| {
+                                        (b as char)
+                                            .to_digit(16)
+                                    };
+                                    match (
+                                        raw.get(i + 1)
+                                            .copied()
+                                            .and_then(hex),
+                                        raw.get(i + 2)
+                                            .copied()
+                                            .and_then(hex),
+                                    ) {
+                                        (Some(h),
+                                         Some(l)) => {
+                                            out.push(
+                                                (h * 16 + l)
+                                                    as u8);
+                                            i += 3;
+                                        }
+                                        _ => {
+                                            bad = true;
+                                            break;
+                                        }
+                                    }
+                                } else {
+                                    out.push(raw[i]);
+                                    i += 1;
+                                }
+                            }
+                            if bad { Err(()) }
+                            else { Ok(out) }
+                        } else if flag & 256 != 0 {
+                            let mut out = Vec::new();
+                            let mut i = 0usize;
+                            let mut bad = false;
+                            while i < raw.len() {
+                                if raw[i] == b'=' {
+                                    if raw.get(i + 1)
+                                        == Some(&b'\n')
+                                    {
+                                        i += 2;
+                                        continue;
+                                    }
+                                    if raw.get(i + 1)
+                                        == Some(&b'\r')
+                                        && raw.get(i + 2)
+                                            == Some(&b'\n')
+                                    {
+                                        i += 3;
+                                        continue;
+                                    }
+                                    let hex = |b: u8| {
+                                        (b as char)
+                                            .to_digit(16)
+                                    };
+                                    match (
+                                        raw.get(i + 1)
+                                            .copied()
+                                            .and_then(hex),
+                                        raw.get(i + 2)
+                                            .copied()
+                                            .and_then(hex),
+                                    ) {
+                                        (Some(h),
+                                         Some(l)) => {
+                                            out.push(
+                                                (h * 16 + l)
+                                                    as u8);
+                                            i += 3;
+                                        }
+                                        _ => {
+                                            bad = true;
+                                            break;
+                                        }
+                                    }
+                                } else {
+                                    out.push(raw[i]);
+                                    i += 1;
+                                }
+                            }
+                            if bad { Err(()) }
+                            else { Ok(out) }
+                        } else if flag & 0x800 != 0 {
+                            Ok(raw)
+                        } else {
+                            vis_decode(&raw)
+                        };
+                    match decoded {
+                        Err(()) => fail(
+                            core, &mut state, gate,
+                            EINVAL),
+                        Ok(bytes) => {
+                            put_bytes(
+                                core, x[0], &bytes);
+                            put_bytes(
+                                core,
+                                x[0] + bytes.len()
+                                    as u64,
+                                &[0],
+                            );
+                            ret_i64(
+                                gate,
+                                bytes.len() as i64,
+                            );
+                        }
+                    }
+                }
+                f::STRVISX => {
+                    let mut state = cell.borrow_mut();
+                    if x[0] == 0 || x[1] == 0 {
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                        return Ok(());
+                    }
+                    let raw = guest_bytes(
+                        core, x[1], x[2] as usize);
+                    let bytes = vis_encode_str(
+                        &raw, x[3] as i32);
+                    put_bytes(core, x[0], &bytes);
+                    put_bytes(
+                        core,
+                        x[0] + bytes.len() as u64,
+                        &[0],
+                    );
+                    ret_i64(gate, bytes.len() as i64);
+                }
+                f::SVIS => {
+                    let mut state = cell.borrow_mut();
+                    if x[0] == 0 {
+                        state.libsys.set_errno(
+                            core, EFAULT);
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                    let c = x[1] as u8;
+                    let extra = if x[4] == 0 {
+                        Vec::new()
+                    } else {
+                        read_cstr_bytes(
+                            core, x[4], 1 << 20)
+                    };
+                    let enc = if extra.contains(&c)
+                        && (0x20..=0x7e).contains(&c)
+                    {
+                        vec![b'\\', c]
+                    } else {
+                        vis_encode(
+                            c,
+                            (x[2] as i32)
+                                & !(4 | 8 | 16),
+                            x[3] as u8,
+                        )
+                    };
+                    put_bytes(core, x[0], &enc);
+                    put_bytes(
+                        core,
+                        x[0] + enc.len() as u64,
+                        &[0],
+                    );
+                    ret(gate, x[0] + enc.len() as u64);
+                }
+                f::SWAPCONTEXT => {
+                    let mut state = cell.borrow_mut();
+                    if x[0] == 0 || x[1] == 0
+                        || core.read_bytes(x[0], 8)
+                            .is_err()
+                        || core.read_bytes(x[1], 8)
+                            .is_err()
+                    {
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                    } else {
+                        fail(core, &mut state, gate,
+                             ENOTSUP);
+                    }
+                }
+                f::SWAPON => {
+                    let mut state = cell.borrow_mut();
+                    if x[0] == 0 {
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                    } else {
+                        fail(core, &mut state, gate,
+                             EPERM);
+                    }
+                }
+                _ => {
+                    // SWPRINTF
+                    let n = x[1] as usize;
+                    let format = if x[2] == 0
+                        || (x[0] == 0 && n > 0)
+                    {
+                        Err(EFAULT)
+                    } else {
+                        read_wide_cstr(core, x[2])
+                            .ok_or(EILSEQ)
+                    };
+                    let prepared = format
+                        .and_then(|fmt| {
+                            prepare_fwprintf(
+                                core, &fmt, gate.sp)
+                        });
+                    match prepared {
+                        Err(e) => {
+                            let mut state =
+                                cell.borrow_mut();
+                            fail(core, &mut state,
+                                 gate, e);
+                        }
+                        Ok(fmt) => {
+                            let text = format_c_str(
+                                core, &fmt, gate.sp);
+                            let chars: Vec<char> =
+                                text.chars().collect();
+                            if chars.len() + 1 > n {
+                                if n > 0 {
+                                    for (i, ch) in chars
+                                        [..n - 1]
+                                        .iter()
+                                        .enumerate()
+                                    {
+                                        put_bytes(
+                                            core,
+                                            x[0] + i as u64
+                                                * 4,
+                                            &(*ch as u32)
+                                                .to_le_bytes(),
+                                        );
+                                    }
+                                    put_bytes(
+                                        core,
+                                        x[0] + (n - 1)
+                                            as u64 * 4,
+                                        &0u32
+                                            .to_le_bytes(),
+                                    );
+                                }
+                                let mut state =
+                                    cell.borrow_mut();
+                                fail(core, &mut state,
+                                     gate, EOVERFLOW);
+                            } else {
+                                for (i, ch) in chars
+                                    .iter().enumerate()
+                                {
+                                    put_bytes(
+                                        core,
+                                        x[0] + i as u64
+                                            * 4,
+                                        &(*ch as u32)
+                                            .to_le_bytes(),
+                                    );
+                                }
+                                put_bytes(
+                                    core,
+                                    x[0] + chars.len()
+                                        as u64 * 4,
+                                    &0u32.to_le_bytes(),
+                                );
+                                ret_i64(
+                                    gate,
+                                    chars.len() as i64,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        f::SWSCANF | f::SWTCH | f::SWTCH_PRI
+        | f::SXPRINTF | f::SXPRINTF_EXEC
+        | f::SYNC_VOLUME_NP => {
+            // swscanf(wcs, format, ...) is
+            // sscanf over wide input with a
+            // wide format: %s/%c store
+            // wchar_t units, other
+            // conversions as sscanf. A
+            // NULL input or format is
+            // -1/EFAULT, an invalid wide
+            // string either side
+            // -1/EILSEQ.
+            // swtch() and swtch_pri(pri)
+            // yield the processor (the
+            // Mach traps sched_yield rides
+            // on, pri depressing the
+            // caller): one guest thread
+            // runs here, so no other
+            // thread can take the
+            // processor and both answer
+            // FALSE (0), pri ignored.
+            // sxprintf(str, size, domain,
+            // loc, format, ...) is
+            // snprintf with extensible
+            // conversions, dxprintf's
+            // string form: a NULL domain
+            // runs the standard
+            // conversions, a non-NULL one
+            // fails -1/ENOTSUP rather than
+            // dropping its registered
+            // conversions, loc must be
+            // NULL, LC_GLOBAL_LOCALE, or a
+            // C locale else -1/EINVAL, a
+            // NULL/unmapped format or a
+            // NULL str with size > 0 is
+            // -1/EFAULT; the return is the
+            // would-be length.
+            // sxprintf_exec(str, size,
+            // comp, ...) executes a
+            // printf_comp_t; no
+            // new_printf_comp is wired, so
+            // every comp fails -1/EINVAL
+            // with nothing written.
+            // sync_volume_np(path, flags)
+            // syncs the filesystem holding
+            // path: the guest has one
+            // sandbox volume, so every
+            // open guest file is
+            // sync_all'd (synchronous, so
+            // SYNC_VOLUME_FULLSYNC 1 and
+            // SYNC_VOLUME_WAIT 2 are both
+            // honored; other flag bits
+            // are EINVAL). It returns 0
+            // or the error code itself: a
+            // NULL/unreadable path
+            // EFAULT, a missing one the
+            // resolver's errno.
+            match index {
+                f::SWSCANF => {
+                    if x[0] == 0 || x[1] == 0 {
+                        let mut state =
+                            cell.borrow_mut();
+                        fail(core, &mut state,
+                             gate, EFAULT);
+                        return Ok(());
+                    }
+                    match (
+                        read_wide_cstr(core, x[0]),
+                        read_wide_cstr(core, x[1]),
+                    ) {
+                        (Some(input),
+                         Some(format)) => {
+                            let mut va = VaCursor {
+                                addr: gate.sp,
+                                index: 0,
+                            };
+                            let (assigned, _) =
+                                sscanf_into(
+                                    core, &input,
+                                    &format, &mut va,
+                                    true);
+                            ret_i64(gate, assigned);
+                        }
+                        _ => {
+                            let mut state =
+                                cell.borrow_mut();
+                            fail(core, &mut state,
+                                 gate, EILSEQ);
+                        }
+                    }
+                }
+                f::SWTCH | f::SWTCH_PRI => {
+                    ret(gate, 0);
+                }
+                f::SXPRINTF => {
+                    let mut state =
+                        cell.borrow_mut();
+                    if x[2] != 0 {
+                        fail(core, &mut state,
+                             gate, ENOTSUP);
+                    } else if x[3] != 0
+                        && x[3] != u64::MAX
+                        && guest_bytes(core, x[3], 8)
+                            != b"ioslocC\0"
+                    {
+                        fail(core, &mut state,
+                             gate, EINVAL);
+                    } else if x[4] == 0
+                        || core.read_bytes(x[4], 1)
+                            .is_err()
+                        || (x[0] == 0 && x[1] > 0)
+                    {
+                        fail(core, &mut state,
+                             gate, EFAULT);
+                    } else {
+                        drop(state);
+                        let text = format_c(
+                            core, x[4], gate.sp);
+                        write_cstr(
+                            core, x[0], &text,
+                            x[1] as usize);
+                        ret_i64(
+                            gate,
+                            text.len() as i64);
+                    }
+                }
+                f::SXPRINTF_EXEC => {
+                    let mut state =
+                        cell.borrow_mut();
+                    fail(core, &mut state, gate,
+                         EINVAL);
+                }
+                _ => {
+                    // SYNC_VOLUME_NP
+                    let mut state =
+                        cell.borrow_mut();
+                    let result: Result<(), i32> =
+                        if x[0] == 0 {
+                            Err(EFAULT)
+                        } else if x[1] & !3 != 0 {
+                            Err(EINVAL)
+                        } else {
+                            match core.read_cstr(x[0])
+                            {
+                                Err(_) => Err(EFAULT),
+                                Ok(path) => state
+                                    .libsys
+                                    .resolve_path_checked(
+                                        &path, true)
+                                    .and_then(|(host, _)|
+                                        std::fs::metadata(
+                                            &host)
+                                            .map(|_| ())
+                                            .map_err(|e|
+                                                errno_of(&e))),
+                            }
+                        };
+                    let result = result.and_then(
+                        |()| {
+                            for fd in state
+                                .libsys.fds.values()
+                            {
+                                if let Fd::File(file)
+                                    = fd
+                                {
+                                    file.sync_all()
+                                        .map_err(|e| {
+                                            errno_of(&e)
+                                        })?;
+                                }
+                            }
+                            Ok(())
+                        });
+                    match result {
+                        Ok(()) => ret(gate, 0),
+                        Err(e) => {
+                            state.libsys
+                                .set_errno(core, e);
+                            ret_i64(gate, e as i64);
+                        }
+                    }
+                }
+            }
+        }
+        f::SYSCALL | f::SYSCTLNAMETOMIB | f::T_CP
+        | f::TANHL | f::TANL
+        | f::TASK_CREATE_IDENTITY_TOKEN => {
+            // syscall(number, ...) is the
+            // indirect BSD/Mach trap entry:
+            // the number names the same
+            // XNU table the svc route uses
+            // (positive BSD, negative Mach
+            // trap), the variadic arguments
+            // ride the stack on arm64
+            // Darwin, and the named call
+            // runs through its libSystem
+            // handler, so its result and
+            // errno are the real ones. An
+            // unknown number, or a named
+            // call with no handler, is
+            // -1/ENOSYS, never a guess.
+            // sysctlnametomib(name, mibp,
+            // sizep) resolves the static
+            // MIB names sysctlbyname
+            // serves (kern.ostype and
+            // friends, hw.*): *sizep is
+            // the mib capacity in and the
+            // entry count out, a short
+            // buffer is -1/ENOMEM with
+            // the needed count stored, an
+            // unknown or dynamic-OID name
+            // -1/ENOENT, a NULL or
+            // unreadable pointer -1/EFAULT.
+            // t_cp is the termcap cursor
+            // char* data global: the slot
+            // starts NULL, guest stores
+            // persist, and calling the
+            // index answers the stored
+            // value; no tgetent is wired
+            // to move it. tanhl/tanl are
+            // the long-double forms;
+            // arm64 Darwin long double is
+            // double. task_create_
+            // identity_token(task, &token)
+            // allocates a fresh port name
+            // identifying the task (no
+            // task rights ride it) and
+            // stores it: a NULL or
+            // unmapped out is
+            // KERN_INVALID_ARGUMENT (4), a
+            // task that is not the guest
+            // task itself KERN_INVALID_
+            // TASK (16), the out word
+            // untouched on every error.
+            match index {
+                f::SYSCALL => {
+                    let number = x[0] as u32 as i32;
+                    let name = if number >= 0 {
+                        darwin_kernel::syscalls::syscall_name(
+                            number as u32)
+                    } else {
+                        darwin_kernel::syscalls::mach_trap_name(
+                            number)
+                    };
+                    let symbol = name.map(|name| match name {
+                        "thread_self" =>
+                            "_mach_thread_self".to_string(),
+                        "task_self" =>
+                            "_mach_task_self".to_string(),
+                        "host_self" =>
+                            "_mach_host_self".to_string(),
+                        other => format!("_{other}"),
+                    });
+                    let target = symbol.as_deref()
+                        .and_then(libsys_fn_for_symbol)
+                        .filter(|&i| i != f::SYSCALL);
+                    match target {
+                        Some(target) => {
+                            let mut args = [0u64; 9];
+                            for (i, arg) in
+                                args.iter_mut().take(6).enumerate()
+                            {
+                                *arg = core.read_u64(
+                                    gate.sp + i as u64 * 8)
+                                    .unwrap_or(0);
+                            }
+                            if name == Some("mach_port_insert_right")
+                            {
+                                if args[1] != args[2] {
+                                    ret(gate, 4);
+                                    return Ok(());
+                                }
+                                args[2] = args[3];
+                                args[3] = 0;
+                            }
+                            cell.borrow_mut().libsys
+                                .clear_errno(core);
+                            let mut sub = DirectGate {
+                                kind: objc_runtime::direct::kind::C_FN,
+                                index: target as u64,
+                                x: args, _pad: 0, v: [0; 8],
+                                sp: 0, lr: gate.lr,
+                            };
+                            match call_libsys_fn(
+                                cell, core, target, &mut sub)
+                            {
+                                Ok(()) => ret(gate, sub.x[0]),
+                                Err(_) => {
+                                    let mut state =
+                                        cell.borrow_mut();
+                                    fail(core, &mut state,
+                                         gate, ENOSYS);
+                                }
+                            }
+                        }
+                        None => {
+                            let mut state = cell.borrow_mut();
+                            fail(core, &mut state, gate, ENOSYS);
+                        }
+                    }
+                }
+                f::SYSCTLNAMETOMIB => {
+                    let mut state = cell.borrow_mut();
+                    let mib: Option<[i32; 2]> = if x[0] == 0
+                        || x[1] == 0 || x[2] == 0
+                    {
+                        None
+                    } else {
+                        match core.read_cstr(x[0]) {
+                            Err(_) => None,
+                            Ok(name) => match name.as_str() {
+                                "kern.ostype" => Some([1, 1]),
+                                "kern.osrelease" => Some([1, 2]),
+                                "kern.hostname" => Some([1, 10]),
+                                "hw.machine" => Some([6, 1]),
+                                "hw.model" => Some([6, 2]),
+                                "hw.ncpu" => Some([6, 3]),
+                                "hw.byteorder" => Some([6, 4]),
+                                "hw.pagesize" => Some([6, 7]),
+                                "hw.memsize" => Some([6, 24]),
+                                _ => Some([0, 0]),
+                            },
+                        }
+                    };
+                    match mib {
+                        None => {
+                            fail(core, &mut state, gate, EFAULT);
+                        }
+                        Some([0, 0]) => {
+                            fail(core, &mut state, gate, ENOENT);
+                        }
+                        Some(mib) => {
+                            match core.read_u64(x[2]) {
+                                Err(_) => {
+                                    fail(core, &mut state,
+                                         gate, EFAULT);
+                                }
+                                Ok(cap) if cap < 2 => {
+                                    core.write_u64(x[2], 2);
+                                    fail(core, &mut state,
+                                         gate, ENOMEM);
+                                }
+                                Ok(_) => {
+                                    put_bytes(core, x[1],
+                                        &mib[0].to_le_bytes());
+                                    put_bytes(core, x[1] + 4,
+                                        &mib[1].to_le_bytes());
+                                    core.write_u64(x[2], 2);
+                                    ret(gate, 0);
+                                }
+                            }
+                        }
+                    }
+                }
+                f::T_CP => {
+                    let slot = cell.borrow_mut().libsys
+                        .ensure_t_cp_slot(core);
+                    ret(gate, core.read_u64(slot).unwrap_or(0));
+                }
+                f::TANHL => {
+                    ret_f64(gate, arg_f64(gate, 0).tanh());
+                }
+                f::TANL => {
+                    ret_f64(gate, arg_f64(gate, 0).tan());
+                }
+                _ => {
+                    // TASK_CREATE_IDENTITY_TOKEN
+                    let kr: u32 = if x[1] == 0
+                        || core.read_bytes(x[1], 4).is_err()
+                    {
+                        4 // KERN_INVALID_ARGUMENT
+                    } else if x[0] as u32
+                        != darwin_kernel::mach_ipc::TASK_SELF_PORT
+                    {
+                        16 // KERN_INVALID_TASK
+                    } else {
+                        let mut state = cell.borrow_mut();
+                        match state.libsys.mach_ipc.allocate(1) {
+                            Ok(name) => {
+                                put_bytes(core, x[1],
+                                          &name.to_le_bytes());
+                                0
+                            }
+                            Err(e) => e,
+                        }
+                    };
+                    ret(gate, u64::from(kr));
+                }
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -79793,7 +80959,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -80044,7 +81210,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -80253,7 +81419,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -80421,7 +81587,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -80546,7 +81712,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -80691,7 +81857,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -80775,7 +81941,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -81460,7 +82626,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -81575,7 +82741,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::SEMAPHORE_TIMEDWAIT_SIGNAL));
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -81661,7 +82827,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -81738,7 +82904,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::CLOCK_GETTIME_NSEC_NP));
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -81797,7 +82963,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -82079,7 +83245,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -82129,7 +83295,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -82205,7 +83371,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -82293,7 +83459,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -82378,7 +83544,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -82435,7 +83601,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -82479,7 +83645,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -82519,7 +83685,7 @@ mod tests {
                    Some(libsys_fn::MINHERIT));
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::MINHERIT));
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -82580,7 +83746,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -82644,7 +83810,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -82729,7 +83895,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -82792,7 +83958,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -82915,7 +84081,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -83052,7 +84218,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -83196,7 +84362,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -83330,7 +84496,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -83871,7 +85037,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -84059,7 +85225,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -84163,7 +85329,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -84352,7 +85518,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -84491,7 +85657,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -84797,7 +85963,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -85009,7 +86175,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -85124,7 +86290,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::GETHOSTUUID));
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -85233,7 +86399,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let root = std::env::temp_dir().join(format!(
             "ios-runtime-mkfifo-test-{}",
             std::process::id()
@@ -85390,7 +86556,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -85477,7 +86643,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -85590,7 +86756,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -85753,7 +86919,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -85877,7 +87043,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -85990,7 +87156,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -86193,7 +87359,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -86471,7 +87637,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -86688,7 +87854,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -86989,7 +88155,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -87315,7 +88481,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -87814,7 +88980,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -88188,7 +89354,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -88358,7 +89524,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -88584,7 +89750,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -89279,7 +90445,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -89467,7 +90633,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -89767,7 +90933,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -91784,7 +92950,7 @@ mod tests {
             libsys_fn_for_symbol("_mach_msg_destroy"),
             Some(libsys_fn::MACH_MSG_DESTROY)
         );
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -91866,7 +93032,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -91933,7 +93099,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -92014,7 +93180,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -92162,7 +93328,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -92268,7 +93434,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, c: i64| -> i64 {
@@ -92351,7 +93517,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -92481,7 +93647,7 @@ mod tests {
             assert!((libsys_fn::FIRST..=libsys_fn::LAST)
                 .contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -92594,7 +93760,7 @@ mod tests {
             assert!((libsys_fn::FIRST..=libsys_fn::LAST)
                 .contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -92725,7 +93891,7 @@ mod tests {
             assert!((libsys_fn::FIRST..=libsys_fn::LAST)
                 .contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -92843,7 +94009,7 @@ mod tests {
             assert!((libsys_fn::FIRST..=libsys_fn::LAST)
                 .contains(&index));
         }
-        assert!(libsys_fn::LAST >= libsys_fn::ASL_FREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -100075,7 +101241,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -100437,7 +101603,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -100824,7 +101990,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -101181,7 +102347,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -101328,7 +102494,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101535,8 +102701,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -101833,8 +102998,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102245,8 +103409,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102539,7 +103702,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -102782,8 +103945,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -102932,7 +104094,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103152,8 +104314,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103423,7 +104584,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103696,7 +104857,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103973,7 +105134,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104261,7 +105422,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104612,7 +105773,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -105050,7 +106211,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -105368,7 +106529,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -105642,7 +106803,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -105944,7 +107105,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -106308,7 +107469,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -106600,7 +107761,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -106880,7 +108041,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -107120,7 +108281,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -107402,7 +108563,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -107623,8 +108784,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -107853,7 +109013,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -108063,7 +109223,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -108296,7 +109456,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -108495,7 +109655,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -108601,7 +109761,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -108681,7 +109841,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -108779,7 +109939,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -108921,7 +110081,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -109100,7 +110260,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -109205,7 +110365,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -109308,7 +110468,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -109466,8 +110626,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -109667,7 +110826,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -109826,8 +110985,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -109943,7 +111101,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -110071,7 +111229,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -110159,7 +111317,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -110241,8 +111399,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -110362,8 +111519,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-            f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -110460,8 +111616,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -110551,7 +111706,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -110645,8 +111800,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -110769,8 +111923,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -110891,8 +112044,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -111024,8 +112176,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -111127,7 +112278,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -111233,7 +112384,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -111325,7 +112476,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -111448,7 +112599,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -111553,7 +112704,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -111686,8 +112837,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-            f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -111880,7 +113030,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -112088,7 +113238,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -112244,8 +113394,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-            f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -112352,8 +113501,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-            f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -112448,8 +113596,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-            f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -112612,8 +113759,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-            f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -112921,8 +114067,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-            f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -113100,8 +114245,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-            f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -113260,8 +114404,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-            f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -113388,8 +114531,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-            f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -113499,8 +114641,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-            f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -113656,8 +114797,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST,
-            f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -113807,7 +114947,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // Already wired between them,
         // skipped here.
         for symbol in ["_open", "_open_dprotected_np",
@@ -114015,7 +115155,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -114131,7 +115271,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -114282,8 +115422,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -114392,7 +115531,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -114529,7 +115668,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -114621,8 +115760,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -114742,7 +115880,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -114878,7 +116016,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -115011,8 +116149,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -115150,7 +116287,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // property_* were not already wired in
         // objc-runtime either.
         for symbol in ["_property_copyAttributeList",
@@ -115330,8 +116467,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // Skipped between them: already wired in
         // objc-runtime.
         for symbol in [
@@ -115600,7 +116736,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // Skipped between them: already wired.
         assert!(objc_runtime::direct::stub_for_symbol(
             "_protocol_getName").is_some());
@@ -115829,8 +116965,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // Skipped before them: already wired.
         assert_eq!(
             libsys_fn_for_symbol("_pthread_attr_destroy"),
@@ -115961,8 +117096,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // Skipped between them: already wired.
         for symbol in ["_pthread_attr_init",
                        "_pthread_attr_setdetachstate",
@@ -116163,8 +117297,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_attr_setstacksize"),
@@ -116397,8 +117530,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_create", f::PTHREAD_CREATE),
@@ -116560,8 +117692,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_join", f::PTHREAD_JOIN),
@@ -116776,8 +117907,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_mutexattr_init"),
@@ -116930,8 +118060,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST,
-                   f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_mutexattr_settype", f::PTHREAD_ATTR),
@@ -117142,7 +118271,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // Skipped between them: already wired.
         for symbol in ["_pthread_setconcurrency",
                        "_pthread_setname_np",
@@ -117305,7 +118434,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // Skipped between them: already wired.
         for symbol in ["_qsort", "_qsort_b", "_qsort_r",
                        "_querylocale", "_quotactl",
@@ -117526,7 +118655,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         for symbol in ["_read", "_readdir", "_readlink",
                        "_readlinkat", "_readv", "_realloc",
                        "_reallocf", "_realpath"] {
@@ -117738,7 +118867,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         for symbol in ["_recv", "_recvfrom", "_recvmsg",
                        "_regerror", "_regexec", "_regfree"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -117875,7 +119004,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         for symbol in ["_remainder", "_remove",
                        "_removexattr", "_remque",
                        "_remquo", "_rename", "_rewind",
@@ -118041,7 +119170,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         for symbol in ["_rmdir", "_round", "_roundf",
                        "_rpmatch", "_sbrk"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -118145,7 +119274,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // Skipped between them: already wired.
         assert!(libsys_fn_for_symbol("_sbrk").is_some());
         let mut core = BridgeCore::new().unwrap();
@@ -118288,7 +119417,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // Skipped between them: already wired
         // in the bridge or objc-runtime.
         for symbol in ["_scalbn", "_scalbnf", "_scandir",
@@ -118461,7 +119590,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // Skipped between them: already wired.
         for symbol in ["_sem_open", "_sem_post",
                        "_sem_trywait", "_sem_unlink",
@@ -118624,7 +119753,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         // Skipped between them: already wired.
         for symbol in ["_send", "_sendmsg", "_sendto",
                        "_setattrlist", "_setdomainname",
@@ -118781,7 +119910,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         for symbol in ["_setgroups", "_sethostent",
                        "_sethostid", "_sethostname",
                        "_setitimer"] {
@@ -118900,7 +120029,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         for symbol in ["_setlocale", "_setlogin",
                        "_setnetent", "_setpgid",
                        "_setpriority", "_setprotoent",
@@ -119026,7 +120155,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         for symbol in ["_setxattr", "_shm_open",
                        "_shm_unlink"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -119144,7 +120273,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         for symbol in ["_shutdown", "_sigaction",
                        "_sigaddset", "_sigblock",
                        "_sigemptyset", "_sighold",
@@ -119276,7 +120405,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         for symbol in ["_sigsetmask", "_sin", "_sinf",
                        "_sinh", "_sinhf"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -119417,7 +120546,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         for symbol in ["_sleep", "_snprintf", "_socket"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
                     "{symbol}");
@@ -119546,7 +120675,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         for symbol in ["_socketpair", "_sqrt", "_sqrtf",
                        "_srand", "_srandomdev", "_stat",
                        "_statfs"] {
@@ -119671,7 +120800,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::STRSNVIS);
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
         for symbol in ["_strcasecmp", "_strdup",
                        "_strerror", "_strftime",
                        "_strlen", "_strnunvis",
@@ -119774,5 +120903,722 @@ mod tests {
         assert_eq!(strfmon(&mut core, "%q", 1.0, 128),
                    -1);
         assert_eq!(errno(&mut core), EINVAL);
+    }
+
+    #[test]
+    fn strsnvisx_strsvis_strsvisx_strtof_strtofflags_strtold_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_strsnvisx", f::STRSNVISX),
+            ("_strsvis", f::STRSVIS),
+            ("_strsvisx", f::STRSVISX),
+            ("_strtof", f::STRTOF),
+            ("_strtofflags", f::STRTOFFLAGS),
+            ("_strtold", f::STRTOLD),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
+        for symbol in ["_strspn", "_strstr",
+                       "_strtod", "_strtoimax",
+                       "_strtok", "_strtok_r",
+                       "_strtol"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let callv = |core: &mut BridgeCore,
+                     index: u32,
+                     x: [u64; 9]| -> u128 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.v[0]
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let dst = core.data_alloc(128, 8);
+        let read = |core: &BridgeCore, n: i64| -> Vec<u8> {
+            core.read_bytes(dst, n as usize).unwrap()
+        };
+        // s vis forms escape the extra set;
+        // x forms encode exactly len bytes.
+        let extra = write_cstr(&mut core, "*");
+        let star = write_cstr(&mut core, "a*b");
+        let n = call(&mut core, f::STRSNVISX,
+            [dst, 128, star, 3, 0, extra, 0, 0, 0]);
+        assert_eq!(read(&core, n), b"a\\*b".to_vec());
+        assert_eq!(call(&mut core, f::STRSNVISX,
+            [dst, 3, star, 3, 0, extra, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOSPC);
+        let n = call(&mut core, f::STRSVIS,
+            [dst, star, 0, extra, 0, 0, 0, 0, 0]);
+        assert_eq!(read(&core, n), b"a\\*b".to_vec());
+        let raw = core.data_alloc(8, 8);
+        put_bytes(&mut core, raw, &[b'a', 0, b'*']);
+        let n = call(&mut core, f::STRSVISX,
+            [dst, raw, 3, 2, extra, 0, 0, 0, 0]);
+        assert_eq!(read(&core, n), b"a\\0\\*".to_vec());
+        assert_eq!(call(&mut core, f::STRSVIS,
+            [dst, 0, 0, extra, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // strtof narrows, strtold is double;
+        // endptr and ERANGE semantics.
+        let endp = core.data_alloc(8, 8);
+        let num = write_cstr(&mut core, "  -2.5e2xy");
+        let v = callv(&mut core, f::STRTOF,
+            [num, endp, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(f32::from_bits(v as u32), -250.0f32);
+        assert_eq!(core.read_u64(endp).unwrap(), num + 8);
+        let v = callv(&mut core, f::STRTOLD,
+            [num, endp, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(f64::from_bits(v as u64), -250.0f64);
+        let junk = write_cstr(&mut core, "abc");
+        let v = callv(&mut core, f::STRTOF,
+            [junk, endp, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(f32::from_bits(v as u32), 0.0f32);
+        assert_eq!(core.read_u64(endp).unwrap(), junk);
+        let big = write_cstr(&mut core, "1e40");
+        let v = callv(&mut core, f::STRTOF,
+            [big, endp, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(f32::from_bits(v as u32).is_infinite());
+        assert_eq!(errno(&mut core), ERANGE);
+        let v = callv(&mut core, f::STRTOLD,
+            [big, endp, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(f64::from_bits(v as u64), 1e40f64);
+        let huge = write_cstr(&mut core, "1e999");
+        let v = callv(&mut core, f::STRTOLD,
+            [huge, endp, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(f64::from_bits(v as u64).is_infinite());
+        assert_eq!(errno(&mut core), ERANGE);
+        let tiny = write_cstr(&mut core, "1e-999");
+        let v = callv(&mut core, f::STRTOLD,
+            [tiny, endp, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(f64::from_bits(v as u64), 0.0f64);
+        assert_eq!(errno(&mut core), ERANGE);
+        // strtofflags set/clear masks.
+        let strp = core.data_alloc(8, 8);
+        let setp = core.data_alloc(8, 8);
+        let clrp = core.data_alloc(8, 8);
+        let flags =
+            write_cstr(&mut core, "nodump,uchg,nohidden");
+        core.write_u64(strp, flags);
+        assert_eq!(call(&mut core, f::STRTOFFLAGS,
+            [strp, setp, clrp, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(setp).unwrap(), 0x3);
+        assert_eq!(core.read_u64(clrp).unwrap(), 0x8000);
+        let flags2 =
+            write_cstr(&mut core, "dump uappend archived");
+        core.write_u64(strp, flags2);
+        assert_eq!(call(&mut core, f::STRTOFFLAGS,
+            [strp, setp, clrp, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(setp).unwrap(),
+                   0x4 | 0x1_0000);
+        assert_eq!(core.read_u64(clrp).unwrap(), 0x1);
+        let bad = write_cstr(&mut core, "uchg,bogus");
+        core.write_u64(strp, bad);
+        assert_eq!(call(&mut core, f::STRTOFFLAGS,
+            [strp, setp, clrp, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(core.read_u64(strp).unwrap(), bad + 5);
+        assert_eq!(core.read_u64(setp).unwrap(), 0x2);
+        assert_eq!(call(&mut core, f::STRTOFFLAGS,
+            [0, setp, clrp, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+    }
+
+    #[test]
+    fn strunvisx_strvisx_svis_swapcontext_swapon_swprintf_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_strunvisx", f::STRUNVISX),
+            ("_strvisx", f::STRVISX),
+            ("_svis", f::SVIS),
+            ("_swapcontext", f::SWAPCONTEXT),
+            ("_swapon", f::SWAPON),
+            ("_swprintf", f::SWPRINTF),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
+        for symbol in ["_strtoll", "_strtonum",
+                       "_strtoq", "_strtoul",
+                       "_strtoull", "_strtoumax",
+                       "_strtouq", "_strunvis",
+                       "_strvis", "_strxfrm",
+                       "_swab"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call_sp = |core: &mut BridgeCore,
+                       index: u32, x: [u64; 9],
+                       sp: u64| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let dst = core.data_alloc(128, 8);
+        let read = |core: &BridgeCore, n: i64| -> Vec<u8> {
+            core.read_bytes(dst, n as usize).unwrap()
+        };
+        // strvisx encodes exactly len bytes,
+        // embedded NUL included.
+        let raw = core.data_alloc(8, 8);
+        put_bytes(&mut core, raw, &[b'a', 0, b'*']);
+        let n = call(&mut core, f::STRVISX,
+            [dst, raw, 3, 2, 0, 0, 0, 0, 0]);
+        assert_eq!(read(&core, n), b"a\\0*".to_vec());
+        assert_eq!(call(&mut core, f::STRVISX,
+            [dst, 0, 3, 2, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // strunvisx: default, HTTP, MIME,
+        // NOESCAPE, and bad escapes.
+        let esc = write_cstr(&mut core, "a\\nb");
+        let n = call(&mut core, f::STRUNVISX,
+            [dst, esc, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(read(&core, n), b"a\nb".to_vec());
+        let n = call(&mut core, f::STRUNVISX,
+            [dst, esc, 0x800, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(read(&core, n), b"a\\nb".to_vec());
+        let http = write_cstr(&mut core, "a%20b%41");
+        let n = call(&mut core, f::STRUNVISX,
+            [dst, http, 128, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(read(&core, n), b"a bA".to_vec());
+        let bad = write_cstr(&mut core, "a%zz");
+        assert_eq!(call(&mut core, f::STRUNVISX,
+            [dst, bad, 128, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        let mime = write_cstr(&mut core, "a=20b=\nc");
+        let n = call(&mut core, f::STRUNVISX,
+            [dst, mime, 256, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(read(&core, n), b"a bc".to_vec());
+        assert_eq!(call(&mut core, f::STRUNVISX,
+            [dst, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // svis escapes the extra set and
+        // encodes controls like vis.
+        let extra = write_cstr(&mut core, "*");
+        assert_eq!(call(&mut core, f::SVIS,
+            [dst, b'*' as u64, 0, 0, extra,
+             0, 0, 0, 0]), dst as i64 + 2);
+        assert_eq!(read(&core, 2), b"\\*".to_vec());
+        assert_eq!(call(&mut core, f::SVIS,
+            [dst, 1, 0, 0, extra, 0, 0, 0, 0]),
+            dst as i64 + 3);
+        assert_eq!(read(&core, 3), b"\\^A".to_vec());
+        assert_eq!(call(&mut core, f::SVIS,
+            [0, b'a' as u64, 0, 0, extra,
+             0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EFAULT);
+        // swapcontext honestly refuses,
+        // buffers untouched; swapon is
+        // EPERM unprivileged.
+        let oucp = core.data_alloc(64, 8);
+        let ucp = core.data_alloc(64, 8);
+        core.write_u64(oucp, 0x1122_3344);
+        core.write_u64(ucp, 0x5566_7788);
+        assert_eq!(call(&mut core, f::SWAPCONTEXT,
+            [oucp, ucp, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        assert_eq!(core.read_u64(oucp).unwrap(),
+                   0x1122_3344);
+        assert_eq!(core.read_u64(ucp).unwrap(),
+                   0x5566_7788);
+        assert_eq!(call(&mut core, f::SWAPCONTEXT,
+            [0, ucp, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        let swap = write_cstr(&mut core, "/var/vm/swapfile");
+        assert_eq!(call(&mut core, f::SWAPON,
+            [swap, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EPERM);
+        assert_eq!(call(&mut core, f::SWAPON,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // swprintf writes wide characters,
+        // counts them, truncates with
+        // EOVERFLOW when n cannot hold
+        // the output plus NUL.
+        let wide = |core: &mut BridgeCore,
+                    text: &str| -> u64 {
+            let addr = core.data_alloc(
+                (text.chars().count() + 1) * 4, 8);
+            for (i, ch) in text.chars().enumerate() {
+                put_bytes(core, addr + i as u64 * 4,
+                          &(ch as u32).to_le_bytes());
+            }
+            put_bytes(core,
+                      addr + text.chars().count() as u64 * 4,
+                      &0u32.to_le_bytes());
+            addr
+        };
+        let wfmt = wide(&mut core, "hi %s %d");
+        let wstr = wide(&mut core, "wide");
+        let va = core.data_alloc(16, 8);
+        core.write_u64(va, wstr);
+        core.write_u64(va + 8, 42);
+        let wdst = core.data_alloc(256, 8);
+        assert_eq!(call_sp(&mut core, f::SWPRINTF,
+            [wdst, 64, wfmt, 0, 0, 0, 0, 0, 0],
+            va), 10);
+        assert_eq!(read_wide_cstr(&core, wdst).as_deref(),
+                   Some("hi wide 42"));
+        assert_eq!(call_sp(&mut core, f::SWPRINTF,
+            [wdst, 5, wfmt, 0, 0, 0, 0, 0, 0],
+            va), -1);
+        assert_eq!(errno(&mut core), EOVERFLOW);
+        assert_eq!(read_wide_cstr(&core, wdst).as_deref(),
+                   Some("hi w"));
+        assert_eq!(call_sp(&mut core, f::SWPRINTF,
+            [wdst, 64, 0, 0, 0, 0, 0, 0, 0],
+            va), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        let cfmt = wide(&mut core, "%c");
+        core.write_u64(va, 0xd800);
+        assert_eq!(call_sp(&mut core, f::SWPRINTF,
+            [wdst, 64, cfmt, 0, 0, 0, 0, 0, 0],
+            va), -1);
+        assert_eq!(errno(&mut core), EILSEQ);
+    }
+
+    #[test]
+    fn swscanf_swtch_swtch_pri_sxprintf_sxprintf_exec_sync_volume_np_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_swscanf", f::SWSCANF),
+            ("_swtch", f::SWTCH),
+            ("_swtch_pri", f::SWTCH_PRI),
+            ("_sxprintf", f::SXPRINTF),
+            ("_sxprintf_exec", f::SXPRINTF_EXEC),
+            ("_sync_volume_np", f::SYNC_VOLUME_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
+        for symbol in ["_symlink", "_symlinkat",
+                       "_sync"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call_sp = |core: &mut BridgeCore,
+                       index: u32, x: [u64; 9],
+                       sp: u64| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let wide = |core: &mut BridgeCore,
+                    text: &str| -> u64 {
+            let addr = core.data_alloc(
+                (text.chars().count() + 1) * 4, 8);
+            for (i, ch) in text.chars().enumerate() {
+                put_bytes(core, addr + i as u64 * 4,
+                          &(ch as u32).to_le_bytes());
+            }
+            put_bytes(core,
+                      addr + text.chars().count() as u64 * 4,
+                      &0u32.to_le_bytes());
+            addr
+        };
+        // swscanf parses wide input, %s/%c
+        // store wchar_t units.
+        let input = wide(&mut core, "42 wide x");
+        let wfmt = wide(&mut core, "%d %s %c");
+        let intbuf = core.data_alloc(8, 8);
+        let wstrbuf = core.data_alloc(64, 8);
+        let wcharbuf = core.data_alloc(8, 8);
+        let va = core.data_alloc(24, 8);
+        core.write_u64(va, intbuf);
+        core.write_u64(va + 8, wstrbuf);
+        core.write_u64(va + 16, wcharbuf);
+        assert_eq!(call_sp(&mut core, f::SWSCANF,
+            [input, wfmt, 0, 0, 0, 0, 0, 0, 0], va), 3);
+        assert_eq!(i32::from_le_bytes(
+            core.read_bytes(intbuf, 4).unwrap()
+                .try_into().unwrap()), 42);
+        assert_eq!(read_wide_cstr(&core, wstrbuf).as_deref(),
+                   Some("wide"));
+        assert_eq!(u32::from_le_bytes(
+            core.read_bytes(wcharbuf, 4).unwrap()
+                .try_into().unwrap()), 'x' as u32);
+        // Empty input is EOF; NULL and
+        // invalid wide strings fail.
+        let empty = wide(&mut core, "");
+        assert_eq!(call_sp(&mut core, f::SWSCANF,
+            [empty, wfmt, 0, 0, 0, 0, 0, 0, 0], va), -1);
+        assert_eq!(call_sp(&mut core, f::SWSCANF,
+            [input, 0, 0, 0, 0, 0, 0, 0, 0], va), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        let bad = core.data_alloc(8, 8);
+        put_bytes(&mut core, bad, &0xd800u32.to_le_bytes());
+        put_bytes(&mut core, bad + 4, &0u32.to_le_bytes());
+        assert_eq!(call_sp(&mut core, f::SWSCANF,
+            [bad, wfmt, 0, 0, 0, 0, 0, 0, 0], va), -1);
+        assert_eq!(errno(&mut core), EILSEQ);
+        // swtch/swtch_pri: one guest thread,
+        // nobody to yield to, FALSE.
+        assert_eq!(call(&mut core, f::SWTCH, [0; 9]), 0);
+        for pri in [0u64, 31, u64::MAX] {
+            assert_eq!(call(&mut core, f::SWTCH_PRI,
+                [pri, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        // sxprintf is snprintf with a NULL
+        // domain; truncation keeps the
+        // would-be length.
+        let dst = core.data_alloc(128, 8);
+        let fmt = write_cstr(&mut core, "hi %s %d");
+        let word = write_cstr(&mut core, "word");
+        core.write_u64(va, word);
+        core.write_u64(va + 8, 7);
+        assert_eq!(call_sp(&mut core, f::SXPRINTF,
+            [dst, 64, 0, 0, fmt, 0, 0, 0, 0], va), 9);
+        assert_eq!(read_cstr_lossy(&core, dst), "hi word 7");
+        assert_eq!(call_sp(&mut core, f::SXPRINTF,
+            [dst, 5, 0, 0, fmt, 0, 0, 0, 0], va), 9);
+        assert_eq!(read_cstr_lossy(&core, dst), "hi w");
+        assert_eq!(call_sp(&mut core, f::SXPRINTF,
+            [0, 0, 0, 0, fmt, 0, 0, 0, 0], va), 9);
+        assert_eq!(call_sp(&mut core, f::SXPRINTF,
+            [dst, 64, 1, 0, fmt, 0, 0, 0, 0], va), -1);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        let badloc = write_cstr(&mut core, "xx");
+        assert_eq!(call_sp(&mut core, f::SXPRINTF,
+            [dst, 64, 0, badloc, fmt, 0, 0, 0, 0], va), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call_sp(&mut core, f::SXPRINTF,
+            [dst, 64, 0, 0, 0, 0, 0, 0, 0], va), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call_sp(&mut core, f::SXPRINTF,
+            [0, 64, 0, 0, fmt, 0, 0, 0, 0], va), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // sxprintf_exec: no comp can exist,
+        // EINVAL and dst untouched.
+        core.write_bytes(dst, b"keep\0").unwrap();
+        for comp in [0u64, 1] {
+            assert_eq!(call_sp(&mut core, f::SXPRINTF_EXEC,
+                [dst, 64, comp, 0, 0, 0, 0, 0, 0], va), -1);
+            assert_eq!(errno(&mut core), EINVAL);
+            assert_eq!(read_cstr_lossy(&core, dst), "keep");
+        }
+        // sync_volume_np returns 0 or the
+        // error code itself.
+        let root = write_cstr(&mut core, "/");
+        for flags in [0u64, 1, 2, 3] {
+            assert_eq!(call(&mut core, f::SYNC_VOLUME_NP,
+                [root, flags, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        assert_eq!(call(&mut core, f::SYNC_VOLUME_NP,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), EFAULT as i64);
+        assert_eq!(call(&mut core, f::SYNC_VOLUME_NP,
+            [root, 4, 0, 0, 0, 0, 0, 0, 0]), EINVAL as i64);
+        let missing = write_cstr(
+            &mut core, "/no-such-volume-2678");
+        assert_eq!(call(&mut core, f::SYNC_VOLUME_NP,
+            [missing, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ENOENT as i64);
+        // A real guest file syncs its volume.
+        let name = write_cstr(
+            &mut core, "/tmp/sync-volume-np-2678-test");
+        let fd = call(&mut core, f::OPEN,
+            [name, 0x0202, 0o600, 0, 0, 0, 0, 0, 0]);
+        assert!(fd > 2, "{fd}");
+        let buf = write_cstr(&mut core, "syncme");
+        assert_eq!(call(&mut core, f::WRITE,
+            [fd as u64, buf, 6, 0, 0, 0, 0, 0, 0]), 6);
+        assert_eq!(call(&mut core, f::SYNC_VOLUME_NP,
+            [name, 3, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::CLOSE,
+            [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::UNLINK,
+            [name, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
+    #[test]
+    fn syscall_sysctlnametomib_t_cp_tanhl_tanl_task_create_identity_token_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_syscall", f::SYSCALL),
+            ("_sysctlnametomib", f::SYSCTLNAMETOMIB),
+            ("_t_cp", f::T_CP),
+            ("_tanhl", f::TANHL),
+            ("_tanl", f::TANL),
+            ("_task_create_identity_token",
+             f::TASK_CREATE_IDENTITY_TOKEN),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::TASK_CREATE_IDENTITY_TOKEN);
+        for symbol in ["_sysconf", "_sysctl",
+                       "_sysctlbyname", "_syslog",
+                       "_tan", "_tanf", "_tanh",
+                       "_tanhf", "_task_assign",
+                       "_task_assign_default",
+                       "_task_create"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call_sp = |core: &mut BridgeCore,
+                       index: u32, x: [u64; 9],
+                       sp: u64| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call_f = |core: &mut BridgeCore,
+                      index: u32, a: f64| -> f64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x: [0; 9],
+                _pad: 0,
+                v: [a.to_bits() as u128, 0, 0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            f64::from_bits(gate.v[0] as u64)
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // syscall routes by XNU number through
+        // the real handler: getpid is 20 and
+        // matches the direct call, write is 4
+        // with its args on the stack.
+        let va = core.data_alloc(48, 8);
+        let pid = call(&mut core, f::GETPID, [0; 9]);
+        assert!(pid > 0);
+        assert_eq!(call_sp(&mut core, f::SYSCALL,
+            [20, 0, 0, 0, 0, 0, 0, 0, 0], va), pid);
+        let msg = write_cstr(&mut core, "via-syscall");
+        let path = write_cstr(
+            &mut core, "/tmp/syscall-2679-test");
+        let fd = call(&mut core, f::OPEN,
+            [path, 0x0202, 0o600, 0, 0, 0, 0, 0, 0]);
+        assert!(fd > 2, "{fd}");
+        core.write_u64(va, fd as u64);
+        core.write_u64(va + 8, msg);
+        core.write_u64(va + 16, 11);
+        assert_eq!(call_sp(&mut core, f::SYSCALL,
+            [4, 0, 0, 0, 0, 0, 0, 0, 0], va), 11);
+        assert_eq!(call(&mut core, f::CLOSE,
+            [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::UNLINK,
+            [path, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // A bad fd through syscall keeps the
+        // handler errno; unknown numbers and
+        // unnamed traps are ENOSYS.
+        core.write_u64(va, 9999);
+        assert_eq!(call_sp(&mut core, f::SYSCALL,
+            [4, 0, 0, 0, 0, 0, 0, 0, 0], va), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        for number in [0u64, 9999, u64::MAX - 998] {
+            assert_eq!(call_sp(&mut core, f::SYSCALL,
+                [number, 0, 0, 0, 0, 0, 0, 0, 0], va), -1);
+            assert_eq!(errno(&mut core), ENOSYS);
+        }
+        // sysctlnametomib resolves the static
+        // MIBs, reports the count, and fails
+        // honestly otherwise.
+        let mib = core.data_alloc(16, 8);
+        let sizep = core.data_alloc(8, 8);
+        let read_mib = |core: &BridgeCore| -> [i32; 2] {
+            [i32::from_le_bytes(
+                core.read_bytes(mib, 4).unwrap()
+                    .try_into().unwrap()),
+             i32::from_le_bytes(
+                core.read_bytes(mib + 4, 4).unwrap()
+                    .try_into().unwrap())]
+        };
+        for (name, want) in [("kern.ostype", [1, 1]),
+                             ("kern.osrelease", [1, 2]),
+                             ("kern.hostname", [1, 10]),
+                             ("hw.machine", [6, 1]),
+                             ("hw.model", [6, 2]),
+                             ("hw.ncpu", [6, 3]),
+                             ("hw.byteorder", [6, 4]),
+                             ("hw.pagesize", [6, 7]),
+                             ("hw.memsize", [6, 24])] {
+            let namep = write_cstr(&mut core, name);
+            core.write_u64(sizep, 4);
+            assert_eq!(call(&mut core, f::SYSCTLNAMETOMIB,
+                [namep, mib, sizep, 0, 0, 0, 0, 0, 0]), 0,
+                "{name}");
+            assert_eq!(read_mib(&core), want, "{name}");
+            assert_eq!(core.read_u64(sizep).unwrap(), 2);
+        }
+        let ncpu = write_cstr(&mut core, "hw.ncpu");
+        core.write_u64(sizep, 1);
+        assert_eq!(call(&mut core, f::SYSCTLNAMETOMIB,
+            [ncpu, mib, sizep, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOMEM);
+        assert_eq!(core.read_u64(sizep).unwrap(), 2);
+        let unknown = write_cstr(
+            &mut core, "kern.no-such-2680");
+        core.write_u64(sizep, 4);
+        assert_eq!(call(&mut core, f::SYSCTLNAMETOMIB,
+            [unknown, mib, sizep, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOENT);
+        for x in [[0, mib, sizep], [ncpu, 0, sizep],
+                  [ncpu, mib, 0]] {
+            assert_eq!(call(&mut core, f::SYSCTLNAMETOMIB,
+                [x[0], x[1], x[2], 0, 0, 0, 0, 0, 0]), -1);
+            assert_eq!(errno(&mut core), EFAULT);
+        }
+        // t_cp is a data global: NULL at first,
+        // guest stores persist and read back
+        // through both the slot and the index.
+        let slot = {
+            let mut state = cell.borrow_mut();
+            data_symbol(&mut core, &mut state, "_t_cp")
+                .unwrap()
+        };
+        assert_eq!(core.read_u64(slot).unwrap(), 0);
+        assert_eq!(call(&mut core, f::T_CP, [0; 9]), 0);
+        core.write_u64(slot, msg);
+        assert_eq!(call(&mut core, f::T_CP, [0; 9]),
+                   msg as i64);
+        let slot2 = {
+            let mut state = cell.borrow_mut();
+            data_symbol(&mut core, &mut state, "_t_cp")
+                .unwrap()
+        };
+        assert_eq!(slot2, slot);
+        // tanhl/tanl: long double is double.
+        assert_eq!(call_f(&mut core, f::TANHL, 0.0), 0.0);
+        assert!((call_f(&mut core, f::TANHL, 0.5)
+                 - 0.5f64.tanh()).abs() < 1e-15);
+        assert_eq!(call_f(&mut core, f::TANHL,
+                          f64::INFINITY), 1.0);
+        assert!(call_f(&mut core, f::TANHL,
+                        f64::NAN).is_nan());
+        assert_eq!(call_f(&mut core, f::TANL, 0.0), 0.0);
+        assert!((call_f(&mut core, f::TANL, 0.5)
+                 - 0.5f64.tan()).abs() < 1e-15);
+        assert!(call_f(&mut core, f::TANL,
+                        f64::INFINITY).is_nan());
+        // task_create_identity_token hands out
+        // a fresh port name per call for the
+        // guest task; errors leave the out
+        // word untouched.
+        let out = core.data_alloc(8, 8);
+        core.write_u64(out, 0xdead);
+        assert_eq!(call(&mut core,
+            f::TASK_CREATE_IDENTITY_TOKEN,
+            [1, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let token1 = u32::from_le_bytes(
+            core.read_bytes(out, 4).unwrap()
+                .try_into().unwrap());
+        assert!(token1 > 3, "{token1}");
+        assert_eq!(call(&mut core,
+            f::TASK_CREATE_IDENTITY_TOKEN,
+            [1, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let token2 = u32::from_le_bytes(
+            core.read_bytes(out, 4).unwrap()
+                .try_into().unwrap());
+        assert!(token2 > 3 && token2 != token1);
+        core.write_u64(out, 0xdead);
+        for (task, outp, kr) in [(0u64, out, 16i64),
+                                 (9999, out, 16),
+                                 (1, 0, 4)] {
+            assert_eq!(call(&mut core,
+                f::TASK_CREATE_IDENTITY_TOKEN,
+                [task, outp, 0, 0, 0, 0, 0, 0, 0]), kr);
+            assert_eq!(core.read_u64(out).unwrap(), 0xdead);
+        }
     }
 }
