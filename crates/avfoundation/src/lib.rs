@@ -1739,6 +1739,57 @@ impl AVCaptionGrouper {
     }
 }
 
+/// `AVCaptionRegion`: identifier, origin and size handles, display alignment, scroll and writing mode held real as set. No caption is rendered.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptionRegion {
+    identifier: u64,
+    origin: u64,
+    size: u64,
+    display_alignment: i64,
+    scroll: i64,
+    writing_mode: i64,
+}
+
+impl AVCaptionRegion {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_origin(&mut self, value: u64) { self.origin = value; }
+    pub fn origin(&self) -> u64 { self.origin }
+    pub fn set_size(&mut self, value: u64) { self.size = value; }
+    pub fn size(&self) -> u64 { self.size }
+    pub fn set_display_alignment(&mut self, value: i64) { self.display_alignment = value; }
+    pub fn display_alignment(&self) -> i64 { self.display_alignment }
+    pub fn set_scroll(&mut self, value: i64) { self.scroll = value; }
+    pub fn scroll(&self) -> i64 { self.scroll }
+    pub fn set_writing_mode(&mut self, value: i64) { self.writing_mode = value; }
+    pub fn writing_mode(&self) -> i64 { self.writing_mode }
+    pub fn description(&self) -> String {
+        format!("<AVCaptionRegion: identifier={} origin={} size={} displayAlignment={} scroll={} writingMode={}>", self.identifier, self.origin, self.size, self.display_alignment, self.scroll, self.writing_mode)
+    }
+}
+
+/// `AVCaptionRenderer`: captions and bounds handles and rendered scene count held real as set. No caption is rendered.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptionRenderer {
+    captions: u64,
+    bounds: u64,
+    rendered_scene_count: i64,
+}
+
+impl AVCaptionRenderer {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_captions(&mut self, value: u64) { self.captions = value; }
+    pub fn captions(&self) -> u64 { self.captions }
+    pub fn set_bounds(&mut self, value: u64) { self.bounds = value; }
+    pub fn bounds(&self) -> u64 { self.bounds }
+    pub fn set_rendered_scene_count(&mut self, value: i64) { self.rendered_scene_count = value; }
+    pub fn rendered_scene_count(&self) -> i64 { self.rendered_scene_count }
+    pub fn description(&self) -> String {
+        format!("<AVCaptionRenderer: captions={} bounds={} renderedSceneCount={}>", self.captions, self.bounds, self.rendered_scene_count)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -3476,5 +3527,58 @@ mod integration {
         other.set_flushed(false);
         assert!(!other.flushed());
         assert!(other.description().contains("AVCaptionGrouper"));
+    }
+
+    #[test]
+    fn caption_region_and_caption_renderer_hold_real_values() {
+        let mut subject = AVCaptionRegion::new();
+        assert_eq!(subject.identifier(), 0);
+        assert_eq!(subject.origin(), 0);
+        assert_eq!(subject.size(), 0);
+        assert_eq!(subject.display_alignment(), 0);
+        assert_eq!(subject.scroll(), 0);
+        assert_eq!(subject.writing_mode(), 0);
+        subject.set_identifier(11);
+        assert_eq!(subject.identifier(), 11);
+        subject.set_origin(21);
+        assert_eq!(subject.origin(), 21);
+        subject.set_size(31);
+        assert_eq!(subject.size(), 31);
+        subject.set_display_alignment(5);
+        assert_eq!(subject.display_alignment(), 5);
+        subject.set_scroll(6);
+        assert_eq!(subject.scroll(), 6);
+        subject.set_writing_mode(7);
+        assert_eq!(subject.writing_mode(), 7);
+        subject.set_identifier(0);
+        assert_eq!(subject.identifier(), 0);
+        subject.set_origin(0);
+        assert_eq!(subject.origin(), 0);
+        subject.set_size(0);
+        assert_eq!(subject.size(), 0);
+        subject.set_display_alignment(0);
+        assert_eq!(subject.display_alignment(), 0);
+        subject.set_scroll(0);
+        assert_eq!(subject.scroll(), 0);
+        subject.set_writing_mode(0);
+        assert_eq!(subject.writing_mode(), 0);
+        assert!(subject.description().contains("AVCaptionRegion"));
+        let mut other = AVCaptionRenderer::new();
+        assert_eq!(other.captions(), 0);
+        assert_eq!(other.bounds(), 0);
+        assert_eq!(other.rendered_scene_count(), 0);
+        other.set_captions(11);
+        assert_eq!(other.captions(), 11);
+        other.set_bounds(21);
+        assert_eq!(other.bounds(), 21);
+        other.set_rendered_scene_count(4);
+        assert_eq!(other.rendered_scene_count(), 4);
+        other.set_captions(0);
+        assert_eq!(other.captions(), 0);
+        other.set_bounds(0);
+        assert_eq!(other.bounds(), 0);
+        other.set_rendered_scene_count(0);
+        assert_eq!(other.rendered_scene_count(), 0);
+        assert!(other.description().contains("AVCaptionRenderer"));
     }
 }

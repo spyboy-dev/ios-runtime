@@ -977,3 +977,5 @@ build_one avcaptionconversionwarning GateAVCaptionConversionWarningApp com.examp
 build_one avcaptionformatconformer GateAVCaptionFormatConformerApp com.example.gate.avcaptionformatconformer arm64 "-framework AVFoundation"
 build_one avcaptiongroup GateAVCaptionGroupApp com.example.gate.avcaptiongroup arm64 "-framework AVFoundation"
 build_one avcaptiongrouper GateAVCaptionGrouperApp com.example.gate.avcaptiongrouper arm64 "-framework AVFoundation"
+build_one avcaptionregion GateAVCaptionRegionApp com.example.gate.avcaptionregion arm64 "-framework AVFoundation"
+build_one avcaptionrenderer GateAVCaptionRendererApp com.example.gate.avcaptionrenderer arm64 "-framework AVFoundation"

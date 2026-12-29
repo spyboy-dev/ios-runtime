@@ -1615,3 +1615,45 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVCaptionGrouper: addedCaptionCount=%ld flushed=%d>", (long)_addedCaptionCount, (int)_flushed];
 }
 @end
+
+@implementation AVCaptionRegion
+// identifier, origin and size handles, display alignment, scroll and writing mode held real as set. No caption is rendered.
+- (id)init {
+    self = [super init];
+    if (self) { _identifier = nil; _origin = nil; _size = nil; _displayAlignment = 0; _scroll = 0; _writingMode = 0; }
+    return self;
+}
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (id)origin { return _origin; }
+- (void)setOrigin:(id)value { _origin = value; }
+- (id)size { return _size; }
+- (void)setSize:(id)value { _size = value; }
+- (NSInteger)displayAlignment { return _displayAlignment; }
+- (void)setDisplayAlignment:(NSInteger)value { _displayAlignment = value; }
+- (NSInteger)scroll { return _scroll; }
+- (void)setScroll:(NSInteger)value { _scroll = value; }
+- (NSInteger)writingMode { return _writingMode; }
+- (void)setWritingMode:(NSInteger)value { _writingMode = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptionRegion: identifier=%p origin=%p size=%p displayAlignment=%ld scroll=%ld writingMode=%ld>", _identifier, _origin, _size, (long)_displayAlignment, (long)_scroll, (long)_writingMode];
+}
+@end
+
+@implementation AVCaptionRenderer
+// captions and bounds handles and rendered scene count held real as set. No caption is rendered.
+- (id)init {
+    self = [super init];
+    if (self) { _captions = nil; _bounds = nil; _renderedSceneCount = 0; }
+    return self;
+}
+- (id)captions { return _captions; }
+- (void)setCaptions:(id)value { _captions = value; }
+- (id)bounds { return _bounds; }
+- (void)setBounds:(id)value { _bounds = value; }
+- (NSInteger)renderedSceneCount { return _renderedSceneCount; }
+- (void)setRenderedSceneCount:(NSInteger)value { _renderedSceneCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptionRenderer: captions=%p bounds=%p renderedSceneCount=%ld>", _captions, _bounds, (long)_renderedSceneCount];
+}
+@end

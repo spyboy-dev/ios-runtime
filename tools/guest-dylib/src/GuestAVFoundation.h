@@ -1095,4 +1095,45 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCaptionRegion : NSObject {
+@public
+    id _identifier;
+    id _origin;
+    id _size;
+    NSInteger _displayAlignment;
+    NSInteger _scroll;
+    NSInteger _writingMode;
+}
+- (id)init;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (id)origin;
+- (void)setOrigin:(id)value;
+- (id)size;
+- (void)setSize:(id)value;
+- (NSInteger)displayAlignment;
+- (void)setDisplayAlignment:(NSInteger)value;
+- (NSInteger)scroll;
+- (void)setScroll:(NSInteger)value;
+- (NSInteger)writingMode;
+- (void)setWritingMode:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptionRenderer : NSObject {
+@public
+    id _captions;
+    id _bounds;
+    NSInteger _renderedSceneCount;
+}
+- (id)init;
+- (id)captions;
+- (void)setCaptions:(id)value;
+- (id)bounds;
+- (void)setBounds:(id)value;
+- (NSInteger)renderedSceneCount;
+- (void)setRenderedSceneCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif
