@@ -3480,3 +3480,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVVideoComposition: instructions=%p animationTool=%p colorPrimaries=%p>", _instructions, _animationTool, _colorPrimaries];
 }
 @end
+
+
+@implementation AVVideoCompositionCoreAnimationTool
+// animation layer handle, additional layer handle, video layer handle held real as set. No animation is tooled and no layer is composited.
+- (id)init {
+    self = [super init];
+    if (self) { _animationLayer = nil; _additionalLayer = nil; _videoLayer = nil; }
+    return self;
+}
+- (id)animationLayer { return _animationLayer; }
+- (void)setAnimationLayer:(id)value { _animationLayer = value; }
+- (id)additionalLayer { return _additionalLayer; }
+- (void)setAdditionalLayer:(id)value { _additionalLayer = value; }
+- (id)videoLayer { return _videoLayer; }
+- (void)setVideoLayer:(id)value { _videoLayer = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVVideoCompositionCoreAnimationTool: animationLayer=%p additionalLayer=%p videoLayer=%p>", _animationLayer, _additionalLayer, _videoLayer];
+}
+@end
+
+
+@implementation AVVideoCompositionInstruction
+// time range handle, layer instructions handle, background color handle held real as set. No instruction is composed and no layer is instructed.
+- (id)init {
+    self = [super init];
+    if (self) { _timeRange = nil; _layerInstructions = nil; _backgroundColor = nil; }
+    return self;
+}
+- (id)timeRange { return _timeRange; }
+- (void)setTimeRange:(id)value { _timeRange = value; }
+- (id)layerInstructions { return _layerInstructions; }
+- (void)setLayerInstructions:(id)value { _layerInstructions = value; }
+- (id)backgroundColor { return _backgroundColor; }
+- (void)setBackgroundColor:(id)value { _backgroundColor = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVVideoCompositionInstruction: timeRange=%p layerInstructions=%p backgroundColor=%p>", _timeRange, _layerInstructions, _backgroundColor];
+}
+@end

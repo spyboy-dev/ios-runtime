@@ -1077,3 +1077,5 @@ build_one avsemanticsegmentationmatte GateAVSemanticSegmentationMatteApp com.exa
 build_one avspatialvideoconfiguration GateAVSpatialVideoConfigurationApp com.example.gate.avspatialvideoconfiguration arm64 "-framework AVFoundation"
 build_one avtextstylerule GateAVTextStyleRuleApp com.example.gate.avtextstylerule arm64 "-framework AVFoundation"
 build_one avvideocomposition GateAVVideoCompositionApp com.example.gate.avvideocomposition arm64 "-framework AVFoundation"
+build_one avvideocompositioncoreanimationtool GateAVVideoCompositionCoreAnimationToolApp com.example.gate.avvideocompositioncoreanimationtool arm64 "-framework AVFoundation"
+build_one avvideocompositioninstruction GateAVVideoCompositionInstructionApp com.example.gate.avvideocompositioninstruction arm64 "-framework AVFoundation"

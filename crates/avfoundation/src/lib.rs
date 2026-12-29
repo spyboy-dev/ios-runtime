@@ -3876,6 +3876,50 @@ impl AVVideoComposition {
     }
 }
 
+
+/// `AVVideoCompositionCoreAnimationTool`: animation layer handle, additional layer handle, video layer handle held real as set. No animation is tooled and no layer is composited.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVVideoCompositionCoreAnimationTool {
+    animation_layer: u64,
+    additional_layer: u64,
+    video_layer: u64,
+}
+
+impl AVVideoCompositionCoreAnimationTool {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_animation_layer(&mut self, value: u64) { self.animation_layer = value; }
+    pub fn animation_layer(&self) -> u64 { self.animation_layer }
+    pub fn set_additional_layer(&mut self, value: u64) { self.additional_layer = value; }
+    pub fn additional_layer(&self) -> u64 { self.additional_layer }
+    pub fn set_video_layer(&mut self, value: u64) { self.video_layer = value; }
+    pub fn video_layer(&self) -> u64 { self.video_layer }
+    pub fn description(&self) -> String {
+        format!("<AVVideoCompositionCoreAnimationTool: animationLayer={} additionalLayer={} videoLayer={}>", self.animation_layer, self.additional_layer, self.video_layer)
+    }
+}
+
+
+/// `AVVideoCompositionInstruction`: time range handle, layer instructions handle, background color handle held real as set. No instruction is composed and no layer is instructed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVVideoCompositionInstruction {
+    time_range: u64,
+    layer_instructions: u64,
+    background_color: u64,
+}
+
+impl AVVideoCompositionInstruction {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_time_range(&mut self, value: u64) { self.time_range = value; }
+    pub fn time_range(&self) -> u64 { self.time_range }
+    pub fn set_layer_instructions(&mut self, value: u64) { self.layer_instructions = value; }
+    pub fn layer_instructions(&self) -> u64 { self.layer_instructions }
+    pub fn set_background_color(&mut self, value: u64) { self.background_color = value; }
+    pub fn background_color(&self) -> u64 { self.background_color }
+    pub fn description(&self) -> String {
+        format!("<AVVideoCompositionInstruction: timeRange={} layerInstructions={} backgroundColor={}>", self.time_range, self.layer_instructions, self.background_color)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -7465,5 +7509,42 @@ mod integration {
         other.set_color_primaries(0);
         assert_eq!(other.color_primaries(), 0);
         assert!(other.description().contains("AVVideoComposition"));
+    }
+    #[test]
+    fn video_composition_core_animation_tool_and_video_composition_instruction_hold_real_values() {
+        let mut subject = AVVideoCompositionCoreAnimationTool::new();
+        assert_eq!(subject.animation_layer(), 0);
+        assert_eq!(subject.additional_layer(), 0);
+        assert_eq!(subject.video_layer(), 0);
+        subject.set_animation_layer(11);
+        assert_eq!(subject.animation_layer(), 11);
+        subject.set_additional_layer(22);
+        assert_eq!(subject.additional_layer(), 22);
+        subject.set_video_layer(33);
+        assert_eq!(subject.video_layer(), 33);
+        subject.set_animation_layer(0);
+        assert_eq!(subject.animation_layer(), 0);
+        subject.set_additional_layer(0);
+        assert_eq!(subject.additional_layer(), 0);
+        subject.set_video_layer(0);
+        assert_eq!(subject.video_layer(), 0);
+        assert!(subject.description().contains("AVVideoCompositionCoreAnimationTool"));
+        let mut other = AVVideoCompositionInstruction::new();
+        assert_eq!(other.time_range(), 0);
+        assert_eq!(other.layer_instructions(), 0);
+        assert_eq!(other.background_color(), 0);
+        other.set_time_range(11);
+        assert_eq!(other.time_range(), 11);
+        other.set_layer_instructions(22);
+        assert_eq!(other.layer_instructions(), 22);
+        other.set_background_color(33);
+        assert_eq!(other.background_color(), 33);
+        other.set_time_range(0);
+        assert_eq!(other.time_range(), 0);
+        other.set_layer_instructions(0);
+        assert_eq!(other.layer_instructions(), 0);
+        other.set_background_color(0);
+        assert_eq!(other.background_color(), 0);
+        assert!(other.description().contains("AVVideoCompositionInstruction"));
     }
 }

@@ -1694,6 +1694,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVSpatialVideoConfiguration" => "NSObject",
         "AVTextStyleRule" => "NSObject",
         "AVVideoComposition" => "NSObject",
+        "AVVideoCompositionCoreAnimationTool" => "NSObject",
+        "AVVideoCompositionInstruction" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

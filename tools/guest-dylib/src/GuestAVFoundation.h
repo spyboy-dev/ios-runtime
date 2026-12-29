@@ -2707,4 +2707,38 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 @end
 
 
+@interface AVVideoCompositionCoreAnimationTool : NSObject {
+@public
+    id _animationLayer;
+    id _additionalLayer;
+    id _videoLayer;
+}
+- (id)init;
+- (id)animationLayer;
+- (void)setAnimationLayer:(id)value;
+- (id)additionalLayer;
+- (void)setAdditionalLayer:(id)value;
+- (id)videoLayer;
+- (void)setVideoLayer:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVVideoCompositionInstruction : NSObject {
+@public
+    id _timeRange;
+    id _layerInstructions;
+    id _backgroundColor;
+}
+- (id)init;
+- (id)timeRange;
+- (void)setTimeRange:(id)value;
+- (id)layerInstructions;
+- (void)setLayerInstructions:(id)value;
+- (id)backgroundColor;
+- (void)setBackgroundColor:(id)value;
+- (NSString *)description;
+@end
+
+
 #endif
