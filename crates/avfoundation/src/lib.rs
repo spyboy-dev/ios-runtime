@@ -2368,6 +2368,50 @@ impl AVCaptureSynchronizedDataCollection {
 }
 
 
+/// `AVCaptureSystemPressureState`: level, factors handle and throttled flag held real as set. No system pressure state is reported.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureSystemPressureState {
+    level: i64,
+    factors: u64,
+    throttled: bool,
+}
+
+impl AVCaptureSystemPressureState {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_level(&mut self, value: i64) { self.level = value; }
+    pub fn level(&self) -> i64 { self.level }
+    pub fn set_factors(&mut self, value: u64) { self.factors = value; }
+    pub fn factors(&self) -> u64 { self.factors }
+    pub fn set_throttled(&mut self, value: bool) { self.throttled = value; }
+    pub fn throttled(&self) -> bool { self.throttled }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureSystemPressureState: level={} factors={} throttled={}>", self.level, self.factors, self.throttled)
+    }
+}
+
+
+/// `AVCaptureTimecodeGenerator`: timecode handle, delegate handle and generating flag held real as set. No timecode is generated.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureTimecodeGenerator {
+    timecode: u64,
+    delegate: u64,
+    generating: bool,
+}
+
+impl AVCaptureTimecodeGenerator {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_timecode(&mut self, value: u64) { self.timecode = value; }
+    pub fn timecode(&self) -> u64 { self.timecode }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn set_generating(&mut self, value: bool) { self.generating = value; }
+    pub fn generating(&self) -> bool { self.generating }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureTimecodeGenerator: timecode={} delegate={} generating={}>", self.timecode, self.delegate, self.generating)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -4712,5 +4756,42 @@ mod integration {
         other.set_synchronized_data(0);
         assert_eq!(other.synchronized_data(), 0);
         assert!(other.description().contains("AVCaptureSynchronizedDataCollection"));
+    }
+    #[test]
+    fn capture_system_pressure_state_and_capture_timecode_generator_hold_real_values() {
+        let mut subject = AVCaptureSystemPressureState::new();
+        assert_eq!(subject.level(), 0);
+        assert_eq!(subject.factors(), 0);
+        assert!(!subject.throttled());
+        subject.set_level(11);
+        assert_eq!(subject.level(), 11);
+        subject.set_factors(21);
+        assert_eq!(subject.factors(), 21);
+        subject.set_throttled(true);
+        assert!(subject.throttled());
+        subject.set_level(0);
+        assert_eq!(subject.level(), 0);
+        subject.set_factors(0);
+        assert_eq!(subject.factors(), 0);
+        subject.set_throttled(false);
+        assert!(!subject.throttled());
+        assert!(subject.description().contains("AVCaptureSystemPressureState"));
+        let mut other = AVCaptureTimecodeGenerator::new();
+        assert_eq!(other.timecode(), 0);
+        assert_eq!(other.delegate(), 0);
+        assert!(!other.generating());
+        other.set_timecode(31);
+        assert_eq!(other.timecode(), 31);
+        other.set_delegate(41);
+        assert_eq!(other.delegate(), 41);
+        other.set_generating(true);
+        assert!(other.generating());
+        other.set_timecode(0);
+        assert_eq!(other.timecode(), 0);
+        other.set_delegate(0);
+        assert_eq!(other.delegate(), 0);
+        other.set_generating(false);
+        assert!(!other.generating());
+        assert!(other.description().contains("AVCaptureTimecodeGenerator"));
     }
 }

@@ -2171,3 +2171,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
 }
 @end
 
+
+@implementation AVCaptureSystemPressureState
+// level, factors handle and throttled flag held real as set. No system pressure state is reported.
+- (id)init {
+    self = [super init];
+    if (self) { _level = 0; _factors = nil; _throttled = NO; }
+    return self;
+}
+- (NSInteger)level { return _level; }
+- (void)setLevel:(NSInteger)value { _level = value; }
+- (id)factors { return _factors; }
+- (void)setFactors:(id)value { _factors = value; }
+- (BOOL)throttled { return _throttled; }
+- (void)setThrottled:(BOOL)value { _throttled = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureSystemPressureState: level=%ld factors=%p throttled=%d>", (long)_level, _factors, (int)_throttled];
+}
+@end
+
+
+@implementation AVCaptureTimecodeGenerator
+// timecode handle, delegate handle and generating flag held real as set. No timecode is generated.
+- (id)init {
+    self = [super init];
+    if (self) { _timecode = nil; _delegate = nil; _generating = NO; }
+    return self;
+}
+- (id)timecode { return _timecode; }
+- (void)setTimecode:(id)value { _timecode = value; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (BOOL)generating { return _generating; }
+- (void)setGenerating:(BOOL)value { _generating = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureTimecodeGenerator: timecode=%p delegate=%p generating=%d>", _timecode, _delegate, (int)_generating];
+}
+@end
+

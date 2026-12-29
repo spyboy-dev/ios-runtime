@@ -1590,4 +1590,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCaptureSystemPressureState : NSObject {
+@public
+    NSInteger _level;
+    id _factors;
+    BOOL _throttled;
+}
+- (id)init;
+- (NSInteger)level;
+- (void)setLevel:(NSInteger)value;
+- (id)factors;
+- (void)setFactors:(id)value;
+- (BOOL)throttled;
+- (void)setThrottled:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureTimecodeGenerator : NSObject {
+@public
+    id _timecode;
+    id _delegate;
+    BOOL _generating;
+}
+- (id)init;
+- (id)timecode;
+- (void)setTimecode:(id)value;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (BOOL)generating;
+- (void)setGenerating:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif
