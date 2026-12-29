@@ -2880,6 +2880,47 @@ impl AVMediaPresentationSetting {
     }
 }
 
+/// `AVMediaSelection`: asset handle and selected media option handle held real as set. No media selection is applied and no asset is loaded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMediaSelection {
+    asset: u64,
+    selected_media_option: u64,
+}
+
+impl AVMediaSelection {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_asset(&mut self, value: u64) { self.asset = value; }
+    pub fn asset(&self) -> u64 { self.asset }
+    pub fn set_selected_media_option(&mut self, value: u64) { self.selected_media_option = value; }
+    pub fn selected_media_option_in(&self, _group: u64) -> u64 { self.selected_media_option }
+    pub fn description(&self) -> String {
+        format!("<AVMediaSelection: asset={} selectedMediaOption={}>", self.asset, self.selected_media_option)
+    }
+}
+
+
+/// `AVMediaSelectionGroup`: options handle, default option handle and allows empty selection flag held real as set. No media selection group is resolved and no option is selected.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMediaSelectionGroup {
+    options: u64,
+    default_option: u64,
+    allows_empty_selection: bool,
+}
+
+impl AVMediaSelectionGroup {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_options(&mut self, value: u64) { self.options = value; }
+    pub fn options(&self) -> u64 { self.options }
+    pub fn set_default_option(&mut self, value: u64) { self.default_option = value; }
+    pub fn default_option(&self) -> u64 { self.default_option }
+    pub fn set_allows_empty_selection(&mut self, value: bool) { self.allows_empty_selection = value; }
+    pub fn allows_empty_selection(&self) -> bool { self.allows_empty_selection }
+    pub fn description(&self) -> String {
+        format!("<AVMediaSelectionGroup: options={} defaultOption={} allowsEmptySelection={}>", self.options, self.default_option, self.allows_empty_selection)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -5648,5 +5689,37 @@ mod integration {
         other.set_display_name(0);
         assert_eq!(other.display_name_for_locale_identifier(99), 0);
         assert!(other.description().contains("AVMediaPresentationSetting"));
+    }
+    #[test]
+    fn media_selection_and_media_selection_group_hold_real_values() {
+        let mut subject = AVMediaSelection::new();
+        assert_eq!(subject.asset(), 0);
+        assert_eq!(subject.selected_media_option_in(99), 0);
+        subject.set_asset(11);
+        assert_eq!(subject.asset(), 11);
+        subject.set_selected_media_option(22);
+        assert_eq!(subject.selected_media_option_in(99), 22);
+        subject.set_asset(0);
+        assert_eq!(subject.asset(), 0);
+        subject.set_selected_media_option(0);
+        assert_eq!(subject.selected_media_option_in(99), 0);
+        assert!(subject.description().contains("AVMediaSelection"));
+        let mut other = AVMediaSelectionGroup::new();
+        assert_eq!(other.options(), 0);
+        assert_eq!(other.default_option(), 0);
+        assert!(!other.allows_empty_selection());
+        other.set_options(11);
+        assert_eq!(other.options(), 11);
+        other.set_default_option(22);
+        assert_eq!(other.default_option(), 22);
+        other.set_allows_empty_selection(true);
+        assert!(other.allows_empty_selection());
+        other.set_options(0);
+        assert_eq!(other.options(), 0);
+        other.set_default_option(0);
+        assert_eq!(other.default_option(), 0);
+        other.set_allows_empty_selection(false);
+        assert!(!other.allows_empty_selection());
+        assert!(other.description().contains("AVMediaSelectionGroup"));
     }
 }

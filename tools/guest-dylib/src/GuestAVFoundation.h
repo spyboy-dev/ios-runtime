@@ -1963,4 +1963,34 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+
+@interface AVMediaSelection : NSObject {
+@public
+    id _asset;
+    id _selectedMediaOption;
+}
+- (id)init;
+- (id)asset;
+- (void)setAsset:(id)value;
+- (void)setSelectedMediaOption:(id)value;
+- (id)selectedMediaOptionIn:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVMediaSelectionGroup : NSObject {
+@public
+    id _options;
+    id _defaultOption;
+    BOOL _allowsEmptySelection;
+}
+- (id)init;
+- (id)options;
+- (void)setOptions:(id)value;
+- (id)defaultOption;
+- (void)setDefaultOption:(id)value;
+- (BOOL)allowsEmptySelection;
+- (void)setAllowsEmptySelection:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif

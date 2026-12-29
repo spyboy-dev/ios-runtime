@@ -2620,3 +2620,39 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVMediaPresentationSetting: mediaCharacteristic=%p displayName=%p>", _mediaCharacteristic, _displayName];
 }
 @end
+
+
+@implementation AVMediaSelection
+// asset handle and selected media option handle held real as set. No media selection is applied and no asset is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _asset = nil; _selectedMediaOption = nil; }
+    return self;
+}
+- (id)asset { return _asset; }
+- (void)setAsset:(id)value { _asset = value; }
+- (void)setSelectedMediaOption:(id)value { _selectedMediaOption = value; }
+- (id)selectedMediaOptionIn:(id)value { (void)value; return _selectedMediaOption; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMediaSelection: asset=%p selectedMediaOption=%p>", _asset, _selectedMediaOption];
+}
+@end
+
+
+@implementation AVMediaSelectionGroup
+// options handle, default option handle and allows empty selection flag held real as set. No media selection group is resolved and no option is selected.
+- (id)init {
+    self = [super init];
+    if (self) { _options = nil; _defaultOption = nil; _allowsEmptySelection = NO; }
+    return self;
+}
+- (id)options { return _options; }
+- (void)setOptions:(id)value { _options = value; }
+- (id)defaultOption { return _defaultOption; }
+- (void)setDefaultOption:(id)value { _defaultOption = value; }
+- (BOOL)allowsEmptySelection { return _allowsEmptySelection; }
+- (void)setAllowsEmptySelection:(BOOL)value { _allowsEmptySelection = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMediaSelectionGroup: options=%p defaultOption=%p allowsEmptySelection=%d>", _options, _defaultOption, (int)_allowsEmptySelection];
+}
+@end
