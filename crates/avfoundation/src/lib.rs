@@ -1661,6 +1661,48 @@ impl AVCaptionConversionValidator {
     }
 }
 
+/// `AVCaptionConversionWarning`: adjustment and range of captions handles and warning type held real as set. No caption is converted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptionConversionWarning {
+    adjustment: u64,
+    range_of_captions: u64,
+    warning_type: i64,
+}
+
+impl AVCaptionConversionWarning {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_adjustment(&mut self, value: u64) { self.adjustment = value; }
+    pub fn adjustment(&self) -> u64 { self.adjustment }
+    pub fn set_range_of_captions(&mut self, value: u64) { self.range_of_captions = value; }
+    pub fn range_of_captions(&self) -> u64 { self.range_of_captions }
+    pub fn set_warning_type(&mut self, value: i64) { self.warning_type = value; }
+    pub fn warning_type(&self) -> i64 { self.warning_type }
+    pub fn description(&self) -> String {
+        format!("<AVCaptionConversionWarning: adjustment={} rangeOfCaptions={} warningType={}>", self.adjustment, self.range_of_captions, self.warning_type)
+    }
+}
+
+/// `AVCaptionFormatConformer`: conversion settings and conformed caption handles and conforms-captions-to-time-range flag held real as set. No caption is converted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptionFormatConformer {
+    conversion_settings: u64,
+    conformed_caption: u64,
+    conforms_captions_to_time_range: bool,
+}
+
+impl AVCaptionFormatConformer {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_with_conversion_settings(conversion_settings: u64) -> Self { Self { conversion_settings, ..Self::default() } }
+    pub fn conversion_settings(&self) -> u64 { self.conversion_settings }
+    pub fn set_conformed_caption(&mut self, value: u64) { self.conformed_caption = value; }
+    pub fn conformed_caption(&self) -> u64 { self.conformed_caption }
+    pub fn set_conforms_captions_to_time_range(&mut self, value: bool) { self.conforms_captions_to_time_range = value; }
+    pub fn conforms_captions_to_time_range(&self) -> bool { self.conforms_captions_to_time_range }
+    pub fn description(&self) -> String {
+        format!("<AVCaptionFormatConformer: conversionSettings={} conformedCaption={} conformsCaptionsToTimeRange={}>", self.conversion_settings, self.conformed_caption, self.conforms_captions_to_time_range)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -3340,5 +3382,39 @@ mod integration {
         other.set_validating(false);
         assert!(!other.validating());
         assert!(other.description().contains("AVCaptionConversionValidator"));
+    }
+
+    #[test]
+    fn caption_conversion_warning_and_caption_format_conformer_hold_real_values() {
+        let mut subject = AVCaptionConversionWarning::new();
+        assert_eq!(subject.adjustment(), 0);
+        assert_eq!(subject.range_of_captions(), 0);
+        assert_eq!(subject.warning_type(), 0);
+        subject.set_adjustment(11);
+        assert_eq!(subject.adjustment(), 11);
+        subject.set_range_of_captions(21);
+        assert_eq!(subject.range_of_captions(), 21);
+        subject.set_warning_type(4);
+        assert_eq!(subject.warning_type(), 4);
+        subject.set_adjustment(0);
+        assert_eq!(subject.adjustment(), 0);
+        subject.set_range_of_captions(0);
+        assert_eq!(subject.range_of_captions(), 0);
+        subject.set_warning_type(0);
+        assert_eq!(subject.warning_type(), 0);
+        assert!(subject.description().contains("AVCaptionConversionWarning"));
+        let mut other = AVCaptionFormatConformer::new_with_conversion_settings(11);
+        assert_eq!(other.conversion_settings(), 11);
+        assert_eq!(other.conformed_caption(), 0);
+        assert!(!other.conforms_captions_to_time_range());
+        other.set_conformed_caption(21);
+        assert_eq!(other.conformed_caption(), 21);
+        other.set_conforms_captions_to_time_range(true);
+        assert!(other.conforms_captions_to_time_range());
+        other.set_conformed_caption(0);
+        assert_eq!(other.conformed_caption(), 0);
+        other.set_conforms_captions_to_time_range(false);
+        assert!(!other.conforms_captions_to_time_range());
+        assert!(other.description().contains("AVCaptionFormatConformer"));
     }
 }

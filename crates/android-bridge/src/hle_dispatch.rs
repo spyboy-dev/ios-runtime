@@ -1590,6 +1590,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVCaption" => "NSObject",
         "AVCaptionConversionAdjustment" => "NSObject",
         "AVCaptionConversionValidator" => "NSObject",
+        "AVCaptionConversionWarning" => "NSObject",
+        "AVCaptionFormatConformer" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

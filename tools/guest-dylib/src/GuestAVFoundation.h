@@ -1037,4 +1037,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCaptionConversionWarning : NSObject {
+@public
+    id _adjustment;
+    id _rangeOfCaptions;
+    NSInteger _warningType;
+}
+- (id)init;
+- (id)adjustment;
+- (void)setAdjustment:(id)value;
+- (id)rangeOfCaptions;
+- (void)setRangeOfCaptions:(id)value;
+- (NSInteger)warningType;
+- (void)setWarningType:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptionFormatConformer : NSObject {
+@public
+    id _conversionSettings;
+    id _conformedCaption;
+    BOOL _conformsCaptionsToTimeRange;
+}
+- (id)init;
+- (id)initWithConversionSettings:(id)conversionSettings;
+- (id)conversionSettings;
+- (id)conformedCaption;
+- (void)setConformedCaption:(id)value;
+- (BOOL)conformsCaptionsToTimeRange;
+- (void)setConformsCaptionsToTimeRange:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif

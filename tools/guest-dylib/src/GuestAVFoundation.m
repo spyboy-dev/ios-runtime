@@ -1539,3 +1539,43 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVCaptionConversionValidator: captions=%p timeRange=%p conversionSettings=%p warnings=%p status=%ld validating=%d>", _captions, _timeRange, _conversionSettings, _warnings, (long)_status, (int)_validating];
 }
 @end
+
+@implementation AVCaptionConversionWarning
+// adjustment and range of captions handles and warning type held real as set. No caption is converted.
+- (id)init {
+    self = [super init];
+    if (self) { _adjustment = nil; _rangeOfCaptions = nil; _warningType = 0; }
+    return self;
+}
+- (id)adjustment { return _adjustment; }
+- (void)setAdjustment:(id)value { _adjustment = value; }
+- (id)rangeOfCaptions { return _rangeOfCaptions; }
+- (void)setRangeOfCaptions:(id)value { _rangeOfCaptions = value; }
+- (NSInteger)warningType { return _warningType; }
+- (void)setWarningType:(NSInteger)value { _warningType = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptionConversionWarning: adjustment=%p rangeOfCaptions=%p warningType=%ld>", _adjustment, _rangeOfCaptions, (long)_warningType];
+}
+@end
+
+@implementation AVCaptionFormatConformer
+// conversion settings and conformed caption handles and conforms-captions-to-time-range flag held real as set. No caption is converted.
+- (id)init {
+    self = [super init];
+    if (self) { _conversionSettings = nil; _conformedCaption = nil; _conformsCaptionsToTimeRange = NO; }
+    return self;
+}
+- (id)initWithConversionSettings:(id)conversionSettings {
+    self = [self init];
+    if (self) { _conversionSettings = conversionSettings; }
+    return self;
+}
+- (id)conversionSettings { return _conversionSettings; }
+- (id)conformedCaption { return _conformedCaption; }
+- (void)setConformedCaption:(id)value { _conformedCaption = value; }
+- (BOOL)conformsCaptionsToTimeRange { return _conformsCaptionsToTimeRange; }
+- (void)setConformsCaptionsToTimeRange:(BOOL)value { _conformsCaptionsToTimeRange = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptionFormatConformer: conversionSettings=%p conformedCaption=%p conformsCaptionsToTimeRange=%d>", _conversionSettings, _conformedCaption, (int)_conformsCaptionsToTimeRange];
+}
+@end

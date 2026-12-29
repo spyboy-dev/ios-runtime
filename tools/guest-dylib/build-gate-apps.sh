@@ -973,3 +973,5 @@ build_one avcameracalibrationdata GateAVCameraCalibrationDataApp com.example.gat
 build_one avcaption GateAVCaptionApp com.example.gate.avcaption arm64 "-framework AVFoundation"
 build_one avcaptionconversionadjustment GateAVCaptionConversionAdjustmentApp com.example.gate.avcaptionconversionadjustment arm64 "-framework AVFoundation"
 build_one avcaptionconversionvalidator GateAVCaptionConversionValidatorApp com.example.gate.avcaptionconversionvalidator arm64 "-framework AVFoundation"
+build_one avcaptionconversionwarning GateAVCaptionConversionWarningApp com.example.gate.avcaptionconversionwarning arm64 "-framework AVFoundation"
+build_one avcaptionformatconformer GateAVCaptionFormatConformerApp com.example.gate.avcaptionformatconformer arm64 "-framework AVFoundation"
