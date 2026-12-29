@@ -7692,7 +7692,121 @@ pub mod libsys_fn {
     pub const VM_MACHINE_ATTRIBUTE: u32 = 2760;
     pub const VM_MAP: u32 = 2761;
     pub const VM_MAP_64: u32 = 2762;
-    pub const LAST: u32 = 2762;
+    // Next in registry order past
+    // vm_map_64, re-verified registry-
+    // only and unwired (not in
+    // guest_libsystem, not in objc-
+    // runtime direct):
+    // vm_map_exec_lockdown,
+    // vm_map_page_query,
+    // vm_mapped_pages_info,
+    // vm_purgable_control,
+    // vm_read_list, vm_remap.
+    // Skipped already wired between
+    // them: vm_msync, vm_protect,
+    // vm_read, vm_read_overwrite,
+    // vm_region, vm_region_64,
+    // vm_region_recurse,
+    // vm_region_recurse_64.
+    // Handlers follow next; nothing
+    // faked.
+    pub const VM_MAP_EXEC_LOCKDOWN: u32 = 2763;
+    pub const VM_MAP_PAGE_QUERY: u32 = 2764;
+    pub const VM_MAPPED_PAGES_INFO: u32 = 2765;
+    pub const VM_PURGABLE_CONTROL: u32 = 2766;
+    pub const VM_READ_LIST: u32 = 2767;
+    pub const VM_REMAP: u32 = 2768;
+    // Next in registry order past
+    // vm_remap, re-verified registry-
+    // only and unwired (not in
+    // guest_libsystem, not in objc-
+    // runtime direct):
+    // vm_remap_new, vm_stats, void,
+    // voucher_mach_msg_adopt,
+    // voucher_mach_msg_clear,
+    // voucher_mach_msg_revert.
+    // Skipped already wired between
+    // them: vm_wire, vm_write.
+    // Handlers follow next; nothing
+    // faked.
+    pub const VM_REMAP_NEW: u32 = 2769;
+    pub const VM_STATS: u32 = 2770;
+    pub const VOID: u32 = 2771;
+    pub const VOUCHER_MACH_MSG_ADOPT: u32 = 2772;
+    pub const VOUCHER_MACH_MSG_CLEAR: u32 = 2773;
+    pub const VOUCHER_MACH_MSG_REVERT: u32 = 2774;
+    // Next in registry order past
+    // voucher_mach_msg_revert,
+    // re-verified registry-only and
+    // unwired (not in guest_libsystem,
+    // not in objc-runtime direct):
+    // voucher_mach_msg_set, vscanf,
+    // vsscanf, vswprintf, vswscanf,
+    // vsxprintf.
+    // Skipped already wired between
+    // them: vprintf, vsnprintf.
+    // Handlers follow next; nothing
+    // faked.
+    pub const VOUCHER_MACH_MSG_SET: u32 = 2775;
+    pub const VSCANF: u32 = 2776;
+    pub const VSSCANF: u32 = 2777;
+    pub const VSWPRINTF: u32 = 2778;
+    pub const VSWSCANF: u32 = 2779;
+    pub const VSXPRINTF: u32 = 2780;
+    // Next in registry order past
+    // vsxprintf, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // vsxprintf_exec, vwprintf,
+    // vwscanf, vxprintf,
+    // vxprintf_exec, waitid.
+    // Skipped already wired between
+    // them: vsyslog, vwarn, vwarnc,
+    // vwarnx, wait, wait3, wait4.
+    // Handlers follow next; nothing
+    // faked.
+    pub const VSXPRINTF_EXEC: u32 = 2781;
+    pub const VWPRINTF: u32 = 2782;
+    pub const VWSCANF: u32 = 2783;
+    pub const VXPRINTF: u32 = 2784;
+    pub const VXPRINTF_EXEC: u32 = 2785;
+    pub const WAITID: u32 = 2786;
+    // Next in registry order past
+    // waitid, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // wcsftime, wcstod, wcstof,
+    // wcstold, wprintf, wscanf.
+    // Skipped already wired between
+    // them: waitpid, warn, warnc,
+    // warnx, wcpcpy, wcpncpy,
+    // wcrtomb, wcscasecmp, wcscat,
+    // wcschr, wcscmp, wcscoll,
+    // wcscpy, wcscspn, wcsdup,
+    // wcslcat, wcslcpy, wcslen,
+    // wcsncasecmp, wcsncat, wcsncmp,
+    // wcsncpy, wcsnlen, wcsnrtombs,
+    // wcspbrk, wcsrchr, wcsrtombs,
+    // wcsspn, wcsstr, wcstoimax,
+    // wcstok, wcstol, wcstoll,
+    // wcstombs, wcstoul, wcstoull,
+    // wcstoumax, wcswidth, wcsxfrm,
+    // wctob, wctomb, wctrans,
+    // wctype, wcwidth, wmemchr,
+    // wmemcmp, wmemcpy, wmemmove,
+    // wmemset, wordexp, wordfree,
+    // write, writev.
+    // Handlers follow next; nothing
+    // faked.
+    pub const WCSFTIME: u32 = 2787;
+    pub const WCSTOD: u32 = 2788;
+    pub const WCSTOF: u32 = 2789;
+    pub const WCSTOLD: u32 = 2790;
+    pub const WPRINTF: u32 = 2791;
+    pub const WSCANF: u32 = 2792;
+    pub const LAST: u32 = 2792;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9905,6 +10019,46 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_vm_machine_attribute" => f::VM_MACHINE_ATTRIBUTE,
         "_vm_map" => f::VM_MAP,
         "_vm_map_64" => f::VM_MAP_64,
+        "_vm_map_exec_lockdown" =>
+            f::VM_MAP_EXEC_LOCKDOWN,
+        "_vm_map_page_query" =>
+            f::VM_MAP_PAGE_QUERY,
+        "_vm_mapped_pages_info" =>
+            f::VM_MAPPED_PAGES_INFO,
+        "_vm_purgable_control" =>
+            f::VM_PURGABLE_CONTROL,
+        "_vm_read_list" => f::VM_READ_LIST,
+        "_vm_remap" => f::VM_REMAP,
+        "_vm_remap_new" => f::VM_REMAP_NEW,
+        "_vm_stats" => f::VM_STATS,
+        "_void" => f::VOID,
+        "_voucher_mach_msg_adopt" =>
+            f::VOUCHER_MACH_MSG_ADOPT,
+        "_voucher_mach_msg_clear" =>
+            f::VOUCHER_MACH_MSG_CLEAR,
+        "_voucher_mach_msg_revert" =>
+            f::VOUCHER_MACH_MSG_REVERT,
+        "_voucher_mach_msg_set" =>
+            f::VOUCHER_MACH_MSG_SET,
+        "_vscanf" => f::VSCANF,
+        "_vsscanf" => f::VSSCANF,
+        "_vswprintf" => f::VSWPRINTF,
+        "_vswscanf" => f::VSWSCANF,
+        "_vsxprintf" => f::VSXPRINTF,
+        "_vsxprintf_exec" =>
+            f::VSXPRINTF_EXEC,
+        "_vwprintf" => f::VWPRINTF,
+        "_vwscanf" => f::VWSCANF,
+        "_vxprintf" => f::VXPRINTF,
+        "_vxprintf_exec" =>
+            f::VXPRINTF_EXEC,
+        "_waitid" => f::WAITID,
+        "_wcsftime" => f::WCSFTIME,
+        "_wcstod" => f::WCSTOD,
+        "_wcstof" => f::WCSTOF,
+        "_wcstold" => f::WCSTOLD,
+        "_wprintf" => f::WPRINTF,
+        "_wscanf" => f::WSCANF,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -21468,12 +21622,26 @@ fn wait_guest(index: u32, x: &[u64]) -> Result<i64, i32> {
     const WNOHANG: i32 = 1;
     const WUNTRACED: i32 = 2;
     const WCONTINUED: i32 = 0x10;
+    // waitid(idtype, id, infop,
+    // options): idtype P_ALL/P_PID/
+    // P_PGID (0/1/2) else EINVAL,
+    // WNOWAIT (0x20) also valid;
+    // infop untouched on ECHILD.
+    if index == f::WAITID && !(0..=2).contains(&(x[0] as i32)) {
+        return Err(EINVAL);
+    }
     let options = match index {
         f::WAIT => 0,
         f::WAIT3 => x[1] as i32,
+        f::WAITID => x[3] as i32,
         _ => x[2] as i32,
     };
-    if options & !(WNOHANG | WUNTRACED | WCONTINUED) != 0 {
+    let valid = if index == f::WAITID {
+        WNOHANG | WUNTRACED | WCONTINUED | 0x20
+    } else {
+        WNOHANG | WUNTRACED | WCONTINUED
+    };
+    if options & !valid != 0 {
         Err(EINVAL)
     } else {
         Err(ECHILD)
@@ -49601,7 +49769,7 @@ fn call_libsys_fn_tail(
                 Err(e) => fail(core, &mut state, gate, e),
             }
         }
-        f::WAIT | f::WAITPID | f::WAIT3 | f::WAIT4 => {
+        f::WAIT | f::WAITPID | f::WAIT3 | f::WAIT4 | f::WAITID => {
             let mut state = cell.borrow_mut();
             match wait_guest(index, &x) {
                 Ok(value) => ret_i64(gate, value),
@@ -67559,6 +67727,1472 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+        f::VM_MAP_EXEC_LOCKDOWN
+        | f::VM_MAP_PAGE_QUERY
+        | f::VM_MAPPED_PAGES_INFO
+        | f::VM_PURGABLE_CONTROL
+        | f::VM_READ_LIST
+        | f::VM_REMAP | f::VM_REMAP_NEW => {
+            // vm_map_exec_lockdown(task):
+            // no executable-mapping
+            // lockdown is modelled, so a
+            // self task is
+            // KERN_NOT_SUPPORTED (46), a
+            // non-self task
+            // KERN_INVALID_TASK (16).
+            // vm_map_page_query(task,
+            // offset, &disposition,
+            // &ref_count): a mapped guest
+            // offset is present
+            // (VM_PAGE_QUERY_PAGE_PRESENT
+            // 1) with one reference, an
+            // unmapped one disposition 0
+            // and ref_count 0, both
+            // KERN_SUCCESS; NULL out
+            // pointers are
+            // KERN_INVALID_ARGUMENT (4).
+            // vm_mapped_pages_info(task,
+            // &pages, &count): no mapped
+            // page list is modelled, so a
+            // valid call is
+            // KERN_NOT_SUPPORTED with the
+            // outs untouched; NULL outs
+            // KERN_INVALID_ARGUMENT.
+            // vm_purgable_control(task,
+            // addr, control, &state):
+            // GET_STATE (1) on a mapped
+            // span reports
+            // VM_PURGABLE_NONVOLATILE (0),
+            // which our heap pages are;
+            // SET_STATE (0) to
+            // NONVOLATILE succeeds, to
+            // VOLATILE (1) or EMPTY (2)
+            // is KERN_NOT_SUPPORTED (no
+            // purging is modelled), any
+            // other control/state or a
+            // NULL &state is
+            // KERN_INVALID_ARGUMENT, an
+            // unmapped span
+            // KERN_INVALID_ADDRESS (1).
+            // vm_read_list(task, list,
+            // count): entries are
+            // {address, size} pairs and
+            // are validated (NULL or
+            // unreadable list, oversize
+            // or wrapping entry
+            // KERN_INVALID_ARGUMENT,
+            // unmapped entry
+            // KERN_INVALID_ADDRESS, zero
+            // count KERN_SUCCESS), but
+            // the bulk copy-out is not
+            // modelled, so a valid
+            // non-empty list is
+            // KERN_NOT_SUPPORTED with
+            // the entries untouched.
+            // vm_remap(target, &addr,
+            // size, mask, flags, src_task,
+            // src_addr, copy, &cur_prot,
+            // &max_prot, inheritance):
+            // a copy remap is real, a new
+            // page-aligned heap block
+            // holding a snapshot of the
+            // source span, address
+            // stored through &addr and
+            // cur/max protection 3 (RW)
+            // stored when non-NULL;
+            // mask/flags hints do not
+            // move it. A shared (copy 0)
+            // remap is not modelled:
+            // KERN_NOT_SUPPORTED, nothing
+            // mapped. Non-self target or
+            // source task
+            // KERN_INVALID_TASK, NULL
+            // &addr, zero/oversize size,
+            // or inheritance past 3
+            // KERN_INVALID_ARGUMENT, an
+            // unmapped source
+            // KERN_INVALID_ADDRESS, an
+            // allocation that cannot fit
+            // KERN_NO_SPACE (3).
+            // &max_prot/inheritance arrive
+            // on the stack past x8.
+            let self_task =
+                darwin_kernel::mach_ipc::TASK_SELF_PORT;
+            match index {
+                f::VM_MAP_EXEC_LOCKDOWN => {
+                    ret(gate, if x[0] as u32
+                        != self_task { 16 } else { 46 });
+                }
+                f::VM_MAP_PAGE_QUERY => {
+                    let kr: u32 = if x[0] as u32
+                        != self_task
+                    {
+                        16
+                    } else if x[2] == 0
+                        || core.read_bytes(x[2], 4)
+                            .is_err()
+                        || x[3] == 0
+                        || core.read_bytes(x[3], 4)
+                            .is_err()
+                    {
+                        4
+                    } else {
+                        let present =
+                            core.guest_span(x[1])
+                                .is_some();
+                        put_bytes(core, x[2],
+                            &u32::from(present)
+                                .to_le_bytes());
+                        put_bytes(core, x[3],
+                            &u32::from(present)
+                                .to_le_bytes());
+                        0
+                    };
+                    ret(gate, u64::from(kr));
+                }
+                f::VM_MAPPED_PAGES_INFO => {
+                    let kr: u32 = if x[0] as u32
+                        != self_task
+                    {
+                        16
+                    } else if x[1] == 0
+                        || core.read_bytes(x[1], 8)
+                            .is_err()
+                        || x[2] == 0
+                        || core.read_bytes(x[2], 4)
+                            .is_err()
+                    {
+                        4
+                    } else {
+                        46
+                    };
+                    ret(gate, u64::from(kr));
+                }
+                f::VM_PURGABLE_CONTROL => {
+                    let control = x[2] as u32;
+                    let state_in = if x[3] != 0 {
+                        core.read_bytes(x[3], 4)
+                            .ok()
+                            .map(|b| i32::from_le_bytes(
+                                [b[0], b[1], b[2], b[3]]))
+                    } else {
+                        None
+                    };
+                    let kr: u32 = if x[0] as u32
+                        != self_task
+                    {
+                        16
+                    } else if control > 1
+                        || state_in.is_none()
+                        || (control == 0
+                            && !(0..=2).contains(
+                                &state_in.unwrap()))
+                    {
+                        4
+                    } else if core.guest_span(x[1])
+                        .is_none()
+                    {
+                        1
+                    } else if control == 1 {
+                        put_bytes(core, x[3],
+                            &0i32.to_le_bytes());
+                        0
+                    } else if state_in == Some(0) {
+                        0
+                    } else {
+                        46
+                    };
+                    ret(gate, u64::from(kr));
+                }
+                f::VM_READ_LIST => {
+                    let count = x[2] as u32 as u64;
+                    let mut kr: u32 = if x[0] as u32
+                        != self_task
+                    {
+                        16
+                    } else if count == 0 {
+                        0
+                    } else if x[1] == 0
+                        || count > 4096
+                        || core.read_bytes(
+                            x[1], (count * 16) as usize)
+                            .is_err()
+                    {
+                        4
+                    } else {
+                        46
+                    };
+                    if kr == 46 {
+                        for i in 0..count {
+                            let at = x[1] + i * 16;
+                            let addr = core
+                                .read_u64(at)
+                                .unwrap_or(0);
+                            let size = core
+                                .read_u64(at + 8)
+                                .unwrap_or(0);
+                            if size > 256 * 1024 * 1024
+                                || addr.checked_add(size)
+                                    .is_none()
+                            {
+                                kr = 4;
+                                break;
+                            }
+                            if size != 0
+                                && (core.guest_span(addr)
+                                        .is_none()
+                                    || core.guest_span(
+                                        addr + size - 1)
+                                        .is_none())
+                            {
+                                kr = 1;
+                                break;
+                            }
+                        }
+                    }
+                    ret(gate, u64::from(kr));
+                }
+                _ => {
+                    // VM_REMAP / VM_REMAP_NEW:
+                    // same eleven-argument
+                    // shape, same rules.
+                    let max_prot_p = if gate.sp != 0 {
+                        core.read_u64(gate.sp)
+                            .unwrap_or(0)
+                    } else {
+                        0
+                    };
+                    let inheritance = if gate.sp != 0 {
+                        core.read_u64(gate.sp + 8)
+                            .unwrap_or(0)
+                    } else {
+                        0
+                    } as u32;
+                    if x[0] as u32 != self_task
+                        || x[5] as u32 != self_task
+                    {
+                        ret(gate, 16);
+                    } else if x[1] == 0
+                        || core.read_bytes(x[1], 8)
+                            .is_err()
+                        || x[2] == 0
+                        || x[2] > 256 * 1024 * 1024
+                        || x[6].checked_add(x[2])
+                            .is_none()
+                        || inheritance > 3
+                    {
+                        ret(gate, 4);
+                    } else if core.guest_span(x[6])
+                            .is_none()
+                        || core.guest_span(
+                            x[6] + x[2] - 1).is_none()
+                    {
+                        ret(gate, 1);
+                    } else if x[7] == 0 {
+                        ret(gate, 46);
+                    } else {
+                        let bytes = guest_bytes(
+                            core, x[6], x[2] as usize);
+                        if bytes.len() as u64 != x[2] {
+                            ret(gate, 1);
+                        } else {
+                            let addr = {
+                                let mut state =
+                                    cell.borrow_mut();
+                                state.libsys.heap_alloc(
+                                    core, x[2], 16384)
+                            };
+                            if addr == 0 {
+                                ret(gate, 3);
+                            } else {
+                                put_bytes(
+                                    core, addr, &bytes);
+                                core.write_u64(x[1], addr);
+                                if x[8] != 0 {
+                                    put_bytes(core, x[8],
+                                        &3u32.to_le_bytes());
+                                }
+                                if max_prot_p != 0 {
+                                    put_bytes(
+                                        core, max_prot_p,
+                                        &3u32.to_le_bytes());
+                                }
+                                ret(gate, 0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        f::VM_STATS | f::VOID
+        | f::VOUCHER_MACH_MSG_ADOPT
+        | f::VOUCHER_MACH_MSG_CLEAR
+        | f::VOUCHER_MACH_MSG_REVERT => {
+            // vm_stats(task, &stats): the
+            // 15-word vm_statistics shape
+            // (HOST_VM_INFO) lifted from
+            // vm_statistics64_bytes, the
+            // host_priv_statistics rule; a
+            // non-self task is
+            // KERN_INVALID_TASK (16), a
+            // NULL/short out
+            // KERN_INVALID_ARGUMENT (4), a
+            // source failure KERN_FAILURE
+            // (5) with nothing written.
+            // void: registry-only _void
+            // with no modelled state;
+            // answers 0 and touches
+            // nothing rather than
+            // inventing an effect.
+            // voucher_mach_msg_adopt(msg)
+            // -> previous voucher: takes
+            // msgh_voucher_port (header
+            // +16) as the current voucher
+            // and clears the field, the
+            // voucher_adopt rule; a NULL/
+            // short header or an
+            // unallocated name leaves the
+            // current voucher unchanged
+            // and answers it (no error
+            // channel).
+            // voucher_mach_msg_clear(msg)
+            // is void: clears
+            // msgh_voucher_port only;
+            // names are stored as-is (no
+            // refcount traffic, the
+            // voucher family limit), so
+            // the namespace right and the
+            // current voucher stay.
+            // voucher_mach_msg_revert(
+            // voucher) is void: reinstalls
+            // the given voucher as current
+            // (NULL clears); an
+            // unallocated name leaves the
+            // current voucher unchanged.
+            match index {
+                f::VM_STATS => {
+                    let kr: u32 = if x[0] as u32
+                        != darwin_kernel::mach_ipc::TASK_SELF_PORT
+                    {
+                        16
+                    } else if x[1] == 0
+                        || core.read_bytes(x[1], 60)
+                            .is_err()
+                    {
+                        4
+                    } else {
+                        match vm_statistics64_bytes() {
+                            None => 5,
+                            Some(buf) => {
+                                let offs = [
+                                    0usize, 4, 8, 12, 16,
+                                    24, 32, 40, 48, 56,
+                                    64, 72, 80, 88, 92,
+                                ];
+                                for (i, off) in
+                                    offs.iter().enumerate()
+                                {
+                                    put_bytes(
+                                        core,
+                                        x[1] + (i as u64) * 4,
+                                        &buf[*off..*off + 4],
+                                    );
+                                }
+                                0
+                            }
+                        }
+                    };
+                    ret(gate, u64::from(kr));
+                }
+                f::VOID => ret(gate, 0),
+                f::VOUCHER_MACH_MSG_CLEAR => {
+                    if x[0] != 0
+                        && core.read_bytes(x[0], 24)
+                            .is_ok()
+                    {
+                        put_bytes(core, x[0] + 16,
+                            &0u32.to_le_bytes());
+                    }
+                    ret(gate, 0);
+                }
+                f::VOUCHER_MACH_MSG_REVERT => {
+                    let new = x[0] as u32;
+                    let mut state = cell.borrow_mut();
+                    if new == 0
+                        || state.libsys.mach_ipc
+                            .rights().is_allocated(new)
+                    {
+                        state.libsys.current_voucher =
+                            new;
+                    }
+                    ret(gate, 0);
+                }
+                _ => {
+                    // VOUCHER_MACH_MSG_ADOPT
+                    let name = if x[0] != 0
+                        && core.read_bytes(x[0], 24)
+                            .is_ok()
+                    {
+                        u32::from_le_bytes(
+                            guest_bytes(core, x[0] + 16, 4)
+                                .try_into()
+                                .unwrap_or([0; 4]),
+                        )
+                    } else {
+                        u32::MAX
+                    };
+                    let mut state = cell.borrow_mut();
+                    if name != u32::MAX
+                        && (name == 0
+                            || state.libsys.mach_ipc
+                                .rights()
+                                .is_allocated(name))
+                    {
+                        let old =
+                            state.libsys.current_voucher;
+                        state.libsys.current_voucher =
+                            name;
+                        drop(state);
+                        put_bytes(core, x[0] + 16,
+                            &0u32.to_le_bytes());
+                        ret(gate, u64::from(old));
+                    } else {
+                        ret(gate, u64::from(
+                            state.libsys.current_voucher));
+                    }
+                }
+            }
+        }
+        f::VOUCHER_MACH_MSG_SET | f::VSCANF
+        | f::VSSCANF | f::VSWPRINTF
+        | f::VSWSCANF | f::VSXPRINTF => {
+            // voucher_mach_msg_set(msg) is
+            // void: stamps the current
+            // voucher into msgh_voucher_port
+            // (header +16), clear's mirror;
+            // a NULL/short header is a
+            // no-op, names stored as-is
+            // (no refcount traffic, the
+            // voucher family limit).
+            // vscanf(format, ap): scanf
+            // with the argument pointers
+            // in ap instead of varargs,
+            // same stdin fscanf_guest core
+            // and byte orientation rule; a
+            // NULL format or ap is
+            // EOF/EFAULT.
+            // vsscanf(str, format, ap):
+            // sscanf with ap, same
+            // sscanf_into core; a NULL
+            // input, format, or ap is
+            // EOF/EFAULT.
+            // vswprintf(wcs, n, format,
+            // ap): swprintf with ap, same
+            // prepare_fwprintf/format_c_str
+            // path and wide-char count;
+            // output that cannot fit n
+            // wide characters plus the
+            // NUL writes a truncated
+            // NUL-terminated prefix (when
+            // n > 0) and answers
+            // -1/EOVERFLOW, a NULL format
+            // or ap or a NULL wcs with
+            // n > 0 is -1/EFAULT, an
+            // invalid wide format or
+            // %ls/%lc argument -1/EILSEQ
+            // with nothing written.
+            // vswscanf(wcs, format, ap):
+            // swscanf with ap, same wide
+            // sscanf_into core; a NULL
+            // input, format, or ap is
+            // EOF/EFAULT, an invalid wide
+            // string either side
+            // EOF/EILSEQ.
+            // vsxprintf(str, size, domain,
+            // loc, format, ap): sxprintf
+            // with ap; a NULL domain runs
+            // the standard conversions, a
+            // non-NULL one fails
+            // -1/ENOTSUP rather than
+            // dropping its registered
+            // conversions, loc must be
+            // NULL, LC_GLOBAL_LOCALE, or a
+            // C locale else -1/EINVAL, a
+            // NULL/unmapped format, a
+            // NULL ap, or a NULL str with
+            // size > 0 is -1/EFAULT; the
+            // return is the would-be
+            // length.
+            match index {
+                f::VOUCHER_MACH_MSG_SET => {
+                    if x[0] != 0
+                        && core.read_bytes(x[0], 24)
+                            .is_ok()
+                    {
+                        let current = cell.borrow()
+                            .libsys.current_voucher;
+                        put_bytes(core, x[0] + 16,
+                            &current.to_le_bytes());
+                    }
+                    ret(gate, 0);
+                }
+                f::VSCANF => {
+                    let mut state = cell.borrow_mut();
+                    state.libsys.ensure_files(core);
+                    let stdin = state.libsys.stdin_file;
+                    let format = if x[0] == 0
+                        || x[1] == 0
+                    {
+                        Err(EFAULT)
+                    } else {
+                        core.read_cstr(x[0])
+                            .map_err(|_| EFAULT)
+                    };
+                    match format {
+                        Err(e) => fail(
+                            core, &mut state, gate, e),
+                        Ok(_) if state.libsys
+                            .file_orientation
+                            .get(&stdin) == Some(&1) =>
+                        {
+                            fail(core, &mut state,
+                                 gate, EINVAL)
+                        }
+                        Ok(format) => {
+                            state.libsys
+                                .file_orientation
+                                .entry(stdin)
+                                .or_insert(-1);
+                            let mut shifted = [0u64; 9];
+                            shifted[0] = stdin;
+                            shifted[1] = x[0];
+                            match fscanf_guest(
+                                &mut state, core, x[1],
+                                &shifted, &format,
+                                false,
+                            ) {
+                                Ok(value) => ret_i64(
+                                    gate, value),
+                                Err(e) => fail(
+                                    core, &mut state,
+                                    gate, e),
+                            }
+                        }
+                    }
+                }
+                f::VSSCANF => {
+                    if x[0] == 0 || x[1] == 0
+                        || x[2] == 0
+                    {
+                        let mut state =
+                            cell.borrow_mut();
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                        return Ok(());
+                    }
+                    match (
+                        core.read_cstr(x[0]),
+                        core.read_cstr(x[1]),
+                    ) {
+                        (Ok(input), Ok(format)) => {
+                            let mut va = VaCursor {
+                                addr: x[2],
+                                index: 0,
+                            };
+                            let (assigned, _) =
+                                sscanf_into(
+                                    core, &input,
+                                    &format, &mut va,
+                                    false);
+                            ret_i64(gate, assigned);
+                        }
+                        _ => {
+                            let mut state =
+                                cell.borrow_mut();
+                            fail(core, &mut state,
+                                 gate, EFAULT);
+                        }
+                    }
+                }
+                f::VSWPRINTF => {
+                    let n = x[1] as usize;
+                    let format = if x[2] == 0
+                        || x[3] == 0
+                        || (x[0] == 0 && n > 0)
+                    {
+                        Err(EFAULT)
+                    } else {
+                        read_wide_cstr(core, x[2])
+                            .ok_or(EILSEQ)
+                    };
+                    let prepared = format
+                        .and_then(|fmt| {
+                            prepare_fwprintf(
+                                core, &fmt, x[3])
+                        });
+                    match prepared {
+                        Err(e) => {
+                            let mut state =
+                                cell.borrow_mut();
+                            fail(core, &mut state,
+                                 gate, e);
+                        }
+                        Ok(fmt) => {
+                            let text = format_c_str(
+                                core, &fmt, x[3]);
+                            let chars: Vec<char> =
+                                text.chars().collect();
+                            if chars.len() + 1 > n {
+                                if n > 0 {
+                                    for (i, ch) in chars
+                                        [..n - 1]
+                                        .iter()
+                                        .enumerate()
+                                    {
+                                        put_bytes(
+                                            core,
+                                            x[0] + i as u64
+                                                * 4,
+                                            &(*ch as u32)
+                                                .to_le_bytes(),
+                                        );
+                                    }
+                                    put_bytes(
+                                        core,
+                                        x[0] + (n - 1)
+                                            as u64 * 4,
+                                        &0u32
+                                            .to_le_bytes(),
+                                    );
+                                }
+                                let mut state =
+                                    cell.borrow_mut();
+                                fail(core, &mut state,
+                                     gate, EOVERFLOW);
+                            } else {
+                                for (i, ch) in chars
+                                    .iter().enumerate()
+                                {
+                                    put_bytes(
+                                        core,
+                                        x[0] + i as u64
+                                            * 4,
+                                        &(*ch as u32)
+                                            .to_le_bytes(),
+                                    );
+                                }
+                                put_bytes(
+                                    core,
+                                    x[0] + chars.len()
+                                        as u64 * 4,
+                                    &0u32.to_le_bytes(),
+                                );
+                                ret_i64(
+                                    gate,
+                                    chars.len() as i64,
+                                );
+                            }
+                        }
+                    }
+                }
+                f::VSWSCANF => {
+                    if x[0] == 0 || x[1] == 0
+                        || x[2] == 0
+                    {
+                        let mut state =
+                            cell.borrow_mut();
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                        return Ok(());
+                    }
+                    match (
+                        read_wide_cstr(core, x[0]),
+                        read_wide_cstr(core, x[1]),
+                    ) {
+                        (Some(input),
+                         Some(format)) => {
+                            let mut va = VaCursor {
+                                addr: x[2],
+                                index: 0,
+                            };
+                            let (assigned, _) =
+                                sscanf_into(
+                                    core, &input,
+                                    &format, &mut va,
+                                    true);
+                            ret_i64(gate, assigned);
+                        }
+                        _ => {
+                            let mut state =
+                                cell.borrow_mut();
+                            fail(core, &mut state,
+                                 gate, EILSEQ);
+                        }
+                    }
+                }
+                _ => {
+                    // VSXPRINTF
+                    let mut state =
+                        cell.borrow_mut();
+                    if x[2] != 0 {
+                        fail(core, &mut state,
+                             gate, ENOTSUP);
+                    } else if x[3] != 0
+                        && x[3] != u64::MAX
+                        && guest_bytes(core, x[3], 8)
+                            != b"ioslocC\0"
+                    {
+                        fail(core, &mut state,
+                             gate, EINVAL);
+                    } else if x[4] == 0
+                        || core.read_bytes(x[4], 1)
+                            .is_err()
+                        || x[5] == 0
+                        || (x[0] == 0 && x[1] > 0)
+                    {
+                        fail(core, &mut state,
+                             gate, EFAULT);
+                    } else {
+                        drop(state);
+                        let text = format_c(
+                            core, x[4], x[5]);
+                        write_cstr(
+                            core, x[0], &text,
+                            x[1] as usize);
+                        ret_i64(
+                            gate,
+                            text.len() as i64);
+                    }
+                }
+            }
+        }
+        f::VSXPRINTF_EXEC | f::VWPRINTF
+        | f::VWSCANF | f::VXPRINTF
+        | f::VXPRINTF_EXEC => {
+            // vsxprintf_exec(str, size,
+            // comp, ap) and
+            // vxprintf_exec(comp, ap)
+            // execute a printf_comp_t; no
+            // new_printf_comp is wired,
+            // so every comp fails
+            // -1/EINVAL, nothing written.
+            // vwprintf(format, ap):
+            // wprintf with ap, same
+            // prepare_fwprintf/
+            // format_c_str path to
+            // stdout, wide-char count
+            // return, byte-oriented
+            // stdout -1/EINVAL, NULL
+            // format or ap -1/EFAULT,
+            // invalid wide format or
+            // argument -1/EILSEQ.
+            // vwscanf(format, ap):
+            // wscanf with ap, same wide
+            // fscanf_guest core on stdin;
+            // NULL format or ap
+            // EOF/EFAULT, invalid wide
+            // format EOF/EILSEQ,
+            // byte-oriented stdin
+            // EOF/EINVAL.
+            // vxprintf(domain, loc,
+            // format, ap): xprintf with
+            // ap to stdout; NULL domain
+            // runs standard conversions,
+            // non-NULL -1/ENOTSUP, loc
+            // must be NULL,
+            // LC_GLOBAL_LOCALE, or a C
+            // locale else -1/EINVAL,
+            // NULL/unmapped format or
+            // NULL ap -1/EFAULT; return
+            // is bytes written.
+            // waitid rides wait_guest
+            // with the wait family.
+            match index {
+                f::VSXPRINTF_EXEC
+                | f::VXPRINTF_EXEC => {
+                    let mut state =
+                        cell.borrow_mut();
+                    fail(core, &mut state,
+                         gate, EINVAL);
+                }
+                f::VWPRINTF => {
+                    let mut state =
+                        cell.borrow_mut();
+                    state.libsys.ensure_files(core);
+                    let stdout =
+                        state.libsys.stdout_file;
+                    let format = if x[0] == 0
+                        || x[1] == 0
+                    {
+                        Err(EFAULT)
+                    } else {
+                        read_wide_cstr(core, x[0])
+                            .ok_or(EILSEQ)
+                    };
+                    let prepared =
+                        format.and_then(|fmt| {
+                            prepare_fwprintf(
+                                core, &fmt, x[1])
+                        });
+                    match prepared {
+                        Err(e) => fail(
+                            core, &mut state,
+                            gate, e),
+                        Ok(_) if state.libsys
+                            .file_orientation
+                            .get(&stdout)
+                            == Some(&-1) =>
+                        {
+                            fail(core, &mut state,
+                                 gate, EINVAL)
+                        }
+                        Ok(fmt) => {
+                            state.libsys
+                                .file_orientation
+                                .entry(stdout)
+                                .or_insert(1);
+                            drop(state);
+                            let text =
+                                format_c_str(
+                                    core, &fmt,
+                                    x[1]);
+                            let chars = text
+                                .chars().count()
+                                as i64;
+                            let mut state =
+                                cell.borrow_mut();
+                            match write_file_bytes_errno(
+                                &mut state, stdout,
+                                text.as_bytes(),
+                            ) {
+                                Ok(n) if n
+                                    == text.len() =>
+                                {
+                                    ret_i64(
+                                        gate, chars)
+                                }
+                                Ok(_) => fail(
+                                    core,
+                                    &mut state,
+                                    gate, EIO),
+                                Err(e) => fail(
+                                    core,
+                                    &mut state,
+                                    gate, e),
+                            }
+                        }
+                    }
+                }
+                f::VWSCANF => {
+                    let mut state =
+                        cell.borrow_mut();
+                    state.libsys.ensure_files(core);
+                    let stdin =
+                        state.libsys.stdin_file;
+                    let format = if x[0] == 0
+                        || x[1] == 0
+                    {
+                        Err(EFAULT)
+                    } else {
+                        read_wide_cstr(core, x[0])
+                            .ok_or(EILSEQ)
+                    };
+                    match format {
+                        Err(e) => fail(
+                            core, &mut state,
+                            gate, e),
+                        Ok(_) if state.libsys
+                            .file_orientation
+                            .get(&stdin)
+                            == Some(&-1) =>
+                        {
+                            fail(core, &mut state,
+                                 gate, EINVAL)
+                        }
+                        Ok(format) => {
+                            state.libsys
+                                .file_orientation
+                                .entry(stdin)
+                                .or_insert(1);
+                            let mut shifted =
+                                [0u64; 9];
+                            shifted[0] = stdin;
+                            shifted[1] = x[0];
+                            match fscanf_guest(
+                                &mut state, core,
+                                x[1], &shifted,
+                                &format, true,
+                            ) {
+                                Ok(value) =>
+                                    ret_i64(
+                                        gate, value),
+                                Err(e) => fail(
+                                    core,
+                                    &mut state,
+                                    gate, e),
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    // VXPRINTF
+                    let mut state =
+                        cell.borrow_mut();
+                    state.libsys.ensure_files(core);
+                    let stdout =
+                        state.libsys.stdout_file;
+                    if x[0] != 0 {
+                        fail(core, &mut state,
+                             gate, ENOTSUP);
+                    } else if x[1] != 0
+                        && x[1] != u64::MAX
+                        && guest_bytes(core, x[1], 8)
+                            != b"ioslocC\0"
+                    {
+                        fail(core, &mut state,
+                             gate, EINVAL);
+                    } else if x[2] == 0
+                        || core.read_bytes(x[2], 1)
+                            .is_err()
+                        || x[3] == 0
+                    {
+                        fail(core, &mut state,
+                             gate, EFAULT);
+                    } else {
+                        drop(state);
+                        let text = format_c(
+                            core, x[2], x[3]);
+                        let mut state =
+                            cell.borrow_mut();
+                        match write_file_bytes_errno(
+                            &mut state, stdout,
+                            text.as_bytes(),
+                        ) {
+                            Ok(n) => ret_i64(
+                                gate, n as i64),
+                            Err(e) => fail(
+                                core, &mut state,
+                                gate, e),
+                        }
+                    }
+                }
+            }
+        }
+        f::WCSFTIME | f::WCSTOD
+        | f::WCSTOF | f::WCSTOLD
+        | f::WPRINTF | f::WSCANF => {
+            // wcsftime(s, maxsize, format,
+            // tm): strftime over a wide
+            // format, writing wchar units;
+            // returns wide chars excluding
+            // the NUL, 0 (nothing written)
+            // when the result plus NUL
+            // exceeds maxsize, NULL format/
+            // tm or NULL s with maxsize > 0
+            // 0/EFAULT, an invalid wide
+            // format 0/EILSEQ.
+            // wcstod/wcstof/wcstold(nptr,
+            // endptr): strtod/strtof/
+            // strtold over wide input;
+            // endptr counts wchar units,
+            // no conversion leaves it at
+            // nptr, overflow/underflow
+            // ERANGE with HUGE_VAL(F)/zero,
+            // wcstof narrows to float,
+            // wcstold long double is double
+            // on arm64 Darwin, NULL nptr
+            // 0/EFAULT, invalid wide input
+            // 0/EILSEQ.
+            // wprintf(format, ...): fwprintf
+            // on stdout with the variadic
+            // slots at gate.sp, wide-char
+            // count return, byte-oriented
+            // stdout -1/EINVAL, NULL format
+            // -1/EFAULT, invalid wide format
+            // or argument -1/EILSEQ.
+            // wscanf(format, ...): fwscanf
+            // on stdin, same wide
+            // fscanf_guest core; NULL format
+            // EOF/EFAULT, invalid wide
+            // format EOF/EILSEQ,
+            // byte-oriented stdin
+            // EOF/EINVAL.
+            match index {
+                f::WCSFTIME => {
+                    let max = x[1] as usize;
+                    let format = if x[2] == 0
+                        || x[3] == 0
+                        || (x[0] == 0 && max > 0)
+                    {
+                        Err(EFAULT)
+                    } else {
+                        read_wide_cstr(core, x[2])
+                            .ok_or(EILSEQ)
+                    };
+                    match format {
+                        Err(e) => {
+                            let mut state =
+                                cell.borrow_mut();
+                            state.libsys
+                                .set_errno(core, e);
+                            ret(gate, 0);
+                        }
+                        Ok(format) => {
+                            let tm =
+                                read_tm(core, x[3]);
+                            let days =
+                                days_from_civil(
+                                    tm[5] as i64
+                                        + 1900,
+                                    (tm[4] + 1)
+                                        as u32,
+                                    tm[3] as u32,
+                                );
+                            let epoch = days
+                                * 86400
+                                + tm[2] as i64
+                                    * 3600
+                                + tm[1] as i64
+                                    * 60
+                                + tm[0] as i64;
+                            let months = [
+                                "January",
+                                "February",
+                                "March",
+                                "April",
+                                "May",
+                                "June",
+                                "July",
+                                "August",
+                                "September",
+                                "October",
+                                "November",
+                                "December",
+                            ];
+                            let weekdays = [
+                                "Sunday",
+                                "Monday",
+                                "Tuesday",
+                                "Wednesday",
+                                "Thursday",
+                                "Friday",
+                                "Saturday",
+                            ];
+                            let month = months
+                                [tm[4]
+                                    .rem_euclid(12)
+                                    as usize];
+                            let weekday = weekdays
+                                [tm[6].rem_euclid(7)
+                                    as usize];
+                            let mut out =
+                                String::new();
+                            let mut chars =
+                                format.chars();
+                            while let Some(c) =
+                                chars.next()
+                            {
+                                if c != '%' {
+                                    out.push(c);
+                                    continue;
+                                }
+                                match chars.next() {
+                                    Some('Y') => out
+                                        .push_str(
+                                            &format!(
+                                                "{}",
+                                                tm[5]
+                                                    + 1900
+                                            ),
+                                        ),
+                                    Some('m') => out
+                                        .push_str(
+                                            &format!(
+                                                "{:02}",
+                                                tm[4]
+                                                    + 1
+                                            ),
+                                        ),
+                                    Some('d') => out
+                                        .push_str(
+                                            &format!(
+                                                "{:02}",
+                                                tm[3]
+                                            ),
+                                        ),
+                                    Some('e') => out
+                                        .push_str(
+                                            &format!(
+                                                "{:2}",
+                                                tm[3]
+                                            ),
+                                        ),
+                                    Some('H') => out
+                                        .push_str(
+                                            &format!(
+                                                "{:02}",
+                                                tm[2]
+                                            ),
+                                        ),
+                                    Some('M') => out
+                                        .push_str(
+                                            &format!(
+                                                "{:02}",
+                                                tm[1]
+                                            ),
+                                        ),
+                                    Some('S') => out
+                                        .push_str(
+                                            &format!(
+                                                "{:02}",
+                                                tm[0]
+                                            ),
+                                        ),
+                                    Some('F') => out
+                                        .push_str(
+                                            &format!(
+                                                "{}-{:02}-{:02}",
+                                                tm[5]
+                                                    + 1900,
+                                                tm[4]
+                                                    + 1,
+                                                tm[3]
+                                            ),
+                                        ),
+                                    Some('T') => out
+                                        .push_str(
+                                            &format!(
+                                                "{:02}:{:02}:{:02}",
+                                                tm[2],
+                                                tm[1],
+                                                tm[0]
+                                            ),
+                                        ),
+                                    Some('z') => out
+                                        .push_str(
+                                            "+0000",
+                                        ),
+                                    Some('Z') => out
+                                        .push_str(
+                                            "UTC",
+                                        ),
+                                    Some('a') => out
+                                        .push_str(
+                                            &weekday
+                                                [..3],
+                                        ),
+                                    Some('A') => out
+                                        .push_str(
+                                            weekday,
+                                        ),
+                                    Some('b')
+                                    | Some('h') => {
+                                        out.push_str(
+                                            &month[..3],
+                                        )
+                                    }
+                                    Some('B') => out
+                                        .push_str(
+                                            month,
+                                        ),
+                                    Some('j') => out
+                                        .push_str(
+                                            &format!(
+                                                "{:03}",
+                                                tm[7]
+                                                    + 1
+                                            ),
+                                        ),
+                                    Some('p') => out
+                                        .push_str(
+                                            if tm[2]
+                                                < 12
+                                            {
+                                                "AM"
+                                            } else {
+                                                "PM"
+                                            },
+                                        ),
+                                    Some('s') => out
+                                        .push_str(
+                                            &epoch
+                                                .to_string(),
+                                        ),
+                                    Some('%') => {
+                                        out.push('%')
+                                    }
+                                    Some(other) => {
+                                        out.push('%');
+                                        out.push(
+                                            other,
+                                        );
+                                    }
+                                    None => {
+                                        out.push('%')
+                                    }
+                                }
+                            }
+                            let units: Vec<char> =
+                                out.chars()
+                                    .collect();
+                            if units.len() >= max {
+                                ret(gate, 0);
+                            } else {
+                                for (i, ch) in
+                                    units
+                                        .iter()
+                                        .enumerate()
+                                {
+                                    put_bytes(
+                                        core,
+                                        x[0] + i
+                                            as u64
+                                            * 4,
+                                        &(*ch as u32)
+                                            .to_le_bytes(),
+                                    );
+                                }
+                                put_bytes(
+                                    core,
+                                    x[0]
+                                        + units.len()
+                                            as u64
+                                            * 4,
+                                    &0u32
+                                        .to_le_bytes(),
+                                );
+                                ret(
+                                    gate,
+                                    units.len()
+                                        as u64,
+                                );
+                            }
+                        }
+                    }
+                }
+                f::WCSTOD | f::WCSTOF
+                | f::WCSTOLD => {
+                    let mut state =
+                        cell.borrow_mut();
+                    let text = if x[0] == 0 {
+                        Err(EFAULT)
+                    } else {
+                        read_wide_cstr(core, x[0])
+                            .ok_or(EILSEQ)
+                    };
+                    match text {
+                        Err(e) => {
+                            if e == EILSEQ
+                                && x[1] != 0
+                            {
+                                core.write_u64(
+                                    x[1], x[0],
+                                );
+                            }
+                            state.libsys
+                                .set_errno(core, e);
+                            if index == f::WCSTOF {
+                                ret_f32(gate, 0.0);
+                            } else {
+                                ret_f64(gate, 0.0);
+                            }
+                        }
+                        Ok(text) => {
+                            let (value, consumed) =
+                                parse_float_prefix(
+                                    &text,
+                                );
+                            if x[1] != 0 {
+                                let units = text
+                                    [..consumed]
+                                    .chars()
+                                    .count()
+                                    as u64;
+                                core.write_u64(
+                                    x[1],
+                                    x[0] + units * 4,
+                                );
+                            }
+                            let literal = text
+                                [..consumed]
+                                .trim_start()
+                                .trim_start_matches(
+                                    ['+', '-'],
+                                )
+                                .to_lowercase();
+                            let nonzero = literal
+                                .chars()
+                                .take_while(
+                                    |c| *c != 'e',
+                                )
+                                .any(|c| {
+                                    ('1'..='9')
+                                        .contains(&c)
+                                });
+                            let range = consumed
+                                > 0
+                                && !literal
+                                    .starts_with(
+                                        "inf",
+                                    );
+                            if index == f::WCSTOF {
+                                let narrowed =
+                                    value as f32;
+                                if range
+                                    && (narrowed
+                                        .is_infinite()
+                                        || (narrowed
+                                            == 0.0
+                                            && nonzero))
+                                {
+                                    state.libsys
+                                        .set_errno(
+                                            core,
+                                            ERANGE,
+                                        );
+                                }
+                                ret_f32(
+                                    gate, narrowed,
+                                );
+                            } else {
+                                if range
+                                    && (value
+                                        .is_infinite()
+                                        || (value
+                                            == 0.0
+                                            && nonzero))
+                                {
+                                    state.libsys
+                                        .set_errno(
+                                            core,
+                                            ERANGE,
+                                        );
+                                }
+                                ret_f64(gate, value);
+                            }
+                        }
+                    }
+                }
+                f::WPRINTF => {
+                    let mut state =
+                        cell.borrow_mut();
+                    state.libsys.ensure_files(core);
+                    let stdout =
+                        state.libsys.stdout_file;
+                    let format = if x[0] == 0 {
+                        Err(EFAULT)
+                    } else {
+                        read_wide_cstr(core, x[0])
+                            .ok_or(EILSEQ)
+                    };
+                    let prepared =
+                        format.and_then(|fmt| {
+                            prepare_fwprintf(
+                                core, &fmt,
+                                gate.sp,
+                            )
+                        });
+                    match prepared {
+                        Err(e) => fail(
+                            core, &mut state,
+                            gate, e),
+                        Ok(_) if state.libsys
+                            .file_orientation
+                            .get(&stdout)
+                            == Some(&-1) =>
+                        {
+                            fail(core, &mut state,
+                                 gate, EINVAL)
+                        }
+                        Ok(fmt) => {
+                            state.libsys
+                                .file_orientation
+                                .entry(stdout)
+                                .or_insert(1);
+                            drop(state);
+                            let text =
+                                format_c_str(
+                                    core, &fmt,
+                                    gate.sp);
+                            let chars = text
+                                .chars().count()
+                                as i64;
+                            let mut state =
+                                cell.borrow_mut();
+                            match write_file_bytes_errno(
+                                &mut state, stdout,
+                                text.as_bytes(),
+                            ) {
+                                Ok(n) if n
+                                    == text.len() =>
+                                {
+                                    ret_i64(
+                                        gate, chars)
+                                }
+                                Ok(_) => fail(
+                                    core,
+                                    &mut state,
+                                    gate, EIO),
+                                Err(e) => fail(
+                                    core,
+                                    &mut state,
+                                    gate, e),
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    // WSCANF
+                    let mut state =
+                        cell.borrow_mut();
+                    state.libsys.ensure_files(core);
+                    let stdin =
+                        state.libsys.stdin_file;
+                    let format = if x[0] == 0 {
+                        Err(EFAULT)
+                    } else {
+                        read_wide_cstr(core, x[0])
+                            .ok_or(EILSEQ)
+                    };
+                    match format {
+                        Err(e) => fail(
+                            core, &mut state,
+                            gate, e),
+                        Ok(_) if state.libsys
+                            .file_orientation
+                            .get(&stdin)
+                            == Some(&-1) =>
+                        {
+                            fail(core, &mut state,
+                                 gate, EINVAL)
+                        }
+                        Ok(format) => {
+                            state.libsys
+                                .file_orientation
+                                .entry(stdin)
+                                .or_insert(1);
+                            let mut shifted =
+                                [0u64; 9];
+                            shifted[0] = stdin;
+                            shifted[1] = x[0];
+                            match fscanf_guest(
+                                &mut state, core,
+                                gate.sp, &shifted,
+                                &format, true,
+                            ) {
+                                Ok(value) =>
+                                    ret_i64(
+                                        gate, value),
+                                Err(e) => fail(
+                                    core,
+                                    &mut state,
+                                    gate, e),
+                            }
+                        }
+                    }
+                }
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -81449,13 +83083,16 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        // Child creation and waitid stay unmapped
+        // Child creation stays unmapped
         // ENOSYS, which is what makes ECHILD true.
+        // waitid is wired (2786) on the same
+        // ECHILD model.
+        assert_eq!(libsys_fn_for_symbol("_waitid"),
+                   Some(libsys_fn::WAITID));
         for symbol in [
             "_fork",
             "_vfork",
             "_system",
-            "_waitid",
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), None, "{symbol}");
         }
@@ -104538,7 +106175,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104900,7 +106537,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -105287,7 +106924,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -105644,7 +107281,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -105791,7 +107428,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105998,7 +107635,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106295,7 +107932,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106706,7 +108343,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106999,7 +108636,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107242,7 +108879,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -107391,7 +109028,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -107611,7 +109248,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -107881,7 +109518,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -108154,7 +109791,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -108431,7 +110068,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -108719,7 +110356,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -109070,7 +110707,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -109508,7 +111145,7 @@ mod tests {
                    Some(f::FSCTL));
         assert_eq!(libsys_fn_for_symbol("_frexpl"),
                    Some(f::FREXPL));
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -109826,7 +111463,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_ftell"),
                    Some(f::FTELL));
         assert_eq!(f::FTELL, 560);
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -110100,7 +111737,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fprintf"),
                    Some(f::FPRINTF));
         assert_eq!(f::FPRINTF, 571);
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -110402,7 +112039,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -110766,7 +112403,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -111058,7 +112695,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -111338,7 +112975,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -111578,7 +113215,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // gmtime stays the GMTIME
         // alias, not a new index.
         assert_eq!(
@@ -111860,7 +113497,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -112081,7 +113718,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -112310,7 +113947,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -112520,7 +114157,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -112753,7 +114390,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -112952,7 +114589,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -113058,7 +114695,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -113138,7 +114775,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -113236,7 +114873,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -113378,7 +115015,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -113557,7 +115194,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -113662,7 +115299,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -113765,7 +115402,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -113923,7 +115560,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -114123,7 +115760,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114282,7 +115919,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114398,7 +116035,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114526,7 +116163,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114614,7 +116251,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114696,7 +116333,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114816,7 +116453,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -114913,7 +116550,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -115003,7 +116640,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -115097,7 +116734,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -115220,7 +116857,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -115341,7 +116978,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -115473,7 +117110,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -115575,7 +117212,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -115681,7 +117318,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -115773,7 +117410,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -115896,7 +117533,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -116001,7 +117638,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -116134,7 +117771,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -116327,7 +117964,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -116535,7 +118172,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -116691,7 +118328,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -116798,7 +118435,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -116893,7 +118530,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -117056,7 +118693,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -117364,7 +119001,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -117542,7 +119179,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -117701,7 +119338,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -117828,7 +119465,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -117938,7 +119575,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -118094,7 +119731,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -118244,7 +119881,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Already wired between them,
         // skipped here.
         for symbol in ["_open", "_open_dprotected_np",
@@ -118452,7 +120089,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -118568,7 +120205,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -118719,7 +120356,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -118828,7 +120465,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -118965,7 +120602,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -119057,7 +120694,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -119177,7 +120814,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -119313,7 +120950,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -119446,7 +121083,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -119584,7 +121221,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // property_* were not already wired in
         // objc-runtime either.
         for symbol in ["_property_copyAttributeList",
@@ -119764,7 +121401,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired in
         // objc-runtime.
         for symbol in [
@@ -120033,7 +121670,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         assert!(objc_runtime::direct::stub_for_symbol(
             "_protocol_getName").is_some());
@@ -120262,7 +121899,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped before them: already wired.
         assert_eq!(
             libsys_fn_for_symbol("_pthread_attr_destroy"),
@@ -120393,7 +122030,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_pthread_attr_init",
                        "_pthread_attr_setdetachstate",
@@ -120594,7 +122231,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_attr_setstacksize"),
@@ -120827,7 +122464,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_create", f::PTHREAD_CREATE),
@@ -120989,7 +122626,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_join", f::PTHREAD_JOIN),
@@ -121204,7 +122841,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_mutexattr_init"),
@@ -121357,7 +122994,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_mutexattr_settype", f::PTHREAD_ATTR),
@@ -121568,7 +123205,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_pthread_setconcurrency",
                        "_pthread_setname_np",
@@ -121731,7 +123368,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_qsort", "_qsort_b", "_qsort_r",
                        "_querylocale", "_quotactl",
@@ -121952,7 +123589,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_read", "_readdir", "_readlink",
                        "_readlinkat", "_readv", "_realloc",
                        "_reallocf", "_realpath"] {
@@ -122164,7 +123801,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_recv", "_recvfrom", "_recvmsg",
                        "_regerror", "_regexec", "_regfree"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -122301,7 +123938,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_remainder", "_remove",
                        "_removexattr", "_remque",
                        "_remquo", "_rename", "_rewind",
@@ -122467,7 +124104,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_rmdir", "_round", "_roundf",
                        "_rpmatch", "_sbrk"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -122571,7 +124208,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         assert!(libsys_fn_for_symbol("_sbrk").is_some());
         let mut core = BridgeCore::new().unwrap();
@@ -122714,7 +124351,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired
         // in the bridge or objc-runtime.
         for symbol in ["_scalbn", "_scalbnf", "_scandir",
@@ -122887,7 +124524,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_sem_open", "_sem_post",
                        "_sem_trywait", "_sem_unlink",
@@ -123050,7 +124687,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_send", "_sendmsg", "_sendto",
                        "_setattrlist", "_setdomainname",
@@ -123207,7 +124844,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_setgroups", "_sethostent",
                        "_sethostid", "_sethostname",
                        "_setitimer"] {
@@ -123326,7 +124963,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_setlocale", "_setlogin",
                        "_setnetent", "_setpgid",
                        "_setpriority", "_setprotoent",
@@ -123452,7 +125089,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_setxattr", "_shm_open",
                        "_shm_unlink"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -123570,7 +125207,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_shutdown", "_sigaction",
                        "_sigaddset", "_sigblock",
                        "_sigemptyset", "_sighold",
@@ -123702,7 +125339,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_sigsetmask", "_sin", "_sinf",
                        "_sinh", "_sinhf"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -123843,7 +125480,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_sleep", "_snprintf", "_socket"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
                     "{symbol}");
@@ -123972,7 +125609,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_socketpair", "_sqrt", "_sqrtf",
                        "_srand", "_srandomdev", "_stat",
                        "_statfs"] {
@@ -124097,7 +125734,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_strcasecmp", "_strdup",
                        "_strerror", "_strftime",
                        "_strlen", "_strnunvis",
@@ -124219,7 +125856,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_strspn", "_strstr",
                        "_strtod", "_strtoimax",
                        "_strtok", "_strtok_r",
@@ -124362,7 +125999,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_strtoll", "_strtonum",
                        "_strtoq", "_strtoul",
                        "_strtoull", "_strtoumax",
@@ -124541,7 +126178,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_symlink", "_symlinkat",
                        "_sync"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -124720,7 +126357,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_sysconf", "_sysctl",
                        "_sysctlbyname", "_syslog",
                        "_tan", "_tanf", "_tanh",
@@ -124941,7 +126578,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         for symbol in ["_task_for_pid",
                        "_task_get_assignment"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -125131,7 +126768,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_task_get_exception_ports",
                        "_task_get_mach_voucher",
@@ -125355,7 +126992,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_task_name_for_pid",
                        "_task_policy"] {
@@ -125541,7 +127178,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         assert!(libsys_fn_for_symbol("_task_resume")
             .is_some());
@@ -125688,7 +127325,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_task_self_trap",
                        "_task_set_exception_ports",
@@ -125861,7 +127498,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         assert!(libsys_fn_for_symbol("_task_suspend")
             .is_some());
@@ -126129,7 +127766,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in [
             "_task_swap_mach_voucher", "_task_terminate",
@@ -126335,7 +127972,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in [
             "_thread_create", "_thread_create_running",
@@ -126589,7 +128226,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in [
             "_thread_set_exception_ports",
@@ -126795,7 +128432,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_tsearch", "_ttyname",
                        "_ttyname_r", "_ttyslot",
@@ -126900,7 +128537,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_umask", "_uname", "_ungetc",
                        "_unlink", "_unlinkat"] {
@@ -127023,7 +128660,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_unsetenv", "_unvis", "_uselocale",
                        "_user_from_uid", "_usleep",
@@ -127226,7 +128863,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VM_MAP_64);
+        assert_eq!(f::LAST, f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_vis", "_vm_allocate",
                        "_vm_behavior_set", "_vm_copy",
@@ -127380,5 +129017,1011 @@ mod tests {
         assert_eq!(call_sp(&mut core, f::VM_MAP,
             [task, addr_slot, 16384, 0, 1, 0, 0, 0, 3],
             stack), 4);
+    }
+
+    #[test]
+    fn vm_map_exec_lockdown_page_query_mapped_pages_purgable_read_list_remap_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_vm_map_exec_lockdown",
+             f::VM_MAP_EXEC_LOCKDOWN),
+            ("_vm_map_page_query",
+             f::VM_MAP_PAGE_QUERY),
+            ("_vm_mapped_pages_info",
+             f::VM_MAPPED_PAGES_INFO),
+            ("_vm_purgable_control",
+             f::VM_PURGABLE_CONTROL),
+            ("_vm_read_list", f::VM_READ_LIST),
+            ("_vm_remap", f::VM_REMAP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::VSXPRINTF);
+        assert_eq!(f::LAST, 2768);
+        // Skipped between them: already wired.
+        for symbol in ["_vm_msync", "_vm_protect",
+                       "_vm_read", "_vm_read_overwrite",
+                       "_vm_region", "_vm_region_64",
+                       "_vm_region_recurse",
+                       "_vm_region_recurse_64"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call_sp = |core: &mut BridgeCore,
+                       index: u32, x: [u64; 9],
+                       sp: u64| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            call_sp(core, index, x, 0)
+        };
+        let task = darwin_kernel::mach_ipc::TASK_SELF_PORT
+            as u64;
+        let out = core.data_alloc(4096, 8);
+        core.write_bytes(out, b"remap-source").unwrap();
+        // vm_map_exec_lockdown: self 46, bad task 16.
+        assert_eq!(call(&mut core,
+            f::VM_MAP_EXEC_LOCKDOWN,
+            [task, 0, 0, 0, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(call(&mut core,
+            f::VM_MAP_EXEC_LOCKDOWN,
+            [999, 0, 0, 0, 0, 0, 0, 0, 0]), 16);
+        // vm_map_page_query: mapped present/1,
+        // unmapped 0/0, NULL out 4, bad task 16.
+        let disp = out + 128;
+        let refs = out + 136;
+        assert_eq!(call(&mut core, f::VM_MAP_PAGE_QUERY,
+            [task, out, disp, refs, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_bytes(disp, 4).unwrap(),
+                   1u32.to_le_bytes());
+        assert_eq!(core.read_bytes(refs, 4).unwrap(),
+                   1u32.to_le_bytes());
+        assert_eq!(call(&mut core, f::VM_MAP_PAGE_QUERY,
+            [task, 0xdead_0000, disp, refs,
+             0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_bytes(disp, 4).unwrap(),
+                   0u32.to_le_bytes());
+        assert_eq!(core.read_bytes(refs, 4).unwrap(),
+                   0u32.to_le_bytes());
+        assert_eq!(call(&mut core, f::VM_MAP_PAGE_QUERY,
+            [task, out, 0, refs, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core, f::VM_MAP_PAGE_QUERY,
+            [999, out, disp, refs, 0, 0, 0, 0, 0]), 16);
+        // vm_mapped_pages_info: valid 46, outs
+        // untouched; NULL 4, bad task 16.
+        let pages = out + 144;
+        let count = out + 152;
+        core.write_u64(pages, 0xaaaa);
+        core.write_bytes(count,
+            &7u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core,
+            f::VM_MAPPED_PAGES_INFO,
+            [task, pages, count, 0, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(core.read_u64(pages).unwrap(), 0xaaaa);
+        assert_eq!(core.read_bytes(count, 4).unwrap(),
+                   7u32.to_le_bytes());
+        assert_eq!(call(&mut core,
+            f::VM_MAPPED_PAGES_INFO,
+            [task, 0, count, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::VM_MAPPED_PAGES_INFO,
+            [999, pages, count, 0, 0, 0, 0, 0, 0]), 16);
+        // vm_purgable_control: GET_STATE mapped
+        // NONVOLATILE 0; SET_STATE 0 ok, 1 is 46;
+        // bad control/state/NULL 4, unmapped 1,
+        // bad task 16.
+        let state_slot = out + 160;
+        core.write_bytes(state_slot,
+            &9i32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core,
+            f::VM_PURGABLE_CONTROL,
+            [task, out, 1, state_slot, 0, 0, 0, 0, 0]),
+            0);
+        assert_eq!(core.read_bytes(state_slot, 4).unwrap(),
+                   0i32.to_le_bytes());
+        assert_eq!(call(&mut core,
+            f::VM_PURGABLE_CONTROL,
+            [task, out, 0, state_slot, 0, 0, 0, 0, 0]),
+            0);
+        core.write_bytes(state_slot,
+            &1i32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core,
+            f::VM_PURGABLE_CONTROL,
+            [task, out, 0, state_slot, 0, 0, 0, 0, 0]),
+            46);
+        core.write_bytes(state_slot,
+            &99i32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core,
+            f::VM_PURGABLE_CONTROL,
+            [task, out, 0, state_slot, 0, 0, 0, 0, 0]),
+            4);
+        assert_eq!(call(&mut core,
+            f::VM_PURGABLE_CONTROL,
+            [task, out, 7, state_slot, 0, 0, 0, 0, 0]),
+            4);
+        assert_eq!(call(&mut core,
+            f::VM_PURGABLE_CONTROL,
+            [task, out, 1, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+            f::VM_PURGABLE_CONTROL,
+            [task, 0xdead_0000, 1, state_slot,
+             0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core,
+            f::VM_PURGABLE_CONTROL,
+            [999, out, 1, state_slot, 0, 0, 0, 0, 0]),
+            16);
+        // vm_read_list: valid list 46 untouched,
+        // zero count 0, NULL list 4, unmapped
+        // entry 1, bad task 16.
+        let list = out + 192;
+        core.write_u64(list, out);
+        core.write_u64(list + 8, 12);
+        assert_eq!(call(&mut core, f::VM_READ_LIST,
+            [task, list, 1, 0, 0, 0, 0, 0, 0]), 46);
+        assert_eq!(core.read_u64(list).unwrap(), out);
+        assert_eq!(call(&mut core, f::VM_READ_LIST,
+            [task, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::VM_READ_LIST,
+            [task, 0, 1, 0, 0, 0, 0, 0, 0]), 4);
+        core.write_u64(list, 0xdead_0000);
+        assert_eq!(call(&mut core, f::VM_READ_LIST,
+            [task, list, 1, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, f::VM_READ_LIST,
+            [999, list, 1, 0, 0, 0, 0, 0, 0]), 16);
+        // vm_remap copy: real snapshot block,
+        // page aligned, cur/max prot 3 on stack
+        // &max_prot; shared 46, bad tasks 16,
+        // zero size/bad inheritance 4,
+        // unmapped source 1.
+        let addr_slot = out + 256;
+        let cur_prot = out + 264;
+        let max_prot = out + 272;
+        let stack = out + 320;
+        core.write_u64(stack, max_prot);
+        core.write_u64(stack + 8, 2);
+        core.write_u64(addr_slot, 0);
+        assert_eq!(call_sp(&mut core, f::VM_REMAP,
+            [task, addr_slot, 16384, 0, 1, task, out, 1,
+             cur_prot], stack), 0);
+        let mapped = core.read_u64(addr_slot).unwrap();
+        assert_ne!(mapped, 0);
+        assert_ne!(mapped, out);
+        assert_eq!(mapped % 16384, 0);
+        assert_eq!(core.read_cstr(mapped).unwrap(),
+                   "remap-source");
+        assert_eq!(core.read_bytes(cur_prot, 4).unwrap(),
+                   3u32.to_le_bytes());
+        assert_eq!(core.read_bytes(max_prot, 4).unwrap(),
+                   3u32.to_le_bytes());
+        core.write_u64(addr_slot, 0xbbbb);
+        assert_eq!(call_sp(&mut core, f::VM_REMAP,
+            [task, addr_slot, 16384, 0, 1, task, out, 0,
+             cur_prot], stack), 46);
+        assert_eq!(core.read_u64(addr_slot).unwrap(),
+                   0xbbbb);
+        assert_eq!(call_sp(&mut core, f::VM_REMAP,
+            [999, addr_slot, 16384, 0, 1, task, out, 1,
+             cur_prot], stack), 16);
+        assert_eq!(call_sp(&mut core, f::VM_REMAP,
+            [task, addr_slot, 16384, 0, 1, 999, out, 1,
+             cur_prot], stack), 16);
+        assert_eq!(call_sp(&mut core, f::VM_REMAP,
+            [task, addr_slot, 0, 0, 1, task, out, 1,
+             cur_prot], stack), 4);
+        assert_eq!(call_sp(&mut core, f::VM_REMAP,
+            [task, addr_slot, 16384, 0, 1, task,
+             0xdead_0000, 1, cur_prot], stack), 1);
+        core.write_u64(stack + 8, 99);
+        assert_eq!(call_sp(&mut core, f::VM_REMAP,
+            [task, addr_slot, 16384, 0, 1, task, out, 1,
+             cur_prot], stack), 4);
+    }
+
+    #[test]
+    fn vm_remap_new_stats_void_voucher_mach_msg_adopt_clear_revert_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_vm_remap_new", f::VM_REMAP_NEW),
+            ("_vm_stats", f::VM_STATS),
+            ("_void", f::VOID),
+            ("_voucher_mach_msg_adopt",
+             f::VOUCHER_MACH_MSG_ADOPT),
+            ("_voucher_mach_msg_clear",
+             f::VOUCHER_MACH_MSG_CLEAR),
+            ("_voucher_mach_msg_revert",
+             f::VOUCHER_MACH_MSG_REVERT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::VSXPRINTF);
+        assert_eq!(f::LAST, 2774);
+        // Skipped between them: already wired.
+        for symbol in ["_vm_wire", "_vm_write"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call_sp = |core: &mut BridgeCore,
+                       index: u32, x: [u64; 9],
+                       sp: u64| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            call_sp(core, index, x, 0)
+        };
+        let task = darwin_kernel::mach_ipc::TASK_SELF_PORT
+            as u64;
+        let out = core.data_alloc(4096, 8);
+        core.write_bytes(out, b"remap-new-source").unwrap();
+        let read32 = |core: &BridgeCore, at: u64| -> u32 {
+            u32::from_le_bytes(core.read_bytes(at, 4)
+                .unwrap().try_into().unwrap())
+        };
+        // vm_remap_new copy: real snapshot
+        // block like vm_remap, shared 46,
+        // bad task 16, zero size 4.
+        let addr_slot = out + 256;
+        let cur_prot = out + 264;
+        let max_prot = out + 272;
+        let stack = out + 320;
+        core.write_u64(stack, max_prot);
+        core.write_u64(stack + 8, 2);
+        core.write_u64(addr_slot, 0);
+        assert_eq!(call_sp(&mut core, f::VM_REMAP_NEW,
+            [task, addr_slot, 16384, 0, 1, task, out, 1,
+             cur_prot], stack), 0);
+        let mapped = core.read_u64(addr_slot).unwrap();
+        assert_ne!(mapped, 0);
+        assert_ne!(mapped, out);
+        assert_eq!(mapped % 16384, 0);
+        assert_eq!(core.read_cstr(mapped).unwrap(),
+                   "remap-new-source");
+        assert_eq!(read32(&core, cur_prot), 3);
+        assert_eq!(read32(&core, max_prot), 3);
+        assert_eq!(call_sp(&mut core, f::VM_REMAP_NEW,
+            [task, addr_slot, 16384, 0, 1, task, out, 0,
+             cur_prot], stack), 46);
+        assert_eq!(call_sp(&mut core, f::VM_REMAP_NEW,
+            [999, addr_slot, 16384, 0, 1, task, out, 1,
+             cur_prot], stack), 16);
+        assert_eq!(call_sp(&mut core, f::VM_REMAP_NEW,
+            [task, addr_slot, 0, 0, 1, task, out, 1,
+             cur_prot], stack), 4);
+        // vm_stats: 15 words written, bad
+        // task 16, NULL out 4.
+        let stats = out + 512;
+        for i in 0..15 {
+            core.write_bytes(stats + i * 4,
+                &0xdeadbeefu32.to_le_bytes()).unwrap();
+        }
+        assert_eq!(call(&mut core, f::VM_STATS,
+            [task, stats, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_ne!(read32(&core, stats), 0xdeadbeef);
+        assert_eq!(call(&mut core, f::VM_STATS,
+            [999, stats, 0, 0, 0, 0, 0, 0, 0]), 16);
+        assert_eq!(call(&mut core, f::VM_STATS,
+            [task, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
+        // void: answers 0, touches nothing.
+        core.write_u64(out + 640, 0x1234);
+        assert_eq!(call(&mut core, f::VOID,
+            [out + 640, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(out + 640).unwrap(),
+                   0x1234);
+        // Two live names as vouchers.
+        assert_eq!(call(&mut core, f::MACH_PORT_ALLOCATE,
+            [task, 1, out + 648, 0, 0, 0, 0, 0, 0]), 0);
+        let v1 = u64::from(read32(&core, out + 648));
+        assert_eq!(call(&mut core, f::MACH_PORT_ALLOCATE,
+            [task, 1, out + 656, 0, 0, 0, 0, 0, 0]), 0);
+        let v2 = u64::from(read32(&core, out + 656));
+        assert!(v1 != 0 && v2 != 0 && v1 != v2);
+        // adopt: header voucher becomes
+        // current, field cleared, previous
+        // (none) answered; second adopt
+        // answers v1.
+        let msg = out + 768;
+        core.write_bytes(msg + 16,
+            &(v1 as u32).to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core,
+            f::VOUCHER_MACH_MSG_ADOPT,
+            [msg, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&core, msg + 16), 0);
+        assert_eq!(call(&mut core, f::VOUCHER_COPY,
+            [0; 9]), v1 as i64);
+        core.write_bytes(msg + 16,
+            &(v2 as u32).to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core,
+            f::VOUCHER_MACH_MSG_ADOPT,
+            [msg, 0, 0, 0, 0, 0, 0, 0, 0]),
+            v1 as i64);
+        assert_eq!(call(&mut core, f::VOUCHER_COPY,
+            [0; 9]), v2 as i64);
+        // Unallocated name and NULL header:
+        // unchanged, answers current.
+        core.write_bytes(msg + 16,
+            &9999u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core,
+            f::VOUCHER_MACH_MSG_ADOPT,
+            [msg, 0, 0, 0, 0, 0, 0, 0, 0]),
+            v2 as i64);
+        assert_eq!(read32(&core, msg + 16), 9999);
+        assert_eq!(call(&mut core,
+            f::VOUCHER_MACH_MSG_ADOPT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), v2 as i64);
+        // clear: field zeroed, current kept.
+        core.write_bytes(msg + 16,
+            &(v1 as u32).to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core,
+            f::VOUCHER_MACH_MSG_CLEAR,
+            [msg, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&core, msg + 16), 0);
+        assert_eq!(call(&mut core, f::VOUCHER_COPY,
+            [0; 9]), v2 as i64);
+        assert_eq!(call(&mut core,
+            f::VOUCHER_MACH_MSG_CLEAR,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // revert: reinstalls v1, NULL
+        // clears, unallocated unchanged.
+        assert_eq!(call(&mut core,
+            f::VOUCHER_MACH_MSG_REVERT,
+            [v1, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::VOUCHER_COPY,
+            [0; 9]), v1 as i64);
+        assert_eq!(call(&mut core,
+            f::VOUCHER_MACH_MSG_REVERT,
+            [9999, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::VOUCHER_COPY,
+            [0; 9]), v1 as i64);
+        assert_eq!(call(&mut core,
+            f::VOUCHER_MACH_MSG_REVERT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::VOUCHER_COPY,
+            [0; 9]), 0);
+    }
+
+    #[test]
+    fn voucher_mach_msg_set_vscanf_vsscanf_vswprintf_vswscanf_vsxprintf_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_voucher_mach_msg_set",
+             f::VOUCHER_MACH_MSG_SET),
+            ("_vscanf", f::VSCANF),
+            ("_vsscanf", f::VSSCANF),
+            ("_vswprintf", f::VSWPRINTF),
+            ("_vswscanf", f::VSWSCANF),
+            ("_vsxprintf", f::VSXPRINTF),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert!(f::LAST >= f::VSXPRINTF);
+        // Skipped between them: already wired.
+        for symbol in ["_vprintf", "_vsnprintf"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let out = core.data_alloc(8192, 8);
+        let cstr = |core: &mut BridgeCore, at: u64,
+                    text: &str| {
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(at, &bytes).unwrap();
+            at
+        };
+        let wstr = |core: &mut BridgeCore, at: u64,
+                    text: &str| {
+            let mut bytes = Vec::new();
+            for ch in text.chars() {
+                bytes.extend_from_slice(
+                    &(ch as u32).to_le_bytes());
+            }
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            core.write_bytes(at, &bytes).unwrap();
+            at
+        };
+        let read32 = |core: &BridgeCore, at: u64| -> u32 {
+            u32::from_le_bytes(core.read_bytes(at, 4)
+                .unwrap().try_into().unwrap())
+        };
+        let units = |core: &BridgeCore, at: u64,
+                     n: usize| -> Vec<u32> {
+            core.read_bytes(at, n * 4).unwrap()
+                .chunks_exact(4)
+                .map(|b| u32::from_le_bytes(
+                    b.try_into().unwrap()))
+                .collect()
+        };
+        // voucher_mach_msg_set: stamps the
+        // current voucher into the header,
+        // NULL is a no-op.
+        let task = darwin_kernel::mach_ipc::TASK_SELF_PORT
+            as u64;
+        assert_eq!(call(&mut core, f::MACH_PORT_ALLOCATE,
+            [task, 1, out, 0, 0, 0, 0, 0, 0]), 0);
+        let v1 = u64::from(read32(&core, out));
+        assert_ne!(v1, 0);
+        assert_eq!(call(&mut core,
+            f::VOUCHER_MACH_MSG_REVERT,
+            [v1, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let msg = out + 256;
+        core.write_bytes(msg + 16,
+            &0u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core,
+            f::VOUCHER_MACH_MSG_SET,
+            [msg, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(u64::from(read32(&core, msg + 16)), v1);
+        assert_eq!(call(&mut core,
+            f::VOUCHER_MACH_MSG_REVERT,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::VOUCHER_MACH_MSG_SET,
+            [msg, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read32(&core, msg + 16), 0);
+        assert_eq!(call(&mut core,
+            f::VOUCHER_MACH_MSG_SET,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // vscanf: ap pointers filled from
+        // stdin pushback, NULL format/ap
+        // EOF/EFAULT.
+        {
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(&mut core);
+            let stdin = state.libsys.stdin_file;
+            state.libsys.file_pushback.insert(
+                stdin, b"42 hello tail".to_vec());
+        }
+        let scan_fmt = cstr(&mut core, out + 512, "%d %s");
+        let int_slot = out + 768;
+        let str_slot = out + 1024;
+        let sap = out + 1280;
+        core.write_u64(sap, int_slot);
+        core.write_u64(sap + 8, str_slot);
+        assert_eq!(call(&mut core, f::VSCANF,
+            [scan_fmt, sap, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(core.read_bytes(int_slot, 4).unwrap(),
+                   42i32.to_le_bytes());
+        assert_eq!(core.read_cstr(str_slot).unwrap(),
+                   "hello");
+        for x in [[0, sap, 0, 0, 0, 0, 0, 0, 0],
+                  [scan_fmt, 0, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::VSCANF, x), -1);
+            assert_eq!(errno(&mut core), 14); // EFAULT
+        }
+        // vsscanf: sscanf through ap, NULL
+        // input/format/ap EOF/EFAULT.
+        let input = cstr(&mut core, out + 1536, "7 wide");
+        assert_eq!(call(&mut core, f::VSSCANF,
+            [input, scan_fmt, sap, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(core.read_bytes(int_slot, 4).unwrap(),
+                   7i32.to_le_bytes());
+        assert_eq!(core.read_cstr(str_slot).unwrap(),
+                   "wide");
+        for x in [[0, scan_fmt, sap, 0, 0, 0, 0, 0, 0],
+                  [input, 0, sap, 0, 0, 0, 0, 0, 0],
+                  [input, scan_fmt, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::VSSCANF, x), -1);
+            assert_eq!(errno(&mut core), 14); // EFAULT
+        }
+        // vswprintf: wide output through ap,
+        // overflow truncates -1/EOVERFLOW,
+        // NULL format/ap -1/EFAULT.
+        let wfmt = wstr(&mut core, out + 1792,
+                        "hi %ls %d");
+        let wword = wstr(&mut core, out + 2048, "wide");
+        let wap = out + 2304;
+        core.write_u64(wap, wword);
+        core.write_u64(wap + 8, 7);
+        let wbuf = out + 2560;
+        assert_eq!(call(&mut core, f::VSWPRINTF,
+            [wbuf, 32, wfmt, wap, 0, 0, 0, 0, 0]), 9);
+        let want: Vec<u32> = "hi wide 7".chars()
+            .map(|c| c as u32).chain([0]).collect();
+        assert_eq!(units(&core, wbuf, 10), want);
+        assert_eq!(call(&mut core, f::VSWPRINTF,
+            [wbuf, 4, wfmt, wap, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), 75); // EOVERFLOW
+        assert_eq!(units(&core, wbuf, 4),
+                   [b'h' as u32, b'i' as u32,
+                    b' ' as u32, 0]);
+        for x in [[wbuf, 32, 0, wap, 0, 0, 0, 0, 0],
+                  [wbuf, 32, wfmt, 0, 0, 0, 0, 0, 0],
+                  [0, 32, wfmt, wap, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::VSWPRINTF, x),
+                       -1);
+            assert_eq!(errno(&mut core), 14); // EFAULT
+        }
+        // vswscanf: wide input/format through
+        // ap, %s stores wchar units, NULL ap
+        // EOF/EFAULT.
+        let winput = wstr(&mut core, out + 2816,
+                          "9 wide");
+        let wscan_fmt = wstr(&mut core, out + 3072,
+                             "%d %s");
+        let wint_slot = out + 3328;
+        let wstr_slot = out + 3584;
+        let wsap = out + 3840;
+        core.write_u64(wsap, wint_slot);
+        core.write_u64(wsap + 8, wstr_slot);
+        assert_eq!(call(&mut core, f::VSWSCANF,
+            [winput, wscan_fmt, wsap, 0, 0, 0, 0, 0, 0]),
+            2);
+        assert_eq!(core.read_bytes(wint_slot, 4).unwrap(),
+                   9i32.to_le_bytes());
+        assert_eq!(units(&core, wstr_slot, 5),
+                   [b'w' as u32, b'i' as u32,
+                    b'd' as u32, b'e' as u32, 0]);
+        assert_eq!(call(&mut core, f::VSWSCANF,
+            [winput, wscan_fmt, 0, 0, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), 14); // EFAULT
+        // vsxprintf: NULL domain formats
+        // through ap, would-be length on
+        // truncation, domain ENOTSUP, bad
+        // loc EINVAL, NULL format/ap EFAULT.
+        let xbuf = out + 4096;
+        core.write_bytes(xbuf, &[0u8; 64]).unwrap();
+        let xfmt = cstr(&mut core, out + 4352, "x=%d");
+        let xap = out + 4608;
+        core.write_u64(xap, 123);
+        assert_eq!(call(&mut core, f::VSXPRINTF,
+            [xbuf, 64, 0, 0, xfmt, xap, 0, 0, 0]), 5);
+        assert_eq!(core.read_cstr(xbuf).unwrap(),
+                   "x=123");
+        assert_eq!(call(&mut core, f::VSXPRINTF,
+            [xbuf, 4, 0, 0, xfmt, xap, 0, 0, 0]), 5);
+        assert_eq!(core.read_cstr(xbuf).unwrap(), "x=1");
+        assert_eq!(call(&mut core, f::VSXPRINTF,
+            [xbuf, 64, 0x1234, 0, xfmt, xap, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), 45); // ENOTSUP
+        assert_eq!(call(&mut core, f::VSXPRINTF,
+            [xbuf, 64, 0, out + 4864, xfmt, xap, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), 22); // EINVAL
+        for x in [[xbuf, 64, 0, 0, 0, xap, 0, 0, 0],
+                  [xbuf, 64, 0, 0, xfmt, 0, 0, 0, 0],
+                  [0, 64, 0, 0, xfmt, xap, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::VSXPRINTF, x),
+                       -1);
+            assert_eq!(errno(&mut core), 14); // EFAULT
+        }
+    }
+
+    #[test]
+    fn vsxprintf_exec_vwprintf_vwscanf_vxprintf_vxprintf_exec_waitid_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_vsxprintf_exec", f::VSXPRINTF_EXEC),
+            ("_vwprintf", f::VWPRINTF),
+            ("_vwscanf", f::VWSCANF),
+            ("_vxprintf", f::VXPRINTF),
+            ("_vxprintf_exec", f::VXPRINTF_EXEC),
+            ("_waitid", f::WAITID),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert!(f::LAST >= f::WAITID);
+        // Skipped between them: already wired.
+        for symbol in ["_vsyslog", "_vwarn", "_vwarnc",
+                       "_vwarnx", "_wait", "_wait3",
+                       "_wait4"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let out = core.data_alloc(8192, 8);
+        let cstr = |core: &mut BridgeCore, at: u64,
+                    text: &str| {
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(at, &bytes).unwrap();
+            at
+        };
+        let wstr = |core: &mut BridgeCore, at: u64,
+                    text: &str| {
+            let mut bytes = Vec::new();
+            for ch in text.chars() {
+                bytes.extend_from_slice(
+                    &(ch as u32).to_le_bytes());
+            }
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            core.write_bytes(at, &bytes).unwrap();
+            at
+        };
+        let units = |core: &BridgeCore, at: u64,
+                     n: usize| -> Vec<u32> {
+            core.read_bytes(at, n * 4).unwrap()
+                .chunks_exact(4)
+                .map(|b| u32::from_le_bytes(
+                    b.try_into().unwrap()))
+                .collect()
+        };
+        // vsxprintf_exec / vxprintf_exec: no
+        // printf_comp exists, -1/EINVAL.
+        let buf = out;
+        core.write_bytes(buf, &[0xa5u8; 32]).unwrap();
+        let ap = out + 256;
+        core.write_u64(ap, 7);
+        assert_eq!(call(&mut core, f::VSXPRINTF_EXEC,
+            [buf, 32, 0x1234, ap, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), 22); // EINVAL
+        assert_eq!(core.read_bytes(buf, 32).unwrap(),
+                   vec![0xa5u8; 32]);
+        assert_eq!(call(&mut core, f::VXPRINTF_EXEC,
+            [0x1234, ap, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), 22); // EINVAL
+        // vwprintf: wide stdout through ap,
+        // NULL format/ap -1/EFAULT.
+        let wfmt = wstr(&mut core, out + 512,
+                        "hi %ls %d\n");
+        let wword = wstr(&mut core, out + 768, "wide");
+        let wap = out + 1024;
+        core.write_u64(wap, wword);
+        core.write_u64(wap + 8, 7);
+        assert_eq!(call(&mut core, f::VWPRINTF,
+            [wfmt, wap, 0, 0, 0, 0, 0, 0, 0]), 10);
+        assert!(cell.borrow().log_lines.iter()
+            .any(|l| l.contains("hi wide 7")),
+            "{:?}", cell.borrow().log_lines);
+        for x in [[0, wap, 0, 0, 0, 0, 0, 0, 0],
+                  [wfmt, 0, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::VWPRINTF, x),
+                       -1);
+            assert_eq!(errno(&mut core), 14); // EFAULT
+        }
+        // vwscanf: wide stdin through ap, %s
+        // stores wchar units, NULL ap
+        // EOF/EFAULT.
+        {
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(&mut core);
+            let stdin = state.libsys.stdin_file;
+            state.libsys.file_pushback.insert(
+                stdin, b"9 wide tail".to_vec());
+        }
+        let wscan_fmt = wstr(&mut core, out + 1280,
+                             "%d %s");
+        let int_slot = out + 1536;
+        let str_slot = out + 1792;
+        let sap = out + 2048;
+        core.write_u64(sap, int_slot);
+        core.write_u64(sap + 8, str_slot);
+        assert_eq!(call(&mut core, f::VWSCANF,
+            [wscan_fmt, sap, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(core.read_bytes(int_slot, 4).unwrap(),
+                   9i32.to_le_bytes());
+        assert_eq!(units(&core, str_slot, 5),
+                   [b'w' as u32, b'i' as u32,
+                    b'd' as u32, b'e' as u32, 0]);
+        for x in [[0, sap, 0, 0, 0, 0, 0, 0, 0],
+                  [wscan_fmt, 0, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::VWSCANF, x),
+                       -1);
+            assert_eq!(errno(&mut core), 14); // EFAULT
+        }
+        // vxprintf: NULL domain to stdout
+        // through ap, domain ENOTSUP, bad
+        // loc EINVAL, NULL format/ap EFAULT.
+        let xfmt = cstr(&mut core, out + 2304, "x=%d\n");
+        let xap = out + 2560;
+        core.write_u64(xap, 123);
+        assert_eq!(call(&mut core, f::VXPRINTF,
+            [0, 0, xfmt, xap, 0, 0, 0, 0, 0]), 6);
+        assert!(cell.borrow().log_lines.iter()
+            .any(|l| l.contains("x=123")),
+            "{:?}", cell.borrow().log_lines);
+        assert_eq!(call(&mut core, f::VXPRINTF,
+            [0x1234, 0, xfmt, xap, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), 45); // ENOTSUP
+        assert_eq!(call(&mut core, f::VXPRINTF,
+            [0, out + 2816, xfmt, xap, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), 22); // EINVAL
+        for x in [[0, 0, 0, xap, 0, 0, 0, 0, 0],
+                  [0, 0, xfmt, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::VXPRINTF, x),
+                       -1);
+            assert_eq!(errno(&mut core), 14); // EFAULT
+        }
+        // waitid: no children, -1/ECHILD for
+        // every idtype/options incl WNOHANG
+        // and WNOWAIT, infop untouched; bad
+        // idtype/options -1/EINVAL.
+        let info = out + 3072;
+        core.write_bytes(info, &[0xa5u8; 64]).unwrap();
+        for idtype in [0u64, 1, 2] {
+            for options in [0u64, 1, 2, 0x10, 0x20,
+                            0x33] {
+                assert_eq!(call(&mut core, f::WAITID,
+                    [idtype, 501, info, options,
+                     0, 0, 0, 0, 0]), -1);
+                assert_eq!(errno(&mut core), 10);
+            }
+        }
+        assert_eq!(core.read_bytes(info, 64).unwrap(),
+                   vec![0xa5u8; 64]);
+        for x in [[3u64, 501, info, 0, 0, 0, 0, 0, 0],
+                  [0, 0, info, 0x40, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::WAITID, x),
+                       -1);
+            assert_eq!(errno(&mut core), 22); // EINVAL
+        }
+    }
+    #[test]
+    fn wcsftime_wcstod_wcstof_wcstold_wprintf_wscanf_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_wcsftime", f::WCSFTIME),
+            ("_wcstod", f::WCSTOD),
+            ("_wcstof", f::WCSTOF),
+            ("_wcstold", f::WCSTOLD),
+            ("_wprintf", f::WPRINTF),
+            ("_wscanf", f::WSCANF),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::WSCANF);
+        assert_eq!(f::LAST, 2792);
+        // Skipped between them: already wired.
+        for symbol in ["_waitpid", "_warn", "_warnc",
+                       "_warnx", "_wcpcpy", "_wcpncpy",
+                       "_wcrtomb", "_wcscasecmp",
+                       "_wcscat", "_wcschr", "_wcscmp",
+                       "_wcscoll", "_wcscpy",
+                       "_wcscspn", "_wcsdup",
+                       "_wcslcat", "_wcslcpy",
+                       "_wcslen", "_wcsncasecmp",
+                       "_wcsncat", "_wcsncmp",
+                       "_wcsncpy", "_wcsnlen",
+                       "_wcsnrtombs", "_wcspbrk",
+                       "_wcsrchr", "_wcsrtombs",
+                       "_wcsspn", "_wcsstr",
+                       "_wcstoimax", "_wcstok",
+                       "_wcstol", "_wcstoll",
+                       "_wcstombs", "_wcstoul",
+                       "_wcstoull", "_wcstoumax",
+                       "_wcswidth", "_wcsxfrm",
+                       "_wctob", "_wctomb", "_wctrans",
+                       "_wctype", "_wcwidth",
+                       "_wmemchr", "_wmemcmp",
+                       "_wmemcpy", "_wmemmove",
+                       "_wmemset", "_wordexp",
+                       "_wordfree", "_write",
+                       "_writev"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call_sp = |core: &mut BridgeCore,
+                       index: u32, x: [u64; 9],
+                       sp: u64| -> (i64, u128) {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            (gate.x[0] as i64, gate.v[0])
+        };
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            call_sp(core, index, x, 0).0
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let out = core.data_alloc(8192, 8);
+        let wstr = |core: &mut BridgeCore, at: u64,
+                    text: &str| {
+            let mut bytes = Vec::new();
+            for ch in text.chars() {
+                bytes.extend_from_slice(
+                    &(ch as u32).to_le_bytes());
+            }
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            core.write_bytes(at, &bytes).unwrap();
+            at
+        };
+        // wcsftime: wide format and output,
+        // overflow 0 with buffer untouched,
+        // NULL format/tm 0/EFAULT.
+        let tm = out;
+        for (i, v) in [5i32, 4, 3, 30, 11, 126, 3, 363, 0]
+            .iter().enumerate()
+        {
+            core.write_bytes(
+                tm + i as u64 * 4,
+                &v.to_le_bytes()).unwrap();
+        }
+        let tfmt = wstr(&mut core, out + 256,
+                        "%Y-%m-%d %H:%M:%S %A %B %j %%");
+        let tbuf = out + 512;
+        let expect = "2026-12-30 03:04:05 Wednesday \
+                      December 364 %";
+        assert_eq!(call(&mut core, f::WCSFTIME,
+            [tbuf, 64, tfmt, tm, 0, 0, 0, 0, 0]),
+            expect.chars().count() as i64);
+        assert_eq!(read_wide_cstr(&core, tbuf).as_deref(),
+                   Some(expect));
+        core.write_bytes(tbuf, &[0xa5u8; 32]).unwrap();
+        assert_eq!(call(&mut core, f::WCSFTIME,
+            [tbuf, 5, tfmt, tm, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_bytes(tbuf, 32).unwrap(),
+                   vec![0xa5u8; 32]);
+        for x in [[tbuf, 64, 0, tm, 0, 0, 0, 0, 0],
+                  [tbuf, 64, tfmt, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::WCSFTIME, x), 0);
+            assert_eq!(errno(&mut core), 14); // EFAULT
+        }
+        // wcstod: value, endptr in wchar
+        // units, no conversion, overflow
+        // ERANGE, NULL 0/EFAULT.
+        let num = wstr(&mut core, out + 1024,
+                       "  -12.5e2xyz");
+        let endp = out + 1280;
+        let (_, v) = call_sp(&mut core, f::WCSTOD,
+            [num, endp, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(f64::from_bits(v as u64), -1250.0);
+        assert_eq!(core.read_u64(endp).unwrap(),
+                   num + 9 * 4);
+        let word = wstr(&mut core, out + 1536, "abc");
+        let (_, v) = call_sp(&mut core, f::WCSTOD,
+            [word, endp, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(f64::from_bits(v as u64), 0.0);
+        assert_eq!(core.read_u64(endp).unwrap(), word);
+        let big = wstr(&mut core, out + 1792, "1e999");
+        let (_, v) = call_sp(&mut core, f::WCSTOD,
+            [big, endp, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(f64::from_bits(v as u64),
+                   f64::INFINITY);
+        assert_eq!(errno(&mut core), 34); // ERANGE
+        let (_, v) = call_sp(&mut core, f::WCSTOD,
+            [0, endp, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(f64::from_bits(v as u64), 0.0);
+        assert_eq!(errno(&mut core), 14); // EFAULT
+        // wcstof narrows to float, float
+        // overflow ERANGE; wcstold is
+        // double on arm64 Darwin.
+        let fnum = wstr(&mut core, out + 2048, "1.5x");
+        let (_, v) = call_sp(&mut core, f::WCSTOF,
+            [fnum, endp, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(f32::from_bits(v as u32), 1.5f32);
+        assert_eq!(core.read_u64(endp).unwrap(),
+                   fnum + 3 * 4);
+        let fbig = wstr(&mut core, out + 2304, "3.5e38");
+        let (_, v) = call_sp(&mut core, f::WCSTOF,
+            [fbig, endp, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(f32::from_bits(v as u32),
+                   f32::INFINITY);
+        assert_eq!(errno(&mut core), 34); // ERANGE
+        let lnum = wstr(&mut core, out + 2560, "2.25;");
+        let (_, v) = call_sp(&mut core, f::WCSTOLD,
+            [lnum, endp, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(f64::from_bits(v as u64), 2.25);
+        assert_eq!(core.read_u64(endp).unwrap(),
+                   lnum + 4 * 4);
+        // wprintf: wide stdout through the
+        // variadic slots, NULL format
+        // -1/EFAULT, invalid %c -1/EILSEQ.
+        let wfmt = wstr(&mut core, out + 2816,
+                        "hi %s %d\n");
+        let wword = wstr(&mut core, out + 3072, "wide");
+        let va = out + 3328;
+        core.write_u64(va, wword);
+        core.write_u64(va + 8, 7);
+        assert_eq!(call_sp(&mut core, f::WPRINTF,
+            [wfmt, 0, 0, 0, 0, 0, 0, 0, 0], va).0, 10);
+        assert!(cell.borrow().log_lines.iter()
+            .any(|l| l.contains("hi wide 7")),
+            "{:?}", cell.borrow().log_lines);
+        assert_eq!(call_sp(&mut core, f::WPRINTF,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0], va).0, -1);
+        assert_eq!(errno(&mut core), 14); // EFAULT
+        let cfmt = wstr(&mut core, out + 3584, "%c");
+        core.write_u64(va, 0xd800);
+        assert_eq!(call_sp(&mut core, f::WPRINTF,
+            [cfmt, 0, 0, 0, 0, 0, 0, 0, 0], va).0, -1);
+        assert_eq!(errno(&mut core), 92); // EILSEQ
+        // wscanf: wide stdin through the
+        // variadic slots, %s stores wchar
+        // units, NULL format EOF/EFAULT.
+        {
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(&mut core);
+            let stdin = state.libsys.stdin_file;
+            state.libsys.file_pushback.insert(
+                stdin, b"9 wide tail".to_vec());
+        }
+        let sfmt = wstr(&mut core, out + 3840, "%d %s");
+        let int_slot = out + 4096;
+        let str_slot = out + 4352;
+        core.write_u64(va, int_slot);
+        core.write_u64(va + 8, str_slot);
+        assert_eq!(call_sp(&mut core, f::WSCANF,
+            [sfmt, 0, 0, 0, 0, 0, 0, 0, 0], va).0, 2);
+        assert_eq!(core.read_bytes(int_slot, 4).unwrap(),
+                   9i32.to_le_bytes());
+        assert_eq!(read_wide_cstr(&core, str_slot)
+                       .as_deref(),
+                   Some("wide"));
+        assert_eq!(call_sp(&mut core, f::WSCANF,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0], va).0, -1);
+        assert_eq!(errno(&mut core), 14); // EFAULT
     }
 }
