@@ -7283,7 +7283,28 @@ pub mod libsys_fn {
     pub const SLOT_NAME: u32 = 2646;
     pub const SNVIS: u32 = 2647;
     pub const SOCKATMARK: u32 = 2648;
-    pub const LAST: u32 = 2648;
+    // Next in registry order past
+    // sockatmark, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // sqrtl,
+    // sranddev,
+    // statfs64,
+    // statx64_np,
+    // statx_np,
+    // stravis.
+    // Skipped already wired between
+    // them: socketpair, sqrt, sqrtf, sradixsort, srand, srand48, srandom, srandomdev, sscanf, stat, stat64, statfs.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SQRTL: u32 = 2649;
+    pub const SRANDDEV: u32 = 2650;
+    pub const STATFS64: u32 = 2651;
+    pub const STATX64_NP: u32 = 2652;
+    pub const STATX_NP: u32 = 2653;
+    pub const STRAVIS: u32 = 2654;
+    pub const LAST: u32 = 2654;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9346,6 +9367,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_slot_name" => f::SLOT_NAME,
         "_snvis" => f::SNVIS,
         "_sockatmark" => f::SOCKATMARK,
+        "_sqrtl" => f::SQRTL,
+        "_sranddev" => f::SRANDDEV,
+        "_statfs64" => f::STATFS64,
+        "_statx64_np" => f::STATX64_NP,
+        "_statx_np" => f::STATX_NP,
+        "_stravis" => f::STRAVIS,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
