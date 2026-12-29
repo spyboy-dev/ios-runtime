@@ -1570,6 +1570,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVAssetTrackPlan" => "NSObject",
         "AVAssetTrackSegment" => "NSObject",
         "AVAssetVariant" => "NSObject",
+        "AVAssetVariantAudioAttributes" => "NSObject",
+        "AVAssetVariantAudioRenditionSpecificAttributes" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

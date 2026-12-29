@@ -1187,6 +1187,39 @@ impl AVAssetVariant {
     }
 }
 
+/// `AVAssetVariantAudioAttributes`: format IDs and rendition-specific attributes handles held real as set. No variant is read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetVariantAudioAttributes {
+    format_i_ds: u64,
+    rendition_specific_attributes: u64,
+}
+
+impl AVAssetVariantAudioAttributes {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_format_i_ds(&mut self, value: u64) { self.format_i_ds = value; }
+    pub fn format_i_ds(&self) -> u64 { self.format_i_ds }
+    pub fn set_rendition_specific_attributes(&mut self, value: u64) { self.rendition_specific_attributes = value; }
+    pub fn rendition_specific_attributes(&self) -> u64 { self.rendition_specific_attributes }
+    pub fn description(&self) -> String {
+        format!("<AVAssetVariantAudioAttributes: formatIDs={} renditionSpecificAttributes={}>", self.format_i_ds, self.rendition_specific_attributes)
+    }
+}
+
+/// `AVAssetVariantAudioRenditionSpecificAttributes`: channel count held real as set. No variant is read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetVariantAudioRenditionSpecificAttributes {
+    channel_count: i64,
+}
+
+impl AVAssetVariantAudioRenditionSpecificAttributes {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_channel_count(&mut self, value: i64) { self.channel_count = value; }
+    pub fn channel_count(&self) -> i64 { self.channel_count }
+    pub fn description(&self) -> String {
+        format!("<AVAssetVariantAudioRenditionSpecificAttributes: channelCount={}>", self.channel_count)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -2431,5 +2464,28 @@ mod integration {
         other.set_peak_bit_rate(0);
         assert_eq!(other.peak_bit_rate(), 0);
         assert!(other.description().contains("AVAssetVariant"));
+    }
+
+    #[test]
+    fn asset_variant_audio_attributes_and_asset_variant_audio_rendition_specific_attributes_hold_real_values() {
+        let mut subject = AVAssetVariantAudioAttributes::new();
+        assert_eq!(subject.format_i_ds(), 0);
+        assert_eq!(subject.rendition_specific_attributes(), 0);
+        subject.set_format_i_ds(11);
+        assert_eq!(subject.format_i_ds(), 11);
+        subject.set_rendition_specific_attributes(21);
+        assert_eq!(subject.rendition_specific_attributes(), 21);
+        subject.set_format_i_ds(0);
+        assert_eq!(subject.format_i_ds(), 0);
+        subject.set_rendition_specific_attributes(0);
+        assert_eq!(subject.rendition_specific_attributes(), 0);
+        assert!(subject.description().contains("AVAssetVariantAudioAttributes"));
+        let mut other = AVAssetVariantAudioRenditionSpecificAttributes::new();
+        assert_eq!(other.channel_count(), 0);
+        other.set_channel_count(2);
+        assert_eq!(other.channel_count(), 2);
+        other.set_channel_count(0);
+        assert_eq!(other.channel_count(), 0);
+        assert!(other.description().contains("AVAssetVariantAudioRenditionSpecificAttributes"));
     }
 }

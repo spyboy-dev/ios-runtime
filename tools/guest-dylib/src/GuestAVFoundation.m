@@ -1106,3 +1106,33 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAssetVariant: url=%p audioAttributes=%p videoAttributes=%p averageBitRate=%ld peakBitRate=%ld>", _url, _audioAttributes, _videoAttributes, (long)_averageBitRate, (long)_peakBitRate];
 }
 @end
+
+@implementation AVAssetVariantAudioAttributes
+// format IDs and rendition-specific attributes handles held real as set. No variant is read.
+- (id)init {
+    self = [super init];
+    if (self) { _formatIDs = nil; _renditionSpecificAttributes = nil; }
+    return self;
+}
+- (id)formatIDs { return _formatIDs; }
+- (void)setFormatIDs:(id)value { _formatIDs = value; }
+- (id)renditionSpecificAttributes { return _renditionSpecificAttributes; }
+- (void)setRenditionSpecificAttributes:(id)value { _renditionSpecificAttributes = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetVariantAudioAttributes: formatIDs=%p renditionSpecificAttributes=%p>", _formatIDs, _renditionSpecificAttributes];
+}
+@end
+
+@implementation AVAssetVariantAudioRenditionSpecificAttributes
+// channel count held real as set. No variant is read.
+- (id)init {
+    self = [super init];
+    if (self) { _channelCount = 0; }
+    return self;
+}
+- (NSInteger)channelCount { return _channelCount; }
+- (void)setChannelCount:(NSInteger)value { _channelCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetVariantAudioRenditionSpecificAttributes: channelCount=%ld>", (long)_channelCount];
+}
+@end

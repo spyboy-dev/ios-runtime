@@ -663,4 +663,27 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVAssetVariantAudioAttributes : NSObject {
+@public
+    id _formatIDs;
+    id _renditionSpecificAttributes;
+}
+- (id)init;
+- (id)formatIDs;
+- (void)setFormatIDs:(id)value;
+- (id)renditionSpecificAttributes;
+- (void)setRenditionSpecificAttributes:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetVariantAudioRenditionSpecificAttributes : NSObject {
+@public
+    NSInteger _channelCount;
+}
+- (id)init;
+- (NSInteger)channelCount;
+- (void)setChannelCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif
