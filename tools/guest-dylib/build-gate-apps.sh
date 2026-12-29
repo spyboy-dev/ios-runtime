@@ -1089,3 +1089,5 @@ build_one avvideoperformancemetrics GateAVVideoPerformanceMetricsApp com.example
 build_one avcapturedevicedescriptor GateAVCaptureDeviceDescriptorApp com.example.gate.avcapturedevicedescriptor arm64 "-framework AVKit"
 build_one avcapturedevicedirectioncoordinator GateAVCaptureDeviceDirectionCoordinatorApp com.example.gate.avcapturedevicedirectioncoordinator arm64 "-framework AVKit"
 build_one avcapturedevicedirectionmap GateAVCaptureDeviceDirectionMapApp com.example.gate.avcapturedevicedirectionmap arm64 "-framework AVKit"
+build_one avcaptureevent GateAVCaptureEventApp com.example.gate.avcaptureevent arm64 "-framework AVKit"
+build_one avcaptureeventinteraction GateAVCaptureEventInteractionApp com.example.gate.avcaptureeventinteraction arm64 "-framework AVKit"

@@ -51,3 +51,35 @@
     return [NSString stringWithFormat:@"<AVCaptureDeviceDirectionMap: backwardFacingDeviceDescriptors=%p forwardFacingDeviceDescriptors=%p>", _backwardFacingDeviceDescriptors, _forwardFacingDeviceDescriptors];
 }
 @end
+
+@implementation AVCaptureEvent
+// phase handle, should play sound handle held real as set. No event is delivered and no sound is played.
+- (id)init {
+    self = [super init];
+    if (self) { _phase = nil; _shouldPlaySound = nil; }
+    return self;
+}
+- (id)phase { return _phase; }
+- (void)setPhase:(id)value { _phase = value; }
+- (id)shouldPlaySound { return _shouldPlaySound; }
+- (void)setShouldPlaySound:(id)value { _shouldPlaySound = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureEvent: phase=%p shouldPlaySound=%p>", _phase, _shouldPlaySound];
+}
+@end
+
+@implementation AVCaptureEventInteraction
+// default capture sound disabled handle, enabled handle held real as set. No interaction is installed and no event is handled.
+- (id)init {
+    self = [super init];
+    if (self) { _defaultCaptureSoundDisabled = nil; _isEnabled = nil; }
+    return self;
+}
+- (id)defaultCaptureSoundDisabled { return _defaultCaptureSoundDisabled; }
+- (void)setDefaultCaptureSoundDisabled:(id)value { _defaultCaptureSoundDisabled = value; }
+- (id)isEnabled { return _isEnabled; }
+- (void)setIsEnabled:(id)value { _isEnabled = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureEventInteraction: defaultCaptureSoundDisabled=%p isEnabled=%p>", _defaultCaptureSoundDisabled, _isEnabled];
+}
+@end

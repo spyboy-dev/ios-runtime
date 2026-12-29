@@ -47,4 +47,30 @@
 - (NSString *)description;
 @end
 
+@interface AVCaptureEvent : NSObject {
+@public
+    id _phase;
+    id _shouldPlaySound;
+}
+- (id)init;
+- (id)phase;
+- (void)setPhase:(id)value;
+- (id)shouldPlaySound;
+- (void)setShouldPlaySound:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureEventInteraction : NSObject {
+@public
+    id _defaultCaptureSoundDisabled;
+    id _isEnabled;
+}
+- (id)init;
+- (id)defaultCaptureSoundDisabled;
+- (void)setDefaultCaptureSoundDisabled:(id)value;
+- (id)isEnabled;
+- (void)setIsEnabled:(id)value;
+- (NSString *)description;
+@end
+
 #endif

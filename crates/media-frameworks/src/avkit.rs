@@ -290,6 +290,42 @@ impl AVCaptureDeviceDirectionMap {
     }
 }
 
+/// `AVCaptureEvent`: phase handle, should play sound handle held real as set. No event is delivered and no sound is played.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureEvent {
+    phase: u64,
+    should_play_sound: u64,
+}
+
+impl AVCaptureEvent {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_phase(&mut self, value: u64) { self.phase = value; }
+    pub fn phase(&self) -> u64 { self.phase }
+    pub fn set_should_play_sound(&mut self, value: u64) { self.should_play_sound = value; }
+    pub fn should_play_sound(&self) -> u64 { self.should_play_sound }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureEvent: phase={} shouldPlaySound={}>", self.phase, self.should_play_sound)
+    }
+}
+
+/// `AVCaptureEventInteraction`: default capture sound disabled handle, enabled handle held real as set. No interaction is installed and no event is handled.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureEventInteraction {
+    default_capture_sound_disabled: u64,
+    is_enabled: u64,
+}
+
+impl AVCaptureEventInteraction {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_default_capture_sound_disabled(&mut self, value: u64) { self.default_capture_sound_disabled = value; }
+    pub fn default_capture_sound_disabled(&self) -> u64 { self.default_capture_sound_disabled }
+    pub fn set_is_enabled(&mut self, value: u64) { self.is_enabled = value; }
+    pub fn is_enabled(&self) -> u64 { self.is_enabled }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureEventInteraction: defaultCaptureSoundDisabled={} isEnabled={}>", self.default_capture_sound_disabled, self.is_enabled)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,5 +487,33 @@ mod tests {
         other.set_forward_facing_device_descriptors(0);
         assert_eq!(other.forward_facing_device_descriptors(), 0);
         assert!(other.description().contains("AVCaptureDeviceDirectionMap"));
+    }
+
+    #[test]
+    fn capture_event_and_capture_event_interaction_hold_real_values() {
+        let mut subject = AVCaptureEvent::new();
+        assert_eq!(subject.phase(), 0);
+        assert_eq!(subject.should_play_sound(), 0);
+        subject.set_phase(11);
+        assert_eq!(subject.phase(), 11);
+        subject.set_should_play_sound(22);
+        assert_eq!(subject.should_play_sound(), 22);
+        subject.set_phase(0);
+        assert_eq!(subject.phase(), 0);
+        subject.set_should_play_sound(0);
+        assert_eq!(subject.should_play_sound(), 0);
+        assert!(subject.description().contains("AVCaptureEvent"));
+        let mut other = AVCaptureEventInteraction::new();
+        assert_eq!(other.default_capture_sound_disabled(), 0);
+        assert_eq!(other.is_enabled(), 0);
+        other.set_default_capture_sound_disabled(11);
+        assert_eq!(other.default_capture_sound_disabled(), 11);
+        other.set_is_enabled(22);
+        assert_eq!(other.is_enabled(), 22);
+        other.set_default_capture_sound_disabled(0);
+        assert_eq!(other.default_capture_sound_disabled(), 0);
+        other.set_is_enabled(0);
+        assert_eq!(other.is_enabled(), 0);
+        assert!(other.description().contains("AVCaptureEventInteraction"));
     }
 }

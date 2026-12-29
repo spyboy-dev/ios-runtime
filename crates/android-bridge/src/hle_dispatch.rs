@@ -1704,6 +1704,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVCaptureDeviceDescriptor" => "NSObject",
         "AVCaptureDeviceDirectionCoordinator" => "NSObject",
         "AVCaptureDeviceDirectionMap" => "NSObject",
+        "AVCaptureEvent" => "NSObject",
+        "AVCaptureEventInteraction" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",
