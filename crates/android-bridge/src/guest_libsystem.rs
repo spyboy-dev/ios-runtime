@@ -59715,6 +59715,225 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+        f::REGWNCOMP | f::REGWNEXEC
+        | f::REMAINDERL | f::REMQUOL
+        | f::REVOKE | f::RINTL => {
+            // regwncomp(preg, wpattern, len,
+            // cflags) / regwnexec(preg,
+            // wstring, len, nmatch, pmatch,
+            // eflags): the wide pair with an
+            // explicit wide-character count,
+            // same UTF-8 conversion and
+            // wide-character offsets as
+            // regwcomp/regwexec.
+            // remainderl(x, y) / remquol(x, y,
+            // quo): long double is double on
+            // arm64 Darwin; IEEE remainder
+            // with the quotient rounded to
+            // nearest, ties to even, remquol
+            // also storing the quotient (at
+            // least its low bits, sign kept)
+            // through quo when non-NULL.
+            // revoke(path): revoke terminal
+            // access; the guest owns no
+            // terminal, so an existing path
+            // is -1/ENOTTY, a missing one
+            // -1/ENOENT, NULL -1/EINVAL.
+            // rintl(x): round to nearest
+            // integral, ties to even, in long
+            // double (double) format.
+            fn wide_n_bytes(core: &BridgeCore,
+                            at: u64, len: u64)
+                -> Option<Vec<u8>>
+            {
+                if len > 1_000_000 {
+                    return None;
+                }
+                let mut out = Vec::new();
+                for i in 0..len {
+                    let wc = u32::from_le_bytes(
+                        guest_bytes(core, at + i * 4, 4)
+                            .try_into().ok()?);
+                    let ch = char::from_u32(wc)?;
+                    let mut buf = [0u8; 4];
+                    out.extend_from_slice(
+                        ch.encode_utf8(&mut buf)
+                            .as_bytes());
+                }
+                Some(out)
+            }
+            match index {
+                f::REGWNCOMP => {
+                    let preg = x[0];
+                    if preg == 0 || x[1] == 0 {
+                        ret_i64(gate, 2);
+                        return Ok(());
+                    }
+                    let Some(pattern) =
+                        wide_n_bytes(core, x[1], x[2])
+                    else {
+                        ret_i64(gate, 2);
+                        return Ok(());
+                    };
+                    match regex_compile(&pattern,
+                                        x[3] as i32)
+                    {
+                        Ok(compiled) => {
+                            let nsub =
+                                compiled.nsub as u64;
+                            cell.borrow_mut().libsys
+                                .regex_compiled
+                                .insert(preg, compiled);
+                            put_bytes(core, preg,
+                                &0x7265_6765i32
+                                    .to_le_bytes());
+                            put_bytes(core, preg + 8,
+                                      &nsub.to_le_bytes());
+                            ret_i64(gate, 0);
+                        }
+                        Err(code) => {
+                            ret_i64(gate, i64::from(code))
+                        }
+                    }
+                }
+                f::REGWNEXEC => {
+                    let preg = x[0];
+                    let state = cell.borrow();
+                    let Some(compiled) = state.libsys
+                        .regex_compiled.get(&preg)
+                    else {
+                        ret_i64(gate, 2);
+                        return Ok(());
+                    };
+                    if x[1] == 0 {
+                        ret_i64(gate, 2);
+                        return Ok(());
+                    }
+                    let Some(text) =
+                        wide_n_bytes(core, x[1], x[2])
+                    else {
+                        ret_i64(gate, 1);
+                        return Ok(());
+                    };
+                    match regex_search(compiled, &text,
+                                       x[5] as i32)
+                    {
+                        Some(caps) => {
+                            if compiled.cflags & 0x04 == 0
+                                && x[4] != 0
+                            {
+                                for k in 0..(x[3] as usize)
+                                    .min(4096)
+                                {
+                                    let conv = |off: i64| {
+                                        if off < 0 {
+                                            -1
+                                        } else {
+                                            let end =
+                                                (off as usize)
+                                                    .min(text
+                                                        .len());
+                                            text[..end]
+                                                .iter()
+                                                .filter(|b| {
+                                                    **b & 0xC0
+                                                        != 0x80
+                                                })
+                                                .count()
+                                                as i64
+                                        }
+                                    };
+                                    let (so, eo) = match (
+                                        caps.get(2 * k)
+                                            .copied().flatten(),
+                                        caps.get(2 * k + 1)
+                                            .copied().flatten(),
+                                    ) {
+                                        (Some(so), Some(eo)) => {
+                                            (conv(so as i64),
+                                             conv(eo as i64))
+                                        }
+                                        _ => (-1, -1),
+                                    };
+                                    put_bytes(core,
+                                        x[4] + 16 * k as u64,
+                                        &so.to_le_bytes());
+                                    put_bytes(core,
+                                        x[4] + 16 * k as u64
+                                            + 8,
+                                        &eo.to_le_bytes());
+                                }
+                            }
+                            ret_i64(gate, 0);
+                        }
+                        None => ret_i64(gate, 1),
+                    }
+                }
+                f::REMAINDERL | f::REMQUOL => {
+                    let a = arg_f64(gate, 0);
+                    let b = arg_f64(gate, 1);
+                    if a.is_nan() || b.is_nan()
+                        || a.is_infinite() || b == 0.0
+                    {
+                        if index == f::REMQUOL && x[2] != 0
+                        {
+                            put_bytes(core, x[2],
+                                      &0i32.to_le_bytes());
+                        }
+                        ret_f64(gate, f64::NAN);
+                        return Ok(());
+                    }
+                    if b.is_infinite() {
+                        if index == f::REMQUOL && x[2] != 0
+                        {
+                            put_bytes(core, x[2],
+                                      &0i32.to_le_bytes());
+                        }
+                        ret_f64(gate, a);
+                        return Ok(());
+                    }
+                    let q = (a / b).round_ties_even();
+                    if index == f::REMQUOL && x[2] != 0 {
+                        put_bytes(core, x[2],
+                            &(q as i64 as i32)
+                                .to_le_bytes());
+                    }
+                    ret_f64(gate, a - q * b);
+                }
+                f::REVOKE => {
+                    if x[0] == 0 {
+                        let mut state = cell.borrow_mut();
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                        return Ok(());
+                    }
+                    let path = read_cstr_lossy(core, x[0]);
+                    let mut state = cell.borrow_mut();
+                    match state.libsys
+                        .resolve_path_checked(&path, true)
+                    {
+                        Ok((host, _)) => {
+                            if host.exists() {
+                                fail(core, &mut state,
+                                     gate, ENOTTY);
+                            } else {
+                                fail(core, &mut state,
+                                     gate, ENOENT);
+                            }
+                        }
+                        Err(e) => {
+                            fail(core, &mut state, gate, e)
+                        }
+                    }
+                }
+                _ => {
+                    // rintl: ties to even, signed
+                    // zero and infinities kept.
+                    let a = arg_f64(gate, 0);
+                    ret_f64(gate, a.round_ties_even());
+                }
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -97664,7 +97883,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97962,7 +98181,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98374,7 +98593,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -98911,7 +99130,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -99281,7 +99500,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103752,7 +103971,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -105595,7 +105814,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -105955,7 +106174,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106370,7 +106589,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106491,7 +106710,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::REGWEXEC);
+            f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106589,7 +106808,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106774,7 +106993,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106898,7 +107117,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107020,7 +107239,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107153,7 +107372,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107815,7 +108034,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::REGWEXEC);
+            f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -108373,7 +108592,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::REGWEXEC);
+            f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -108481,7 +108700,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::REGWEXEC);
+            f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -108577,7 +108796,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::REGWEXEC);
+            f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -108741,7 +108960,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::REGWEXEC);
+            f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -109050,7 +109269,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::REGWEXEC);
+            f::RINTL);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -109229,7 +109448,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::REGWEXEC);
+            f::RINTL);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -109389,7 +109608,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::REGWEXEC);
+            f::RINTL);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -109517,7 +109736,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::REGWEXEC);
+            f::RINTL);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -109628,7 +109847,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::REGWEXEC);
+            f::RINTL);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -109785,7 +110004,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::REGWEXEC);
+            f::RINTL);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -110143,7 +110362,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::REGWEXEC);
+        assert_eq!(f::LAST, f::RINTL);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -110259,7 +110478,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::REGWEXEC);
+        assert_eq!(f::LAST, f::RINTL);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -110411,7 +110630,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -110520,7 +110739,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::REGWEXEC);
+        assert_eq!(f::LAST, f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -110657,7 +110876,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::REGWEXEC);
+        assert_eq!(f::LAST, f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -110750,7 +110969,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -110870,7 +111089,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::REGWEXEC);
+        assert_eq!(f::LAST, f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -111006,7 +111225,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::REGWEXEC);
+        assert_eq!(f::LAST, f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -111140,7 +111359,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -111278,7 +111497,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::REGWEXEC);
+        assert_eq!(f::LAST, f::RINTL);
         // property_* were not already wired in
         // objc-runtime either.
         for symbol in ["_property_copyAttributeList",
@@ -111459,7 +111678,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         // Skipped between them: already wired in
         // objc-runtime.
         for symbol in [
@@ -111728,7 +111947,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::REGWEXEC);
+        assert_eq!(f::LAST, f::RINTL);
         // Skipped between them: already wired.
         assert!(objc_runtime::direct::stub_for_symbol(
             "_protocol_getName").is_some());
@@ -111958,7 +112177,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         // Skipped before them: already wired.
         assert_eq!(
             libsys_fn_for_symbol("_pthread_attr_destroy"),
@@ -112090,7 +112309,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         // Skipped between them: already wired.
         for symbol in ["_pthread_attr_init",
                        "_pthread_attr_setdetachstate",
@@ -112292,7 +112511,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_attr_setstacksize"),
@@ -112526,7 +112745,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_create", f::PTHREAD_CREATE),
@@ -112689,7 +112908,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_join", f::PTHREAD_JOIN),
@@ -112905,7 +113124,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_mutexattr_init"),
@@ -113059,7 +113278,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::REGWEXEC);
+                   f::RINTL);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_mutexattr_settype", f::PTHREAD_ATTR),
@@ -113270,7 +113489,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::REGWEXEC);
+        assert_eq!(f::LAST, f::RINTL);
         // Skipped between them: already wired.
         for symbol in ["_pthread_setconcurrency",
                        "_pthread_setname_np",
@@ -113433,7 +113652,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::REGWEXEC);
+        assert_eq!(f::LAST, f::RINTL);
         // Skipped between them: already wired.
         for symbol in ["_qsort", "_qsort_b", "_qsort_r",
                        "_querylocale", "_quotactl",
@@ -113654,7 +113873,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::REGWEXEC);
+        assert_eq!(f::LAST, f::RINTL);
         for symbol in ["_read", "_readdir", "_readlink",
                        "_readlinkat", "_readv", "_realloc",
                        "_reallocf", "_realpath"] {
@@ -113866,7 +114085,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::REGWEXEC);
+        assert_eq!(f::LAST, f::RINTL);
         for symbol in ["_recv", "_recvfrom", "_recvmsg",
                        "_regerror", "_regexec", "_regfree"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -113984,6 +114203,172 @@ mod tests {
             [preg, 0, 1, 0, 0, 0, 0, 0, 0]), 2);
         assert_eq!(call(&mut core, f::REGFREE,
             [preg, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
+    #[test]
+    fn regwncomp_regwnexec_remainderl_remquol_revoke_rintl_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_regwncomp", f::REGWNCOMP),
+            ("_regwnexec", f::REGWNEXEC),
+            ("_remainderl", f::REMAINDERL),
+            ("_remquol", f::REMQUOL),
+            ("_revoke", f::REVOKE),
+            ("_rintl", f::RINTL),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::RINTL);
+        for symbol in ["_remainder", "_remove",
+                       "_removexattr", "_remque",
+                       "_remquo", "_rename", "_rewind",
+                       "_rindex", "_rint"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let call_f = |core: &mut BridgeCore, index: u32,
+                      a: f64, b: f64, x2: u64| -> f64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x: [0, 0, x2, 0, 0, 0, 0, 0, 0],
+                _pad: 0,
+                v: [a.to_bits() as u128,
+                    b.to_bits() as u128,
+                    0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            f64::from_bits(gate.v[0] as u64)
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // Wide counted pair: pattern cut to
+        // 6 wide chars inside a longer buffer,
+        // string cut to 5, wide offsets.
+        let preg = core.data_alloc(64, 8);
+        let wpat = core.data_alloc(64, 8);
+        for (i, wc) in [b'a' as u32, b'(' as u32,
+                        b'b' as u32, b'+' as u32,
+                        b')' as u32, b'c' as u32,
+                        b'Z' as u32, 0]
+            .iter().enumerate()
+        {
+            put_bytes(&mut core, wpat + 4 * i as u64,
+                      &wc.to_le_bytes());
+        }
+        assert_eq!(call(&mut core, f::REGWNCOMP,
+            [preg, wpat, 6, 1, 0, 0, 0, 0, 0]), 0);
+        let wtext = core.data_alloc(64, 8);
+        for (i, wc) in [b'x' as u32, b'a' as u32,
+                        b'b' as u32, b'b' as u32,
+                        b'c' as u32, b'Z' as u32, 0]
+            .iter().enumerate()
+        {
+            put_bytes(&mut core, wtext + 4 * i as u64,
+                      &wc.to_le_bytes());
+        }
+        let pmatch = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::REGWNEXEC,
+            [preg, wtext, 5, 2, pmatch, 0, 0, 0, 0]), 0);
+        let off = |core: &BridgeCore, at: u64| -> i64 {
+            i64::from_le_bytes(guest_bytes(core, at, 8)
+                .try_into().unwrap())
+        };
+        assert_eq!(off(&core, pmatch), 1);
+        assert_eq!(off(&core, pmatch + 8), 5);
+        assert_eq!(off(&core, pmatch + 16), 2);
+        assert_eq!(off(&core, pmatch + 24), 4);
+        assert_eq!(call(&mut core, f::REGWNEXEC,
+            [preg, wtext, 4, 2, pmatch, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, f::REGWNCOMP,
+            [0, wpat, 6, 1, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::REGWNEXEC,
+            [0x7777, wtext, 5, 2, pmatch, 0, 0, 0, 0]), 2);
+        put_bytes(&mut core, wpat, &0xd800u32.to_le_bytes());
+        assert_eq!(call(&mut core, f::REGWNCOMP,
+            [preg, wpat, 6, 1, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::REGFREE,
+            [preg, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // remainderl/remquol: ties to even
+        // quotient, quotient stored, domain
+        // cases NaN, infinite divisor keeps x.
+        assert_eq!(call_f(&mut core, f::REMAINDERL,
+            5.0, 2.0, 0), 1.0);
+        assert_eq!(call_f(&mut core, f::REMAINDERL,
+            7.0, 2.0, 0), -1.0);
+        assert_eq!(call_f(&mut core, f::REMAINDERL,
+            -7.0, 2.0, 0), 1.0);
+        let quo = core.data_alloc(8, 8);
+        assert_eq!(call_f(&mut core, f::REMQUOL,
+            7.0, 2.0, quo), -1.0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&core, quo, 4).try_into().unwrap()),
+            4);
+        assert_eq!(call_f(&mut core, f::REMQUOL,
+            -7.0, 2.0, quo), 1.0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&core, quo, 4).try_into().unwrap()),
+            -4);
+        assert!(call_f(&mut core, f::REMAINDERL,
+            f64::INFINITY, 2.0, 0).is_nan());
+        assert!(call_f(&mut core, f::REMAINDERL,
+            5.0, 0.0, 0).is_nan());
+        assert_eq!(call_f(&mut core, f::REMAINDERL,
+            5.0, f64::INFINITY, 0), 5.0);
+        // revoke: existing sandbox path is
+        // ENOTTY, missing ENOENT, NULL EINVAL.
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-revoke-test-{}",
+            std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("file.txt"), b"x").unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let there = write_cstr(&mut core, "/file.txt");
+        assert_eq!(call(&mut core, f::REVOKE,
+            [there, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOTTY);
+        let missing = write_cstr(&mut core, "/nope.txt");
+        assert_eq!(call(&mut core, f::REVOKE,
+            [missing, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOENT);
+        assert_eq!(call(&mut core, f::REVOKE,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        let _ = std::fs::remove_dir_all(&root);
+        // rintl ties to even, sign of zero.
+        assert_eq!(call_f(&mut core, f::RINTL, 2.5, 0.0, 0),
+                   2.0);
+        assert_eq!(call_f(&mut core, f::RINTL, 3.5, 0.0, 0),
+                   4.0);
+        assert_eq!(call_f(&mut core, f::RINTL, -2.5, 0.0, 0),
+                   -2.0);
+        assert_eq!(call_f(&mut core, f::RINTL, -0.4, 0.0, 0)
+            .to_bits(), 1u64 << 63);
+        assert_eq!(call_f(&mut core, f::RINTL,
+            f64::INFINITY, 0.0, 0), f64::INFINITY);
     }
 
 }
