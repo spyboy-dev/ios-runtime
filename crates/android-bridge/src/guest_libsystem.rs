@@ -7033,7 +7033,28 @@ pub mod libsys_fn {
     pub const RRESVPORT: u32 = 2586;
     pub const RRESVPORT_AF: u32 = 2587;
     pub const RUSEROK: u32 = 2588;
-    pub const LAST: u32 = 2588;
+    // Next in registry order past
+    // ruserok, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // sandbox_free_error,
+    // sandbox_init,
+    // scalb,
+    // scalbln,
+    // scalblnf,
+    // scalblnl.
+    // Skipped already wired between
+    // them: sbrk.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SANDBOX_FREE_ERROR: u32 = 2589;
+    pub const SANDBOX_INIT: u32 = 2590;
+    pub const SCALB: u32 = 2591;
+    pub const SCALBLN: u32 = 2592;
+    pub const SCALBLNF: u32 = 2593;
+    pub const SCALBLNL: u32 = 2594;
+    pub const LAST: u32 = 2594;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9036,6 +9057,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_rresvport" => f::RRESVPORT,
         "_rresvport_af" => f::RRESVPORT_AF,
         "_ruserok" => f::RUSEROK,
+        "_sandbox_free_error" => f::SANDBOX_FREE_ERROR,
+        "_sandbox_init" => f::SANDBOX_INIT,
+        "_scalb" => f::SCALB,
+        "_scalbln" => f::SCALBLN,
+        "_scalblnf" => f::SCALBLNF,
+        "_scalblnl" => f::SCALBLNL,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
