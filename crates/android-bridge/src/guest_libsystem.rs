@@ -7613,7 +7613,25 @@ pub mod libsys_fn {
     pub const TIME2POSIX: u32 = 2736;
     pub const TRACKER_ACTION: u32 = 2737;
     pub const TRUNCL: u32 = 2738;
-    pub const LAST: u32 = 2738;
+    // Next in registry order past
+    // truncl, re-verified registry-
+    // only and unwired (not in
+    // guest_libsystem, not in objc-
+    // runtime direct): ttyaction,
+    // ttylock, ttymsg, ttyunlock,
+    // tzsetwall, udata. Skipped
+    // already wired between them:
+    // tsearch, ttyname, ttyname_r,
+    // ttyslot, twalk, tzset.
+    // Handlers follow next; nothing
+    // faked.
+    pub const TTYACTION: u32 = 2739;
+    pub const TTYLOCK: u32 = 2740;
+    pub const TTYMSG: u32 = 2741;
+    pub const TTYUNLOCK: u32 = 2742;
+    pub const TZSETWALL: u32 = 2743;
+    pub const UDATA: u32 = 2744;
+    pub const LAST: u32 = 2744;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9802,6 +9820,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_time2posix" => f::TIME2POSIX,
         "_tracker_action" => f::TRACKER_ACTION,
         "_truncl" => f::TRUNCL,
+        "_ttyaction" => f::TTYACTION,
+        "_ttylock" => f::TTYLOCK,
+        "_ttymsg" => f::TTYMSG,
+        "_ttyunlock" => f::TTYUNLOCK,
+        "_tzsetwall" => f::TZSETWALL,
+        "_udata" => f::UDATA,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
