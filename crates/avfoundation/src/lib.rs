@@ -2965,6 +2965,45 @@ impl AVMetadataGroup {
 }
 
 
+
+/// `AVMetadataItem`: identifier handle, key space handle and value handle held real as set. No metadata item value is loaded and no metadata is resolved.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMetadataItem {
+    identifier: u64,
+    key_space: u64,
+    value: u64,
+}
+
+impl AVMetadataItem {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_key_space(&mut self, value: u64) { self.key_space = value; }
+    pub fn key_space(&self) -> u64 { self.key_space }
+    pub fn set_value(&mut self, value: u64) { self.value = value; }
+    pub fn value(&self) -> u64 { self.value }
+    pub fn description(&self) -> String {
+        format!("<AVMetadataItem: identifier={} keySpace={} value={}>", self.identifier, self.key_space, self.value)
+    }
+}
+
+
+/// `AVMetadataItemFilter`: for sharing flag held real as set. No metadata item is filtered and no sharing filter is applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMetadataItemFilter {
+    for_sharing: bool,
+}
+
+impl AVMetadataItemFilter {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_for_sharing(&mut self, value: bool) { self.for_sharing = value; }
+    pub fn for_sharing(&self) -> bool { self.for_sharing }
+    pub fn description(&self) -> String {
+        format!("<AVMetadataItemFilter: forSharing={}>", self.for_sharing)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -5802,5 +5841,32 @@ mod integration {
         other.set_unique_id(0);
         assert_eq!(other.unique_id(), 0);
         assert!(other.description().contains("AVMetadataGroup"));
+    }
+    #[test]
+    fn metadata_item_and_metadata_item_filter_hold_real_values() {
+        let mut subject = AVMetadataItem::new();
+        assert_eq!(subject.identifier(), 0);
+        assert_eq!(subject.key_space(), 0);
+        assert_eq!(subject.value(), 0);
+        subject.set_identifier(11);
+        assert_eq!(subject.identifier(), 11);
+        subject.set_key_space(22);
+        assert_eq!(subject.key_space(), 22);
+        subject.set_value(33);
+        assert_eq!(subject.value(), 33);
+        subject.set_identifier(0);
+        assert_eq!(subject.identifier(), 0);
+        subject.set_key_space(0);
+        assert_eq!(subject.key_space(), 0);
+        subject.set_value(0);
+        assert_eq!(subject.value(), 0);
+        assert!(subject.description().contains("AVMetadataItem"));
+        let mut other = AVMetadataItemFilter::new();
+        assert!(!other.for_sharing());
+        other.set_for_sharing(true);
+        assert!(other.for_sharing());
+        other.set_for_sharing(false);
+        assert!(!other.for_sharing());
+        assert!(other.description().contains("AVMetadataItemFilter"));
     }
 }

@@ -2693,3 +2693,37 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVMetadataGroup: classifyingLabel=%p items=%p uniqueID=%p>", _classifyingLabel, _items, _uniqueID];
 }
 @end
+
+@implementation AVMetadataItem
+// identifier handle, key space handle and value handle held real as set. No metadata item value is loaded and no metadata is resolved.
+- (id)init {
+    self = [super init];
+    if (self) { _identifier = nil; _keySpace = nil; _value = nil; }
+    return self;
+}
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (id)keySpace { return _keySpace; }
+- (void)setKeySpace:(id)value { _keySpace = value; }
+- (id)value { return _value; }
+- (void)setValue:(id)value { _value = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMetadataItem: identifier=%p keySpace=%p value=%p>", _identifier, _keySpace, _value];
+}
+@end
+
+
+@implementation AVMetadataItemFilter
+// for sharing flag held real as set. No metadata item is filtered and no sharing filter is applied.
+- (id)init {
+    self = [super init];
+    if (self) { _forSharing = NO; }
+    return self;
+}
+- (BOOL)forSharing { return _forSharing; }
+- (void)setForSharing:(BOOL)value { _forSharing = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMetadataItemFilter: forSharing=%d>", (int)_forSharing];
+}
+@end
+

@@ -2025,4 +2025,30 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVMetadataItem : NSObject {
+@public
+    id _identifier;
+    id _keySpace;
+    id _value;
+}
+- (id)init;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (id)keySpace;
+- (void)setKeySpace:(id)value;
+- (id)value;
+- (void)setValue:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVMetadataItemFilter : NSObject {
+@public
+    BOOL _forSharing;
+}
+- (id)init;
+- (BOOL)forSharing;
+- (void)setForSharing:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif
