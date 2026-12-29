@@ -7415,7 +7415,29 @@ pub mod libsys_fn {
     pub const TANHL: u32 = 2682;
     pub const TANL: u32 = 2683;
     pub const TASK_CREATE_IDENTITY_TOKEN: u32 = 2684;
-    pub const LAST: u32 = 2684;
+    // Next in registry order past
+    // task_create_identity_token,
+    // re-verified registry-only and
+    // unwired (not in guest_libsystem,
+    // not in objc-runtime direct):
+    // task_dyld_process_info_notify_deregister,
+    // task_dyld_process_info_notify_get,
+    // task_dyld_process_info_notify_register,
+    // task_generate_corpse,
+    // task_get_dyld_image_infos,
+    // task_get_emulation_vector.
+    // Skipped already wired between
+    // them: task_for_pid,
+    // task_get_assignment.
+    // Handlers follow next; nothing
+    // faked.
+    pub const TASK_DYLD_PROCESS_INFO_NOTIFY_DEREGISTER: u32 = 2685;
+    pub const TASK_DYLD_PROCESS_INFO_NOTIFY_GET: u32 = 2686;
+    pub const TASK_DYLD_PROCESS_INFO_NOTIFY_REGISTER: u32 = 2687;
+    pub const TASK_GENERATE_CORPSE: u32 = 2688;
+    pub const TASK_GET_DYLD_IMAGE_INFOS: u32 = 2689;
+    pub const TASK_GET_EMULATION_VECTOR: u32 = 2690;
+    pub const LAST: u32 = 2690;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9515,6 +9537,18 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_tanl" => f::TANL,
         "_task_create_identity_token" =>
             f::TASK_CREATE_IDENTITY_TOKEN,
+        "_task_dyld_process_info_notify_deregister" =>
+            f::TASK_DYLD_PROCESS_INFO_NOTIFY_DEREGISTER,
+        "_task_dyld_process_info_notify_get" =>
+            f::TASK_DYLD_PROCESS_INFO_NOTIFY_GET,
+        "_task_dyld_process_info_notify_register" =>
+            f::TASK_DYLD_PROCESS_INFO_NOTIFY_REGISTER,
+        "_task_generate_corpse" =>
+            f::TASK_GENERATE_CORPSE,
+        "_task_get_dyld_image_infos" =>
+            f::TASK_GET_DYLD_IMAGE_INFOS,
+        "_task_get_emulation_vector" =>
+            f::TASK_GET_EMULATION_VECTOR,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
