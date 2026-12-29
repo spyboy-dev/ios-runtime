@@ -2171,3 +2171,155 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
 }
 @end
 
+
+@implementation AVCaptureSystemPressureState
+// level, factors handle and throttled flag held real as set. No system pressure state is reported.
+- (id)init {
+    self = [super init];
+    if (self) { _level = 0; _factors = nil; _throttled = NO; }
+    return self;
+}
+- (NSInteger)level { return _level; }
+- (void)setLevel:(NSInteger)value { _level = value; }
+- (id)factors { return _factors; }
+- (void)setFactors:(id)value { _factors = value; }
+- (BOOL)throttled { return _throttled; }
+- (void)setThrottled:(BOOL)value { _throttled = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureSystemPressureState: level=%ld factors=%p throttled=%d>", (long)_level, _factors, (int)_throttled];
+}
+@end
+
+
+@implementation AVCaptureTimecodeGenerator
+// timecode handle, delegate handle and generating flag held real as set. No timecode is generated.
+- (id)init {
+    self = [super init];
+    if (self) { _timecode = nil; _delegate = nil; _generating = NO; }
+    return self;
+}
+- (id)timecode { return _timecode; }
+- (void)setTimecode:(id)value { _timecode = value; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (BOOL)generating { return _generating; }
+- (void)setGenerating:(BOOL)value { _generating = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureTimecodeGenerator: timecode=%p delegate=%p generating=%d>", _timecode, _delegate, (int)_generating];
+}
+@end
+
+
+@implementation AVCompositionTrackFormatDescriptionReplacement
+// source track ID, format description handle and enabled flag held real as set. No format description replacement is applied.
+- (id)init {
+    self = [super init];
+    if (self) { _sourceTrackID = 0; _formatDescription = nil; _enabled = NO; }
+    return self;
+}
+- (NSInteger)sourceTrackID { return _sourceTrackID; }
+- (void)setSourceTrackID:(NSInteger)value { _sourceTrackID = value; }
+- (id)formatDescription { return _formatDescription; }
+- (void)setFormatDescription:(id)value { _formatDescription = value; }
+- (BOOL)enabled { return _enabled; }
+- (void)setEnabled:(BOOL)value { _enabled = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCompositionTrackFormatDescriptionReplacement: sourceTrackID=%ld formatDescription=%p enabled=%d>", (long)_sourceTrackID, _formatDescription, (int)_enabled];
+}
+@end
+
+
+@implementation AVContentKey
+// identifier handle, key data handle and persistent flag held real as set. No content key is issued.
+- (id)init {
+    self = [super init];
+    if (self) { _identifier = nil; _keyData = nil; _persistent = NO; }
+    return self;
+}
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (id)keyData { return _keyData; }
+- (void)setKeyData:(id)value { _keyData = value; }
+- (BOOL)persistent { return _persistent; }
+- (void)setPersistent:(BOOL)value { _persistent = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVContentKey: identifier=%p keyData=%p persistent=%d>", _identifier, _keyData, (int)_persistent];
+}
+@end
+
+
+@implementation AVContentKeyRequest
+// identifier handle, request data handle and renewing flag held real as set. No content key request is sent.
+- (id)init {
+    self = [super init];
+    if (self) { _identifier = nil; _requestData = nil; _renewing = NO; }
+    return self;
+}
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (id)requestData { return _requestData; }
+- (void)setRequestData:(id)value { _requestData = value; }
+- (BOOL)renewing { return _renewing; }
+- (void)setRenewing:(BOOL)value { _renewing = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVContentKeyRequest: identifier=%p requestData=%p renewing=%d>", _identifier, _requestData, (int)_renewing];
+}
+@end
+
+
+@implementation AVContentKeyResponse
+// response data handle, renewal date handle and persistent flag held real as set. No content key response is processed.
+- (id)init {
+    self = [super init];
+    if (self) { _responseData = nil; _renewalDate = nil; _persistent = NO; }
+    return self;
+}
+- (id)responseData { return _responseData; }
+- (void)setResponseData:(id)value { _responseData = value; }
+- (id)renewalDate { return _renewalDate; }
+- (void)setRenewalDate:(id)value { _renewalDate = value; }
+- (BOOL)persistent { return _persistent; }
+- (void)setPersistent:(BOOL)value { _persistent = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVContentKeyResponse: responseData=%p renewalDate=%p persistent=%d>", _responseData, _renewalDate, (int)_persistent];
+}
+@end
+
+
+@implementation AVContentKeySession
+// identifier handle, delegate handle and active flag held real as set. No content key session is opened.
+- (id)init {
+    self = [super init];
+    if (self) { _identifier = nil; _delegate = nil; _active = NO; }
+    return self;
+}
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (BOOL)active { return _active; }
+- (void)setActive:(BOOL)value { _active = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVContentKeySession: identifier=%p delegate=%p active=%d>", _identifier, _delegate, (int)_active];
+}
+@end
+
+
+@implementation AVContentKeySpecifier
+// identifier handle, key system and persistent flag held real as set. No content key specifier is resolved.
+- (id)init {
+    self = [super init];
+    if (self) { _identifier = nil; _keySystem = 0; _persistent = NO; }
+    return self;
+}
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (NSInteger)keySystem { return _keySystem; }
+- (void)setKeySystem:(NSInteger)value { _keySystem = value; }
+- (BOOL)persistent { return _persistent; }
+- (void)setPersistent:(BOOL)value { _persistent = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVContentKeySpecifier: identifier=%p keySystem=%ld persistent=%d>", _identifier, (long)_keySystem, (int)_persistent];
+}
+@end
+

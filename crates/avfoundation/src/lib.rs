@@ -2368,6 +2368,182 @@ impl AVCaptureSynchronizedDataCollection {
 }
 
 
+/// `AVCaptureSystemPressureState`: level, factors handle and throttled flag held real as set. No system pressure state is reported.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureSystemPressureState {
+    level: i64,
+    factors: u64,
+    throttled: bool,
+}
+
+impl AVCaptureSystemPressureState {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_level(&mut self, value: i64) { self.level = value; }
+    pub fn level(&self) -> i64 { self.level }
+    pub fn set_factors(&mut self, value: u64) { self.factors = value; }
+    pub fn factors(&self) -> u64 { self.factors }
+    pub fn set_throttled(&mut self, value: bool) { self.throttled = value; }
+    pub fn throttled(&self) -> bool { self.throttled }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureSystemPressureState: level={} factors={} throttled={}>", self.level, self.factors, self.throttled)
+    }
+}
+
+
+/// `AVCaptureTimecodeGenerator`: timecode handle, delegate handle and generating flag held real as set. No timecode is generated.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureTimecodeGenerator {
+    timecode: u64,
+    delegate: u64,
+    generating: bool,
+}
+
+impl AVCaptureTimecodeGenerator {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_timecode(&mut self, value: u64) { self.timecode = value; }
+    pub fn timecode(&self) -> u64 { self.timecode }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn set_generating(&mut self, value: bool) { self.generating = value; }
+    pub fn generating(&self) -> bool { self.generating }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureTimecodeGenerator: timecode={} delegate={} generating={}>", self.timecode, self.delegate, self.generating)
+    }
+}
+
+
+/// `AVCompositionTrackFormatDescriptionReplacement`: source track ID, format description handle and enabled flag held real as set. No format description replacement is applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCompositionTrackFormatDescriptionReplacement {
+    source_track_id: i64,
+    format_description: u64,
+    enabled: bool,
+}
+
+impl AVCompositionTrackFormatDescriptionReplacement {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_source_track_id(&mut self, value: i64) { self.source_track_id = value; }
+    pub fn source_track_id(&self) -> i64 { self.source_track_id }
+    pub fn set_format_description(&mut self, value: u64) { self.format_description = value; }
+    pub fn format_description(&self) -> u64 { self.format_description }
+    pub fn set_enabled(&mut self, value: bool) { self.enabled = value; }
+    pub fn enabled(&self) -> bool { self.enabled }
+    pub fn description(&self) -> String {
+        format!("<AVCompositionTrackFormatDescriptionReplacement: sourceTrackID={} formatDescription={} enabled={}>", self.source_track_id, self.format_description, self.enabled)
+    }
+}
+
+
+/// `AVContentKey`: identifier handle, key data handle and persistent flag held real as set. No content key is issued.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVContentKey {
+    identifier: u64,
+    key_data: u64,
+    persistent: bool,
+}
+
+impl AVContentKey {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_key_data(&mut self, value: u64) { self.key_data = value; }
+    pub fn key_data(&self) -> u64 { self.key_data }
+    pub fn set_persistent(&mut self, value: bool) { self.persistent = value; }
+    pub fn persistent(&self) -> bool { self.persistent }
+    pub fn description(&self) -> String {
+        format!("<AVContentKey: identifier={} keyData={} persistent={}>", self.identifier, self.key_data, self.persistent)
+    }
+}
+
+
+/// `AVContentKeyRequest`: identifier handle, request data handle and renewing flag held real as set. No content key request is sent.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVContentKeyRequest {
+    identifier: u64,
+    request_data: u64,
+    renewing: bool,
+}
+
+impl AVContentKeyRequest {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_request_data(&mut self, value: u64) { self.request_data = value; }
+    pub fn request_data(&self) -> u64 { self.request_data }
+    pub fn set_renewing(&mut self, value: bool) { self.renewing = value; }
+    pub fn renewing(&self) -> bool { self.renewing }
+    pub fn description(&self) -> String {
+        format!("<AVContentKeyRequest: identifier={} requestData={} renewing={}>", self.identifier, self.request_data, self.renewing)
+    }
+}
+
+
+/// `AVContentKeyResponse`: response data handle, renewal date handle and persistent flag held real as set. No content key response is processed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVContentKeyResponse {
+    response_data: u64,
+    renewal_date: u64,
+    persistent: bool,
+}
+
+impl AVContentKeyResponse {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_response_data(&mut self, value: u64) { self.response_data = value; }
+    pub fn response_data(&self) -> u64 { self.response_data }
+    pub fn set_renewal_date(&mut self, value: u64) { self.renewal_date = value; }
+    pub fn renewal_date(&self) -> u64 { self.renewal_date }
+    pub fn set_persistent(&mut self, value: bool) { self.persistent = value; }
+    pub fn persistent(&self) -> bool { self.persistent }
+    pub fn description(&self) -> String {
+        format!("<AVContentKeyResponse: responseData={} renewalDate={} persistent={}>", self.response_data, self.renewal_date, self.persistent)
+    }
+}
+
+
+/// `AVContentKeySession`: identifier handle, delegate handle and active flag held real as set. No content key session is opened.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVContentKeySession {
+    identifier: u64,
+    delegate: u64,
+    active: bool,
+}
+
+impl AVContentKeySession {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn set_active(&mut self, value: bool) { self.active = value; }
+    pub fn active(&self) -> bool { self.active }
+    pub fn description(&self) -> String {
+        format!("<AVContentKeySession: identifier={} delegate={} active={}>", self.identifier, self.delegate, self.active)
+    }
+}
+
+
+/// `AVContentKeySpecifier`: identifier handle, key system and persistent flag held real as set. No content key specifier is resolved.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVContentKeySpecifier {
+    identifier: u64,
+    key_system: i64,
+    persistent: bool,
+}
+
+impl AVContentKeySpecifier {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_key_system(&mut self, value: i64) { self.key_system = value; }
+    pub fn key_system(&self) -> i64 { self.key_system }
+    pub fn set_persistent(&mut self, value: bool) { self.persistent = value; }
+    pub fn persistent(&self) -> bool { self.persistent }
+    pub fn description(&self) -> String {
+        format!("<AVContentKeySpecifier: identifier={} keySystem={} persistent={}>", self.identifier, self.key_system, self.persistent)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -4712,5 +4888,153 @@ mod integration {
         other.set_synchronized_data(0);
         assert_eq!(other.synchronized_data(), 0);
         assert!(other.description().contains("AVCaptureSynchronizedDataCollection"));
+    }
+    #[test]
+    fn capture_system_pressure_state_and_capture_timecode_generator_hold_real_values() {
+        let mut subject = AVCaptureSystemPressureState::new();
+        assert_eq!(subject.level(), 0);
+        assert_eq!(subject.factors(), 0);
+        assert!(!subject.throttled());
+        subject.set_level(11);
+        assert_eq!(subject.level(), 11);
+        subject.set_factors(21);
+        assert_eq!(subject.factors(), 21);
+        subject.set_throttled(true);
+        assert!(subject.throttled());
+        subject.set_level(0);
+        assert_eq!(subject.level(), 0);
+        subject.set_factors(0);
+        assert_eq!(subject.factors(), 0);
+        subject.set_throttled(false);
+        assert!(!subject.throttled());
+        assert!(subject.description().contains("AVCaptureSystemPressureState"));
+        let mut other = AVCaptureTimecodeGenerator::new();
+        assert_eq!(other.timecode(), 0);
+        assert_eq!(other.delegate(), 0);
+        assert!(!other.generating());
+        other.set_timecode(31);
+        assert_eq!(other.timecode(), 31);
+        other.set_delegate(41);
+        assert_eq!(other.delegate(), 41);
+        other.set_generating(true);
+        assert!(other.generating());
+        other.set_timecode(0);
+        assert_eq!(other.timecode(), 0);
+        other.set_delegate(0);
+        assert_eq!(other.delegate(), 0);
+        other.set_generating(false);
+        assert!(!other.generating());
+        assert!(other.description().contains("AVCaptureTimecodeGenerator"));
+    }
+    #[test]
+    fn composition_track_format_description_replacement_and_content_key_hold_real_values() {
+        let mut subject = AVCompositionTrackFormatDescriptionReplacement::new();
+        assert_eq!(subject.source_track_id(), 0);
+        assert_eq!(subject.format_description(), 0);
+        assert!(!subject.enabled());
+        subject.set_source_track_id(11);
+        assert_eq!(subject.source_track_id(), 11);
+        subject.set_format_description(21);
+        assert_eq!(subject.format_description(), 21);
+        subject.set_enabled(true);
+        assert!(subject.enabled());
+        subject.set_source_track_id(0);
+        assert_eq!(subject.source_track_id(), 0);
+        subject.set_format_description(0);
+        assert_eq!(subject.format_description(), 0);
+        subject.set_enabled(false);
+        assert!(!subject.enabled());
+        assert!(subject.description().contains("AVCompositionTrackFormatDescriptionReplacement"));
+        let mut other = AVContentKey::new();
+        assert_eq!(other.identifier(), 0);
+        assert_eq!(other.key_data(), 0);
+        assert!(!other.persistent());
+        other.set_identifier(31);
+        assert_eq!(other.identifier(), 31);
+        other.set_key_data(41);
+        assert_eq!(other.key_data(), 41);
+        other.set_persistent(true);
+        assert!(other.persistent());
+        other.set_identifier(0);
+        assert_eq!(other.identifier(), 0);
+        other.set_key_data(0);
+        assert_eq!(other.key_data(), 0);
+        other.set_persistent(false);
+        assert!(!other.persistent());
+        assert!(other.description().contains("AVContentKey"));
+    }
+    #[test]
+    fn content_key_request_and_content_key_response_hold_real_values() {
+        let mut subject = AVContentKeyRequest::new();
+        assert_eq!(subject.identifier(), 0);
+        assert_eq!(subject.request_data(), 0);
+        assert!(!subject.renewing());
+        subject.set_identifier(11);
+        assert_eq!(subject.identifier(), 11);
+        subject.set_request_data(21);
+        assert_eq!(subject.request_data(), 21);
+        subject.set_renewing(true);
+        assert!(subject.renewing());
+        subject.set_identifier(0);
+        assert_eq!(subject.identifier(), 0);
+        subject.set_request_data(0);
+        assert_eq!(subject.request_data(), 0);
+        subject.set_renewing(false);
+        assert!(!subject.renewing());
+        assert!(subject.description().contains("AVContentKeyRequest"));
+        let mut other = AVContentKeyResponse::new();
+        assert_eq!(other.response_data(), 0);
+        assert_eq!(other.renewal_date(), 0);
+        assert!(!other.persistent());
+        other.set_response_data(31);
+        assert_eq!(other.response_data(), 31);
+        other.set_renewal_date(41);
+        assert_eq!(other.renewal_date(), 41);
+        other.set_persistent(true);
+        assert!(other.persistent());
+        other.set_response_data(0);
+        assert_eq!(other.response_data(), 0);
+        other.set_renewal_date(0);
+        assert_eq!(other.renewal_date(), 0);
+        other.set_persistent(false);
+        assert!(!other.persistent());
+        assert!(other.description().contains("AVContentKeyResponse"));
+    }
+    #[test]
+    fn content_key_session_and_content_key_specifier_hold_real_values() {
+        let mut subject = AVContentKeySession::new();
+        assert_eq!(subject.identifier(), 0);
+        assert_eq!(subject.delegate(), 0);
+        assert!(!subject.active());
+        subject.set_identifier(11);
+        assert_eq!(subject.identifier(), 11);
+        subject.set_delegate(21);
+        assert_eq!(subject.delegate(), 21);
+        subject.set_active(true);
+        assert!(subject.active());
+        subject.set_identifier(0);
+        assert_eq!(subject.identifier(), 0);
+        subject.set_delegate(0);
+        assert_eq!(subject.delegate(), 0);
+        subject.set_active(false);
+        assert!(!subject.active());
+        assert!(subject.description().contains("AVContentKeySession"));
+        let mut other = AVContentKeySpecifier::new();
+        assert_eq!(other.identifier(), 0);
+        assert_eq!(other.key_system(), 0);
+        assert!(!other.persistent());
+        other.set_identifier(31);
+        assert_eq!(other.identifier(), 31);
+        other.set_key_system(41);
+        assert_eq!(other.key_system(), 41);
+        other.set_persistent(true);
+        assert!(other.persistent());
+        other.set_identifier(0);
+        assert_eq!(other.identifier(), 0);
+        other.set_key_system(0);
+        assert_eq!(other.key_system(), 0);
+        other.set_persistent(false);
+        assert!(!other.persistent());
+        assert!(other.description().contains("AVContentKeySpecifier"));
     }
 }

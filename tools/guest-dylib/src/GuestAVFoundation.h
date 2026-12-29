@@ -1590,4 +1590,132 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCaptureSystemPressureState : NSObject {
+@public
+    NSInteger _level;
+    id _factors;
+    BOOL _throttled;
+}
+- (id)init;
+- (NSInteger)level;
+- (void)setLevel:(NSInteger)value;
+- (id)factors;
+- (void)setFactors:(id)value;
+- (BOOL)throttled;
+- (void)setThrottled:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureTimecodeGenerator : NSObject {
+@public
+    id _timecode;
+    id _delegate;
+    BOOL _generating;
+}
+- (id)init;
+- (id)timecode;
+- (void)setTimecode:(id)value;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (BOOL)generating;
+- (void)setGenerating:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVCompositionTrackFormatDescriptionReplacement : NSObject {
+@public
+    NSInteger _sourceTrackID;
+    id _formatDescription;
+    BOOL _enabled;
+}
+- (id)init;
+- (NSInteger)sourceTrackID;
+- (void)setSourceTrackID:(NSInteger)value;
+- (id)formatDescription;
+- (void)setFormatDescription:(id)value;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVContentKey : NSObject {
+@public
+    id _identifier;
+    id _keyData;
+    BOOL _persistent;
+}
+- (id)init;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (id)keyData;
+- (void)setKeyData:(id)value;
+- (BOOL)persistent;
+- (void)setPersistent:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVContentKeyRequest : NSObject {
+@public
+    id _identifier;
+    id _requestData;
+    BOOL _renewing;
+}
+- (id)init;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (id)requestData;
+- (void)setRequestData:(id)value;
+- (BOOL)renewing;
+- (void)setRenewing:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVContentKeyResponse : NSObject {
+@public
+    id _responseData;
+    id _renewalDate;
+    BOOL _persistent;
+}
+- (id)init;
+- (id)responseData;
+- (void)setResponseData:(id)value;
+- (id)renewalDate;
+- (void)setRenewalDate:(id)value;
+- (BOOL)persistent;
+- (void)setPersistent:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVContentKeySession : NSObject {
+@public
+    id _identifier;
+    id _delegate;
+    BOOL _active;
+}
+- (id)init;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (BOOL)active;
+- (void)setActive:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVContentKeySpecifier : NSObject {
+@public
+    id _identifier;
+    NSInteger _keySystem;
+    BOOL _persistent;
+}
+- (id)init;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (NSInteger)keySystem;
+- (void)setKeySystem:(NSInteger)value;
+- (BOOL)persistent;
+- (void)setPersistent:(BOOL)value;
+- (NSString *)description;
+@end
+
 #endif
