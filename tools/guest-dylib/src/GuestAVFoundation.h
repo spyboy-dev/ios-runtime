@@ -2332,4 +2332,38 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+
+@interface AVPlayerItemMediaDataCollector : NSObject {
+@public
+    id _delegate;
+    id _identifiers;
+    id _queue;
+}
+- (id)init;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (id)identifiers;
+- (void)setIdentifiers:(id)value;
+- (id)queue;
+- (void)setQueue:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVPlayerItemOutput : NSObject {
+@public
+    id _delegate;
+    id _queue;
+    id _suppressesPlayerRendering;
+}
+- (id)init;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (id)queue;
+- (void)setQueue:(id)value;
+- (id)suppressesPlayerRendering;
+- (void)setSuppressesPlayerRendering:(id)value;
+- (NSString *)description;
+@end
+
 #endif

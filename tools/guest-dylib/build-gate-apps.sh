@@ -1055,3 +1055,5 @@ build_one avplayeritemerrorlog GateAVPlayerItemErrorLogApp com.example.gate.avpl
 build_one avplayeritemerrorlogevent GateAVPlayerItemErrorLogEventApp com.example.gate.avplayeritemerrorlogevent arm64 "-framework AVFoundation"
 build_one avplayeritemintegratedtimeline GateAVPlayerItemIntegratedTimelineApp com.example.gate.avplayeritemintegratedtimeline arm64 "-framework AVFoundation"
 build_one avplayeritemintegratedtimelinesnapshot GateAVPlayerItemIntegratedTimelineSnapshotApp com.example.gate.avplayeritemintegratedtimelinesnapshot arm64 "-framework AVFoundation"
+build_one avplayeritemmediadatacollector GateAVPlayerItemMediaDataCollectorApp com.example.gate.avplayeritemmediadatacollector arm64 "-framework AVFoundation"
+build_one avplayeritemoutput GateAVPlayerItemOutputApp com.example.gate.avplayeritemoutput arm64 "-framework AVFoundation"

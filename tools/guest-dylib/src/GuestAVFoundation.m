@@ -3062,3 +3062,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVPlayerItemIntegratedTimelineSnapshot: currentDate=%p currentSegment=%p segments=%p>", _currentDate, _currentSegment, _segments];
 }
 @end
+
+
+@implementation AVPlayerItemMediaDataCollector
+// delegate handle, identifiers handle, queue handle held real as set. No media data is collected and no delegate is called.
+- (id)init {
+    self = [super init];
+    if (self) { _delegate = nil; _identifiers = nil; _queue = nil; }
+    return self;
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (id)identifiers { return _identifiers; }
+- (void)setIdentifiers:(id)value { _identifiers = value; }
+- (id)queue { return _queue; }
+- (void)setQueue:(id)value { _queue = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemMediaDataCollector: delegate=%p identifiers=%p queue=%p>", _delegate, _identifiers, _queue];
+}
+@end
+
+
+@implementation AVPlayerItemOutput
+// delegate handle, queue handle, suppresses player rendering handle held real as set. No output is produced and no rendering is suppressed.
+- (id)init {
+    self = [super init];
+    if (self) { _delegate = nil; _queue = nil; _suppressesPlayerRendering = nil; }
+    return self;
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (id)queue { return _queue; }
+- (void)setQueue:(id)value { _queue = value; }
+- (id)suppressesPlayerRendering { return _suppressesPlayerRendering; }
+- (void)setSuppressesPlayerRendering:(id)value { _suppressesPlayerRendering = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemOutput: delegate=%p queue=%p suppressesPlayerRendering=%p>", _delegate, _queue, _suppressesPlayerRendering];
+}
+@end

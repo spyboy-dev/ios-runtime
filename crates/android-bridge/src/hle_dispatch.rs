@@ -1672,6 +1672,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVPlayerItemErrorLogEvent" => "NSObject",
         "AVPlayerItemIntegratedTimeline" => "NSObject",
         "AVPlayerItemIntegratedTimelineSnapshot" => "NSObject",
+        "AVPlayerItemMediaDataCollector" => "NSObject",
+        "AVPlayerItemOutput" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

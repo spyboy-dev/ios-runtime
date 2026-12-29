@@ -3392,6 +3392,50 @@ impl AVPlayerItemIntegratedTimelineSnapshot {
     }
 }
 
+
+/// `AVPlayerItemMediaDataCollector`: delegate handle, identifiers handle, queue handle held real as set. No media data is collected and no delegate is called.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemMediaDataCollector {
+    delegate: u64,
+    identifiers: u64,
+    queue: u64,
+}
+
+impl AVPlayerItemMediaDataCollector {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn set_identifiers(&mut self, value: u64) { self.identifiers = value; }
+    pub fn identifiers(&self) -> u64 { self.identifiers }
+    pub fn set_queue(&mut self, value: u64) { self.queue = value; }
+    pub fn queue(&self) -> u64 { self.queue }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemMediaDataCollector: delegate={} identifiers={} queue={}>", self.delegate, self.identifiers, self.queue)
+    }
+}
+
+
+/// `AVPlayerItemOutput`: delegate handle, queue handle, suppresses player rendering handle held real as set. No output is produced and no rendering is suppressed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemOutput {
+    delegate: u64,
+    queue: u64,
+    suppresses_player_rendering: u64,
+}
+
+impl AVPlayerItemOutput {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn set_queue(&mut self, value: u64) { self.queue = value; }
+    pub fn queue(&self) -> u64 { self.queue }
+    pub fn set_suppresses_player_rendering(&mut self, value: u64) { self.suppresses_player_rendering = value; }
+    pub fn suppresses_player_rendering(&self) -> u64 { self.suppresses_player_rendering }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemOutput: delegate={} queue={} suppressesPlayerRendering={}>", self.delegate, self.queue, self.suppresses_player_rendering)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -6574,5 +6618,42 @@ mod integration {
         other.set_segments(0);
         assert_eq!(other.segments(), 0);
         assert!(other.description().contains("AVPlayerItemIntegratedTimelineSnapshot"));
+    }
+    #[test]
+    fn player_item_media_data_collector_and_player_item_output_hold_real_values() {
+        let mut subject = AVPlayerItemMediaDataCollector::new();
+        assert_eq!(subject.delegate(), 0);
+        assert_eq!(subject.identifiers(), 0);
+        assert_eq!(subject.queue(), 0);
+        subject.set_delegate(11);
+        assert_eq!(subject.delegate(), 11);
+        subject.set_identifiers(22);
+        assert_eq!(subject.identifiers(), 22);
+        subject.set_queue(33);
+        assert_eq!(subject.queue(), 33);
+        subject.set_delegate(0);
+        assert_eq!(subject.delegate(), 0);
+        subject.set_identifiers(0);
+        assert_eq!(subject.identifiers(), 0);
+        subject.set_queue(0);
+        assert_eq!(subject.queue(), 0);
+        assert!(subject.description().contains("AVPlayerItemMediaDataCollector"));
+        let mut other = AVPlayerItemOutput::new();
+        assert_eq!(other.delegate(), 0);
+        assert_eq!(other.queue(), 0);
+        assert_eq!(other.suppresses_player_rendering(), 0);
+        other.set_delegate(11);
+        assert_eq!(other.delegate(), 11);
+        other.set_queue(22);
+        assert_eq!(other.queue(), 22);
+        other.set_suppresses_player_rendering(33);
+        assert_eq!(other.suppresses_player_rendering(), 33);
+        other.set_delegate(0);
+        assert_eq!(other.delegate(), 0);
+        other.set_queue(0);
+        assert_eq!(other.queue(), 0);
+        other.set_suppresses_player_rendering(0);
+        assert_eq!(other.suppresses_player_rendering(), 0);
+        assert!(other.description().contains("AVPlayerItemOutput"));
     }
 }
