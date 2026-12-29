@@ -952,4 +952,54 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCameraCalibrationData : NSObject {
+@public
+    id _intrinsicMatrix;
+    id _extrinsicMatrix;
+    id _lensDistortionLookupTable;
+    id _inverseLensDistortionLookupTable;
+    id _lensDistortionCenter;
+    id _intrinsicMatrixReferenceDimensions;
+    double _pixelSize;
+}
+- (id)init;
+- (id)intrinsicMatrix;
+- (void)setIntrinsicMatrix:(id)value;
+- (id)extrinsicMatrix;
+- (void)setExtrinsicMatrix:(id)value;
+- (id)lensDistortionLookupTable;
+- (void)setLensDistortionLookupTable:(id)value;
+- (id)inverseLensDistortionLookupTable;
+- (void)setInverseLensDistortionLookupTable:(id)value;
+- (id)lensDistortionCenter;
+- (void)setLensDistortionCenter:(id)value;
+- (id)intrinsicMatrixReferenceDimensions;
+- (void)setIntrinsicMatrixReferenceDimensions:(id)value;
+- (double)pixelSize;
+- (void)setPixelSize:(double)value;
+- (NSString *)description;
+@end
+
+@interface AVCaption : NSObject {
+@public
+    id _text;
+    id _timeRange;
+    id _region;
+    id _animation;
+    NSInteger _textAlignment;
+}
+- (id)init;
+- (id)initWithText:(id)text;
+- (id)text;
+- (id)timeRange;
+- (void)setTimeRange:(id)value;
+- (id)region;
+- (void)setRegion:(id)value;
+- (id)animation;
+- (void)setAnimation:(id)value;
+- (NSInteger)textAlignment;
+- (void)setTextAlignment:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif

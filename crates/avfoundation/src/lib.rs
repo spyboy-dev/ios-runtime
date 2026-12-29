@@ -1556,6 +1556,66 @@ impl AVAudioMixInputParameters {
     }
 }
 
+/// `AVCameraCalibrationData`: intrinsic matrix, extrinsic matrix, lens distortion lookup table, inverse lookup table, lens distortion center and reference dimensions handles and pixel size held real as set. No calibration is applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCameraCalibrationData {
+    intrinsic_matrix: u64,
+    extrinsic_matrix: u64,
+    lens_distortion_lookup_table: u64,
+    inverse_lens_distortion_lookup_table: u64,
+    lens_distortion_center: u64,
+    intrinsic_matrix_reference_dimensions: u64,
+    pixel_size: f64,
+}
+
+impl AVCameraCalibrationData {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_intrinsic_matrix(&mut self, value: u64) { self.intrinsic_matrix = value; }
+    pub fn intrinsic_matrix(&self) -> u64 { self.intrinsic_matrix }
+    pub fn set_extrinsic_matrix(&mut self, value: u64) { self.extrinsic_matrix = value; }
+    pub fn extrinsic_matrix(&self) -> u64 { self.extrinsic_matrix }
+    pub fn set_lens_distortion_lookup_table(&mut self, value: u64) { self.lens_distortion_lookup_table = value; }
+    pub fn lens_distortion_lookup_table(&self) -> u64 { self.lens_distortion_lookup_table }
+    pub fn set_inverse_lens_distortion_lookup_table(&mut self, value: u64) { self.inverse_lens_distortion_lookup_table = value; }
+    pub fn inverse_lens_distortion_lookup_table(&self) -> u64 { self.inverse_lens_distortion_lookup_table }
+    pub fn set_lens_distortion_center(&mut self, value: u64) { self.lens_distortion_center = value; }
+    pub fn lens_distortion_center(&self) -> u64 { self.lens_distortion_center }
+    pub fn set_intrinsic_matrix_reference_dimensions(&mut self, value: u64) { self.intrinsic_matrix_reference_dimensions = value; }
+    pub fn intrinsic_matrix_reference_dimensions(&self) -> u64 { self.intrinsic_matrix_reference_dimensions }
+    pub fn set_pixel_size(&mut self, value: f64) { self.pixel_size = value; }
+    pub fn pixel_size(&self) -> f64 { self.pixel_size }
+    pub fn description(&self) -> String {
+        format!("<AVCameraCalibrationData: intrinsicMatrix={} extrinsicMatrix={} lensDistortionLookupTable={} inverseLensDistortionLookupTable={} lensDistortionCenter={} intrinsicMatrixReferenceDimensions={} pixelSize={}>", self.intrinsic_matrix, self.extrinsic_matrix, self.lens_distortion_lookup_table, self.inverse_lens_distortion_lookup_table, self.lens_distortion_center, self.intrinsic_matrix_reference_dimensions, self.pixel_size)
+    }
+}
+
+/// `AVCaption`: text, time range, region and animation handles and text alignment held real as set. No caption is rendered.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaption {
+    text: u64,
+    time_range: u64,
+    region: u64,
+    animation: u64,
+    text_alignment: i64,
+}
+
+impl AVCaption {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_with_text(text: u64) -> Self { Self { text, ..Self::default() } }
+    pub fn text(&self) -> u64 { self.text }
+    pub fn set_time_range(&mut self, value: u64) { self.time_range = value; }
+    pub fn time_range(&self) -> u64 { self.time_range }
+    pub fn set_region(&mut self, value: u64) { self.region = value; }
+    pub fn region(&self) -> u64 { self.region }
+    pub fn set_animation(&mut self, value: u64) { self.animation = value; }
+    pub fn animation(&self) -> u64 { self.animation }
+    pub fn set_text_alignment(&mut self, value: i64) { self.text_alignment = value; }
+    pub fn text_alignment(&self) -> i64 { self.text_alignment }
+    pub fn description(&self) -> String {
+        format!("<AVCaption: text={} timeRange={} region={} animation={} textAlignment={}>", self.text, self.time_range, self.region, self.animation, self.text_alignment)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -3132,5 +3192,69 @@ mod integration {
         other.set_volume_ramp_end(0.0);
         assert_eq!(other.volume_ramp_end(), 0.0);
         assert!(other.description().contains("AVAudioMixInputParameters"));
+    }
+
+    #[test]
+    fn camera_calibration_data_and_caption_hold_real_values() {
+        let mut subject = AVCameraCalibrationData::new();
+        assert_eq!(subject.intrinsic_matrix(), 0);
+        assert_eq!(subject.extrinsic_matrix(), 0);
+        assert_eq!(subject.lens_distortion_lookup_table(), 0);
+        assert_eq!(subject.inverse_lens_distortion_lookup_table(), 0);
+        assert_eq!(subject.lens_distortion_center(), 0);
+        assert_eq!(subject.intrinsic_matrix_reference_dimensions(), 0);
+        assert_eq!(subject.pixel_size(), 0.0);
+        subject.set_intrinsic_matrix(11);
+        assert_eq!(subject.intrinsic_matrix(), 11);
+        subject.set_extrinsic_matrix(21);
+        assert_eq!(subject.extrinsic_matrix(), 21);
+        subject.set_lens_distortion_lookup_table(31);
+        assert_eq!(subject.lens_distortion_lookup_table(), 31);
+        subject.set_inverse_lens_distortion_lookup_table(41);
+        assert_eq!(subject.inverse_lens_distortion_lookup_table(), 41);
+        subject.set_lens_distortion_center(51);
+        assert_eq!(subject.lens_distortion_center(), 51);
+        subject.set_intrinsic_matrix_reference_dimensions(61);
+        assert_eq!(subject.intrinsic_matrix_reference_dimensions(), 61);
+        subject.set_pixel_size(71.0);
+        assert_eq!(subject.pixel_size(), 71.0);
+        subject.set_intrinsic_matrix(0);
+        assert_eq!(subject.intrinsic_matrix(), 0);
+        subject.set_extrinsic_matrix(0);
+        assert_eq!(subject.extrinsic_matrix(), 0);
+        subject.set_lens_distortion_lookup_table(0);
+        assert_eq!(subject.lens_distortion_lookup_table(), 0);
+        subject.set_inverse_lens_distortion_lookup_table(0);
+        assert_eq!(subject.inverse_lens_distortion_lookup_table(), 0);
+        subject.set_lens_distortion_center(0);
+        assert_eq!(subject.lens_distortion_center(), 0);
+        subject.set_intrinsic_matrix_reference_dimensions(0);
+        assert_eq!(subject.intrinsic_matrix_reference_dimensions(), 0);
+        subject.set_pixel_size(0.0);
+        assert_eq!(subject.pixel_size(), 0.0);
+        assert!(subject.description().contains("AVCameraCalibrationData"));
+        let mut other = AVCaption::new_with_text(11);
+        assert_eq!(other.text(), 11);
+        assert_eq!(other.time_range(), 0);
+        assert_eq!(other.region(), 0);
+        assert_eq!(other.animation(), 0);
+        assert_eq!(other.text_alignment(), 0);
+        other.set_time_range(21);
+        assert_eq!(other.time_range(), 21);
+        other.set_region(31);
+        assert_eq!(other.region(), 31);
+        other.set_animation(41);
+        assert_eq!(other.animation(), 41);
+        other.set_text_alignment(6);
+        assert_eq!(other.text_alignment(), 6);
+        other.set_time_range(0);
+        assert_eq!(other.time_range(), 0);
+        other.set_region(0);
+        assert_eq!(other.region(), 0);
+        other.set_animation(0);
+        assert_eq!(other.animation(), 0);
+        other.set_text_alignment(0);
+        assert_eq!(other.text_alignment(), 0);
+        assert!(other.description().contains("AVCaption"));
     }
 }

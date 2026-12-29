@@ -969,3 +969,5 @@ build_one avasynchronousciimagefilteringrequest GateAVAsynchronousCIImageFilteri
 build_one avasynchronousvideocompositionrequest GateAVAsynchronousVideoCompositionRequestApp com.example.gate.avasynchronousvideocompositionrequest arm64 "-framework AVFoundation"
 build_one avaudiomix GateAVAudioMixApp com.example.gate.avaudiomix arm64 "-framework AVFoundation"
 build_one avaudiomixinputparameters GateAVAudioMixInputParametersApp com.example.gate.avaudiomixinputparameters arm64 "-framework AVFoundation"
+build_one avcameracalibrationdata GateAVCameraCalibrationDataApp com.example.gate.avcameracalibrationdata arm64 "-framework AVFoundation"
+build_one avcaption GateAVCaptionApp com.example.gate.avcaption arm64 "-framework AVFoundation"

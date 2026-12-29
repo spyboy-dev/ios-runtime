@@ -1586,6 +1586,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVAsynchronousVideoCompositionRequest" => "NSObject",
         "AVAudioMix" => "NSObject",
         "AVAudioMixInputParameters" => "NSObject",
+        "AVCameraCalibrationData" => "NSObject",
+        "AVCaption" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

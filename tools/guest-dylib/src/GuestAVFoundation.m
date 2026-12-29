@@ -1445,3 +1445,55 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAudioMixInputParameters: audioTapProcessor=%p audioTimePitchAlgorithm=%p trackID=%ld volumeRampStart=%f volumeRampEnd=%f>", _audioTapProcessor, _audioTimePitchAlgorithm, (long)_trackID, _volumeRampStart, _volumeRampEnd];
 }
 @end
+
+@implementation AVCameraCalibrationData
+// intrinsic matrix, extrinsic matrix, lens distortion lookup table, inverse lookup table, lens distortion center and reference dimensions handles and pixel size held real as set. No calibration is applied.
+- (id)init {
+    self = [super init];
+    if (self) { _intrinsicMatrix = nil; _extrinsicMatrix = nil; _lensDistortionLookupTable = nil; _inverseLensDistortionLookupTable = nil; _lensDistortionCenter = nil; _intrinsicMatrixReferenceDimensions = nil; _pixelSize = 0; }
+    return self;
+}
+- (id)intrinsicMatrix { return _intrinsicMatrix; }
+- (void)setIntrinsicMatrix:(id)value { _intrinsicMatrix = value; }
+- (id)extrinsicMatrix { return _extrinsicMatrix; }
+- (void)setExtrinsicMatrix:(id)value { _extrinsicMatrix = value; }
+- (id)lensDistortionLookupTable { return _lensDistortionLookupTable; }
+- (void)setLensDistortionLookupTable:(id)value { _lensDistortionLookupTable = value; }
+- (id)inverseLensDistortionLookupTable { return _inverseLensDistortionLookupTable; }
+- (void)setInverseLensDistortionLookupTable:(id)value { _inverseLensDistortionLookupTable = value; }
+- (id)lensDistortionCenter { return _lensDistortionCenter; }
+- (void)setLensDistortionCenter:(id)value { _lensDistortionCenter = value; }
+- (id)intrinsicMatrixReferenceDimensions { return _intrinsicMatrixReferenceDimensions; }
+- (void)setIntrinsicMatrixReferenceDimensions:(id)value { _intrinsicMatrixReferenceDimensions = value; }
+- (double)pixelSize { return _pixelSize; }
+- (void)setPixelSize:(double)value { _pixelSize = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCameraCalibrationData: intrinsicMatrix=%p extrinsicMatrix=%p lensDistortionLookupTable=%p inverseLensDistortionLookupTable=%p lensDistortionCenter=%p intrinsicMatrixReferenceDimensions=%p pixelSize=%f>", _intrinsicMatrix, _extrinsicMatrix, _lensDistortionLookupTable, _inverseLensDistortionLookupTable, _lensDistortionCenter, _intrinsicMatrixReferenceDimensions, _pixelSize];
+}
+@end
+
+@implementation AVCaption
+// text, time range, region and animation handles and text alignment held real as set. No caption is rendered.
+- (id)init {
+    self = [super init];
+    if (self) { _text = nil; _timeRange = nil; _region = nil; _animation = nil; _textAlignment = 0; }
+    return self;
+}
+- (id)initWithText:(id)text {
+    self = [self init];
+    if (self) { _text = text; }
+    return self;
+}
+- (id)text { return _text; }
+- (id)timeRange { return _timeRange; }
+- (void)setTimeRange:(id)value { _timeRange = value; }
+- (id)region { return _region; }
+- (void)setRegion:(id)value { _region = value; }
+- (id)animation { return _animation; }
+- (void)setAnimation:(id)value { _animation = value; }
+- (NSInteger)textAlignment { return _textAlignment; }
+- (void)setTextAlignment:(NSInteger)value { _textAlignment = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaption: text=%p timeRange=%p region=%p animation=%p textAlignment=%ld>", _text, _timeRange, _region, _animation, (long)_textAlignment];
+}
+@end
