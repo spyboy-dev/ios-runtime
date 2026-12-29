@@ -18,7 +18,7 @@ pub mod coreimage;
 pub mod round2;
 pub mod round3;
 
-pub use avkit::{AVPictureInPictureController, AVPlayerViewController, VideoGravity};
+pub use avkit::{AVCaptureDeviceDescriptor, AVPictureInPictureController, AVPlayerViewController, VideoGravity};
 pub use coreimage::{CIContext, CIImage, CIFilter};
 pub use round2::{
     crop_image, FilterChain, FilterPreset, ImageHistogram, PiPSession, PiPSessionTracker,

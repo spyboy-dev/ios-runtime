@@ -229,10 +229,32 @@ impl AVPictureInPictureController {
     }
 }
 
+
+/// `AVCaptureDeviceDescriptor`: device type handle, localized name handle, unique ID handle held real as set. No device is described and no capture device is present.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureDeviceDescriptor {
+    device_type: u64,
+    localized_name: u64,
+    unique_id: u64,
+}
+
+impl AVCaptureDeviceDescriptor {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_device_type(&mut self, value: u64) { self.device_type = value; }
+    pub fn device_type(&self) -> u64 { self.device_type }
+    pub fn set_localized_name(&mut self, value: u64) { self.localized_name = value; }
+    pub fn localized_name(&self) -> u64 { self.localized_name }
+    pub fn set_unique_id(&mut self, value: u64) { self.unique_id = value; }
+    pub fn unique_id(&self) -> u64 { self.unique_id }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureDeviceDescriptor: deviceType={} localizedName={} uniqueID={}>", self.device_type, self.localized_name, self.unique_id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use avfoundation::{AVAsset, AVPlayerItem};
+    use avfoundation::{AVAsset, AVPlayerItem, AVVideoPerformanceMetrics};
 
     fn ready_player(duration: f64) -> AVPlayer {
         let asset = AVAsset::new(duration, vec![]);
@@ -319,5 +341,43 @@ mod tests {
         // The failure is one-shot: the next start works.
         pip.start_picture_in_picture().unwrap();
         assert!(pip.is_picture_in_picture_active());
+    }
+
+    #[test]
+    fn video_performance_metrics_and_capture_device_descriptor_hold_real_values() {
+        let mut subject = AVVideoPerformanceMetrics::new();
+        assert_eq!(subject.total_number_of_frames(), 0);
+        assert_eq!(subject.number_of_dropped_frames(), 0);
+        assert_eq!(subject.total_frame_delay(), 0);
+        subject.set_total_number_of_frames(11);
+        assert_eq!(subject.total_number_of_frames(), 11);
+        subject.set_number_of_dropped_frames(22);
+        assert_eq!(subject.number_of_dropped_frames(), 22);
+        subject.set_total_frame_delay(33);
+        assert_eq!(subject.total_frame_delay(), 33);
+        subject.set_total_number_of_frames(0);
+        assert_eq!(subject.total_number_of_frames(), 0);
+        subject.set_number_of_dropped_frames(0);
+        assert_eq!(subject.number_of_dropped_frames(), 0);
+        subject.set_total_frame_delay(0);
+        assert_eq!(subject.total_frame_delay(), 0);
+        assert!(subject.description().contains("AVVideoPerformanceMetrics"));
+        let mut other = AVCaptureDeviceDescriptor::new();
+        assert_eq!(other.device_type(), 0);
+        assert_eq!(other.localized_name(), 0);
+        assert_eq!(other.unique_id(), 0);
+        other.set_device_type(11);
+        assert_eq!(other.device_type(), 11);
+        other.set_localized_name(22);
+        assert_eq!(other.localized_name(), 22);
+        other.set_unique_id(33);
+        assert_eq!(other.unique_id(), 33);
+        other.set_device_type(0);
+        assert_eq!(other.device_type(), 0);
+        other.set_localized_name(0);
+        assert_eq!(other.localized_name(), 0);
+        other.set_unique_id(0);
+        assert_eq!(other.unique_id(), 0);
+        assert!(other.description().contains("AVCaptureDeviceDescriptor"));
     }
 }

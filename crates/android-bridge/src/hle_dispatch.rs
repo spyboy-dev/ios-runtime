@@ -1700,6 +1700,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVVideoCompositionRenderContext" => "NSObject",
         "AVVideoCompositionRenderHint" => "NSObject",
         "AVVideoOutputSpecification" => "NSObject",
+        "AVVideoPerformanceMetrics" => "NSObject",
+        "AVCaptureDeviceDescriptor" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

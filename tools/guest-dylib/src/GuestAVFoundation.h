@@ -2806,4 +2806,22 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 @end
 
 
+
+@interface AVVideoPerformanceMetrics : NSObject {
+@public
+    id _totalNumberOfFrames;
+    id _numberOfDroppedFrames;
+    id _totalFrameDelay;
+}
+- (id)init;
+- (id)totalNumberOfFrames;
+- (void)setTotalNumberOfFrames:(id)value;
+- (id)numberOfDroppedFrames;
+- (void)setNumberOfDroppedFrames:(id)value;
+- (id)totalFrameDelay;
+- (void)setTotalFrameDelay:(id)value;
+- (NSString *)description;
+@end
+
+
 #endif

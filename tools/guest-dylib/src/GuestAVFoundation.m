@@ -3592,3 +3592,22 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVVideoOutputSpecification: defaultOutputSettings=%p defaultPixelBufferAttributes=%p preferredTagCollections=%p>", _defaultOutputSettings, _defaultPixelBufferAttributes, _preferredTagCollections];
 }
 @end
+
+
+@implementation AVVideoPerformanceMetrics
+// total number of frames handle, number of dropped frames handle, total frame delay handle held real as set. No performance is measured and no frame is counted.
+- (id)init {
+    self = [super init];
+    if (self) { _totalNumberOfFrames = nil; _numberOfDroppedFrames = nil; _totalFrameDelay = nil; }
+    return self;
+}
+- (id)totalNumberOfFrames { return _totalNumberOfFrames; }
+- (void)setTotalNumberOfFrames:(id)value { _totalNumberOfFrames = value; }
+- (id)numberOfDroppedFrames { return _numberOfDroppedFrames; }
+- (void)setNumberOfDroppedFrames:(id)value { _numberOfDroppedFrames = value; }
+- (id)totalFrameDelay { return _totalFrameDelay; }
+- (void)setTotalFrameDelay:(id)value { _totalFrameDelay = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVVideoPerformanceMetrics: totalNumberOfFrames=%p numberOfDroppedFrames=%p totalFrameDelay=%p>", _totalNumberOfFrames, _numberOfDroppedFrames, _totalFrameDelay];
+}
+@end

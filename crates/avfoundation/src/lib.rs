@@ -4005,6 +4005,28 @@ impl AVVideoOutputSpecification {
     }
 }
 
+
+/// `AVVideoPerformanceMetrics`: total number of frames handle, number of dropped frames handle, total frame delay handle held real as set. No performance is measured and no frame is counted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVVideoPerformanceMetrics {
+    total_number_of_frames: u64,
+    number_of_dropped_frames: u64,
+    total_frame_delay: u64,
+}
+
+impl AVVideoPerformanceMetrics {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_total_number_of_frames(&mut self, value: u64) { self.total_number_of_frames = value; }
+    pub fn total_number_of_frames(&self) -> u64 { self.total_number_of_frames }
+    pub fn set_number_of_dropped_frames(&mut self, value: u64) { self.number_of_dropped_frames = value; }
+    pub fn number_of_dropped_frames(&self) -> u64 { self.number_of_dropped_frames }
+    pub fn set_total_frame_delay(&mut self, value: u64) { self.total_frame_delay = value; }
+    pub fn total_frame_delay(&self) -> u64 { self.total_frame_delay }
+    pub fn description(&self) -> String {
+        format!("<AVVideoPerformanceMetrics: totalNumberOfFrames={} numberOfDroppedFrames={} totalFrameDelay={}>", self.total_number_of_frames, self.number_of_dropped_frames, self.total_frame_delay)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
