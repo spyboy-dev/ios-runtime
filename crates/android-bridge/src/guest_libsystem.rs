@@ -6714,7 +6714,33 @@ pub mod libsys_fn {
     pub const PTHREAD_ATTR_GETSCHEDPARAM: u32 = 2514;
     pub const PTHREAD_ATTR_GETSCHEDPOLICY: u32 = 2515;
     pub const PTHREAD_ATTR_GETSCOPE: u32 = 2516;
-    pub const LAST: u32 = 2516;
+    // Next in registry order past
+    // pthread_attr_getscope,
+    // re-verified registry-only and
+    // unwired (not in
+    // guest_libsystem, not in
+    // objc-runtime direct):
+    // pthread_attr_getstack,
+    // pthread_attr_getstackaddr,
+    // pthread_attr_getstacksize,
+    // pthread_attr_setschedparam,
+    // pthread_attr_setschedpolicy,
+    // pthread_attr_setscope.
+    // Skipped already wired between
+    // them: pthread_attr_init,
+    // pthread_attr_setdetachstate,
+    // pthread_attr_setguardsize,
+    // pthread_attr_setinheritsched
+    // (guest_libsystem PTHREAD_ATTR).
+    // Handlers follow next; nothing
+    // faked.
+    pub const PTHREAD_ATTR_GETSTACK: u32 = 2517;
+    pub const PTHREAD_ATTR_GETSTACKADDR: u32 = 2518;
+    pub const PTHREAD_ATTR_GETSTACKSIZE: u32 = 2519;
+    pub const PTHREAD_ATTR_SETSCHEDPARAM: u32 = 2520;
+    pub const PTHREAD_ATTR_SETSCHEDPOLICY: u32 = 2521;
+    pub const PTHREAD_ATTR_SETSCOPE: u32 = 2522;
+    pub const LAST: u32 = 2522;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8604,6 +8630,18 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::PTHREAD_ATTR_GETSCHEDPOLICY,
         "_pthread_attr_getscope" =>
             f::PTHREAD_ATTR_GETSCOPE,
+        "_pthread_attr_getstack" =>
+            f::PTHREAD_ATTR_GETSTACK,
+        "_pthread_attr_getstackaddr" =>
+            f::PTHREAD_ATTR_GETSTACKADDR,
+        "_pthread_attr_getstacksize" =>
+            f::PTHREAD_ATTR_GETSTACKSIZE,
+        "_pthread_attr_setschedparam" =>
+            f::PTHREAD_ATTR_SETSCHEDPARAM,
+        "_pthread_attr_setschedpolicy" =>
+            f::PTHREAD_ATTR_SETSCHEDPOLICY,
+        "_pthread_attr_setscope" =>
+            f::PTHREAD_ATTR_SETSCOPE,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
