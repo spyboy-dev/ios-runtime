@@ -949,3 +949,5 @@ build_one avassetresourceloadingrequestor GateAVAssetResourceLoadingRequestorApp
 build_one avassetsegmentreport GateAVAssetSegmentReportApp com.example.gate.avassetsegmentreport arm64 "-framework AVFoundation"
 build_one avassetsegmentreportsampleinformation GateAVAssetSegmentReportSampleInformationApp com.example.gate.avassetsegmentreportsampleinformation arm64 "-framework AVFoundation"
 build_one avassetsegmenttrackreport GateAVAssetSegmentTrackReportApp com.example.gate.avassetsegmenttrackreport arm64 "-framework AVFoundation"
+build_one avassettrackgroup GateAVAssetTrackGroupApp com.example.gate.avassettrackgroup arm64 "-framework AVFoundation"
+build_one avassettrackplan GateAVAssetTrackPlanApp com.example.gate.avassettrackplan arm64 "-framework AVFoundation"

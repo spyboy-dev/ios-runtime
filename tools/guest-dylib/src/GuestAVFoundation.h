@@ -602,4 +602,30 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVAssetTrackGroup : NSObject {
+@public
+    id _trackIDs;
+}
+- (id)init;
+- (id)trackIDs;
+- (void)setTrackIDs:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetTrackPlan : NSObject {
+@public
+    id _mediaType;
+    id _segmentConfigurations;
+    NSInteger _assemblyTrackID;
+}
+- (id)init;
+- (id)mediaType;
+- (void)setMediaType:(id)value;
+- (id)segmentConfigurations;
+- (void)setSegmentConfigurations:(id)value;
+- (NSInteger)assemblyTrackID;
+- (void)setAssemblyTrackID:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif

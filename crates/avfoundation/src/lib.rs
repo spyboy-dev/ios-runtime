@@ -1106,6 +1106,42 @@ impl AVAssetSegmentTrackReport {
     }
 }
 
+/// `AVAssetTrackGroup`: track IDs handle held real as set. No track is assembled.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetTrackGroup {
+    track_i_ds: u64,
+}
+
+impl AVAssetTrackGroup {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_track_i_ds(&mut self, value: u64) { self.track_i_ds = value; }
+    pub fn track_i_ds(&self) -> u64 { self.track_i_ds }
+    pub fn description(&self) -> String {
+        format!("<AVAssetTrackGroup: trackIDs={}>", self.track_i_ds)
+    }
+}
+
+/// `AVAssetTrackPlan`: media type and segment configurations handles and assembly track ID held real as set. No track is assembled.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetTrackPlan {
+    media_type: u64,
+    segment_configurations: u64,
+    assembly_track_id: i64,
+}
+
+impl AVAssetTrackPlan {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_media_type(&mut self, value: u64) { self.media_type = value; }
+    pub fn media_type(&self) -> u64 { self.media_type }
+    pub fn set_segment_configurations(&mut self, value: u64) { self.segment_configurations = value; }
+    pub fn segment_configurations(&self) -> u64 { self.segment_configurations }
+    pub fn set_assembly_track_id(&mut self, value: i64) { self.assembly_track_id = value; }
+    pub fn assembly_track_id(&self) -> i64 { self.assembly_track_id }
+    pub fn description(&self) -> String {
+        format!("<AVAssetTrackPlan: mediaType={} segmentConfigurations={} assemblyTrackID={}>", self.media_type, self.segment_configurations, self.assembly_track_id)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -2279,5 +2315,33 @@ mod integration {
         other.set_earliest_presentation_time_stamp(0);
         assert_eq!(other.earliest_presentation_time_stamp(), 0);
         assert!(other.description().contains("AVAssetSegmentTrackReport"));
+    }
+
+    #[test]
+    fn asset_track_group_and_asset_track_plan_hold_real_values() {
+        let mut subject = AVAssetTrackGroup::new();
+        assert_eq!(subject.track_i_ds(), 0);
+        subject.set_track_i_ds(11);
+        assert_eq!(subject.track_i_ds(), 11);
+        subject.set_track_i_ds(0);
+        assert_eq!(subject.track_i_ds(), 0);
+        assert!(subject.description().contains("AVAssetTrackGroup"));
+        let mut other = AVAssetTrackPlan::new();
+        assert_eq!(other.media_type(), 0);
+        assert_eq!(other.segment_configurations(), 0);
+        assert_eq!(other.assembly_track_id(), 0);
+        other.set_media_type(11);
+        assert_eq!(other.media_type(), 11);
+        other.set_segment_configurations(21);
+        assert_eq!(other.segment_configurations(), 21);
+        other.set_assembly_track_id(4);
+        assert_eq!(other.assembly_track_id(), 4);
+        other.set_media_type(0);
+        assert_eq!(other.media_type(), 0);
+        other.set_segment_configurations(0);
+        assert_eq!(other.segment_configurations(), 0);
+        other.set_assembly_track_id(0);
+        assert_eq!(other.assembly_track_id(), 0);
+        assert!(other.description().contains("AVAssetTrackPlan"));
     }
 }

@@ -1036,3 +1036,35 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAssetSegmentTrackReport: mediaType=%p firstVideoSampleInformation=%p trackID=%ld duration=%ld earliestPresentationTimeStamp=%ld>", _mediaType, _firstVideoSampleInformation, (long)_trackID, (long)_duration, (long)_earliestPresentationTimeStamp];
 }
 @end
+
+@implementation AVAssetTrackGroup
+// track IDs handle held real as set. No track is assembled.
+- (id)init {
+    self = [super init];
+    if (self) { _trackIDs = nil; }
+    return self;
+}
+- (id)trackIDs { return _trackIDs; }
+- (void)setTrackIDs:(id)value { _trackIDs = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetTrackGroup: trackIDs=%p>", _trackIDs];
+}
+@end
+
+@implementation AVAssetTrackPlan
+// media type and segment configurations handles and assembly track ID held real as set. No track is assembled.
+- (id)init {
+    self = [super init];
+    if (self) { _mediaType = nil; _segmentConfigurations = nil; _assemblyTrackID = 0; }
+    return self;
+}
+- (id)mediaType { return _mediaType; }
+- (void)setMediaType:(id)value { _mediaType = value; }
+- (id)segmentConfigurations { return _segmentConfigurations; }
+- (void)setSegmentConfigurations:(id)value { _segmentConfigurations = value; }
+- (NSInteger)assemblyTrackID { return _assemblyTrackID; }
+- (void)setAssemblyTrackID:(NSInteger)value { _assemblyTrackID = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetTrackPlan: mediaType=%p segmentConfigurations=%p assemblyTrackID=%ld>", _mediaType, _segmentConfigurations, (long)_assemblyTrackID];
+}
+@end
