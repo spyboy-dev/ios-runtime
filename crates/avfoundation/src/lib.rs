@@ -2921,6 +2921,50 @@ impl AVMediaSelectionGroup {
 }
 
 
+/// `AVMediaSelectionOption`: display name handle, media type handle and playable flag held real as set. No media selection option is applied and no media is played.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMediaSelectionOption {
+    display_name: u64,
+    media_type: u64,
+    playable: bool,
+}
+
+impl AVMediaSelectionOption {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_display_name(&mut self, value: u64) { self.display_name = value; }
+    pub fn display_name(&self) -> u64 { self.display_name }
+    pub fn set_media_type(&mut self, value: u64) { self.media_type = value; }
+    pub fn media_type(&self) -> u64 { self.media_type }
+    pub fn set_playable(&mut self, value: bool) { self.playable = value; }
+    pub fn playable(&self) -> bool { self.playable }
+    pub fn description(&self) -> String {
+        format!("<AVMediaSelectionOption: displayName={} mediaType={} playable={}>", self.display_name, self.media_type, self.playable)
+    }
+}
+
+
+/// `AVMetadataGroup`: classifying label handle, items handle and unique id handle held real as set. No metadata group is resolved and no metadata item is loaded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMetadataGroup {
+    classifying_label: u64,
+    items: u64,
+    unique_id: u64,
+}
+
+impl AVMetadataGroup {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_classifying_label(&mut self, value: u64) { self.classifying_label = value; }
+    pub fn classifying_label(&self) -> u64 { self.classifying_label }
+    pub fn set_items(&mut self, value: u64) { self.items = value; }
+    pub fn items(&self) -> u64 { self.items }
+    pub fn set_unique_id(&mut self, value: u64) { self.unique_id = value; }
+    pub fn unique_id(&self) -> u64 { self.unique_id }
+    pub fn description(&self) -> String {
+        format!("<AVMetadataGroup: classifyingLabel={} items={} uniqueID={}>", self.classifying_label, self.items, self.unique_id)
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -5721,5 +5765,42 @@ mod integration {
         other.set_allows_empty_selection(false);
         assert!(!other.allows_empty_selection());
         assert!(other.description().contains("AVMediaSelectionGroup"));
+    }
+    #[test]
+    fn media_selection_option_and_metadata_group_hold_real_values() {
+        let mut subject = AVMediaSelectionOption::new();
+        assert_eq!(subject.display_name(), 0);
+        assert_eq!(subject.media_type(), 0);
+        assert!(!subject.playable());
+        subject.set_display_name(11);
+        assert_eq!(subject.display_name(), 11);
+        subject.set_media_type(22);
+        assert_eq!(subject.media_type(), 22);
+        subject.set_playable(true);
+        assert!(subject.playable());
+        subject.set_display_name(0);
+        assert_eq!(subject.display_name(), 0);
+        subject.set_media_type(0);
+        assert_eq!(subject.media_type(), 0);
+        subject.set_playable(false);
+        assert!(!subject.playable());
+        assert!(subject.description().contains("AVMediaSelectionOption"));
+        let mut other = AVMetadataGroup::new();
+        assert_eq!(other.classifying_label(), 0);
+        assert_eq!(other.items(), 0);
+        assert_eq!(other.unique_id(), 0);
+        other.set_classifying_label(11);
+        assert_eq!(other.classifying_label(), 11);
+        other.set_items(22);
+        assert_eq!(other.items(), 22);
+        other.set_unique_id(33);
+        assert_eq!(other.unique_id(), 33);
+        other.set_classifying_label(0);
+        assert_eq!(other.classifying_label(), 0);
+        other.set_items(0);
+        assert_eq!(other.items(), 0);
+        other.set_unique_id(0);
+        assert_eq!(other.unique_id(), 0);
+        assert!(other.description().contains("AVMetadataGroup"));
     }
 }

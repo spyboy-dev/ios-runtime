@@ -1993,4 +1993,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVMediaSelectionOption : NSObject {
+@public
+    id _displayName;
+    id _mediaType;
+    BOOL _playable;
+}
+- (id)init;
+- (id)displayName;
+- (void)setDisplayName:(id)value;
+- (id)mediaType;
+- (void)setMediaType:(id)value;
+- (BOOL)playable;
+- (void)setPlayable:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVMetadataGroup : NSObject {
+@public
+    id _classifyingLabel;
+    id _items;
+    id _uniqueID;
+}
+- (id)init;
+- (id)classifyingLabel;
+- (void)setClassifyingLabel:(id)value;
+- (id)items;
+- (void)setItems:(id)value;
+- (id)uniqueID;
+- (void)setUniqueID:(id)value;
+- (NSString *)description;
+@end
+
 #endif

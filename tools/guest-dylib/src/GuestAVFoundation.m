@@ -2656,3 +2656,40 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVMediaSelectionGroup: options=%p defaultOption=%p allowsEmptySelection=%d>", _options, _defaultOption, (int)_allowsEmptySelection];
 }
 @end
+
+@implementation AVMediaSelectionOption
+// display name handle, media type handle and playable flag held real as set. No media selection option is applied and no media is played.
+- (id)init {
+    self = [super init];
+    if (self) { _displayName = nil; _mediaType = nil; _playable = NO; }
+    return self;
+}
+- (id)displayName { return _displayName; }
+- (void)setDisplayName:(id)value { _displayName = value; }
+- (id)mediaType { return _mediaType; }
+- (void)setMediaType:(id)value { _mediaType = value; }
+- (BOOL)playable { return _playable; }
+- (void)setPlayable:(BOOL)value { _playable = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMediaSelectionOption: displayName=%p mediaType=%p playable=%d>", _displayName, _mediaType, (int)_playable];
+}
+@end
+
+
+@implementation AVMetadataGroup
+// classifying label handle, items handle and unique id handle held real as set. No metadata group is resolved and no metadata item is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _classifyingLabel = nil; _items = nil; _uniqueID = nil; }
+    return self;
+}
+- (id)classifyingLabel { return _classifyingLabel; }
+- (void)setClassifyingLabel:(id)value { _classifyingLabel = value; }
+- (id)items { return _items; }
+- (void)setItems:(id)value { _items = value; }
+- (id)uniqueID { return _uniqueID; }
+- (void)setUniqueID:(id)value { _uniqueID = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMetadataGroup: classifyingLabel=%p items=%p uniqueID=%p>", _classifyingLabel, _items, _uniqueID];
+}
+@end

@@ -1033,3 +1033,5 @@ build_one avmediapresentationselector GateAVMediaPresentationSelectorApp com.exa
 build_one avmediapresentationsetting GateAVMediaPresentationSettingApp com.example.gate.avmediapresentationsetting arm64 "-framework AVFoundation"
 build_one avmediaselection GateAVMediaSelectionApp com.example.gate.avmediaselection arm64 "-framework AVFoundation"
 build_one avmediaselectiongroup GateAVMediaSelectionGroupApp com.example.gate.avmediaselectiongroup arm64 "-framework AVFoundation"
+build_one avmediaselectionoption GateAVMediaSelectionOptionApp com.example.gate.avmediaselectionoption arm64 "-framework AVFoundation"
+build_one avmetadatagroup GateAVMetadataGroupApp com.example.gate.avmetadatagroup arm64 "-framework AVFoundation"
