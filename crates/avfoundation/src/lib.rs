@@ -3656,6 +3656,50 @@ impl AVSampleBufferAudioRenderer {
     }
 }
 
+
+/// `AVSampleBufferGenerator`: asset handle, timebase handle, batch handle held real as set. No sample buffer is generated and no batch is made.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSampleBufferGenerator {
+    asset: u64,
+    timebase: u64,
+    batch: u64,
+}
+
+impl AVSampleBufferGenerator {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_asset(&mut self, value: u64) { self.asset = value; }
+    pub fn asset(&self) -> u64 { self.asset }
+    pub fn set_timebase(&mut self, value: u64) { self.timebase = value; }
+    pub fn timebase(&self) -> u64 { self.timebase }
+    pub fn set_batch(&mut self, value: u64) { self.batch = value; }
+    pub fn batch(&self) -> u64 { self.batch }
+    pub fn description(&self) -> String {
+        format!("<AVSampleBufferGenerator: asset={} timebase={} batch={}>", self.asset, self.timebase, self.batch)
+    }
+}
+
+
+/// `AVSampleBufferGeneratorBatch`: completion handler handle, data ready completion handler handle, cancelled handle held real as set. No data is made ready and nothing is cancelled.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSampleBufferGeneratorBatch {
+    completion_handler: u64,
+    data_ready_completion_handler: u64,
+    cancelled: u64,
+}
+
+impl AVSampleBufferGeneratorBatch {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_completion_handler(&mut self, value: u64) { self.completion_handler = value; }
+    pub fn completion_handler(&self) -> u64 { self.completion_handler }
+    pub fn set_data_ready_completion_handler(&mut self, value: u64) { self.data_ready_completion_handler = value; }
+    pub fn data_ready_completion_handler(&self) -> u64 { self.data_ready_completion_handler }
+    pub fn set_cancelled(&mut self, value: u64) { self.cancelled = value; }
+    pub fn cancelled(&self) -> u64 { self.cancelled }
+    pub fn description(&self) -> String {
+        format!("<AVSampleBufferGeneratorBatch: completionHandler={} dataReadyCompletionHandler={} cancelled={}>", self.completion_handler, self.data_ready_completion_handler, self.cancelled)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -7060,5 +7104,42 @@ mod integration {
         other.set_audio_time_pitch_algorithm(0);
         assert_eq!(other.audio_time_pitch_algorithm(), 0);
         assert!(other.description().contains("AVSampleBufferAudioRenderer"));
+    }
+    #[test]
+    fn sample_buffer_generator_and_sample_buffer_generator_batch_hold_real_values() {
+        let mut subject = AVSampleBufferGenerator::new();
+        assert_eq!(subject.asset(), 0);
+        assert_eq!(subject.timebase(), 0);
+        assert_eq!(subject.batch(), 0);
+        subject.set_asset(11);
+        assert_eq!(subject.asset(), 11);
+        subject.set_timebase(22);
+        assert_eq!(subject.timebase(), 22);
+        subject.set_batch(33);
+        assert_eq!(subject.batch(), 33);
+        subject.set_asset(0);
+        assert_eq!(subject.asset(), 0);
+        subject.set_timebase(0);
+        assert_eq!(subject.timebase(), 0);
+        subject.set_batch(0);
+        assert_eq!(subject.batch(), 0);
+        assert!(subject.description().contains("AVSampleBufferGenerator"));
+        let mut other = AVSampleBufferGeneratorBatch::new();
+        assert_eq!(other.completion_handler(), 0);
+        assert_eq!(other.data_ready_completion_handler(), 0);
+        assert_eq!(other.cancelled(), 0);
+        other.set_completion_handler(11);
+        assert_eq!(other.completion_handler(), 11);
+        other.set_data_ready_completion_handler(22);
+        assert_eq!(other.data_ready_completion_handler(), 22);
+        other.set_cancelled(33);
+        assert_eq!(other.cancelled(), 33);
+        other.set_completion_handler(0);
+        assert_eq!(other.completion_handler(), 0);
+        other.set_data_ready_completion_handler(0);
+        assert_eq!(other.data_ready_completion_handler(), 0);
+        other.set_cancelled(0);
+        assert_eq!(other.cancelled(), 0);
+        assert!(other.description().contains("AVSampleBufferGeneratorBatch"));
     }
 }

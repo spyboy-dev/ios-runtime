@@ -3290,3 +3290,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVSampleBufferAudioRenderer: allowedAudioSpatializationFormats=%p audioOutputDeviceUniqueID=%p audioTimePitchAlgorithm=%p>", _allowedAudioSpatializationFormats, _audioOutputDeviceUniqueID, _audioTimePitchAlgorithm];
 }
 @end
+
+
+@implementation AVSampleBufferGenerator
+// asset handle, timebase handle, batch handle held real as set. No sample buffer is generated and no batch is made.
+- (id)init {
+    self = [super init];
+    if (self) { _asset = nil; _timebase = nil; _batch = nil; }
+    return self;
+}
+- (id)asset { return _asset; }
+- (void)setAsset:(id)value { _asset = value; }
+- (id)timebase { return _timebase; }
+- (void)setTimebase:(id)value { _timebase = value; }
+- (id)batch { return _batch; }
+- (void)setBatch:(id)value { _batch = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSampleBufferGenerator: asset=%p timebase=%p batch=%p>", _asset, _timebase, _batch];
+}
+@end
+
+
+@implementation AVSampleBufferGeneratorBatch
+// completion handler handle, data ready completion handler handle, cancelled handle held real as set. No data is made ready and nothing is cancelled.
+- (id)init {
+    self = [super init];
+    if (self) { _completionHandler = nil; _dataReadyCompletionHandler = nil; _cancelled = nil; }
+    return self;
+}
+- (id)completionHandler { return _completionHandler; }
+- (void)setCompletionHandler:(id)value { _completionHandler = value; }
+- (id)dataReadyCompletionHandler { return _dataReadyCompletionHandler; }
+- (void)setDataReadyCompletionHandler:(id)value { _dataReadyCompletionHandler = value; }
+- (id)cancelled { return _cancelled; }
+- (void)setCancelled:(id)value { _cancelled = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSampleBufferGeneratorBatch: completionHandler=%p dataReadyCompletionHandler=%p cancelled=%p>", _completionHandler, _dataReadyCompletionHandler, _cancelled];
+}
+@end

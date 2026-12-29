@@ -2536,4 +2536,38 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 @end
 
 
+@interface AVSampleBufferGenerator : NSObject {
+@public
+    id _asset;
+    id _timebase;
+    id _batch;
+}
+- (id)init;
+- (id)asset;
+- (void)setAsset:(id)value;
+- (id)timebase;
+- (void)setTimebase:(id)value;
+- (id)batch;
+- (void)setBatch:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVSampleBufferGeneratorBatch : NSObject {
+@public
+    id _completionHandler;
+    id _dataReadyCompletionHandler;
+    id _cancelled;
+}
+- (id)init;
+- (id)completionHandler;
+- (void)setCompletionHandler:(id)value;
+- (id)dataReadyCompletionHandler;
+- (void)setDataReadyCompletionHandler:(id)value;
+- (id)cancelled;
+- (void)setCancelled:(id)value;
+- (NSString *)description;
+@end
+
+
 #endif
