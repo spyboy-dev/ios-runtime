@@ -7304,7 +7304,28 @@ pub mod libsys_fn {
     pub const STATX64_NP: u32 = 2652;
     pub const STATX_NP: u32 = 2653;
     pub const STRAVIS: u32 = 2654;
-    pub const LAST: u32 = 2654;
+    // Next in registry order past
+    // stravis, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // strenvisx,
+    // strfmon,
+    // strnunvisx,
+    // strnvisx,
+    // strsenvisx,
+    // strsnvis.
+    // Skipped already wired between
+    // them: strcasecmp, strcasestr, strcat, strchr, strcmp, strcoll, strcpy, strcspn, strdup, strerror, strerror_r, strftime, strlcat, strlcpy, strlen, strmode, strncasecmp, strncat, strncmp, strncpy, strndup, strnlen, strnstr, strnunvis, strnvis, strpbrk, strptime, strrchr, strsep, strsignal, strsignal_r.
+    // Handlers follow next; nothing
+    // faked.
+    pub const STRENVISX: u32 = 2655;
+    pub const STRFMON: u32 = 2656;
+    pub const STRNUNVISX: u32 = 2657;
+    pub const STRNVISX: u32 = 2658;
+    pub const STRSENVISX: u32 = 2659;
+    pub const STRSNVIS: u32 = 2660;
+    pub const LAST: u32 = 2660;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9373,6 +9394,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_statx64_np" => f::STATX64_NP,
         "_statx_np" => f::STATX_NP,
         "_stravis" => f::STRAVIS,
+        "_strenvisx" => f::STRENVISX,
+        "_strfmon" => f::STRFMON,
+        "_strnunvisx" => f::STRNUNVISX,
+        "_strnvisx" => f::STRNVISX,
+        "_strsenvisx" => f::STRSENVISX,
+        "_strsnvis" => f::STRSNVIS,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
