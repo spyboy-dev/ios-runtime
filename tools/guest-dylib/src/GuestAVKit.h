@@ -73,4 +73,30 @@
 - (NSString *)description;
 @end
 
+@interface AVCaptureEventSound : NSObject {
+@public
+    id _cameraShutter;
+    id _beginVideoRecording;
+}
+- (id)init;
+- (id)cameraShutter;
+- (void)setCameraShutter:(id)value;
+- (id)beginVideoRecording;
+- (void)setBeginVideoRecording:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVContentProposal : NSObject {
+@public
+    id _title;
+    id _url;
+}
+- (id)init;
+- (id)title;
+- (void)setTitle:(id)value;
+- (id)url;
+- (void)setUrl:(id)value;
+- (NSString *)description;
+@end
+
 #endif

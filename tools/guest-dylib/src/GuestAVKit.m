@@ -83,3 +83,35 @@
     return [NSString stringWithFormat:@"<AVCaptureEventInteraction: defaultCaptureSoundDisabled=%p isEnabled=%p>", _defaultCaptureSoundDisabled, _isEnabled];
 }
 @end
+
+@implementation AVCaptureEventSound
+// camera shutter handle, begin video recording handle held real as set. No sound is played and no recording is started.
+- (id)init {
+    self = [super init];
+    if (self) { _cameraShutter = nil; _beginVideoRecording = nil; }
+    return self;
+}
+- (id)cameraShutter { return _cameraShutter; }
+- (void)setCameraShutter:(id)value { _cameraShutter = value; }
+- (id)beginVideoRecording { return _beginVideoRecording; }
+- (void)setBeginVideoRecording:(id)value { _beginVideoRecording = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureEventSound: cameraShutter=%p beginVideoRecording=%p>", _cameraShutter, _beginVideoRecording];
+}
+@end
+
+@implementation AVContentProposal
+// title handle, url handle held real as set. No proposal is presented and no content is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _title = nil; _url = nil; }
+    return self;
+}
+- (id)title { return _title; }
+- (void)setTitle:(id)value { _title = value; }
+- (id)url { return _url; }
+- (void)setUrl:(id)value { _url = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVContentProposal: title=%p url=%p>", _title, _url];
+}
+@end

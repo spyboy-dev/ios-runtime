@@ -1091,3 +1091,5 @@ build_one avcapturedevicedirectioncoordinator GateAVCaptureDeviceDirectionCoordi
 build_one avcapturedevicedirectionmap GateAVCaptureDeviceDirectionMapApp com.example.gate.avcapturedevicedirectionmap arm64 "-framework AVKit"
 build_one avcaptureevent GateAVCaptureEventApp com.example.gate.avcaptureevent arm64 "-framework AVKit"
 build_one avcaptureeventinteraction GateAVCaptureEventInteractionApp com.example.gate.avcaptureeventinteraction arm64 "-framework AVKit"
+build_one avcaptureeventsound GateAVCaptureEventSoundApp com.example.gate.avcaptureeventsound arm64 "-framework AVKit"
+build_one avcontentproposal GateAVContentProposalApp com.example.gate.avcontentproposal arm64 "-framework AVKit"

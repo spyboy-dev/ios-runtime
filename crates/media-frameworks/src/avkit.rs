@@ -326,6 +326,42 @@ impl AVCaptureEventInteraction {
     }
 }
 
+/// `AVCaptureEventSound`: camera shutter handle, begin video recording handle held real as set. No sound is played and no recording is started.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureEventSound {
+    camera_shutter: u64,
+    begin_video_recording: u64,
+}
+
+impl AVCaptureEventSound {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_camera_shutter(&mut self, value: u64) { self.camera_shutter = value; }
+    pub fn camera_shutter(&self) -> u64 { self.camera_shutter }
+    pub fn set_begin_video_recording(&mut self, value: u64) { self.begin_video_recording = value; }
+    pub fn begin_video_recording(&self) -> u64 { self.begin_video_recording }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureEventSound: cameraShutter={} beginVideoRecording={}>", self.camera_shutter, self.begin_video_recording)
+    }
+}
+
+/// `AVContentProposal`: title handle, url handle held real as set. No proposal is presented and no content is loaded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVContentProposal {
+    title: u64,
+    url: u64,
+}
+
+impl AVContentProposal {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_title(&mut self, value: u64) { self.title = value; }
+    pub fn title(&self) -> u64 { self.title }
+    pub fn set_url(&mut self, value: u64) { self.url = value; }
+    pub fn url(&self) -> u64 { self.url }
+    pub fn description(&self) -> String {
+        format!("<AVContentProposal: title={} url={}>", self.title, self.url)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -515,5 +551,33 @@ mod tests {
         other.set_is_enabled(0);
         assert_eq!(other.is_enabled(), 0);
         assert!(other.description().contains("AVCaptureEventInteraction"));
+    }
+
+    #[test]
+    fn capture_event_sound_and_content_proposal_hold_real_values() {
+        let mut subject = AVCaptureEventSound::new();
+        assert_eq!(subject.camera_shutter(), 0);
+        assert_eq!(subject.begin_video_recording(), 0);
+        subject.set_camera_shutter(11);
+        assert_eq!(subject.camera_shutter(), 11);
+        subject.set_begin_video_recording(22);
+        assert_eq!(subject.begin_video_recording(), 22);
+        subject.set_camera_shutter(0);
+        assert_eq!(subject.camera_shutter(), 0);
+        subject.set_begin_video_recording(0);
+        assert_eq!(subject.begin_video_recording(), 0);
+        assert!(subject.description().contains("AVCaptureEventSound"));
+        let mut other = AVContentProposal::new();
+        assert_eq!(other.title(), 0);
+        assert_eq!(other.url(), 0);
+        other.set_title(11);
+        assert_eq!(other.title(), 11);
+        other.set_url(22);
+        assert_eq!(other.url(), 22);
+        other.set_title(0);
+        assert_eq!(other.title(), 0);
+        other.set_url(0);
+        assert_eq!(other.url(), 0);
+        assert!(other.description().contains("AVContentProposal"));
     }
 }
