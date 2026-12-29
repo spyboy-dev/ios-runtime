@@ -1068,3 +1068,41 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAssetTrackPlan: mediaType=%p segmentConfigurations=%p assemblyTrackID=%ld>", _mediaType, _segmentConfigurations, (long)_assemblyTrackID];
 }
 @end
+
+@implementation AVAssetTrackSegment
+// empty flag and time mapping handle held real as set. No segment is read.
+- (id)init {
+    self = [super init];
+    if (self) { _empty = NO; _timeMapping = nil; }
+    return self;
+}
+- (BOOL)empty { return _empty; }
+- (void)setEmpty:(BOOL)value { _empty = value; }
+- (id)timeMapping { return _timeMapping; }
+- (void)setTimeMapping:(id)value { _timeMapping = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetTrackSegment: empty=%d timeMapping=%p>", (int)_empty, _timeMapping];
+}
+@end
+
+@implementation AVAssetVariant
+// URL, audio attributes and video attributes handles and average and peak bit rates held real as set. No variant is read.
+- (id)init {
+    self = [super init];
+    if (self) { _url = nil; _audioAttributes = nil; _videoAttributes = nil; _averageBitRate = 0; _peakBitRate = 0; }
+    return self;
+}
+- (id)url { return _url; }
+- (void)setUrl:(id)value { _url = value; }
+- (id)audioAttributes { return _audioAttributes; }
+- (void)setAudioAttributes:(id)value { _audioAttributes = value; }
+- (id)videoAttributes { return _videoAttributes; }
+- (void)setVideoAttributes:(id)value { _videoAttributes = value; }
+- (NSInteger)averageBitRate { return _averageBitRate; }
+- (void)setAverageBitRate:(NSInteger)value { _averageBitRate = value; }
+- (NSInteger)peakBitRate { return _peakBitRate; }
+- (void)setPeakBitRate:(NSInteger)value { _peakBitRate = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetVariant: url=%p audioAttributes=%p videoAttributes=%p averageBitRate=%ld peakBitRate=%ld>", _url, _audioAttributes, _videoAttributes, (long)_averageBitRate, (long)_peakBitRate];
+}
+@end

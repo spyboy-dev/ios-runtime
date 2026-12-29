@@ -1142,6 +1142,51 @@ impl AVAssetTrackPlan {
     }
 }
 
+/// `AVAssetTrackSegment`: empty flag and time mapping handle held real as set. No segment is read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetTrackSegment {
+    empty: bool,
+    time_mapping: u64,
+}
+
+impl AVAssetTrackSegment {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_empty(&mut self, value: bool) { self.empty = value; }
+    pub fn empty(&self) -> bool { self.empty }
+    pub fn set_time_mapping(&mut self, value: u64) { self.time_mapping = value; }
+    pub fn time_mapping(&self) -> u64 { self.time_mapping }
+    pub fn description(&self) -> String {
+        format!("<AVAssetTrackSegment: empty={} timeMapping={}>", self.empty, self.time_mapping)
+    }
+}
+
+/// `AVAssetVariant`: URL, audio attributes and video attributes handles and average and peak bit rates held real as set. No variant is read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetVariant {
+    url: u64,
+    audio_attributes: u64,
+    video_attributes: u64,
+    average_bit_rate: i64,
+    peak_bit_rate: i64,
+}
+
+impl AVAssetVariant {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_url(&mut self, value: u64) { self.url = value; }
+    pub fn url(&self) -> u64 { self.url }
+    pub fn set_audio_attributes(&mut self, value: u64) { self.audio_attributes = value; }
+    pub fn audio_attributes(&self) -> u64 { self.audio_attributes }
+    pub fn set_video_attributes(&mut self, value: u64) { self.video_attributes = value; }
+    pub fn video_attributes(&self) -> u64 { self.video_attributes }
+    pub fn set_average_bit_rate(&mut self, value: i64) { self.average_bit_rate = value; }
+    pub fn average_bit_rate(&self) -> i64 { self.average_bit_rate }
+    pub fn set_peak_bit_rate(&mut self, value: i64) { self.peak_bit_rate = value; }
+    pub fn peak_bit_rate(&self) -> i64 { self.peak_bit_rate }
+    pub fn description(&self) -> String {
+        format!("<AVAssetVariant: url={} audioAttributes={} videoAttributes={} averageBitRate={} peakBitRate={}>", self.url, self.audio_attributes, self.video_attributes, self.average_bit_rate, self.peak_bit_rate)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -2343,5 +2388,48 @@ mod integration {
         other.set_assembly_track_id(0);
         assert_eq!(other.assembly_track_id(), 0);
         assert!(other.description().contains("AVAssetTrackPlan"));
+    }
+
+    #[test]
+    fn asset_track_segment_and_asset_variant_hold_real_values() {
+        let mut subject = AVAssetTrackSegment::new();
+        assert!(!subject.empty());
+        assert_eq!(subject.time_mapping(), 0);
+        subject.set_empty(true);
+        assert!(subject.empty());
+        subject.set_time_mapping(21);
+        assert_eq!(subject.time_mapping(), 21);
+        subject.set_empty(false);
+        assert!(!subject.empty());
+        subject.set_time_mapping(0);
+        assert_eq!(subject.time_mapping(), 0);
+        assert!(subject.description().contains("AVAssetTrackSegment"));
+        let mut other = AVAssetVariant::new();
+        assert_eq!(other.url(), 0);
+        assert_eq!(other.audio_attributes(), 0);
+        assert_eq!(other.video_attributes(), 0);
+        assert_eq!(other.average_bit_rate(), 0);
+        assert_eq!(other.peak_bit_rate(), 0);
+        other.set_url(11);
+        assert_eq!(other.url(), 11);
+        other.set_audio_attributes(21);
+        assert_eq!(other.audio_attributes(), 21);
+        other.set_video_attributes(31);
+        assert_eq!(other.video_attributes(), 31);
+        other.set_average_bit_rate(5);
+        assert_eq!(other.average_bit_rate(), 5);
+        other.set_peak_bit_rate(6);
+        assert_eq!(other.peak_bit_rate(), 6);
+        other.set_url(0);
+        assert_eq!(other.url(), 0);
+        other.set_audio_attributes(0);
+        assert_eq!(other.audio_attributes(), 0);
+        other.set_video_attributes(0);
+        assert_eq!(other.video_attributes(), 0);
+        other.set_average_bit_rate(0);
+        assert_eq!(other.average_bit_rate(), 0);
+        other.set_peak_bit_rate(0);
+        assert_eq!(other.peak_bit_rate(), 0);
+        assert!(other.description().contains("AVAssetVariant"));
     }
 }

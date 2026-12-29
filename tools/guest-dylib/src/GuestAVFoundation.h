@@ -628,4 +628,39 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVAssetTrackSegment : NSObject {
+@public
+    BOOL _empty;
+    id _timeMapping;
+}
+- (id)init;
+- (BOOL)empty;
+- (void)setEmpty:(BOOL)value;
+- (id)timeMapping;
+- (void)setTimeMapping:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetVariant : NSObject {
+@public
+    id _url;
+    id _audioAttributes;
+    id _videoAttributes;
+    NSInteger _averageBitRate;
+    NSInteger _peakBitRate;
+}
+- (id)init;
+- (id)url;
+- (void)setUrl:(id)value;
+- (id)audioAttributes;
+- (void)setAudioAttributes:(id)value;
+- (id)videoAttributes;
+- (void)setVideoAttributes:(id)value;
+- (NSInteger)averageBitRate;
+- (void)setAverageBitRate:(NSInteger)value;
+- (NSInteger)peakBitRate;
+- (void)setPeakBitRate:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif
