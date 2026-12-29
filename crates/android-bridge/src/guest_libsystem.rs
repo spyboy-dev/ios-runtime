@@ -7054,7 +7054,35 @@ pub mod libsys_fn {
     pub const SCALBLN: u32 = 2592;
     pub const SCALBLNF: u32 = 2593;
     pub const SCALBLNL: u32 = 2594;
-    pub const LAST: u32 = 2594;
+    // Next in registry order past
+    // scalblnl, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // scalbnl,
+    // scanf,
+    // searchfs,
+    // sel_getUid,
+    // sel_isMapped,
+    // sem_destroy.
+    // Skipped already wired between
+    // them: scalbn, scalbnf,
+    // scandir, scandir_b,
+    // sched_get_priority_max,
+    // sched_get_priority_min,
+    // sched_yield, seed48, seekdir,
+    // sel_getName, sel_isEqual,
+    // sel_registerName, select,
+    // sem_close.
+    // Handlers follow next; nothing
+    // faked.
+    pub const SCALBNL: u32 = 2595;
+    pub const SCANF: u32 = 2596;
+    pub const SEARCHFS: u32 = 2597;
+    pub const SEL_GET_UID: u32 = 2598;
+    pub const SEL_IS_MAPPED: u32 = 2599;
+    pub const SEM_DESTROY: u32 = 2600;
+    pub const LAST: u32 = 2600;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9063,6 +9091,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_scalbln" => f::SCALBLN,
         "_scalblnf" => f::SCALBLNF,
         "_scalblnl" => f::SCALBLNL,
+        "_scalbnl" => f::SCALBNL,
+        "_scanf" => f::SCANF,
+        "_searchfs" => f::SEARCHFS,
+        "_sel_getUid" => f::SEL_GET_UID,
+        "_sel_isMapped" => f::SEL_IS_MAPPED,
+        "_sem_destroy" => f::SEM_DESTROY,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
