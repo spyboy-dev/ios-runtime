@@ -1497,3 +1497,45 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVCaption: text=%p timeRange=%p region=%p animation=%p textAlignment=%ld>", _text, _timeRange, _region, _animation, (long)_textAlignment];
 }
 @end
+
+@implementation AVCaptionConversionAdjustment
+// adjustment type held real as set. No caption is converted.
+- (id)init {
+    self = [super init];
+    if (self) { _adjustmentType = 0; }
+    return self;
+}
+- (NSInteger)adjustmentType { return _adjustmentType; }
+- (void)setAdjustmentType:(NSInteger)value { _adjustmentType = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptionConversionAdjustment: adjustmentType=%ld>", (long)_adjustmentType];
+}
+@end
+
+@implementation AVCaptionConversionValidator
+// captions, time range, conversion settings and warnings handles, status and validating flag held real as set. No caption is validated.
+- (id)init {
+    self = [super init];
+    if (self) { _captions = nil; _timeRange = nil; _conversionSettings = nil; _warnings = nil; _status = 0; _validating = NO; }
+    return self;
+}
+- (id)initWithCaptions:(id)captions {
+    self = [self init];
+    if (self) { _captions = captions; }
+    return self;
+}
+- (id)captions { return _captions; }
+- (id)timeRange { return _timeRange; }
+- (void)setTimeRange:(id)value { _timeRange = value; }
+- (id)conversionSettings { return _conversionSettings; }
+- (void)setConversionSettings:(id)value { _conversionSettings = value; }
+- (id)warnings { return _warnings; }
+- (void)setWarnings:(id)value { _warnings = value; }
+- (NSInteger)status { return _status; }
+- (void)setStatus:(NSInteger)value { _status = value; }
+- (BOOL)validating { return _validating; }
+- (void)setValidating:(BOOL)value { _validating = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptionConversionValidator: captions=%p timeRange=%p conversionSettings=%p warnings=%p status=%ld validating=%d>", _captions, _timeRange, _conversionSettings, _warnings, (long)_status, (int)_validating];
+}
+@end

@@ -1616,6 +1616,51 @@ impl AVCaption {
     }
 }
 
+/// `AVCaptionConversionAdjustment`: adjustment type held real as set. No caption is converted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptionConversionAdjustment {
+    adjustment_type: i64,
+}
+
+impl AVCaptionConversionAdjustment {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_adjustment_type(&mut self, value: i64) { self.adjustment_type = value; }
+    pub fn adjustment_type(&self) -> i64 { self.adjustment_type }
+    pub fn description(&self) -> String {
+        format!("<AVCaptionConversionAdjustment: adjustmentType={}>", self.adjustment_type)
+    }
+}
+
+/// `AVCaptionConversionValidator`: captions, time range, conversion settings and warnings handles, status and validating flag held real as set. No caption is validated.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptionConversionValidator {
+    captions: u64,
+    time_range: u64,
+    conversion_settings: u64,
+    warnings: u64,
+    status: i64,
+    validating: bool,
+}
+
+impl AVCaptionConversionValidator {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_with_captions(captions: u64) -> Self { Self { captions, ..Self::default() } }
+    pub fn captions(&self) -> u64 { self.captions }
+    pub fn set_time_range(&mut self, value: u64) { self.time_range = value; }
+    pub fn time_range(&self) -> u64 { self.time_range }
+    pub fn set_conversion_settings(&mut self, value: u64) { self.conversion_settings = value; }
+    pub fn conversion_settings(&self) -> u64 { self.conversion_settings }
+    pub fn set_warnings(&mut self, value: u64) { self.warnings = value; }
+    pub fn warnings(&self) -> u64 { self.warnings }
+    pub fn set_status(&mut self, value: i64) { self.status = value; }
+    pub fn status(&self) -> i64 { self.status }
+    pub fn set_validating(&mut self, value: bool) { self.validating = value; }
+    pub fn validating(&self) -> bool { self.validating }
+    pub fn description(&self) -> String {
+        format!("<AVCaptionConversionValidator: captions={} timeRange={} conversionSettings={} warnings={} status={} validating={}>", self.captions, self.time_range, self.conversion_settings, self.warnings, self.status, self.validating)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -3256,5 +3301,44 @@ mod integration {
         other.set_text_alignment(0);
         assert_eq!(other.text_alignment(), 0);
         assert!(other.description().contains("AVCaption"));
+    }
+
+    #[test]
+    fn caption_conversion_adjustment_and_caption_conversion_validator_hold_real_values() {
+        let mut subject = AVCaptionConversionAdjustment::new();
+        assert_eq!(subject.adjustment_type(), 0);
+        subject.set_adjustment_type(2);
+        assert_eq!(subject.adjustment_type(), 2);
+        subject.set_adjustment_type(0);
+        assert_eq!(subject.adjustment_type(), 0);
+        assert!(subject.description().contains("AVCaptionConversionAdjustment"));
+        let mut other = AVCaptionConversionValidator::new_with_captions(11);
+        assert_eq!(other.captions(), 11);
+        assert_eq!(other.time_range(), 0);
+        assert_eq!(other.conversion_settings(), 0);
+        assert_eq!(other.warnings(), 0);
+        assert_eq!(other.status(), 0);
+        assert!(!other.validating());
+        other.set_time_range(21);
+        assert_eq!(other.time_range(), 21);
+        other.set_conversion_settings(31);
+        assert_eq!(other.conversion_settings(), 31);
+        other.set_warnings(41);
+        assert_eq!(other.warnings(), 41);
+        other.set_status(6);
+        assert_eq!(other.status(), 6);
+        other.set_validating(true);
+        assert!(other.validating());
+        other.set_time_range(0);
+        assert_eq!(other.time_range(), 0);
+        other.set_conversion_settings(0);
+        assert_eq!(other.conversion_settings(), 0);
+        other.set_warnings(0);
+        assert_eq!(other.warnings(), 0);
+        other.set_status(0);
+        assert_eq!(other.status(), 0);
+        other.set_validating(false);
+        assert!(!other.validating());
+        assert!(other.description().contains("AVCaptionConversionValidator"));
     }
 }
