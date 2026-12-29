@@ -12882,6 +12882,7 @@ const ENOATTR: i32 = 93;
 const EOVERFLOW: i32 = 75;
 const EPERM: i32 = 1;
 const ESRCH: i32 = 3;
+const ETIMEDOUT: i32 = 60;
 const ECHILD: i32 = 10;
 const ENOSPC: i32 = 28;
 const EILSEQ: i32 = 92;
@@ -57518,6 +57519,193 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+        f::PTHREAD_ATTR_SETSTACK
+        | f::PTHREAD_ATTR_SETSTACKADDR
+        | f::PTHREAD_CANCEL
+        | f::PTHREAD_COND_SIGNAL_THREAD_NP
+        | f::PTHREAD_COND_TIMEDWAIT_RELATIVE_NP
+        | f::PTHREAD_CONDATTR_GETPSHARED => {
+            // setstack/setstackaddr record
+            // into the same opaque attr
+            // fields getstack reads
+            // (stackaddr 40, stacksize 48),
+            // validating as Darwin: addr
+            // page-aligned (guest page
+            // 16384) and non-NULL, size at
+            // least PTHREAD_STACK_MIN
+            // (16384); anything else is
+            // EINVAL with the attr
+            // untouched, validation before
+            // any write so setstack never
+            // half-records. The guest has
+            // exactly one thread, main (1):
+            // pthread_create answers
+            // EAGAIN, so cancel/signal of
+            // any other thread is ESRCH,
+            // and cancelling main is
+            // ENOTSUP stated plainly --
+            // deferred cancellation has no
+            // cancellation points in this
+            // bridge, so a silent 0 would
+            // fake a pending cancel that
+            // never lands. signal_thread
+            // to main is a real no-op:
+            // nobody is ever blocked on a
+            // cond (cond_wait returns at
+            // once), like signal/broadcast
+            // with no waiters. For the
+            // same reason timedwait_relative
+            // can never be signalled: it
+            // validates the relative
+            // timespec, drops and retakes
+            // the mutex count around a
+            // real sleep of the requested
+            // interval (capped at 10s, the
+            // nanosleep cap), then answers
+            // ETIMEDOUT -- the only outcome
+            // a lone thread can reach, never
+            // a faked signal. condattr is
+            // the 64-byte opaque our init
+            // zeroes, so getpshared reads
+            // the Darwin default
+            // PTHREAD_PROCESS_PRIVATE (1),
+            // or a stored nonzero field at
+            // offset 8 as stored; NULL attr
+            // or out is EINVAL, out
+            // untouched.
+            match index {
+                f::PTHREAD_ATTR_SETSTACK => {
+                    if x[0] == 0 || x[1] == 0
+                        || x[1] % 16384 != 0
+                        || x[2] < 16384
+                    {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        put_bytes(core, x[0] + 40,
+                            &x[1].to_le_bytes());
+                        put_bytes(core, x[0] + 48,
+                            &x[2].to_le_bytes());
+                        ret(gate, 0);
+                    }
+                }
+                f::PTHREAD_ATTR_SETSTACKADDR => {
+                    if x[0] == 0 || x[1] == 0
+                        || x[1] % 16384 != 0
+                    {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        put_bytes(core, x[0] + 40,
+                            &x[1].to_le_bytes());
+                        ret(gate, 0);
+                    }
+                }
+                f::PTHREAD_CANCEL => {
+                    if x[0] == 1 {
+                        ret_i64(gate,
+                                i64::from(ENOTSUP));
+                    } else {
+                        ret_i64(gate,
+                                i64::from(ESRCH));
+                    }
+                }
+                f::PTHREAD_COND_SIGNAL_THREAD_NP => {
+                    if x[0] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else if x[1] == 1 {
+                        ret(gate, 0);
+                    } else {
+                        ret_i64(gate,
+                                i64::from(ESRCH));
+                    }
+                }
+                f::PTHREAD_COND_TIMEDWAIT_RELATIVE_NP => {
+                    let rel = if x[2] == 0 {
+                        None
+                    } else {
+                        let b = guest_bytes(core,
+                                            x[2], 16);
+                        if b.len() == 16 {
+                            Some((
+                                i64::from_le_bytes(
+                                    b[0..8].try_into()
+                                        .unwrap_or([0; 8])),
+                                i64::from_le_bytes(
+                                    b[8..16].try_into()
+                                        .unwrap_or([0; 8])),
+                            ))
+                        } else {
+                            None
+                        }
+                    };
+                    match rel {
+                        Some((sec, nsec))
+                            if x[0] != 0 && x[1] != 0
+                                && sec >= 0
+                                && (0..1_000_000_000)
+                                    .contains(&nsec) =>
+                        {
+                            {
+                                let mut state =
+                                    cell.borrow_mut();
+                                if let Some(c) = state
+                                    .libsys.mutex_counts
+                                    .get_mut(&x[1])
+                                {
+                                    *c = c
+                                        .saturating_sub(1);
+                                }
+                            }
+                            let total = (sec as u64)
+                                .saturating_mul(
+                                    1_000_000_000)
+                                .saturating_add(
+                                    nsec as u64)
+                                .min(10_000_000_000);
+                            std::thread::sleep(
+                                std::time::Duration::
+                                    from_nanos(total));
+                            {
+                                let mut state =
+                                    cell.borrow_mut();
+                                if let Some(c) = state
+                                    .libsys.mutex_counts
+                                    .get_mut(&x[1])
+                                {
+                                    *c += 1;
+                                }
+                            }
+                            ret_i64(gate,
+                                    i64::from(ETIMEDOUT));
+                        }
+                        _ => ret_i64(gate,
+                                     i64::from(EINVAL)),
+                    }
+                }
+                _ => {
+                    // condattr_getpshared
+                    if x[0] == 0 || x[1] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        let stored = i32::from_le_bytes(
+                            guest_bytes(core, x[0] + 8, 4)
+                                .try_into()
+                                .unwrap_or([0; 4]));
+                        let v = if stored == 0 {
+                            1
+                        } else {
+                            stored
+                        };
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                        ret(gate, 0);
+                    }
+                }
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -95467,7 +95655,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -95765,7 +95953,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96177,7 +96365,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96714,7 +96902,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97084,7 +97272,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -101555,7 +101743,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103398,7 +103586,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103758,7 +103946,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104173,7 +104361,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104294,7 +104482,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_ATTR_SETSCOPE);
+            f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104392,7 +104580,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104577,7 +104765,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104701,7 +104889,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104823,7 +105011,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104956,7 +105144,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105618,7 +105806,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_ATTR_SETSCOPE);
+            f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106176,7 +106364,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_ATTR_SETSCOPE);
+            f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106284,7 +106472,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_ATTR_SETSCOPE);
+            f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106380,7 +106568,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_ATTR_SETSCOPE);
+            f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106544,7 +106732,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_ATTR_SETSCOPE);
+            f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106853,7 +107041,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_ATTR_SETSCOPE);
+            f::PTHREAD_CONDATTR_GETPSHARED);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -107032,7 +107220,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_ATTR_SETSCOPE);
+            f::PTHREAD_CONDATTR_GETPSHARED);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -107192,7 +107380,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_ATTR_SETSCOPE);
+            f::PTHREAD_CONDATTR_GETPSHARED);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -107320,7 +107508,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_ATTR_SETSCOPE);
+            f::PTHREAD_CONDATTR_GETPSHARED);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -107431,7 +107619,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_ATTR_SETSCOPE);
+            f::PTHREAD_CONDATTR_GETPSHARED);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -107588,7 +107776,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_ATTR_SETSCOPE);
+            f::PTHREAD_CONDATTR_GETPSHARED);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -107946,7 +108134,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_ATTR_SETSCOPE);
+        assert_eq!(f::LAST, f::PTHREAD_CONDATTR_GETPSHARED);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -108062,7 +108250,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_ATTR_SETSCOPE);
+        assert_eq!(f::LAST, f::PTHREAD_CONDATTR_GETPSHARED);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -108214,7 +108402,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108323,7 +108511,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_ATTR_SETSCOPE);
+        assert_eq!(f::LAST, f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108460,7 +108648,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_ATTR_SETSCOPE);
+        assert_eq!(f::LAST, f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108553,7 +108741,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108673,7 +108861,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_ATTR_SETSCOPE);
+        assert_eq!(f::LAST, f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108809,7 +108997,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_ATTR_SETSCOPE);
+        assert_eq!(f::LAST, f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108943,7 +109131,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109081,7 +109269,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_ATTR_SETSCOPE);
+        assert_eq!(f::LAST, f::PTHREAD_CONDATTR_GETPSHARED);
         // property_* were not already wired in
         // objc-runtime either.
         for symbol in ["_property_copyAttributeList",
@@ -109262,7 +109450,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         // Skipped between them: already wired in
         // objc-runtime.
         for symbol in [
@@ -109531,7 +109719,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::PTHREAD_ATTR_SETSCOPE);
+        assert_eq!(f::LAST, f::PTHREAD_CONDATTR_GETPSHARED);
         // Skipped between them: already wired.
         assert!(objc_runtime::direct::stub_for_symbol(
             "_protocol_getName").is_some());
@@ -109761,7 +109949,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         // Skipped before them: already wired.
         assert_eq!(
             libsys_fn_for_symbol("_pthread_attr_destroy"),
@@ -109893,7 +110081,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_ATTR_SETSCOPE);
+                   f::PTHREAD_CONDATTR_GETPSHARED);
         // Skipped between them: already wired.
         for symbol in ["_pthread_attr_init",
                        "_pthread_attr_setdetachstate",
@@ -110069,6 +110257,239 @@ mod tests {
         assert_eq!(call(&mut core,
             f::PTHREAD_ATTR_SETSCOPE,
             [0, 1, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+    }
+
+    #[test]
+    fn pthread_attr_setstack_setstackaddr_cancel_cond_signal_thread_timedwait_relative_condattr_getpshared_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_pthread_attr_setstack",
+             f::PTHREAD_ATTR_SETSTACK),
+            ("_pthread_attr_setstackaddr",
+             f::PTHREAD_ATTR_SETSTACKADDR),
+            ("_pthread_cancel", f::PTHREAD_CANCEL),
+            ("_pthread_cond_signal_thread_np",
+             f::PTHREAD_COND_SIGNAL_THREAD_NP),
+            ("_pthread_cond_timedwait_relative_np",
+             f::PTHREAD_COND_TIMEDWAIT_RELATIVE_NP),
+            ("_pthread_condattr_getpshared",
+             f::PTHREAD_CONDATTR_GETPSHARED),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST,
+                   f::PTHREAD_CONDATTR_GETPSHARED);
+        // Skipped between them: already wired.
+        assert_eq!(libsys_fn_for_symbol(
+            "_pthread_attr_setstacksize"),
+            Some(f::PTHREAD_ATTR));
+        for (symbol, index) in [
+            ("_pthread_cond_broadcast",
+             f::PTHREAD_COND_BROADCAST),
+            ("_pthread_cond_destroy",
+             f::PTHREAD_COND_DESTROY),
+            ("_pthread_cond_init", f::PTHREAD_COND_INIT),
+            ("_pthread_cond_signal",
+             f::PTHREAD_COND_SIGNAL),
+            ("_pthread_cond_timedwait",
+             f::PTHREAD_COND_TIMEDWAIT),
+            ("_pthread_cond_wait", f::PTHREAD_COND_WAIT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let attr = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::PTHREAD_ATTR,
+            [attr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let out = core.data_alloc(16, 8);
+        let out2 = core.data_alloc(16, 8);
+        // setstack records where getstack reads.
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_SETSTACK,
+            [attr, 0x2000_0000, 1_048_576,
+             0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETSTACK,
+            [attr, out, out2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(out).unwrap(),
+                   0x2000_0000);
+        assert_eq!(core.read_u64(out2).unwrap(),
+                   1_048_576);
+        // Minimum size accepted, addr-only
+        // setter leaves size recorded.
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_SETSTACK,
+            [attr, 0x2000_4000, 16384,
+             0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_SETSTACKADDR,
+            [attr, 0x3000_0000, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETSTACK,
+            [attr, out, out2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(out).unwrap(),
+                   0x3000_0000);
+        assert_eq!(core.read_u64(out2).unwrap(), 16384);
+        // Invalid setstack/setstackaddr is
+        // EINVAL, attr untouched, never
+        // half-recorded.
+        for x in [[0, 0x2000_0000, 524288, 0, 0, 0, 0, 0, 0],
+                  [attr, 0, 524288, 0, 0, 0, 0, 0, 0],
+                  [attr, 0x2000_0008, 524288, 0, 0, 0, 0, 0, 0],
+                  [attr, 0x2000_0000, 16383, 0, 0, 0, 0, 0, 0],
+                  [attr, 0x2000_0000, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_ATTR_SETSTACK, x),
+                i64::from(EINVAL));
+        }
+        for x in [[0, 0x2000_0000, 0, 0, 0, 0, 0, 0, 0],
+                  [attr, 0, 0, 0, 0, 0, 0, 0, 0],
+                  [attr, 0x2000_0008, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_ATTR_SETSTACKADDR, x),
+                i64::from(EINVAL));
+        }
+        assert_eq!(call(&mut core,
+            f::PTHREAD_ATTR_GETSTACK,
+            [attr, out, out2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(out).unwrap(),
+                   0x3000_0000);
+        assert_eq!(core.read_u64(out2).unwrap(), 16384);
+        // Only main (1) exists: cancel of
+        // others ESRCH, main ENOTSUP stated,
+        // never a faked pending cancel.
+        assert_eq!(call(&mut core, f::PTHREAD_SELF,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, f::PTHREAD_CANCEL,
+            [1, 0, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(ENOTSUP));
+        for thread in [0u64, 2, 0xdead] {
+            assert_eq!(call(&mut core, f::PTHREAD_CANCEL,
+                [thread, 0, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(ESRCH));
+        }
+        // signal_thread: no waiters ever, main
+        // is a real no-op, others ESRCH, NULL
+        // cond EINVAL.
+        let cond = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::PTHREAD_COND_INIT,
+            [cond, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_COND_SIGNAL_THREAD_NP,
+            [cond, 1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        for thread in [0u64, 2] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_COND_SIGNAL_THREAD_NP,
+                [cond, thread, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(ESRCH));
+        }
+        assert_eq!(call(&mut core,
+            f::PTHREAD_COND_SIGNAL_THREAD_NP,
+            [0, 1, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        // timedwait_relative: lone thread can
+        // only time out, after really waiting
+        // the interval; mutex count is
+        // dropped and retaken.
+        let mutex = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::PTHREAD_MUTEX_INIT,
+            [mutex, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::PTHREAD_MUTEX_LOCK,
+            [mutex, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let rel = core.data_alloc(16, 8);
+        put_bytes(&mut core, rel, &[0u8; 16]);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_COND_TIMEDWAIT_RELATIVE_NP,
+            [cond, mutex, rel, 0, 0, 0, 0, 0, 0]),
+            i64::from(ETIMEDOUT));
+        put_bytes(&mut core, rel,
+                  &0i64.to_le_bytes());
+        put_bytes(&mut core, rel + 8,
+                  &1_000_000i64.to_le_bytes());
+        let started = std::time::Instant::now();
+        assert_eq!(call(&mut core,
+            f::PTHREAD_COND_TIMEDWAIT_RELATIVE_NP,
+            [cond, mutex, rel, 0, 0, 0, 0, 0, 0]),
+            i64::from(ETIMEDOUT));
+        assert!(started.elapsed()
+                >= std::time::Duration::from_millis(1));
+        // Mutex still held after the wait:
+        // trylock sees it busy.
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEX_TRYLOCK,
+            [mutex, 0, 0, 0, 0, 0, 0, 0, 0]), 16);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEX_UNLOCK,
+            [mutex, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // NULL cond/mutex/reltime and bad
+        // timespec values are EINVAL.
+        for x in [[0, mutex, rel, 0, 0, 0, 0, 0, 0],
+                  [cond, 0, rel, 0, 0, 0, 0, 0, 0],
+                  [cond, mutex, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_COND_TIMEDWAIT_RELATIVE_NP, x),
+                i64::from(EINVAL));
+        }
+        for (sec, nsec) in [(-1i64, 0i64), (0, -1),
+                            (0, 1_000_000_000)] {
+            put_bytes(&mut core, rel,
+                      &sec.to_le_bytes());
+            put_bytes(&mut core, rel + 8,
+                      &nsec.to_le_bytes());
+            assert_eq!(call(&mut core,
+                f::PTHREAD_COND_TIMEDWAIT_RELATIVE_NP,
+                [cond, mutex, rel, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        // condattr_getpshared: zeroed init
+        // reads process-private (1), stored
+        // field round-trips, NULL EINVAL out
+        // untouched.
+        let cattr = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::PTHREAD_ATTR,
+            [cattr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        core.write_u64(out, 0xaaaa);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_CONDATTR_GETPSHARED,
+            [cattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&mut core, out, 4)
+                .try_into().unwrap()), 1);
+        put_bytes(&mut core, cattr + 8,
+                  &2i32.to_le_bytes());
+        assert_eq!(call(&mut core,
+            f::PTHREAD_CONDATTR_GETPSHARED,
+            [cattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&mut core, out, 4)
+                .try_into().unwrap()), 2);
+        core.write_u64(out, 0xbbbb);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_CONDATTR_GETPSHARED,
+            [0, out, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        assert_eq!(core.read_u64(out).unwrap(), 0xbbbb);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_CONDATTR_GETPSHARED,
+            [cattr, 0, 0, 0, 0, 0, 0, 0, 0]),
             i64::from(EINVAL));
     }
 
