@@ -1899,4 +1899,39 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVMediaDataStorage : NSObject {
+@public
+    id _url;
+    id _options;
+}
+- (id)init;
+- (id)url;
+- (void)setUrl:(id)value;
+- (id)options;
+- (void)setOptions:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVMediaExtensionProperties : NSObject {
+@public
+    id _containingBundleName;
+    id _containingBundleURL;
+    id _extensionIdentifier;
+    id _extensionName;
+    id _extensionURL;
+}
+- (id)init;
+- (id)containingBundleName;
+- (void)setContainingBundleName:(id)value;
+- (id)containingBundleURL;
+- (void)setContainingBundleURL:(id)value;
+- (id)extensionIdentifier;
+- (void)setExtensionIdentifier:(id)value;
+- (id)extensionName;
+- (void)setExtensionName:(id)value;
+- (id)extensionURL;
+- (void)setExtensionURL:(id)value;
+- (NSString *)description;
+@end
+
 #endif

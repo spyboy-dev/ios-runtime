@@ -2542,3 +2542,44 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVFrameRateRange: minFrameRate=%f maxFrameRate=%f>", _minFrameRate, _maxFrameRate];
 }
 @end
+
+
+
+@implementation AVMediaDataStorage
+// url handle and options handle held real as set. No media data is stored and no file is opened.
+- (id)init {
+    self = [super init];
+    if (self) { _url = nil; _options = nil; }
+    return self;
+}
+- (id)url { return _url; }
+- (void)setUrl:(id)value { _url = value; }
+- (id)options { return _options; }
+- (void)setOptions:(id)value { _options = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMediaDataStorage: url=%p options=%p>", _url, _options];
+}
+@end
+
+
+@implementation AVMediaExtensionProperties
+// containing bundle name, containing bundle url, extension identifier, extension name and extension url handles held real as set. No media extension is loaded and no bundle is read.
+- (id)init {
+    self = [super init];
+    if (self) { _containingBundleName = nil; _containingBundleURL = nil; _extensionIdentifier = nil; _extensionName = nil; _extensionURL = nil; }
+    return self;
+}
+- (id)containingBundleName { return _containingBundleName; }
+- (void)setContainingBundleName:(id)value { _containingBundleName = value; }
+- (id)containingBundleURL { return _containingBundleURL; }
+- (void)setContainingBundleURL:(id)value { _containingBundleURL = value; }
+- (id)extensionIdentifier { return _extensionIdentifier; }
+- (void)setExtensionIdentifier:(id)value { _extensionIdentifier = value; }
+- (id)extensionName { return _extensionName; }
+- (void)setExtensionName:(id)value { _extensionName = value; }
+- (id)extensionURL { return _extensionURL; }
+- (void)setExtensionURL:(id)value { _extensionURL = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMediaExtensionProperties: containingBundleName=%p containingBundleURL=%p extensionIdentifier=%p extensionName=%p extensionURL=%p>", _containingBundleName, _containingBundleURL, _extensionIdentifier, _extensionName, _extensionURL];
+}
+@end

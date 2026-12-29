@@ -1644,6 +1644,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVExternalSyncDevice" => "NSObject",
         "AVFragmentedAssetMinder" => "NSObject",
         "AVFrameRateRange" => "NSObject",
+        "AVMediaDataStorage" => "NSObject",
+        "AVMediaExtensionProperties" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

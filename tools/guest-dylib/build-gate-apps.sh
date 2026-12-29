@@ -1027,3 +1027,5 @@ build_one avexternalstoragedevicediscoverysession GateAVExternalStorageDeviceDis
 build_one avexternalsyncdevice GateAVExternalSyncDeviceApp com.example.gate.avexternalsyncdevice arm64 "-framework AVFoundation"
 build_one avfragmentedassetminder GateAVFragmentedAssetMinderApp com.example.gate.avfragmentedassetminder arm64 "-framework AVFoundation"
 build_one avframeraterange GateAVFrameRateRangeApp com.example.gate.avframeraterange arm64 "-framework AVFoundation"
+build_one avmediadatastorage GateAVMediaDataStorageApp com.example.gate.avmediadatastorage arm64 "-framework AVFoundation"
+build_one avmediaextensionproperties GateAVMediaExtensionPropertiesApp com.example.gate.avmediaextensionproperties arm64 "-framework AVFoundation"

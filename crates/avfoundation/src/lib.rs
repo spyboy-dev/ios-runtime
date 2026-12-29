@@ -2794,6 +2794,52 @@ impl AVFrameRateRange {
     }
 }
 
+/// `AVMediaDataStorage`: url handle and options handle held real as set. No media data is stored and no file is opened.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMediaDataStorage {
+    url: u64,
+    options: u64,
+}
+
+impl AVMediaDataStorage {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_url(&mut self, value: u64) { self.url = value; }
+    pub fn url(&self) -> u64 { self.url }
+    pub fn set_options(&mut self, value: u64) { self.options = value; }
+    pub fn options(&self) -> u64 { self.options }
+    pub fn description(&self) -> String {
+        format!("<AVMediaDataStorage: url={} options={}>", self.url, self.options)
+    }
+}
+
+
+/// `AVMediaExtensionProperties`: containing bundle name, containing bundle url, extension identifier, extension name and extension url handles held real as set. No media extension is loaded and no bundle is read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMediaExtensionProperties {
+    containing_bundle_name: u64,
+    containing_bundle_url: u64,
+    extension_identifier: u64,
+    extension_name: u64,
+    extension_url: u64,
+}
+
+impl AVMediaExtensionProperties {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_containing_bundle_name(&mut self, value: u64) { self.containing_bundle_name = value; }
+    pub fn containing_bundle_name(&self) -> u64 { self.containing_bundle_name }
+    pub fn set_containing_bundle_url(&mut self, value: u64) { self.containing_bundle_url = value; }
+    pub fn containing_bundle_url(&self) -> u64 { self.containing_bundle_url }
+    pub fn set_extension_identifier(&mut self, value: u64) { self.extension_identifier = value; }
+    pub fn extension_identifier(&self) -> u64 { self.extension_identifier }
+    pub fn set_extension_name(&mut self, value: u64) { self.extension_name = value; }
+    pub fn extension_name(&self) -> u64 { self.extension_name }
+    pub fn set_extension_url(&mut self, value: u64) { self.extension_url = value; }
+    pub fn extension_url(&self) -> u64 { self.extension_url }
+    pub fn description(&self) -> String {
+        format!("<AVMediaExtensionProperties: containingBundleName={} containingBundleURL={} extensionIdentifier={} extensionName={} extensionURL={}>", self.containing_bundle_name, self.containing_bundle_url, self.extension_identifier, self.extension_name, self.extension_url)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -5488,5 +5534,47 @@ mod integration {
         other.set_max_frame_rate(0.0);
         assert_eq!(other.max_frame_rate(), 0.0);
         assert!(other.description().contains("AVFrameRateRange"));
+    }
+    #[test]
+    fn media_data_storage_and_media_extension_properties_hold_real_values() {
+        let mut subject = AVMediaDataStorage::new();
+        assert_eq!(subject.url(), 0);
+        assert_eq!(subject.options(), 0);
+        subject.set_url(11);
+        assert_eq!(subject.url(), 11);
+        subject.set_options(22);
+        assert_eq!(subject.options(), 22);
+        subject.set_url(0);
+        assert_eq!(subject.url(), 0);
+        subject.set_options(0);
+        assert_eq!(subject.options(), 0);
+        assert!(subject.description().contains("AVMediaDataStorage"));
+        let mut other = AVMediaExtensionProperties::new();
+        assert_eq!(other.containing_bundle_name(), 0);
+        assert_eq!(other.containing_bundle_url(), 0);
+        assert_eq!(other.extension_identifier(), 0);
+        assert_eq!(other.extension_name(), 0);
+        assert_eq!(other.extension_url(), 0);
+        other.set_containing_bundle_name(11);
+        assert_eq!(other.containing_bundle_name(), 11);
+        other.set_containing_bundle_url(22);
+        assert_eq!(other.containing_bundle_url(), 22);
+        other.set_extension_identifier(33);
+        assert_eq!(other.extension_identifier(), 33);
+        other.set_extension_name(44);
+        assert_eq!(other.extension_name(), 44);
+        other.set_extension_url(55);
+        assert_eq!(other.extension_url(), 55);
+        other.set_containing_bundle_name(0);
+        assert_eq!(other.containing_bundle_name(), 0);
+        other.set_containing_bundle_url(0);
+        assert_eq!(other.containing_bundle_url(), 0);
+        other.set_extension_identifier(0);
+        assert_eq!(other.extension_identifier(), 0);
+        other.set_extension_name(0);
+        assert_eq!(other.extension_name(), 0);
+        other.set_extension_url(0);
+        assert_eq!(other.extension_url(), 0);
+        assert!(other.description().contains("AVMediaExtensionProperties"));
     }
 }
