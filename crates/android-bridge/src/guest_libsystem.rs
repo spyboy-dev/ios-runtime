@@ -57891,6 +57891,136 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+        f::PTHREAD_JIT_WRITE_WITH_CALLBACK_NP
+        | f::PTHREAD_KILL
+        | f::PTHREAD_MUTEX_GETPRIOCEILING
+        | f::PTHREAD_MUTEX_SETPRIOCEILING
+        | f::PTHREAD_MUTEXATTR_GETPOLICY_NP
+        | f::PTHREAD_MUTEXATTR_GETPRIOCEILING => {
+            // No MAP_JIT/W^X toggling in
+            // this bridge and
+            // jit_write_protect_supported_np
+            // answers 0, so per Darwin
+            // semantics
+            // jit_write_with_callback_np
+            // calls the callback directly
+            // with ctx and returns its int
+            // result sign-extended; a NULL
+            // callback cannot be invoked
+            // and answers EINVAL as the
+            // result code, never a faked
+            // callback return. The guest
+            // has exactly one thread, main
+            // (1), and kill/raise post
+            // nothing (no delivery model),
+            // so pthread_kill matches:
+            // signo outside Darwin
+            // 0..=31 is EINVAL, any thread
+            // but main is ESRCH, main with
+            // a valid signo (0 is the
+            // existence probe) is 0.
+            // Mutexes here carry protocol
+            // PTHREAD_PRIO_NONE (init
+            // records no protocol and no
+            // priority boost on lock ever
+            // happens), so POSIX requires
+            // mutex get/setprioceiling to
+            // fail EINVAL: NULL mutex/out
+            // and a ceiling outside the
+            // guest sched band 15..=47
+            // are EINVAL too, outs and
+            // the mutex lock count are
+            // untouched on every error,
+            // and no ceiling number is
+            // invented. mutexattr is the
+            // 64-byte opaque our init
+            // zeroes: getpolicy_np reads
+            // the Darwin default
+            // FAIRSHARE (1) from a zero
+            // field at offset 8, or a
+            // stored nonzero policy as
+            // stored (NONE 0 is
+            // indistinguishable from
+            // unset, like guardsize 0);
+            // getprioceiling reads the
+            // stored ceiling at offset
+            // 12, zero when none was set.
+            // NULL attr or out is EINVAL,
+            // out untouched.
+            match index {
+                f::PTHREAD_JIT_WRITE_WITH_CALLBACK_NP => {
+                    if x[0] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        let result = core
+                            .call_guest_fn(
+                                x[0], &[x[1]], &[])?;
+                        ret_i64(gate,
+                            i64::from(result as i32));
+                    }
+                }
+                f::PTHREAD_KILL => {
+                    let signo = x[1] as i32;
+                    if !(0..=31).contains(&signo) {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else if x[0] == 1 {
+                        ret(gate, 0);
+                    } else {
+                        ret_i64(gate,
+                                i64::from(ESRCH));
+                    }
+                }
+                f::PTHREAD_MUTEX_GETPRIOCEILING => {
+                    // PRIO_NONE protocol: EINVAL
+                    // whether or not the
+                    // pointers are NULL; out
+                    // untouched either way.
+                    let _ = (x[0], x[1]);
+                    ret_i64(gate,
+                            i64::from(EINVAL));
+                }
+                f::PTHREAD_MUTEX_SETPRIOCEILING => {
+                    let _ = (x[0], x[1], x[2]);
+                    ret_i64(gate,
+                            i64::from(EINVAL));
+                }
+                _ => {
+                    // mutexattr getpolicy_np
+                    // (offset 8, default 1)
+                    // and getprioceiling
+                    // (offset 12, default 0).
+                    if x[0] == 0 || x[1] == 0 {
+                        ret_i64(gate,
+                                i64::from(EINVAL));
+                    } else {
+                        let (off, default) =
+                            if index
+                                == f::PTHREAD_MUTEXATTR_GETPOLICY_NP
+                            {
+                                (8, 1)
+                            } else {
+                                (12, 0)
+                            };
+                        let stored =
+                            i32::from_le_bytes(
+                                guest_bytes(
+                                    core, x[0] + off, 4)
+                                    .try_into()
+                                    .unwrap_or([0; 4]));
+                        let v = if stored == 0 {
+                            default
+                        } else {
+                            stored
+                        };
+                        put_bytes(core, x[1],
+                                  &v.to_le_bytes());
+                        ret(gate, 0);
+                    }
+                }
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -95840,7 +95970,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96138,7 +96268,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -96550,7 +96680,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -97087,7 +97217,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -97457,7 +97587,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -101928,7 +102058,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -103771,7 +103901,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -104131,7 +104261,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104546,7 +104676,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104667,7 +104797,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104765,7 +104895,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -104950,7 +105080,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105074,7 +105204,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105196,7 +105326,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105329,7 +105459,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -105991,7 +106121,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106549,7 +106679,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106657,7 +106787,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106753,7 +106883,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -106917,7 +107047,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -107226,7 +107356,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         // Guest imports of the FP dispatch
         // variants resolve to real MSGSEND.
         assert_eq!(
@@ -107405,7 +107535,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         assert_eq!(
             objc_runtime::direct::stub_for_symbol(
                 "_objc_msgSend_fpret"),
@@ -107565,7 +107695,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         // objc_setAssociatedObject between
         // them is already wired in
         // objc-runtime, skipped here.
@@ -107693,7 +107823,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         // The setHook trio between them is
         // already wired SET_HOOK in
         // objc-runtime, skipped here.
@@ -107804,7 +107934,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         // object_dispose/object_getClass/
         // object_getClassName between
         // them are already wired in
@@ -107961,7 +108091,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         // object_setClass between them
         // is already wired in
         // objc-runtime, skipped here.
@@ -108319,7 +108449,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         // pathconf between them is
         // already wired, skipped here.
         assert!(libsys_fn_for_symbol("_pathconf").is_some());
@@ -108435,7 +108565,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         // Already wired between them,
         // skipped here.
         for symbol in ["_pid_for_task", "_pipe",
@@ -108587,7 +108717,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108696,7 +108826,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108833,7 +108963,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -108926,7 +109056,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109046,7 +109176,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109182,7 +109312,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109316,7 +109446,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(
             HleState::new()));
@@ -109454,7 +109584,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         // property_* were not already wired in
         // objc-runtime either.
         for symbol in ["_property_copyAttributeList",
@@ -109635,7 +109765,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         // Skipped between them: already wired in
         // objc-runtime.
         for symbol in [
@@ -109904,7 +110034,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+        assert_eq!(f::LAST, f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         // Skipped between them: already wired.
         assert!(objc_runtime::direct::stub_for_symbol(
             "_protocol_getName").is_some());
@@ -110134,7 +110264,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         // Skipped before them: already wired.
         assert_eq!(
             libsys_fn_for_symbol("_pthread_attr_destroy"),
@@ -110266,7 +110396,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         // Skipped between them: already wired.
         for symbol in ["_pthread_attr_init",
                        "_pthread_attr_setdetachstate",
@@ -110468,7 +110598,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         // Skipped between them: already wired.
         assert_eq!(libsys_fn_for_symbol(
             "_pthread_attr_setstacksize"),
@@ -110702,7 +110832,7 @@ mod tests {
                 symbol).is_none(), "{symbol}");
         }
         assert_eq!(f::LAST,
-                   f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP);
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
         // Skipped between them: already wired.
         for (symbol, index) in [
             ("_pthread_create", f::PTHREAD_CREATE),
@@ -110840,6 +110970,220 @@ mod tests {
         assert_eq!(call(&mut core,
             f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP,
             [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
+    #[test]
+    fn pthread_jit_write_with_callback_kill_mutex_prioceiling_mutexattr_getpolicy_getprioceiling_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_pthread_jit_write_with_callback_np",
+             f::PTHREAD_JIT_WRITE_WITH_CALLBACK_NP),
+            ("_pthread_kill", f::PTHREAD_KILL),
+            ("_pthread_mutex_getprioceiling",
+             f::PTHREAD_MUTEX_GETPRIOCEILING),
+            ("_pthread_mutex_setprioceiling",
+             f::PTHREAD_MUTEX_SETPRIOCEILING),
+            ("_pthread_mutexattr_getpolicy_np",
+             f::PTHREAD_MUTEXATTR_GETPOLICY_NP),
+            ("_pthread_mutexattr_getprioceiling",
+             f::PTHREAD_MUTEXATTR_GETPRIOCEILING),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST,
+                   f::PTHREAD_MUTEXATTR_GETPRIOCEILING);
+        // Skipped between them: already wired.
+        for (symbol, index) in [
+            ("_pthread_join", f::PTHREAD_JOIN),
+            ("_pthread_key_create",
+             f::PTHREAD_KEY_CREATE),
+            ("_pthread_key_delete",
+             f::PTHREAD_KEY_DELETE),
+            ("_pthread_mach_thread_np",
+             f::PTHREAD_MACH_THREAD_NP),
+            ("_pthread_main_np", f::PTHREAD_MAIN_NP),
+            ("_pthread_mutex_destroy",
+             f::PTHREAD_MUTEX_DESTROY),
+            ("_pthread_mutex_init",
+             f::PTHREAD_MUTEX_INIT),
+            ("_pthread_mutex_lock",
+             f::PTHREAD_MUTEX_LOCK),
+            ("_pthread_mutex_trylock",
+             f::PTHREAD_MUTEX_TRYLOCK),
+            ("_pthread_mutex_unlock",
+             f::PTHREAD_MUTEX_UNLOCK),
+            ("_pthread_mutexattr_destroy",
+             f::PTHREAD_ATTR),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        // jit_write_with_callback_np: no
+        // W^X toggling (supported is 0),
+        // so the callback runs directly
+        // with ctx and its int result is
+        // returned; NULL callback is
+        // EINVAL. Probe guest execution
+        // first; callback asserts only
+        // count when it really ran.
+        assert_eq!(call(&mut core,
+            f::PTHREAD_JIT_WRITE_PROTECT_SUPPORTED_NP,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_JIT_WRITE_WITH_CALLBACK_NP,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL));
+        let ctx = core.data_alloc(16, 8);
+        core.write_u64(ctx, 41);
+        // callback(ctx): (*ctx) += 1;
+        // return 42.
+        let cb = core.data_alloc(64, 8);
+        for (i, w) in [
+            0xf940_0001u32, // ldr x1, [x0]
+            0x9100_0421,    // add x1, x1, #1
+            0xf900_0001,    // str x1, [x0]
+            0x5280_0540,    // mov w0, #42
+            0xd65f_03c0,    // ret
+        ].iter().enumerate() {
+            core.write_bytes(
+                cb + (i * 4) as u64,
+                &w.to_le_bytes()).unwrap();
+        }
+        let guest_runs = core
+            .call_guest_fn(cb, &[ctx], &[])
+            .map(|r| r as i32 == 42)
+            .unwrap_or(false)
+            && core.read_u64(ctx).unwrap() == 42;
+        if guest_runs {
+            core.write_u64(ctx, 41);
+            assert_eq!(call(&mut core,
+                f::PTHREAD_JIT_WRITE_WITH_CALLBACK_NP,
+                [cb, ctx, 0, 0, 0, 0, 0, 0, 0]), 42);
+            assert_eq!(core.read_u64(ctx).unwrap(), 42);
+        }
+        // pthread_kill: only main (1)
+        // exists, signo 0..=31 valid
+        // (0 is the existence probe),
+        // posts nothing like kill/raise.
+        assert_eq!(call(&mut core, f::PTHREAD_SELF,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        for signo in [0u64, 1, 9, 31] {
+            assert_eq!(call(&mut core, f::PTHREAD_KILL,
+                [1, signo, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        for thread in [0u64, 2, 0xdead] {
+            assert_eq!(call(&mut core, f::PTHREAD_KILL,
+                [thread, 9, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(ESRCH));
+        }
+        for signo in [32u64, u64::MAX] {
+            assert_eq!(call(&mut core, f::PTHREAD_KILL,
+                [1, signo, 0, 0, 0, 0, 0, 0, 0]),
+                i64::from(EINVAL));
+        }
+        // Mutex protocol is PRIO_NONE, so
+        // get/setprioceiling fail EINVAL
+        // (POSIX) with outs untouched and
+        // the lock count unchanged: a
+        // trylock after still succeeds.
+        let mutex = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEX_INIT,
+            [mutex, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let out = core.data_alloc(16, 8);
+        core.write_u64(out, 0xaaaa);
+        for x in [[mutex, out, 0, 0, 0, 0, 0, 0, 0],
+                  [0, out, 0, 0, 0, 0, 0, 0, 0],
+                  [mutex, 0, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_MUTEX_GETPRIOCEILING, x),
+                i64::from(EINVAL));
+        }
+        assert_eq!(core.read_u64(out).unwrap(), 0xaaaa);
+        for x in [[mutex, 31, out, 0, 0, 0, 0, 0, 0],
+                  [mutex, 0, out, 0, 0, 0, 0, 0, 0],
+                  [mutex, 99, out, 0, 0, 0, 0, 0, 0],
+                  [0, 31, out, 0, 0, 0, 0, 0, 0],
+                  [mutex, 31, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core,
+                f::PTHREAD_MUTEX_SETPRIOCEILING, x),
+                i64::from(EINVAL));
+        }
+        assert_eq!(core.read_u64(out).unwrap(), 0xaaaa);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEX_TRYLOCK,
+            [mutex, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEX_UNLOCK,
+            [mutex, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // mutexattr getters: zeroed init
+        // attr means policy FAIRSHARE
+        // (1) and no ceiling set (0);
+        // stored nonzero fields at
+        // offsets 8/12 read back as
+        // stored; NULL attr/out is
+        // EINVAL with out untouched.
+        let mattr = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::PTHREAD_ATTR,
+            [mattr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        core.write_u64(out, 0xaaaa);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_GETPOLICY_NP,
+            [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&mut core, out, 4)
+                .try_into().unwrap()), 1);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING,
+            [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&mut core, out, 4)
+                .try_into().unwrap()), 0);
+        put_bytes(&mut core, mattr + 8,
+                  &2i32.to_le_bytes());
+        put_bytes(&mut core, mattr + 12,
+                  &31i32.to_le_bytes());
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_GETPOLICY_NP,
+            [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&mut core, out, 4)
+                .try_into().unwrap()), 2);
+        assert_eq!(call(&mut core,
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING,
+            [mattr, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32::from_le_bytes(
+            guest_bytes(&mut core, out, 4)
+                .try_into().unwrap()), 31);
+        core.write_u64(out, 0xaaaa);
+        for index in [
+            f::PTHREAD_MUTEXATTR_GETPOLICY_NP,
+            f::PTHREAD_MUTEXATTR_GETPRIOCEILING,
+        ] {
+            for x in [[0, out, 0, 0, 0, 0, 0, 0, 0],
+                      [mattr, 0, 0, 0, 0, 0, 0, 0, 0]] {
+                assert_eq!(call(&mut core, index, x),
+                    i64::from(EINVAL));
+            }
+        }
+        assert_eq!(core.read_u64(out).unwrap(), 0xaaaa);
     }
 
 }
