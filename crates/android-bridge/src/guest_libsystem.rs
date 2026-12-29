@@ -7672,7 +7672,27 @@ pub mod libsys_fn {
     pub const VFSCANF: u32 = 2754;
     pub const VFWPRINTF: u32 = 2755;
     pub const VFWSCANF: u32 = 2756;
-    pub const LAST: u32 = 2756;
+    // Next in registry order past
+    // vfwscanf, re-verified registry-
+    // only and unwired (not in
+    // guest_libsystem, not in objc-
+    // runtime direct): vfxprintf,
+    // vfxprintf_exec, vm_allocate_cpm,
+    // vm_machine_attribute, vm_map,
+    // vm_map_64. Skipped already
+    // wired between them: vis,
+    // vm_allocate, vm_behavior_set,
+    // vm_copy, vm_deallocate,
+    // vm_inherit.
+    // Handlers follow next; nothing
+    // faked.
+    pub const VFXPRINTF: u32 = 2757;
+    pub const VFXPRINTF_EXEC: u32 = 2758;
+    pub const VM_ALLOCATE_CPM: u32 = 2759;
+    pub const VM_MACHINE_ATTRIBUTE: u32 = 2760;
+    pub const VM_MAP: u32 = 2761;
+    pub const VM_MAP_64: u32 = 2762;
+    pub const LAST: u32 = 2762;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9879,6 +9899,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_vfscanf" => f::VFSCANF,
         "_vfwprintf" => f::VFWPRINTF,
         "_vfwscanf" => f::VFWSCANF,
+        "_vfxprintf" => f::VFXPRINTF,
+        "_vfxprintf_exec" => f::VFXPRINTF_EXEC,
+        "_vm_allocate_cpm" => f::VM_ALLOCATE_CPM,
+        "_vm_machine_attribute" => f::VM_MACHINE_ATTRIBUTE,
+        "_vm_map" => f::VM_MAP,
+        "_vm_map_64" => f::VM_MAP_64,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
