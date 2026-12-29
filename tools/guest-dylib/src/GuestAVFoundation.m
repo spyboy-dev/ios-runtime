@@ -994,3 +994,45 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAssetSegmentReport: segmentType=%p trackReports=%p>", _segmentType, _trackReports];
 }
 @end
+
+@implementation AVAssetSegmentReportSampleInformation
+// sync-sample flag, length, offset and presentation timestamp held real as set. No sample is read.
+- (id)init {
+    self = [super init];
+    if (self) { _syncSample = NO; _length = 0; _offset = 0; _presentationTimeStamp = 0; }
+    return self;
+}
+- (BOOL)syncSample { return _syncSample; }
+- (void)setSyncSample:(BOOL)value { _syncSample = value; }
+- (NSInteger)length { return _length; }
+- (void)setLength:(NSInteger)value { _length = value; }
+- (NSInteger)offset { return _offset; }
+- (void)setOffset:(NSInteger)value { _offset = value; }
+- (NSInteger)presentationTimeStamp { return _presentationTimeStamp; }
+- (void)setPresentationTimeStamp:(NSInteger)value { _presentationTimeStamp = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetSegmentReportSampleInformation: syncSample=%d length=%ld offset=%ld presentationTimeStamp=%ld>", (int)_syncSample, (long)_length, (long)_offset, (long)_presentationTimeStamp];
+}
+@end
+
+@implementation AVAssetSegmentTrackReport
+// media type and first video sample information handles, track ID, duration and earliest presentation timestamp held real as set. No segment is read.
+- (id)init {
+    self = [super init];
+    if (self) { _mediaType = nil; _firstVideoSampleInformation = nil; _trackID = 0; _duration = 0; _earliestPresentationTimeStamp = 0; }
+    return self;
+}
+- (id)mediaType { return _mediaType; }
+- (void)setMediaType:(id)value { _mediaType = value; }
+- (id)firstVideoSampleInformation { return _firstVideoSampleInformation; }
+- (void)setFirstVideoSampleInformation:(id)value { _firstVideoSampleInformation = value; }
+- (NSInteger)trackID { return _trackID; }
+- (void)setTrackID:(NSInteger)value { _trackID = value; }
+- (NSInteger)duration { return _duration; }
+- (void)setDuration:(NSInteger)value { _duration = value; }
+- (NSInteger)earliestPresentationTimeStamp { return _earliestPresentationTimeStamp; }
+- (void)setEarliestPresentationTimeStamp:(NSInteger)value { _earliestPresentationTimeStamp = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetSegmentTrackReport: mediaType=%p firstVideoSampleInformation=%p trackID=%ld duration=%ld earliestPresentationTimeStamp=%ld>", _mediaType, _firstVideoSampleInformation, (long)_trackID, (long)_duration, (long)_earliestPresentationTimeStamp];
+}
+@end

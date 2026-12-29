@@ -561,4 +561,45 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVAssetSegmentReportSampleInformation : NSObject {
+@public
+    BOOL _syncSample;
+    NSInteger _length;
+    NSInteger _offset;
+    NSInteger _presentationTimeStamp;
+}
+- (id)init;
+- (BOOL)syncSample;
+- (void)setSyncSample:(BOOL)value;
+- (NSInteger)length;
+- (void)setLength:(NSInteger)value;
+- (NSInteger)offset;
+- (void)setOffset:(NSInteger)value;
+- (NSInteger)presentationTimeStamp;
+- (void)setPresentationTimeStamp:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetSegmentTrackReport : NSObject {
+@public
+    id _mediaType;
+    id _firstVideoSampleInformation;
+    NSInteger _trackID;
+    NSInteger _duration;
+    NSInteger _earliestPresentationTimeStamp;
+}
+- (id)init;
+- (id)mediaType;
+- (void)setMediaType:(id)value;
+- (id)firstVideoSampleInformation;
+- (void)setFirstVideoSampleInformation:(id)value;
+- (NSInteger)trackID;
+- (void)setTrackID:(NSInteger)value;
+- (NSInteger)duration;
+- (void)setDuration:(NSInteger)value;
+- (NSInteger)earliestPresentationTimeStamp;
+- (void)setEarliestPresentationTimeStamp:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif

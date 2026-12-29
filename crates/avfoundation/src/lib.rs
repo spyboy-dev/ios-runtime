@@ -1055,6 +1055,57 @@ impl AVAssetSegmentReport {
     }
 }
 
+/// `AVAssetSegmentReportSampleInformation`: sync-sample flag, length, offset and presentation timestamp held real as set. No sample is read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetSegmentReportSampleInformation {
+    sync_sample: bool,
+    length: i64,
+    offset: i64,
+    presentation_time_stamp: i64,
+}
+
+impl AVAssetSegmentReportSampleInformation {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_sync_sample(&mut self, value: bool) { self.sync_sample = value; }
+    pub fn sync_sample(&self) -> bool { self.sync_sample }
+    pub fn set_length(&mut self, value: i64) { self.length = value; }
+    pub fn length(&self) -> i64 { self.length }
+    pub fn set_offset(&mut self, value: i64) { self.offset = value; }
+    pub fn offset(&self) -> i64 { self.offset }
+    pub fn set_presentation_time_stamp(&mut self, value: i64) { self.presentation_time_stamp = value; }
+    pub fn presentation_time_stamp(&self) -> i64 { self.presentation_time_stamp }
+    pub fn description(&self) -> String {
+        format!("<AVAssetSegmentReportSampleInformation: syncSample={} length={} offset={} presentationTimeStamp={}>", self.sync_sample, self.length, self.offset, self.presentation_time_stamp)
+    }
+}
+
+/// `AVAssetSegmentTrackReport`: media type and first video sample information handles, track ID, duration and earliest presentation timestamp held real as set. No segment is read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetSegmentTrackReport {
+    media_type: u64,
+    first_video_sample_information: u64,
+    track_id: i64,
+    duration: i64,
+    earliest_presentation_time_stamp: i64,
+}
+
+impl AVAssetSegmentTrackReport {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_media_type(&mut self, value: u64) { self.media_type = value; }
+    pub fn media_type(&self) -> u64 { self.media_type }
+    pub fn set_first_video_sample_information(&mut self, value: u64) { self.first_video_sample_information = value; }
+    pub fn first_video_sample_information(&self) -> u64 { self.first_video_sample_information }
+    pub fn set_track_id(&mut self, value: i64) { self.track_id = value; }
+    pub fn track_id(&self) -> i64 { self.track_id }
+    pub fn set_duration(&mut self, value: i64) { self.duration = value; }
+    pub fn duration(&self) -> i64 { self.duration }
+    pub fn set_earliest_presentation_time_stamp(&mut self, value: i64) { self.earliest_presentation_time_stamp = value; }
+    pub fn earliest_presentation_time_stamp(&self) -> i64 { self.earliest_presentation_time_stamp }
+    pub fn description(&self) -> String {
+        format!("<AVAssetSegmentTrackReport: mediaType={} firstVideoSampleInformation={} trackID={} duration={} earliestPresentationTimeStamp={}>", self.media_type, self.first_video_sample_information, self.track_id, self.duration, self.earliest_presentation_time_stamp)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -2175,5 +2226,58 @@ mod integration {
         other.set_track_reports(0);
         assert_eq!(other.track_reports(), 0);
         assert!(other.description().contains("AVAssetSegmentReport"));
+    }
+
+    #[test]
+    fn asset_segment_report_sample_information_and_asset_segment_track_report_hold_real_values() {
+        let mut subject = AVAssetSegmentReportSampleInformation::new();
+        assert!(!subject.sync_sample());
+        assert_eq!(subject.length(), 0);
+        assert_eq!(subject.offset(), 0);
+        assert_eq!(subject.presentation_time_stamp(), 0);
+        subject.set_sync_sample(true);
+        assert!(subject.sync_sample());
+        subject.set_length(3);
+        assert_eq!(subject.length(), 3);
+        subject.set_offset(4);
+        assert_eq!(subject.offset(), 4);
+        subject.set_presentation_time_stamp(5);
+        assert_eq!(subject.presentation_time_stamp(), 5);
+        subject.set_sync_sample(false);
+        assert!(!subject.sync_sample());
+        subject.set_length(0);
+        assert_eq!(subject.length(), 0);
+        subject.set_offset(0);
+        assert_eq!(subject.offset(), 0);
+        subject.set_presentation_time_stamp(0);
+        assert_eq!(subject.presentation_time_stamp(), 0);
+        assert!(subject.description().contains("AVAssetSegmentReportSampleInformation"));
+        let mut other = AVAssetSegmentTrackReport::new();
+        assert_eq!(other.media_type(), 0);
+        assert_eq!(other.first_video_sample_information(), 0);
+        assert_eq!(other.track_id(), 0);
+        assert_eq!(other.duration(), 0);
+        assert_eq!(other.earliest_presentation_time_stamp(), 0);
+        other.set_media_type(11);
+        assert_eq!(other.media_type(), 11);
+        other.set_first_video_sample_information(21);
+        assert_eq!(other.first_video_sample_information(), 21);
+        other.set_track_id(4);
+        assert_eq!(other.track_id(), 4);
+        other.set_duration(5);
+        assert_eq!(other.duration(), 5);
+        other.set_earliest_presentation_time_stamp(6);
+        assert_eq!(other.earliest_presentation_time_stamp(), 6);
+        other.set_media_type(0);
+        assert_eq!(other.media_type(), 0);
+        other.set_first_video_sample_information(0);
+        assert_eq!(other.first_video_sample_information(), 0);
+        other.set_track_id(0);
+        assert_eq!(other.track_id(), 0);
+        other.set_duration(0);
+        assert_eq!(other.duration(), 0);
+        other.set_earliest_presentation_time_stamp(0);
+        assert_eq!(other.earliest_presentation_time_stamp(), 0);
+        assert!(other.description().contains("AVAssetSegmentTrackReport"));
     }
 }
