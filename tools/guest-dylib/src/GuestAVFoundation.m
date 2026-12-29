@@ -2021,3 +2021,39 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVCapturePhotoOutputReadinessCoordinator: tracking=%d delegate=%p captureReadiness=%ld>", (int)_tracking, _delegate, (long)_captureReadiness];
 }
 @end
+
+@implementation AVCapturePhotoSettings
+// depth data delivery and camera calibration data delivery flags and embedded thumbnail photo format handle held real as set. No photo settings are applied.
+- (id)init {
+    self = [super init];
+    if (self) { _depthDataDeliveryEnabled = NO; _cameraCalibrationDataDeliveryEnabled = NO; _embeddedThumbnailPhotoFormat = nil; }
+    return self;
+}
+- (BOOL)depthDataDeliveryEnabled { return _depthDataDeliveryEnabled; }
+- (void)setDepthDataDeliveryEnabled:(BOOL)value { _depthDataDeliveryEnabled = value; }
+- (BOOL)cameraCalibrationDataDeliveryEnabled { return _cameraCalibrationDataDeliveryEnabled; }
+- (void)setCameraCalibrationDataDeliveryEnabled:(BOOL)value { _cameraCalibrationDataDeliveryEnabled = value; }
+- (id)embeddedThumbnailPhotoFormat { return _embeddedThumbnailPhotoFormat; }
+- (void)setEmbeddedThumbnailPhotoFormat:(id)value { _embeddedThumbnailPhotoFormat = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCapturePhotoSettings: depthDataDeliveryEnabled=%d cameraCalibrationDataDeliveryEnabled=%d embeddedThumbnailPhotoFormat=%p>", (int)_depthDataDeliveryEnabled, (int)_cameraCalibrationDataDeliveryEnabled, _embeddedThumbnailPhotoFormat];
+}
+@end
+
+@implementation AVCaptureReactionEffectState
+// reaction type handle, start time and end time held real as set. No reaction effect is shown.
+- (id)init {
+    self = [super init];
+    if (self) { _reactionType = nil; _startTime = 0; _endTime = 0; }
+    return self;
+}
+- (id)reactionType { return _reactionType; }
+- (void)setReactionType:(id)value { _reactionType = value; }
+- (NSInteger)startTime { return _startTime; }
+- (void)setStartTime:(NSInteger)value { _startTime = value; }
+- (NSInteger)endTime { return _endTime; }
+- (void)setEndTime:(NSInteger)value { _endTime = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCaptureReactionEffectState: reactionType=%p startTime=%ld endTime=%ld>", _reactionType, (long)_startTime, (long)_endTime];
+}
+@end

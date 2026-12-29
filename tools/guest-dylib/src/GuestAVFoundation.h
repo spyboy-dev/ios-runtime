@@ -1462,4 +1462,36 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVCapturePhotoSettings : NSObject {
+@public
+    BOOL _depthDataDeliveryEnabled;
+    BOOL _cameraCalibrationDataDeliveryEnabled;
+    id _embeddedThumbnailPhotoFormat;
+}
+- (id)init;
+- (BOOL)depthDataDeliveryEnabled;
+- (void)setDepthDataDeliveryEnabled:(BOOL)value;
+- (BOOL)cameraCalibrationDataDeliveryEnabled;
+- (void)setCameraCalibrationDataDeliveryEnabled:(BOOL)value;
+- (id)embeddedThumbnailPhotoFormat;
+- (void)setEmbeddedThumbnailPhotoFormat:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCaptureReactionEffectState : NSObject {
+@public
+    id _reactionType;
+    NSInteger _startTime;
+    NSInteger _endTime;
+}
+- (id)init;
+- (id)reactionType;
+- (void)setReactionType:(id)value;
+- (NSInteger)startTime;
+- (void)setStartTime:(NSInteger)value;
+- (NSInteger)endTime;
+- (void)setEndTime:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif

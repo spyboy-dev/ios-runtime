@@ -2216,6 +2216,48 @@ impl AVCapturePhotoOutputReadinessCoordinator {
     }
 }
 
+/// `AVCapturePhotoSettings`: depth data delivery and camera calibration data delivery flags and embedded thumbnail photo format handle held real as set. No photo settings are applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCapturePhotoSettings {
+    depth_data_delivery_enabled: bool,
+    camera_calibration_data_delivery_enabled: bool,
+    embedded_thumbnail_photo_format: u64,
+}
+
+impl AVCapturePhotoSettings {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_depth_data_delivery_enabled(&mut self, value: bool) { self.depth_data_delivery_enabled = value; }
+    pub fn depth_data_delivery_enabled(&self) -> bool { self.depth_data_delivery_enabled }
+    pub fn set_camera_calibration_data_delivery_enabled(&mut self, value: bool) { self.camera_calibration_data_delivery_enabled = value; }
+    pub fn camera_calibration_data_delivery_enabled(&self) -> bool { self.camera_calibration_data_delivery_enabled }
+    pub fn set_embedded_thumbnail_photo_format(&mut self, value: u64) { self.embedded_thumbnail_photo_format = value; }
+    pub fn embedded_thumbnail_photo_format(&self) -> u64 { self.embedded_thumbnail_photo_format }
+    pub fn description(&self) -> String {
+        format!("<AVCapturePhotoSettings: depthDataDeliveryEnabled={} cameraCalibrationDataDeliveryEnabled={} embeddedThumbnailPhotoFormat={}>", self.depth_data_delivery_enabled, self.camera_calibration_data_delivery_enabled, self.embedded_thumbnail_photo_format)
+    }
+}
+
+/// `AVCaptureReactionEffectState`: reaction type handle, start time and end time held real as set. No reaction effect is shown.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCaptureReactionEffectState {
+    reaction_type: u64,
+    start_time: i64,
+    end_time: i64,
+}
+
+impl AVCaptureReactionEffectState {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_reaction_type(&mut self, value: u64) { self.reaction_type = value; }
+    pub fn reaction_type(&self) -> u64 { self.reaction_type }
+    pub fn set_start_time(&mut self, value: i64) { self.start_time = value; }
+    pub fn start_time(&self) -> i64 { self.start_time }
+    pub fn set_end_time(&mut self, value: i64) { self.end_time = value; }
+    pub fn end_time(&self) -> i64 { self.end_time }
+    pub fn description(&self) -> String {
+        format!("<AVCaptureReactionEffectState: reactionType={} startTime={} endTime={}>", self.reaction_type, self.start_time, self.end_time)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -4396,5 +4438,43 @@ mod integration {
         other.set_capture_readiness(0);
         assert_eq!(other.capture_readiness(), 0);
         assert!(other.description().contains("AVCapturePhotoOutputReadinessCoordinator"));
+    }
+
+    #[test]
+    fn capture_photo_settings_and_capture_reaction_effect_state_hold_real_values() {
+        let mut subject = AVCapturePhotoSettings::new();
+        assert!(!subject.depth_data_delivery_enabled());
+        assert!(!subject.camera_calibration_data_delivery_enabled());
+        assert_eq!(subject.embedded_thumbnail_photo_format(), 0);
+        subject.set_depth_data_delivery_enabled(true);
+        assert!(subject.depth_data_delivery_enabled());
+        subject.set_camera_calibration_data_delivery_enabled(true);
+        assert!(subject.camera_calibration_data_delivery_enabled());
+        subject.set_embedded_thumbnail_photo_format(11);
+        assert_eq!(subject.embedded_thumbnail_photo_format(), 11);
+        subject.set_depth_data_delivery_enabled(false);
+        assert!(!subject.depth_data_delivery_enabled());
+        subject.set_camera_calibration_data_delivery_enabled(false);
+        assert!(!subject.camera_calibration_data_delivery_enabled());
+        subject.set_embedded_thumbnail_photo_format(0);
+        assert_eq!(subject.embedded_thumbnail_photo_format(), 0);
+        assert!(subject.description().contains("AVCapturePhotoSettings"));
+        let mut other = AVCaptureReactionEffectState::new();
+        assert_eq!(other.reaction_type(), 0);
+        assert_eq!(other.start_time(), 0);
+        assert_eq!(other.end_time(), 0);
+        other.set_reaction_type(21);
+        assert_eq!(other.reaction_type(), 21);
+        other.set_start_time(31);
+        assert_eq!(other.start_time(), 31);
+        other.set_end_time(41);
+        assert_eq!(other.end_time(), 41);
+        other.set_reaction_type(0);
+        assert_eq!(other.reaction_type(), 0);
+        other.set_start_time(0);
+        assert_eq!(other.start_time(), 0);
+        other.set_end_time(0);
+        assert_eq!(other.end_time(), 0);
+        assert!(other.description().contains("AVCaptureReactionEffectState"));
     }
 }
