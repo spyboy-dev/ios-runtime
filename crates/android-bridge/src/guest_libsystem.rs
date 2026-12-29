@@ -6740,7 +6740,33 @@ pub mod libsys_fn {
     pub const PTHREAD_ATTR_SETSCHEDPARAM: u32 = 2520;
     pub const PTHREAD_ATTR_SETSCHEDPOLICY: u32 = 2521;
     pub const PTHREAD_ATTR_SETSCOPE: u32 = 2522;
-    pub const LAST: u32 = 2522;
+    // Next in registry order past
+    // pthread_attr_setscope,
+    // re-verified registry-only and
+    // unwired (not in
+    // guest_libsystem, not in
+    // objc-runtime direct):
+    // pthread_attr_setstack,
+    // pthread_attr_setstackaddr,
+    // pthread_cancel,
+    // pthread_cond_signal_thread_np,
+    // pthread_cond_timedwait_relative_np,
+    // pthread_condattr_getpshared.
+    // Skipped already wired between
+    // them: pthread_attr_setstacksize
+    // and pthread_cond_broadcast/
+    // destroy/init/signal/timedwait/
+    // wait (guest_libsystem
+    // PTHREAD_ATTR / PTHREAD_COND_*).
+    // Handlers follow next; nothing
+    // faked.
+    pub const PTHREAD_ATTR_SETSTACK: u32 = 2523;
+    pub const PTHREAD_ATTR_SETSTACKADDR: u32 = 2524;
+    pub const PTHREAD_CANCEL: u32 = 2525;
+    pub const PTHREAD_COND_SIGNAL_THREAD_NP: u32 = 2526;
+    pub const PTHREAD_COND_TIMEDWAIT_RELATIVE_NP: u32 = 2527;
+    pub const PTHREAD_CONDATTR_GETPSHARED: u32 = 2528;
+    pub const LAST: u32 = 2528;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -8642,6 +8668,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::PTHREAD_ATTR_SETSCHEDPOLICY,
         "_pthread_attr_setscope" =>
             f::PTHREAD_ATTR_SETSCOPE,
+        "_pthread_attr_setstack" =>
+            f::PTHREAD_ATTR_SETSTACK,
+        "_pthread_attr_setstackaddr" =>
+            f::PTHREAD_ATTR_SETSTACKADDR,
+        "_pthread_cancel" => f::PTHREAD_CANCEL,
+        "_pthread_cond_signal_thread_np" =>
+            f::PTHREAD_COND_SIGNAL_THREAD_NP,
+        "_pthread_cond_timedwait_relative_np" =>
+            f::PTHREAD_COND_TIMEDWAIT_RELATIVE_NP,
+        "_pthread_condattr_getpshared" =>
+            f::PTHREAD_CONDATTR_GETPSHARED,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
