@@ -7753,7 +7753,26 @@ pub mod libsys_fn {
     pub const VSWPRINTF: u32 = 2778;
     pub const VSWSCANF: u32 = 2779;
     pub const VSXPRINTF: u32 = 2780;
-    pub const LAST: u32 = 2780;
+    // Next in registry order past
+    // vsxprintf, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // vsxprintf_exec, vwprintf,
+    // vwscanf, vxprintf,
+    // vxprintf_exec, waitid.
+    // Skipped already wired between
+    // them: vsyslog, vwarn, vwarnc,
+    // vwarnx, wait, wait3, wait4.
+    // Handlers follow next; nothing
+    // faked.
+    pub const VSXPRINTF_EXEC: u32 = 2781;
+    pub const VWPRINTF: u32 = 2782;
+    pub const VWSCANF: u32 = 2783;
+    pub const VXPRINTF: u32 = 2784;
+    pub const VXPRINTF_EXEC: u32 = 2785;
+    pub const WAITID: u32 = 2786;
+    pub const LAST: u32 = 2786;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9992,6 +10011,14 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_vswprintf" => f::VSWPRINTF,
         "_vswscanf" => f::VSWSCANF,
         "_vsxprintf" => f::VSXPRINTF,
+        "_vsxprintf_exec" =>
+            f::VSXPRINTF_EXEC,
+        "_vwprintf" => f::VWPRINTF,
+        "_vwscanf" => f::VWSCANF,
+        "_vxprintf" => f::VXPRINTF,
+        "_vxprintf_exec" =>
+            f::VXPRINTF_EXEC,
+        "_waitid" => f::WAITID,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
