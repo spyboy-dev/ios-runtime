@@ -1275,3 +1275,49 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVAssetWriterInputPassDescription: sourceTimeRanges=%p>", _sourceTimeRanges];
 }
 @end
+
+@implementation AVAssetWriterInputPixelBufferAdaptor
+// asset writer input, source pixel buffer attributes and pixel buffer pool handles and appended pixel buffer count held real as set. No pixel buffer is written.
+- (id)init {
+    self = [super init];
+    if (self) { _assetWriterInput = nil; _sourcePixelBufferAttributes = nil; _pixelBufferPool = nil; _appendedPixelBufferCount = 0; }
+    return self;
+}
+- (id)initWithAssetWriterInput:(id)assetWriterInput {
+    self = [self init];
+    if (self) { _assetWriterInput = assetWriterInput; }
+    return self;
+}
+- (id)assetWriterInput { return _assetWriterInput; }
+- (id)sourcePixelBufferAttributes { return _sourcePixelBufferAttributes; }
+- (void)setSourcePixelBufferAttributes:(id)value { _sourcePixelBufferAttributes = value; }
+- (id)pixelBufferPool { return _pixelBufferPool; }
+- (void)setPixelBufferPool:(id)value { _pixelBufferPool = value; }
+- (NSInteger)appendedPixelBufferCount { return _appendedPixelBufferCount; }
+- (void)setAppendedPixelBufferCount:(NSInteger)value { _appendedPixelBufferCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetWriterInputPixelBufferAdaptor: assetWriterInput=%p sourcePixelBufferAttributes=%p pixelBufferPool=%p appendedPixelBufferCount=%ld>", _assetWriterInput, _sourcePixelBufferAttributes, _pixelBufferPool, (long)_appendedPixelBufferCount];
+}
+@end
+
+@implementation AVAssetWriterInputTaggedPixelBufferGroupAdaptor
+// asset writer input and source pixel buffer attributes handles and appended tagged buffer group count held real as set. No pixel buffer is written.
+- (id)init {
+    self = [super init];
+    if (self) { _assetWriterInput = nil; _sourcePixelBufferAttributes = nil; _appendedTaggedBufferGroupCount = 0; }
+    return self;
+}
+- (id)initWithAssetWriterInput:(id)assetWriterInput {
+    self = [self init];
+    if (self) { _assetWriterInput = assetWriterInput; }
+    return self;
+}
+- (id)assetWriterInput { return _assetWriterInput; }
+- (id)sourcePixelBufferAttributes { return _sourcePixelBufferAttributes; }
+- (void)setSourcePixelBufferAttributes:(id)value { _sourcePixelBufferAttributes = value; }
+- (NSInteger)appendedTaggedBufferGroupCount { return _appendedTaggedBufferGroupCount; }
+- (void)setAppendedTaggedBufferGroupCount:(NSInteger)value { _appendedTaggedBufferGroupCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVAssetWriterInputTaggedPixelBufferGroupAdaptor: assetWriterInput=%p sourcePixelBufferAttributes=%p appendedTaggedBufferGroupCount=%ld>", _assetWriterInput, _sourcePixelBufferAttributes, (long)_appendedTaggedBufferGroupCount];
+}
+@end

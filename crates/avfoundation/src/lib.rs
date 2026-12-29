@@ -1367,6 +1367,51 @@ impl AVAssetWriterInputPassDescription {
     }
 }
 
+/// `AVAssetWriterInputPixelBufferAdaptor`: asset writer input, source pixel buffer attributes and pixel buffer pool handles and appended pixel buffer count held real as set. No pixel buffer is written.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetWriterInputPixelBufferAdaptor {
+    asset_writer_input: u64,
+    source_pixel_buffer_attributes: u64,
+    pixel_buffer_pool: u64,
+    appended_pixel_buffer_count: i64,
+}
+
+impl AVAssetWriterInputPixelBufferAdaptor {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_with_asset_writer_input(asset_writer_input: u64) -> Self { Self { asset_writer_input, ..Self::default() } }
+    pub fn asset_writer_input(&self) -> u64 { self.asset_writer_input }
+    pub fn set_source_pixel_buffer_attributes(&mut self, value: u64) { self.source_pixel_buffer_attributes = value; }
+    pub fn source_pixel_buffer_attributes(&self) -> u64 { self.source_pixel_buffer_attributes }
+    pub fn set_pixel_buffer_pool(&mut self, value: u64) { self.pixel_buffer_pool = value; }
+    pub fn pixel_buffer_pool(&self) -> u64 { self.pixel_buffer_pool }
+    pub fn set_appended_pixel_buffer_count(&mut self, value: i64) { self.appended_pixel_buffer_count = value; }
+    pub fn appended_pixel_buffer_count(&self) -> i64 { self.appended_pixel_buffer_count }
+    pub fn description(&self) -> String {
+        format!("<AVAssetWriterInputPixelBufferAdaptor: assetWriterInput={} sourcePixelBufferAttributes={} pixelBufferPool={} appendedPixelBufferCount={}>", self.asset_writer_input, self.source_pixel_buffer_attributes, self.pixel_buffer_pool, self.appended_pixel_buffer_count)
+    }
+}
+
+/// `AVAssetWriterInputTaggedPixelBufferGroupAdaptor`: asset writer input and source pixel buffer attributes handles and appended tagged buffer group count held real as set. No pixel buffer is written.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVAssetWriterInputTaggedPixelBufferGroupAdaptor {
+    asset_writer_input: u64,
+    source_pixel_buffer_attributes: u64,
+    appended_tagged_buffer_group_count: i64,
+}
+
+impl AVAssetWriterInputTaggedPixelBufferGroupAdaptor {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_with_asset_writer_input(asset_writer_input: u64) -> Self { Self { asset_writer_input, ..Self::default() } }
+    pub fn asset_writer_input(&self) -> u64 { self.asset_writer_input }
+    pub fn set_source_pixel_buffer_attributes(&mut self, value: u64) { self.source_pixel_buffer_attributes = value; }
+    pub fn source_pixel_buffer_attributes(&self) -> u64 { self.source_pixel_buffer_attributes }
+    pub fn set_appended_tagged_buffer_group_count(&mut self, value: i64) { self.appended_tagged_buffer_group_count = value; }
+    pub fn appended_tagged_buffer_group_count(&self) -> i64 { self.appended_tagged_buffer_group_count }
+    pub fn description(&self) -> String {
+        format!("<AVAssetWriterInputTaggedPixelBufferGroupAdaptor: assetWriterInput={} sourcePixelBufferAttributes={} appendedTaggedBufferGroupCount={}>", self.asset_writer_input, self.source_pixel_buffer_attributes, self.appended_tagged_buffer_group_count)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -2768,5 +2813,40 @@ mod integration {
         other.set_source_time_ranges(0);
         assert_eq!(other.source_time_ranges(), 0);
         assert!(other.description().contains("AVAssetWriterInputPassDescription"));
+    }
+
+    #[test]
+    fn asset_writer_input_pixel_buffer_adaptor_and_asset_writer_input_tagged_pixel_buffer_group_adaptor_hold_real_values() {
+        let mut subject = AVAssetWriterInputPixelBufferAdaptor::new_with_asset_writer_input(11);
+        assert_eq!(subject.asset_writer_input(), 11);
+        assert_eq!(subject.source_pixel_buffer_attributes(), 0);
+        assert_eq!(subject.pixel_buffer_pool(), 0);
+        assert_eq!(subject.appended_pixel_buffer_count(), 0);
+        subject.set_source_pixel_buffer_attributes(21);
+        assert_eq!(subject.source_pixel_buffer_attributes(), 21);
+        subject.set_pixel_buffer_pool(31);
+        assert_eq!(subject.pixel_buffer_pool(), 31);
+        subject.set_appended_pixel_buffer_count(5);
+        assert_eq!(subject.appended_pixel_buffer_count(), 5);
+        subject.set_source_pixel_buffer_attributes(0);
+        assert_eq!(subject.source_pixel_buffer_attributes(), 0);
+        subject.set_pixel_buffer_pool(0);
+        assert_eq!(subject.pixel_buffer_pool(), 0);
+        subject.set_appended_pixel_buffer_count(0);
+        assert_eq!(subject.appended_pixel_buffer_count(), 0);
+        assert!(subject.description().contains("AVAssetWriterInputPixelBufferAdaptor"));
+        let mut other = AVAssetWriterInputTaggedPixelBufferGroupAdaptor::new_with_asset_writer_input(11);
+        assert_eq!(other.asset_writer_input(), 11);
+        assert_eq!(other.source_pixel_buffer_attributes(), 0);
+        assert_eq!(other.appended_tagged_buffer_group_count(), 0);
+        other.set_source_pixel_buffer_attributes(21);
+        assert_eq!(other.source_pixel_buffer_attributes(), 21);
+        other.set_appended_tagged_buffer_group_count(4);
+        assert_eq!(other.appended_tagged_buffer_group_count(), 4);
+        other.set_source_pixel_buffer_attributes(0);
+        assert_eq!(other.source_pixel_buffer_attributes(), 0);
+        other.set_appended_tagged_buffer_group_count(0);
+        assert_eq!(other.appended_tagged_buffer_group_count(), 0);
+        assert!(other.description().contains("AVAssetWriterInputTaggedPixelBufferGroupAdaptor"));
     }
 }

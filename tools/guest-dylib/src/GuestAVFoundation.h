@@ -803,4 +803,39 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVAssetWriterInputPixelBufferAdaptor : NSObject {
+@public
+    id _assetWriterInput;
+    id _sourcePixelBufferAttributes;
+    id _pixelBufferPool;
+    NSInteger _appendedPixelBufferCount;
+}
+- (id)init;
+- (id)initWithAssetWriterInput:(id)assetWriterInput;
+- (id)assetWriterInput;
+- (id)sourcePixelBufferAttributes;
+- (void)setSourcePixelBufferAttributes:(id)value;
+- (id)pixelBufferPool;
+- (void)setPixelBufferPool:(id)value;
+- (NSInteger)appendedPixelBufferCount;
+- (void)setAppendedPixelBufferCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface AVAssetWriterInputTaggedPixelBufferGroupAdaptor : NSObject {
+@public
+    id _assetWriterInput;
+    id _sourcePixelBufferAttributes;
+    NSInteger _appendedTaggedBufferGroupCount;
+}
+- (id)init;
+- (id)initWithAssetWriterInput:(id)assetWriterInput;
+- (id)assetWriterInput;
+- (id)sourcePixelBufferAttributes;
+- (void)setSourcePixelBufferAttributes:(id)value;
+- (NSInteger)appendedTaggedBufferGroupCount;
+- (void)setAppendedTaggedBufferGroupCount:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif
