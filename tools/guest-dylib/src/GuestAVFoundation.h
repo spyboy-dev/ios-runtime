@@ -1934,4 +1934,708 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 - (NSString *)description;
 @end
 
+@interface AVMediaPresentationSelector : NSObject {
+@public
+    id _identifier;
+    id _settings;
+    id _displayName;
+}
+- (id)init;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (id)settings;
+- (void)setSettings:(id)value;
+- (void)setDisplayName:(id)value;
+- (id)displayNameForLocaleIdentifier:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVMediaPresentationSetting : NSObject {
+@public
+    id _mediaCharacteristic;
+    id _displayName;
+}
+- (id)init;
+- (id)mediaCharacteristic;
+- (void)setMediaCharacteristic:(id)value;
+- (void)setDisplayName:(id)value;
+- (id)displayNameForLocaleIdentifier:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVMediaSelection : NSObject {
+@public
+    id _asset;
+    id _selectedMediaOption;
+}
+- (id)init;
+- (id)asset;
+- (void)setAsset:(id)value;
+- (void)setSelectedMediaOption:(id)value;
+- (id)selectedMediaOptionIn:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVMediaSelectionGroup : NSObject {
+@public
+    id _options;
+    id _defaultOption;
+    BOOL _allowsEmptySelection;
+}
+- (id)init;
+- (id)options;
+- (void)setOptions:(id)value;
+- (id)defaultOption;
+- (void)setDefaultOption:(id)value;
+- (BOOL)allowsEmptySelection;
+- (void)setAllowsEmptySelection:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVMediaSelectionOption : NSObject {
+@public
+    id _displayName;
+    id _mediaType;
+    BOOL _playable;
+}
+- (id)init;
+- (id)displayName;
+- (void)setDisplayName:(id)value;
+- (id)mediaType;
+- (void)setMediaType:(id)value;
+- (BOOL)playable;
+- (void)setPlayable:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVMetadataGroup : NSObject {
+@public
+    id _classifyingLabel;
+    id _items;
+    id _uniqueID;
+}
+- (id)init;
+- (id)classifyingLabel;
+- (void)setClassifyingLabel:(id)value;
+- (id)items;
+- (void)setItems:(id)value;
+- (id)uniqueID;
+- (void)setUniqueID:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVMetadataItem : NSObject {
+@public
+    id _identifier;
+    id _keySpace;
+    id _value;
+}
+- (id)init;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (id)keySpace;
+- (void)setKeySpace:(id)value;
+- (id)value;
+- (void)setValue:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVMetadataItemFilter : NSObject {
+@public
+    BOOL _forSharing;
+}
+- (id)init;
+- (BOOL)forSharing;
+- (void)setForSharing:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface AVMetadataItemValueRequest : NSObject {
+@public
+    id _metadataItem;
+    id _value;
+    id _error;
+}
+- (id)init;
+- (id)metadataItem;
+- (void)setMetadataItem:(id)value;
+- (id)value;
+- (void)setValue:(id)value;
+- (id)error;
+- (void)setError:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVMetadataObject : NSObject {
+@public
+    id _type;
+    id _duration;
+    id _time;
+}
+- (id)init;
+- (id)type;
+- (void)setType:(id)value;
+- (id)duration;
+- (void)setDuration:(id)value;
+- (id)time;
+- (void)setTime:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVMetricEvent : NSObject {
+@public
+    id _date;
+    id _mediaTime;
+    id _sessionID;
+}
+- (id)init;
+- (id)date;
+- (void)setDate:(id)value;
+- (id)mediaTime;
+- (void)setMediaTime:(id)value;
+- (id)sessionID;
+- (void)setSessionID:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVMetricEventStream : NSObject {
+@public
+    id _publisher;
+    id _subscriber;
+    id _queue;
+}
+- (id)init;
+- (id)publisher;
+- (void)setPublisher:(id)value;
+- (id)subscriber;
+- (void)setSubscriber:(id)value;
+- (id)queue;
+- (void)setQueue:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVMetricMediaRendition : NSObject {
+@public
+    id _stableID;
+    id _url;
+}
+- (id)init;
+- (id)stableID;
+- (void)setStableID:(id)value;
+- (id)url;
+- (void)setUrl:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVOutputSettingsAssistant : NSObject {
+@public
+    id _preset;
+    id _audioSettings;
+    id _videoSettings;
+}
+- (id)init;
+- (id)preset;
+- (void)setPreset:(id)value;
+- (id)audioSettings;
+- (void)setAudioSettings:(id)value;
+- (id)videoSettings;
+- (void)setVideoSettings:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlannedSegmentConfiguration : NSObject {
+@public
+    id _duration;
+    id _outputSettings;
+}
+- (id)init;
+- (id)duration;
+- (void)setDuration:(id)value;
+- (id)outputSettings;
+- (void)setOutputSettings:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlannedSegmentWritingRequest : NSObject {
+@public
+    id _outputURL;
+    id _progress;
+    id _assemblyTrackID;
+}
+- (id)init;
+- (id)outputURL;
+- (void)setOutputURL:(id)value;
+- (id)progress;
+- (void)setProgress:(id)value;
+- (id)assemblyTrackID;
+- (void)setAssemblyTrackID:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlaybackCoordinationMedium : NSObject {
+@public
+    id _identifier;
+    id _participants;
+}
+- (id)init;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (id)participants;
+- (void)setParticipants:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlaybackCoordinator : NSObject {
+@public
+    id _delegate;
+    id _participants;
+    id _identifier;
+}
+- (id)init;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (id)participants;
+- (void)setParticipants:(id)value;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlayerInterstitialEvent : NSObject {
+@public
+    id _primaryItem;
+    id _identifier;
+    id _templateItems;
+}
+- (id)init;
+- (id)primaryItem;
+- (void)setPrimaryItem:(id)value;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (id)templateItems;
+- (void)setTemplateItems:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlayerInterstitialEventMonitor : NSObject {
+@public
+    id _primaryPlayer;
+    id _interstitialPlayer;
+    id _currentEvent;
+}
+- (id)init;
+- (id)primaryPlayer;
+- (void)setPrimaryPlayer:(id)value;
+- (id)interstitialPlayer;
+- (void)setInterstitialPlayer:(id)value;
+- (id)currentEvent;
+- (void)setCurrentEvent:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlayerItemAccessLog : NSObject {
+@public
+    id _events;
+    id _extendedLogData;
+    id _extendedLogDataStringEncoding;
+}
+- (id)init;
+- (id)events;
+- (void)setEvents:(id)value;
+- (id)extendedLogData;
+- (void)setExtendedLogData:(id)value;
+- (id)extendedLogDataStringEncoding;
+- (void)setExtendedLogDataStringEncoding:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlayerItemAccessLogEvent : NSObject {
+@public
+    id _URI;
+    id _playbackSessionID;
+    id _serverAddress;
+}
+- (id)init;
+- (id)URI;
+- (void)setURI:(id)value;
+- (id)playbackSessionID;
+- (void)setPlaybackSessionID:(id)value;
+- (id)serverAddress;
+- (void)setServerAddress:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVPlayerItemErrorLog : NSObject {
+@public
+    id _events;
+    id _extendedLogData;
+    id _extendedLogDataStringEncoding;
+}
+- (id)init;
+- (id)events;
+- (void)setEvents:(id)value;
+- (id)extendedLogData;
+- (void)setExtendedLogData:(id)value;
+- (id)extendedLogDataStringEncoding;
+- (void)setExtendedLogDataStringEncoding:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlayerItemErrorLogEvent : NSObject {
+@public
+    id _URI;
+    id _errorDomain;
+    id _errorComment;
+}
+- (id)init;
+- (id)URI;
+- (void)setURI:(id)value;
+- (id)errorDomain;
+- (void)setErrorDomain:(id)value;
+- (id)errorComment;
+- (void)setErrorComment:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVPlayerItemIntegratedTimeline : NSObject {
+@public
+    id _currentDate;
+    id _currentSnapshot;
+    id _currentTime;
+}
+- (id)init;
+- (id)currentDate;
+- (void)setCurrentDate:(id)value;
+- (id)currentSnapshot;
+- (void)setCurrentSnapshot:(id)value;
+- (id)currentTime;
+- (void)setCurrentTime:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlayerItemIntegratedTimelineSnapshot : NSObject {
+@public
+    id _currentDate;
+    id _currentSegment;
+    id _segments;
+}
+- (id)init;
+- (id)currentDate;
+- (void)setCurrentDate:(id)value;
+- (id)currentSegment;
+- (void)setCurrentSegment:(id)value;
+- (id)segments;
+- (void)setSegments:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVPlayerItemMediaDataCollector : NSObject {
+@public
+    id _delegate;
+    id _identifiers;
+    id _queue;
+}
+- (id)init;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (id)identifiers;
+- (void)setIdentifiers:(id)value;
+- (id)queue;
+- (void)setQueue:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVPlayerItemOutput : NSObject {
+@public
+    id _delegate;
+    id _queue;
+    id _suppressesPlayerRendering;
+}
+- (id)init;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (id)queue;
+- (void)setQueue:(id)value;
+- (id)suppressesPlayerRendering;
+- (void)setSuppressesPlayerRendering:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVPlayerItemSampleBufferOutputConfiguration : NSObject {
+@public
+    id _trackIDs;
+    id _mediaType;
+    id _queue;
+}
+- (id)init;
+- (id)trackIDs;
+- (void)setTrackIDs:(id)value;
+- (id)mediaType;
+- (void)setMediaType:(id)value;
+- (id)queue;
+- (void)setQueue:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVPlayerItemSegment : NSObject {
+@public
+    id _startTime;
+    id _duration;
+    id _identifier;
+}
+- (id)init;
+- (id)startTime;
+- (void)setStartTime:(id)value;
+- (id)duration;
+- (void)setDuration:(id)value;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVPlayerItemTrack : NSObject {
+@public
+    id _assetTrack;
+    id _currentVideoFrameRate;
+    id _videoFieldMode;
+}
+- (id)init;
+- (id)assetTrack;
+- (void)setAssetTrack:(id)value;
+- (id)currentVideoFrameRate;
+- (void)setCurrentVideoFrameRate:(id)value;
+- (id)videoFieldMode;
+- (void)setVideoFieldMode:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVPlayerMediaSelectionCriteria : NSObject {
+@public
+    id _preferredLanguages;
+    id _preferredMediaCharacteristics;
+    id _principalMediaCharacteristics;
+}
+- (id)init;
+- (id)preferredLanguages;
+- (void)setPreferredLanguages:(id)value;
+- (id)preferredMediaCharacteristics;
+- (void)setPreferredMediaCharacteristics:(id)value;
+- (id)principalMediaCharacteristics;
+- (void)setPrincipalMediaCharacteristics:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVPlayerVideoOutput : NSObject {
+@public
+    id _specification;
+    id _sample;
+    id _taggedBuffers;
+}
+- (id)init;
+- (id)specification;
+- (void)setSpecification:(id)value;
+- (id)sample;
+- (void)setSample:(id)value;
+- (id)taggedBuffers;
+- (void)setTaggedBuffers:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVPortraitEffectsMatte : NSObject {
+@public
+    id _mattingImage;
+    id _pixelFormatType;
+    id _exifOrientation;
+}
+- (id)init;
+- (id)mattingImage;
+- (void)setMattingImage:(id)value;
+- (id)pixelFormatType;
+- (void)setPixelFormatType:(id)value;
+- (id)exifOrientation;
+- (void)setExifOrientation:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVProVideoStorage : NSObject {
+@public
+    id _initialCapacity;
+    id _remainingCapacity;
+    id _busyReasons;
+}
+- (id)init;
+- (id)initialCapacity;
+- (void)setInitialCapacity:(id)value;
+- (id)remainingCapacity;
+- (void)setRemainingCapacity:(id)value;
+- (id)busyReasons;
+- (void)setBusyReasons:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVRenderedCaptionImage : NSObject {
+@public
+    id _pixelBuffer;
+    id _position;
+    id _readOnlyPixelBuffer;
+}
+- (id)init;
+- (id)pixelBuffer;
+- (void)setPixelBuffer:(id)value;
+- (id)position;
+- (void)setPosition:(id)value;
+- (id)readOnlyPixelBuffer;
+- (void)setReadOnlyPixelBuffer:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVRouteDetector : NSObject {
+@public
+    id _detectsCustomRoutes;
+    id _routeDetectionEnabled;
+    id _multipleRoutesDetected;
+}
+- (id)init;
+- (id)detectsCustomRoutes;
+- (void)setDetectsCustomRoutes:(id)value;
+- (id)routeDetectionEnabled;
+- (void)setRouteDetectionEnabled:(id)value;
+- (id)multipleRoutesDetected;
+- (void)setMultipleRoutesDetected:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVSampleBufferAudioRenderer : NSObject {
+@public
+    id _allowedAudioSpatializationFormats;
+    id _audioOutputDeviceUniqueID;
+    id _audioTimePitchAlgorithm;
+}
+- (id)init;
+- (id)allowedAudioSpatializationFormats;
+- (void)setAllowedAudioSpatializationFormats:(id)value;
+- (id)audioOutputDeviceUniqueID;
+- (void)setAudioOutputDeviceUniqueID:(id)value;
+- (id)audioTimePitchAlgorithm;
+- (void)setAudioTimePitchAlgorithm:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVSampleBufferGenerator : NSObject {
+@public
+    id _asset;
+    id _timebase;
+    id _batch;
+}
+- (id)init;
+- (id)asset;
+- (void)setAsset:(id)value;
+- (id)timebase;
+- (void)setTimebase:(id)value;
+- (id)batch;
+- (void)setBatch:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVSampleBufferGeneratorBatch : NSObject {
+@public
+    id _completionHandler;
+    id _dataReadyCompletionHandler;
+    id _cancelled;
+}
+- (id)init;
+- (id)completionHandler;
+- (void)setCompletionHandler:(id)value;
+- (id)dataReadyCompletionHandler;
+- (void)setDataReadyCompletionHandler:(id)value;
+- (id)cancelled;
+- (void)setCancelled:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVSampleBufferRenderSynchronizer : NSObject {
+@public
+    id _renderers;
+    id _rate;
+    id _timebase;
+}
+- (id)init;
+- (id)renderers;
+- (void)setRenderers:(id)value;
+- (id)rate;
+- (void)setRate:(id)value;
+- (id)timebase;
+- (void)setTimebase:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVSampleBufferRequest : NSObject {
+@public
+    id _startCursor;
+    id _limitCursor;
+    id _maxSampleCount;
+}
+- (id)init;
+- (id)startCursor;
+- (void)setStartCursor:(id)value;
+- (id)limitCursor;
+- (void)setLimitCursor:(id)value;
+- (id)maxSampleCount;
+- (void)setMaxSampleCount:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVSampleBufferVideoRenderer : NSObject {
+@public
+    id _displayedPixelBuffer;
+    id _recommendedPixelBufferAttributes;
+    id _presentationTimeExpectation;
+}
+- (id)init;
+- (id)displayedPixelBuffer;
+- (void)setDisplayedPixelBuffer:(id)value;
+- (id)recommendedPixelBufferAttributes;
+- (void)setRecommendedPixelBufferAttributes:(id)value;
+- (id)presentationTimeExpectation;
+- (void)setPresentationTimeExpectation:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVSampleCursor : NSObject {
+@public
+    id _currentChunkInfo;
+    id _currentSampleIndexInChunk;
+    id _samplesRequiredForDecoderRefresh;
+}
+- (id)init;
+- (id)currentChunkInfo;
+- (void)setCurrentChunkInfo:(id)value;
+- (id)currentSampleIndexInChunk;
+- (void)setCurrentSampleIndexInChunk:(id)value;
+- (id)samplesRequiredForDecoderRefresh;
+- (void)setSamplesRequiredForDecoderRefresh:(id)value;
+- (NSString *)description;
+@end
+
+
 #endif

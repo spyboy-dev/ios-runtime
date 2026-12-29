@@ -2840,6 +2840,954 @@ impl AVMediaExtensionProperties {
     }
 }
 
+/// `AVMediaPresentationSelector`: identifier handle, settings handle and display name handle held real as set. No media presentation is selected and no locale is resolved.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMediaPresentationSelector {
+    identifier: u64,
+    settings: u64,
+    display_name: u64,
+}
+
+impl AVMediaPresentationSelector {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_settings(&mut self, value: u64) { self.settings = value; }
+    pub fn settings(&self) -> u64 { self.settings }
+    pub fn set_display_name(&mut self, value: u64) { self.display_name = value; }
+    pub fn display_name_for_locale_identifier(&self, _locale_identifier: u64) -> u64 { self.display_name }
+    pub fn description(&self) -> String {
+        format!("<AVMediaPresentationSelector: identifier={} settings={} displayName={}>", self.identifier, self.settings, self.display_name)
+    }
+}
+
+
+/// `AVMediaPresentationSetting`: media characteristic handle and display name handle held real as set. No media presentation setting is applied and no locale is resolved.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMediaPresentationSetting {
+    media_characteristic: u64,
+    display_name: u64,
+}
+
+impl AVMediaPresentationSetting {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_media_characteristic(&mut self, value: u64) { self.media_characteristic = value; }
+    pub fn media_characteristic(&self) -> u64 { self.media_characteristic }
+    pub fn set_display_name(&mut self, value: u64) { self.display_name = value; }
+    pub fn display_name_for_locale_identifier(&self, _locale_identifier: u64) -> u64 { self.display_name }
+    pub fn description(&self) -> String {
+        format!("<AVMediaPresentationSetting: mediaCharacteristic={} displayName={}>", self.media_characteristic, self.display_name)
+    }
+}
+
+/// `AVMediaSelection`: asset handle and selected media option handle held real as set. No media selection is applied and no asset is loaded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMediaSelection {
+    asset: u64,
+    selected_media_option: u64,
+}
+
+impl AVMediaSelection {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_asset(&mut self, value: u64) { self.asset = value; }
+    pub fn asset(&self) -> u64 { self.asset }
+    pub fn set_selected_media_option(&mut self, value: u64) { self.selected_media_option = value; }
+    pub fn selected_media_option_in(&self, _group: u64) -> u64 { self.selected_media_option }
+    pub fn description(&self) -> String {
+        format!("<AVMediaSelection: asset={} selectedMediaOption={}>", self.asset, self.selected_media_option)
+    }
+}
+
+
+/// `AVMediaSelectionGroup`: options handle, default option handle and allows empty selection flag held real as set. No media selection group is resolved and no option is selected.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMediaSelectionGroup {
+    options: u64,
+    default_option: u64,
+    allows_empty_selection: bool,
+}
+
+impl AVMediaSelectionGroup {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_options(&mut self, value: u64) { self.options = value; }
+    pub fn options(&self) -> u64 { self.options }
+    pub fn set_default_option(&mut self, value: u64) { self.default_option = value; }
+    pub fn default_option(&self) -> u64 { self.default_option }
+    pub fn set_allows_empty_selection(&mut self, value: bool) { self.allows_empty_selection = value; }
+    pub fn allows_empty_selection(&self) -> bool { self.allows_empty_selection }
+    pub fn description(&self) -> String {
+        format!("<AVMediaSelectionGroup: options={} defaultOption={} allowsEmptySelection={}>", self.options, self.default_option, self.allows_empty_selection)
+    }
+}
+
+
+/// `AVMediaSelectionOption`: display name handle, media type handle and playable flag held real as set. No media selection option is applied and no media is played.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMediaSelectionOption {
+    display_name: u64,
+    media_type: u64,
+    playable: bool,
+}
+
+impl AVMediaSelectionOption {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_display_name(&mut self, value: u64) { self.display_name = value; }
+    pub fn display_name(&self) -> u64 { self.display_name }
+    pub fn set_media_type(&mut self, value: u64) { self.media_type = value; }
+    pub fn media_type(&self) -> u64 { self.media_type }
+    pub fn set_playable(&mut self, value: bool) { self.playable = value; }
+    pub fn playable(&self) -> bool { self.playable }
+    pub fn description(&self) -> String {
+        format!("<AVMediaSelectionOption: displayName={} mediaType={} playable={}>", self.display_name, self.media_type, self.playable)
+    }
+}
+
+
+/// `AVMetadataGroup`: classifying label handle, items handle and unique id handle held real as set. No metadata group is resolved and no metadata item is loaded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMetadataGroup {
+    classifying_label: u64,
+    items: u64,
+    unique_id: u64,
+}
+
+impl AVMetadataGroup {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_classifying_label(&mut self, value: u64) { self.classifying_label = value; }
+    pub fn classifying_label(&self) -> u64 { self.classifying_label }
+    pub fn set_items(&mut self, value: u64) { self.items = value; }
+    pub fn items(&self) -> u64 { self.items }
+    pub fn set_unique_id(&mut self, value: u64) { self.unique_id = value; }
+    pub fn unique_id(&self) -> u64 { self.unique_id }
+    pub fn description(&self) -> String {
+        format!("<AVMetadataGroup: classifyingLabel={} items={} uniqueID={}>", self.classifying_label, self.items, self.unique_id)
+    }
+}
+
+
+
+/// `AVMetadataItem`: identifier handle, key space handle and value handle held real as set. No metadata item value is loaded and no metadata is resolved.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMetadataItem {
+    identifier: u64,
+    key_space: u64,
+    value: u64,
+}
+
+impl AVMetadataItem {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_key_space(&mut self, value: u64) { self.key_space = value; }
+    pub fn key_space(&self) -> u64 { self.key_space }
+    pub fn set_value(&mut self, value: u64) { self.value = value; }
+    pub fn value(&self) -> u64 { self.value }
+    pub fn description(&self) -> String {
+        format!("<AVMetadataItem: identifier={} keySpace={} value={}>", self.identifier, self.key_space, self.value)
+    }
+}
+
+
+/// `AVMetadataItemFilter`: for sharing flag held real as set. No metadata item is filtered and no sharing filter is applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMetadataItemFilter {
+    for_sharing: bool,
+}
+
+impl AVMetadataItemFilter {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_for_sharing(&mut self, value: bool) { self.for_sharing = value; }
+    pub fn for_sharing(&self) -> bool { self.for_sharing }
+    pub fn description(&self) -> String {
+        format!("<AVMetadataItemFilter: forSharing={}>", self.for_sharing)
+    }
+}
+
+
+
+/// `AVMetadataItemValueRequest`: metadata item handle, value handle and error handle held real as set. No metadata value request is answered and no value is loaded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMetadataItemValueRequest {
+    metadata_item: u64,
+    value: u64,
+    error: u64,
+}
+
+impl AVMetadataItemValueRequest {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_metadata_item(&mut self, value: u64) { self.metadata_item = value; }
+    pub fn metadata_item(&self) -> u64 { self.metadata_item }
+    pub fn set_value(&mut self, value: u64) { self.value = value; }
+    pub fn value(&self) -> u64 { self.value }
+    pub fn set_error(&mut self, value: u64) { self.error = value; }
+    pub fn error(&self) -> u64 { self.error }
+    pub fn description(&self) -> String {
+        format!("<AVMetadataItemValueRequest: metadataItem={} value={} error={}>", self.metadata_item, self.value, self.error)
+    }
+}
+
+
+/// `AVMetadataObject`: type handle, duration handle and time handle held real as set. No metadata object is detected and no bounds are computed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMetadataObject {
+    type_: u64,
+    duration: u64,
+    time: u64,
+}
+
+impl AVMetadataObject {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_type_(&mut self, value: u64) { self.type_ = value; }
+    pub fn type_(&self) -> u64 { self.type_ }
+    pub fn set_duration(&mut self, value: u64) { self.duration = value; }
+    pub fn duration(&self) -> u64 { self.duration }
+    pub fn set_time(&mut self, value: u64) { self.time = value; }
+    pub fn time(&self) -> u64 { self.time }
+    pub fn description(&self) -> String {
+        format!("<AVMetadataObject: type={} duration={} time={}>", self.type_, self.duration, self.time)
+    }
+}
+
+
+/// `AVMetricEvent`: date handle, media time handle and session id handle held real as set. No metric event is recorded and no session is tracked.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMetricEvent {
+    date: u64,
+    media_time: u64,
+    session_id: u64,
+}
+
+impl AVMetricEvent {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_date(&mut self, value: u64) { self.date = value; }
+    pub fn date(&self) -> u64 { self.date }
+    pub fn set_media_time(&mut self, value: u64) { self.media_time = value; }
+    pub fn media_time(&self) -> u64 { self.media_time }
+    pub fn set_session_id(&mut self, value: u64) { self.session_id = value; }
+    pub fn session_id(&self) -> u64 { self.session_id }
+    pub fn description(&self) -> String {
+        format!("<AVMetricEvent: date={} mediaTime={} sessionID={}>", self.date, self.media_time, self.session_id)
+    }
+}
+
+
+/// `AVMetricEventStream`: publisher handle, subscriber handle and queue handle held real as set. No metric event is published and no subscription is delivered.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMetricEventStream {
+    publisher: u64,
+    subscriber: u64,
+    queue: u64,
+}
+
+impl AVMetricEventStream {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_publisher(&mut self, value: u64) { self.publisher = value; }
+    pub fn publisher(&self) -> u64 { self.publisher }
+    pub fn set_subscriber(&mut self, value: u64) { self.subscriber = value; }
+    pub fn subscriber(&self) -> u64 { self.subscriber }
+    pub fn set_queue(&mut self, value: u64) { self.queue = value; }
+    pub fn queue(&self) -> u64 { self.queue }
+    pub fn description(&self) -> String {
+        format!("<AVMetricEventStream: publisher={} subscriber={} queue={}>", self.publisher, self.subscriber, self.queue)
+    }
+}
+
+
+/// `AVMetricMediaRendition`: stable id handle and url handle held real as set. No media rendition is resolved and no url is fetched.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVMetricMediaRendition {
+    stable_id: u64,
+    url: u64,
+}
+
+impl AVMetricMediaRendition {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_stable_id(&mut self, value: u64) { self.stable_id = value; }
+    pub fn stable_id(&self) -> u64 { self.stable_id }
+    pub fn set_url(&mut self, value: u64) { self.url = value; }
+    pub fn url(&self) -> u64 { self.url }
+    pub fn description(&self) -> String {
+        format!("<AVMetricMediaRendition: stableID={} url={}>", self.stable_id, self.url)
+    }
+}
+
+
+/// `AVOutputSettingsAssistant`: preset handle, audio settings handle and video settings handle held real as set. No output settings are applied and no export is configured.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVOutputSettingsAssistant {
+    preset: u64,
+    audio_settings: u64,
+    video_settings: u64,
+}
+
+impl AVOutputSettingsAssistant {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_preset(&mut self, value: u64) { self.preset = value; }
+    pub fn preset(&self) -> u64 { self.preset }
+    pub fn set_audio_settings(&mut self, value: u64) { self.audio_settings = value; }
+    pub fn audio_settings(&self) -> u64 { self.audio_settings }
+    pub fn set_video_settings(&mut self, value: u64) { self.video_settings = value; }
+    pub fn video_settings(&self) -> u64 { self.video_settings }
+    pub fn description(&self) -> String {
+        format!("<AVOutputSettingsAssistant: preset={} audioSettings={} videoSettings={}>", self.preset, self.audio_settings, self.video_settings)
+    }
+}
+
+
+/// `AVPlannedSegmentConfiguration`: duration handle and output settings handle held real as set. No segment is planned and no output settings are applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlannedSegmentConfiguration {
+    duration: u64,
+    output_settings: u64,
+}
+
+impl AVPlannedSegmentConfiguration {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_duration(&mut self, value: u64) { self.duration = value; }
+    pub fn duration(&self) -> u64 { self.duration }
+    pub fn set_output_settings(&mut self, value: u64) { self.output_settings = value; }
+    pub fn output_settings(&self) -> u64 { self.output_settings }
+    pub fn description(&self) -> String {
+        format!("<AVPlannedSegmentConfiguration: duration={} outputSettings={}>", self.duration, self.output_settings)
+    }
+}
+
+
+/// `AVPlannedSegmentWritingRequest`: output url handle, progress handle and assembly track id handle held real as set. No segment file is written and no request is finished.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlannedSegmentWritingRequest {
+    output_url: u64,
+    progress: u64,
+    assembly_track_id: u64,
+}
+
+impl AVPlannedSegmentWritingRequest {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_output_url(&mut self, value: u64) { self.output_url = value; }
+    pub fn output_url(&self) -> u64 { self.output_url }
+    pub fn set_progress(&mut self, value: u64) { self.progress = value; }
+    pub fn progress(&self) -> u64 { self.progress }
+    pub fn set_assembly_track_id(&mut self, value: u64) { self.assembly_track_id = value; }
+    pub fn assembly_track_id(&self) -> u64 { self.assembly_track_id }
+    pub fn description(&self) -> String {
+        format!("<AVPlannedSegmentWritingRequest: outputURL={} progress={} assemblyTrackID={}>", self.output_url, self.progress, self.assembly_track_id)
+    }
+}
+
+
+/// `AVPlaybackCoordinationMedium`: identifier handle and participants handle held real as set. No coordination medium is joined and no participant is contacted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlaybackCoordinationMedium {
+    identifier: u64,
+    participants: u64,
+}
+
+impl AVPlaybackCoordinationMedium {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_participants(&mut self, value: u64) { self.participants = value; }
+    pub fn participants(&self) -> u64 { self.participants }
+    pub fn description(&self) -> String {
+        format!("<AVPlaybackCoordinationMedium: identifier={} participants={}>", self.identifier, self.participants)
+    }
+}
+
+
+/// `AVPlaybackCoordinator`: delegate handle, participants handle and identifier handle held real as set. No playback is coordinated and no participant is contacted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlaybackCoordinator {
+    delegate: u64,
+    participants: u64,
+    identifier: u64,
+}
+
+impl AVPlaybackCoordinator {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn set_participants(&mut self, value: u64) { self.participants = value; }
+    pub fn participants(&self) -> u64 { self.participants }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn description(&self) -> String {
+        format!("<AVPlaybackCoordinator: delegate={} participants={} identifier={}>", self.delegate, self.participants, self.identifier)
+    }
+}
+
+
+/// `AVPlayerInterstitialEvent`: primary item handle, identifier handle, and template items handle held real as set. No interstitial event is scheduled and no primary item is played.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerInterstitialEvent {
+    primary_item: u64,
+    identifier: u64,
+    template_items: u64,
+}
+
+impl AVPlayerInterstitialEvent {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_primary_item(&mut self, value: u64) { self.primary_item = value; }
+    pub fn primary_item(&self) -> u64 { self.primary_item }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn set_template_items(&mut self, value: u64) { self.template_items = value; }
+    pub fn template_items(&self) -> u64 { self.template_items }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerInterstitialEvent: primaryItem={} identifier={} templateItems={}>", self.primary_item, self.identifier, self.template_items)
+    }
+}
+
+
+/// `AVPlayerInterstitialEventMonitor`: primary player handle, interstitial player handle, and current event handle held real as set. No interstitial event is monitored and no player is observed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerInterstitialEventMonitor {
+    primary_player: u64,
+    interstitial_player: u64,
+    current_event: u64,
+}
+
+impl AVPlayerInterstitialEventMonitor {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_primary_player(&mut self, value: u64) { self.primary_player = value; }
+    pub fn primary_player(&self) -> u64 { self.primary_player }
+    pub fn set_interstitial_player(&mut self, value: u64) { self.interstitial_player = value; }
+    pub fn interstitial_player(&self) -> u64 { self.interstitial_player }
+    pub fn set_current_event(&mut self, value: u64) { self.current_event = value; }
+    pub fn current_event(&self) -> u64 { self.current_event }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerInterstitialEventMonitor: primaryPlayer={} interstitialPlayer={} currentEvent={}>", self.primary_player, self.interstitial_player, self.current_event)
+    }
+}
+
+
+/// `AVPlayerItemAccessLog`: events handle, extended log data handle, and extended log data string encoding handle held real as set. No access log is collected and no event is recorded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemAccessLog {
+    events: u64,
+    extended_log_data: u64,
+    extended_log_data_string_encoding: u64,
+}
+
+impl AVPlayerItemAccessLog {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_events(&mut self, value: u64) { self.events = value; }
+    pub fn events(&self) -> u64 { self.events }
+    pub fn set_extended_log_data(&mut self, value: u64) { self.extended_log_data = value; }
+    pub fn extended_log_data(&self) -> u64 { self.extended_log_data }
+    pub fn set_extended_log_data_string_encoding(&mut self, value: u64) { self.extended_log_data_string_encoding = value; }
+    pub fn extended_log_data_string_encoding(&self) -> u64 { self.extended_log_data_string_encoding }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemAccessLog: events={} extendedLogData={} extendedLogDataStringEncoding={}>", self.events, self.extended_log_data, self.extended_log_data_string_encoding)
+    }
+}
+
+
+/// `AVPlayerItemAccessLogEvent`: uri handle, playback session id handle, and server address handle held real as set. No access log event is recorded and no server is contacted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemAccessLogEvent {
+    uri: u64,
+    playback_session_id: u64,
+    server_address: u64,
+}
+
+impl AVPlayerItemAccessLogEvent {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_uri(&mut self, value: u64) { self.uri = value; }
+    pub fn uri(&self) -> u64 { self.uri }
+    pub fn set_playback_session_id(&mut self, value: u64) { self.playback_session_id = value; }
+    pub fn playback_session_id(&self) -> u64 { self.playback_session_id }
+    pub fn set_server_address(&mut self, value: u64) { self.server_address = value; }
+    pub fn server_address(&self) -> u64 { self.server_address }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemAccessLogEvent: URI={} playbackSessionID={} serverAddress={}>", self.uri, self.playback_session_id, self.server_address)
+    }
+}
+
+
+
+/// `AVPlayerItemErrorLog`: events handle, extended log data handle, and extended log data string encoding handle held real as set. No error log is collected and no event is recorded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemErrorLog {
+    events: u64,
+    extended_log_data: u64,
+    extended_log_data_string_encoding: u64,
+}
+
+impl AVPlayerItemErrorLog {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_events(&mut self, value: u64) { self.events = value; }
+    pub fn events(&self) -> u64 { self.events }
+    pub fn set_extended_log_data(&mut self, value: u64) { self.extended_log_data = value; }
+    pub fn extended_log_data(&self) -> u64 { self.extended_log_data }
+    pub fn set_extended_log_data_string_encoding(&mut self, value: u64) { self.extended_log_data_string_encoding = value; }
+    pub fn extended_log_data_string_encoding(&self) -> u64 { self.extended_log_data_string_encoding }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemErrorLog: events={} extendedLogData={} extendedLogDataStringEncoding={}>", self.events, self.extended_log_data, self.extended_log_data_string_encoding)
+    }
+}
+
+
+/// `AVPlayerItemErrorLogEvent`: uri handle, error domain handle, and error comment handle held real as set. No error log event is recorded and no server is contacted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemErrorLogEvent {
+    uri: u64,
+    error_domain: u64,
+    error_comment: u64,
+}
+
+impl AVPlayerItemErrorLogEvent {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_uri(&mut self, value: u64) { self.uri = value; }
+    pub fn uri(&self) -> u64 { self.uri }
+    pub fn set_error_domain(&mut self, value: u64) { self.error_domain = value; }
+    pub fn error_domain(&self) -> u64 { self.error_domain }
+    pub fn set_error_comment(&mut self, value: u64) { self.error_comment = value; }
+    pub fn error_comment(&self) -> u64 { self.error_comment }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemErrorLogEvent: URI={} errorDomain={} errorComment={}>", self.uri, self.error_domain, self.error_comment)
+    }
+}
+
+
+/// `AVPlayerItemIntegratedTimeline`: current date handle, current snapshot handle, and current time handle held real as set. No timeline is tracked and no snapshot is taken.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemIntegratedTimeline {
+    current_date: u64,
+    current_snapshot: u64,
+    current_time: u64,
+}
+
+impl AVPlayerItemIntegratedTimeline {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_current_date(&mut self, value: u64) { self.current_date = value; }
+    pub fn current_date(&self) -> u64 { self.current_date }
+    pub fn set_current_snapshot(&mut self, value: u64) { self.current_snapshot = value; }
+    pub fn current_snapshot(&self) -> u64 { self.current_snapshot }
+    pub fn set_current_time(&mut self, value: u64) { self.current_time = value; }
+    pub fn current_time(&self) -> u64 { self.current_time }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemIntegratedTimeline: currentDate={} currentSnapshot={} currentTime={}>", self.current_date, self.current_snapshot, self.current_time)
+    }
+}
+
+
+/// `AVPlayerItemIntegratedTimelineSnapshot`: current date handle, current segment handle, and segments handle held real as set. No snapshot is taken and no segment is played.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemIntegratedTimelineSnapshot {
+    current_date: u64,
+    current_segment: u64,
+    segments: u64,
+}
+
+impl AVPlayerItemIntegratedTimelineSnapshot {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_current_date(&mut self, value: u64) { self.current_date = value; }
+    pub fn current_date(&self) -> u64 { self.current_date }
+    pub fn set_current_segment(&mut self, value: u64) { self.current_segment = value; }
+    pub fn current_segment(&self) -> u64 { self.current_segment }
+    pub fn set_segments(&mut self, value: u64) { self.segments = value; }
+    pub fn segments(&self) -> u64 { self.segments }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemIntegratedTimelineSnapshot: currentDate={} currentSegment={} segments={}>", self.current_date, self.current_segment, self.segments)
+    }
+}
+
+
+/// `AVPlayerItemMediaDataCollector`: delegate handle, identifiers handle, queue handle held real as set. No media data is collected and no delegate is called.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemMediaDataCollector {
+    delegate: u64,
+    identifiers: u64,
+    queue: u64,
+}
+
+impl AVPlayerItemMediaDataCollector {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn set_identifiers(&mut self, value: u64) { self.identifiers = value; }
+    pub fn identifiers(&self) -> u64 { self.identifiers }
+    pub fn set_queue(&mut self, value: u64) { self.queue = value; }
+    pub fn queue(&self) -> u64 { self.queue }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemMediaDataCollector: delegate={} identifiers={} queue={}>", self.delegate, self.identifiers, self.queue)
+    }
+}
+
+
+/// `AVPlayerItemOutput`: delegate handle, queue handle, suppresses player rendering handle held real as set. No output is produced and no rendering is suppressed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemOutput {
+    delegate: u64,
+    queue: u64,
+    suppresses_player_rendering: u64,
+}
+
+impl AVPlayerItemOutput {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn set_queue(&mut self, value: u64) { self.queue = value; }
+    pub fn queue(&self) -> u64 { self.queue }
+    pub fn set_suppresses_player_rendering(&mut self, value: u64) { self.suppresses_player_rendering = value; }
+    pub fn suppresses_player_rendering(&self) -> u64 { self.suppresses_player_rendering }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemOutput: delegate={} queue={} suppressesPlayerRendering={}>", self.delegate, self.queue, self.suppresses_player_rendering)
+    }
+}
+
+
+/// `AVPlayerItemSampleBufferOutputConfiguration`: track ids handle, media type handle, queue handle held real as set. No sample buffer output is configured and no samples are delivered.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemSampleBufferOutputConfiguration {
+    track_ids: u64,
+    media_type: u64,
+    queue: u64,
+}
+
+impl AVPlayerItemSampleBufferOutputConfiguration {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_track_ids(&mut self, value: u64) { self.track_ids = value; }
+    pub fn track_ids(&self) -> u64 { self.track_ids }
+    pub fn set_media_type(&mut self, value: u64) { self.media_type = value; }
+    pub fn media_type(&self) -> u64 { self.media_type }
+    pub fn set_queue(&mut self, value: u64) { self.queue = value; }
+    pub fn queue(&self) -> u64 { self.queue }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemSampleBufferOutputConfiguration: trackIDs={} mediaType={} queue={}>", self.track_ids, self.media_type, self.queue)
+    }
+}
+
+
+/// `AVPlayerItemSegment`: start time handle, duration handle, identifier handle held real as set. No segment is played and no time is mapped.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemSegment {
+    start_time: u64,
+    duration: u64,
+    identifier: u64,
+}
+
+impl AVPlayerItemSegment {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_start_time(&mut self, value: u64) { self.start_time = value; }
+    pub fn start_time(&self) -> u64 { self.start_time }
+    pub fn set_duration(&mut self, value: u64) { self.duration = value; }
+    pub fn duration(&self) -> u64 { self.duration }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemSegment: startTime={} duration={} identifier={}>", self.start_time, self.duration, self.identifier)
+    }
+}
+
+
+/// `AVPlayerItemTrack`: asset track handle, current video frame rate handle, video field mode handle held real as set. No track is played and no frame rate is measured.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerItemTrack {
+    asset_track: u64,
+    current_video_frame_rate: u64,
+    video_field_mode: u64,
+}
+
+impl AVPlayerItemTrack {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_asset_track(&mut self, value: u64) { self.asset_track = value; }
+    pub fn asset_track(&self) -> u64 { self.asset_track }
+    pub fn set_current_video_frame_rate(&mut self, value: u64) { self.current_video_frame_rate = value; }
+    pub fn current_video_frame_rate(&self) -> u64 { self.current_video_frame_rate }
+    pub fn set_video_field_mode(&mut self, value: u64) { self.video_field_mode = value; }
+    pub fn video_field_mode(&self) -> u64 { self.video_field_mode }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerItemTrack: assetTrack={} currentVideoFrameRate={} videoFieldMode={}>", self.asset_track, self.current_video_frame_rate, self.video_field_mode)
+    }
+}
+
+
+/// `AVPlayerMediaSelectionCriteria`: preferred languages handle, preferred media characteristics handle, principal media characteristics handle held real as set. No media selection is made and no option is chosen.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerMediaSelectionCriteria {
+    preferred_languages: u64,
+    preferred_media_characteristics: u64,
+    principal_media_characteristics: u64,
+}
+
+impl AVPlayerMediaSelectionCriteria {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_preferred_languages(&mut self, value: u64) { self.preferred_languages = value; }
+    pub fn preferred_languages(&self) -> u64 { self.preferred_languages }
+    pub fn set_preferred_media_characteristics(&mut self, value: u64) { self.preferred_media_characteristics = value; }
+    pub fn preferred_media_characteristics(&self) -> u64 { self.preferred_media_characteristics }
+    pub fn set_principal_media_characteristics(&mut self, value: u64) { self.principal_media_characteristics = value; }
+    pub fn principal_media_characteristics(&self) -> u64 { self.principal_media_characteristics }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerMediaSelectionCriteria: preferredLanguages={} preferredMediaCharacteristics={} principalMediaCharacteristics={}>", self.preferred_languages, self.preferred_media_characteristics, self.principal_media_characteristics)
+    }
+}
+
+
+/// `AVPlayerVideoOutput`: specification handle, sample handle, tagged buffers handle held real as set. No video output is produced and no sample is copied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlayerVideoOutput {
+    specification: u64,
+    sample: u64,
+    tagged_buffers: u64,
+}
+
+impl AVPlayerVideoOutput {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_specification(&mut self, value: u64) { self.specification = value; }
+    pub fn specification(&self) -> u64 { self.specification }
+    pub fn set_sample(&mut self, value: u64) { self.sample = value; }
+    pub fn sample(&self) -> u64 { self.sample }
+    pub fn set_tagged_buffers(&mut self, value: u64) { self.tagged_buffers = value; }
+    pub fn tagged_buffers(&self) -> u64 { self.tagged_buffers }
+    pub fn description(&self) -> String {
+        format!("<AVPlayerVideoOutput: specification={} sample={} taggedBuffers={}>", self.specification, self.sample, self.tagged_buffers)
+    }
+}
+
+
+/// `AVPortraitEffectsMatte`: matting image handle, pixel format type handle, exif orientation handle held real as set. No matte is generated and no image is matted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPortraitEffectsMatte {
+    matting_image: u64,
+    pixel_format_type: u64,
+    exif_orientation: u64,
+}
+
+impl AVPortraitEffectsMatte {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_matting_image(&mut self, value: u64) { self.matting_image = value; }
+    pub fn matting_image(&self) -> u64 { self.matting_image }
+    pub fn set_pixel_format_type(&mut self, value: u64) { self.pixel_format_type = value; }
+    pub fn pixel_format_type(&self) -> u64 { self.pixel_format_type }
+    pub fn set_exif_orientation(&mut self, value: u64) { self.exif_orientation = value; }
+    pub fn exif_orientation(&self) -> u64 { self.exif_orientation }
+    pub fn description(&self) -> String {
+        format!("<AVPortraitEffectsMatte: mattingImage={} pixelFormatType={} exifOrientation={}>", self.matting_image, self.pixel_format_type, self.exif_orientation)
+    }
+}
+
+
+/// `AVProVideoStorage`: initial capacity handle, remaining capacity handle, busy reasons handle held real as set. No storage is adjusted and no capacity is replenished.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVProVideoStorage {
+    initial_capacity: u64,
+    remaining_capacity: u64,
+    busy_reasons: u64,
+}
+
+impl AVProVideoStorage {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_initial_capacity(&mut self, value: u64) { self.initial_capacity = value; }
+    pub fn initial_capacity(&self) -> u64 { self.initial_capacity }
+    pub fn set_remaining_capacity(&mut self, value: u64) { self.remaining_capacity = value; }
+    pub fn remaining_capacity(&self) -> u64 { self.remaining_capacity }
+    pub fn set_busy_reasons(&mut self, value: u64) { self.busy_reasons = value; }
+    pub fn busy_reasons(&self) -> u64 { self.busy_reasons }
+    pub fn description(&self) -> String {
+        format!("<AVProVideoStorage: initialCapacity={} remainingCapacity={} busyReasons={}>", self.initial_capacity, self.remaining_capacity, self.busy_reasons)
+    }
+}
+
+
+/// `AVRenderedCaptionImage`: pixel buffer handle, position handle, read only pixel buffer handle held real as set. No caption is rendered and no image is produced.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVRenderedCaptionImage {
+    pixel_buffer: u64,
+    position: u64,
+    read_only_pixel_buffer: u64,
+}
+
+impl AVRenderedCaptionImage {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_pixel_buffer(&mut self, value: u64) { self.pixel_buffer = value; }
+    pub fn pixel_buffer(&self) -> u64 { self.pixel_buffer }
+    pub fn set_position(&mut self, value: u64) { self.position = value; }
+    pub fn position(&self) -> u64 { self.position }
+    pub fn set_read_only_pixel_buffer(&mut self, value: u64) { self.read_only_pixel_buffer = value; }
+    pub fn read_only_pixel_buffer(&self) -> u64 { self.read_only_pixel_buffer }
+    pub fn description(&self) -> String {
+        format!("<AVRenderedCaptionImage: pixelBuffer={} position={} readOnlyPixelBuffer={}>", self.pixel_buffer, self.position, self.read_only_pixel_buffer)
+    }
+}
+
+
+/// `AVRouteDetector`: detects custom routes handle, route detection enabled handle, multiple routes detected handle held real as set. No route is detected and no detection is enabled.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVRouteDetector {
+    detects_custom_routes: u64,
+    route_detection_enabled: u64,
+    multiple_routes_detected: u64,
+}
+
+impl AVRouteDetector {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_detects_custom_routes(&mut self, value: u64) { self.detects_custom_routes = value; }
+    pub fn detects_custom_routes(&self) -> u64 { self.detects_custom_routes }
+    pub fn set_route_detection_enabled(&mut self, value: u64) { self.route_detection_enabled = value; }
+    pub fn route_detection_enabled(&self) -> u64 { self.route_detection_enabled }
+    pub fn set_multiple_routes_detected(&mut self, value: u64) { self.multiple_routes_detected = value; }
+    pub fn multiple_routes_detected(&self) -> u64 { self.multiple_routes_detected }
+    pub fn description(&self) -> String {
+        format!("<AVRouteDetector: detectsCustomRoutes={} routeDetectionEnabled={} multipleRoutesDetected={}>", self.detects_custom_routes, self.route_detection_enabled, self.multiple_routes_detected)
+    }
+}
+
+
+/// `AVSampleBufferAudioRenderer`: allowed audio spatialization formats handle, audio output device unique id handle, audio time pitch algorithm handle held real as set. No audio is rendered and no sample buffer is enqueued.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSampleBufferAudioRenderer {
+    allowed_audio_spatialization_formats: u64,
+    audio_output_device_unique_id: u64,
+    audio_time_pitch_algorithm: u64,
+}
+
+impl AVSampleBufferAudioRenderer {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_allowed_audio_spatialization_formats(&mut self, value: u64) { self.allowed_audio_spatialization_formats = value; }
+    pub fn allowed_audio_spatialization_formats(&self) -> u64 { self.allowed_audio_spatialization_formats }
+    pub fn set_audio_output_device_unique_id(&mut self, value: u64) { self.audio_output_device_unique_id = value; }
+    pub fn audio_output_device_unique_id(&self) -> u64 { self.audio_output_device_unique_id }
+    pub fn set_audio_time_pitch_algorithm(&mut self, value: u64) { self.audio_time_pitch_algorithm = value; }
+    pub fn audio_time_pitch_algorithm(&self) -> u64 { self.audio_time_pitch_algorithm }
+    pub fn description(&self) -> String {
+        format!("<AVSampleBufferAudioRenderer: allowedAudioSpatializationFormats={} audioOutputDeviceUniqueID={} audioTimePitchAlgorithm={}>", self.allowed_audio_spatialization_formats, self.audio_output_device_unique_id, self.audio_time_pitch_algorithm)
+    }
+}
+
+
+/// `AVSampleBufferGenerator`: asset handle, timebase handle, batch handle held real as set. No sample buffer is generated and no batch is made.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSampleBufferGenerator {
+    asset: u64,
+    timebase: u64,
+    batch: u64,
+}
+
+impl AVSampleBufferGenerator {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_asset(&mut self, value: u64) { self.asset = value; }
+    pub fn asset(&self) -> u64 { self.asset }
+    pub fn set_timebase(&mut self, value: u64) { self.timebase = value; }
+    pub fn timebase(&self) -> u64 { self.timebase }
+    pub fn set_batch(&mut self, value: u64) { self.batch = value; }
+    pub fn batch(&self) -> u64 { self.batch }
+    pub fn description(&self) -> String {
+        format!("<AVSampleBufferGenerator: asset={} timebase={} batch={}>", self.asset, self.timebase, self.batch)
+    }
+}
+
+
+/// `AVSampleBufferGeneratorBatch`: completion handler handle, data ready completion handler handle, cancelled handle held real as set. No data is made ready and nothing is cancelled.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSampleBufferGeneratorBatch {
+    completion_handler: u64,
+    data_ready_completion_handler: u64,
+    cancelled: u64,
+}
+
+impl AVSampleBufferGeneratorBatch {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_completion_handler(&mut self, value: u64) { self.completion_handler = value; }
+    pub fn completion_handler(&self) -> u64 { self.completion_handler }
+    pub fn set_data_ready_completion_handler(&mut self, value: u64) { self.data_ready_completion_handler = value; }
+    pub fn data_ready_completion_handler(&self) -> u64 { self.data_ready_completion_handler }
+    pub fn set_cancelled(&mut self, value: u64) { self.cancelled = value; }
+    pub fn cancelled(&self) -> u64 { self.cancelled }
+    pub fn description(&self) -> String {
+        format!("<AVSampleBufferGeneratorBatch: completionHandler={} dataReadyCompletionHandler={} cancelled={}>", self.completion_handler, self.data_ready_completion_handler, self.cancelled)
+    }
+}
+
+
+/// `AVSampleBufferRenderSynchronizer`: renderers handle, rate handle, timebase handle held real as set. No renderer is synchronized and no rate is applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSampleBufferRenderSynchronizer {
+    renderers: u64,
+    rate: u64,
+    timebase: u64,
+}
+
+impl AVSampleBufferRenderSynchronizer {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_renderers(&mut self, value: u64) { self.renderers = value; }
+    pub fn renderers(&self) -> u64 { self.renderers }
+    pub fn set_rate(&mut self, value: u64) { self.rate = value; }
+    pub fn rate(&self) -> u64 { self.rate }
+    pub fn set_timebase(&mut self, value: u64) { self.timebase = value; }
+    pub fn timebase(&self) -> u64 { self.timebase }
+    pub fn description(&self) -> String {
+        format!("<AVSampleBufferRenderSynchronizer: renderers={} rate={} timebase={}>", self.renderers, self.rate, self.timebase)
+    }
+}
+
+
+/// `AVSampleBufferRequest`: start cursor handle, limit cursor handle, max sample count handle held real as set. No sample buffer is requested and no cursor is advanced.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSampleBufferRequest {
+    start_cursor: u64,
+    limit_cursor: u64,
+    max_sample_count: u64,
+}
+
+impl AVSampleBufferRequest {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_start_cursor(&mut self, value: u64) { self.start_cursor = value; }
+    pub fn start_cursor(&self) -> u64 { self.start_cursor }
+    pub fn set_limit_cursor(&mut self, value: u64) { self.limit_cursor = value; }
+    pub fn limit_cursor(&self) -> u64 { self.limit_cursor }
+    pub fn set_max_sample_count(&mut self, value: u64) { self.max_sample_count = value; }
+    pub fn max_sample_count(&self) -> u64 { self.max_sample_count }
+    pub fn description(&self) -> String {
+        format!("<AVSampleBufferRequest: startCursor={} limitCursor={} maxSampleCount={}>", self.start_cursor, self.limit_cursor, self.max_sample_count)
+    }
+}
+
+
+/// `AVSampleBufferVideoRenderer`: displayed pixel buffer handle, recommended pixel buffer attributes handle, presentation time expectation handle held real as set. No video is rendered and no pixel buffer is displayed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSampleBufferVideoRenderer {
+    displayed_pixel_buffer: u64,
+    recommended_pixel_buffer_attributes: u64,
+    presentation_time_expectation: u64,
+}
+
+impl AVSampleBufferVideoRenderer {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_displayed_pixel_buffer(&mut self, value: u64) { self.displayed_pixel_buffer = value; }
+    pub fn displayed_pixel_buffer(&self) -> u64 { self.displayed_pixel_buffer }
+    pub fn set_recommended_pixel_buffer_attributes(&mut self, value: u64) { self.recommended_pixel_buffer_attributes = value; }
+    pub fn recommended_pixel_buffer_attributes(&self) -> u64 { self.recommended_pixel_buffer_attributes }
+    pub fn set_presentation_time_expectation(&mut self, value: u64) { self.presentation_time_expectation = value; }
+    pub fn presentation_time_expectation(&self) -> u64 { self.presentation_time_expectation }
+    pub fn description(&self) -> String {
+        format!("<AVSampleBufferVideoRenderer: displayedPixelBuffer={} recommendedPixelBufferAttributes={} presentationTimeExpectation={}>", self.displayed_pixel_buffer, self.recommended_pixel_buffer_attributes, self.presentation_time_expectation)
+    }
+}
+
+
+/// `AVSampleCursor`: current chunk info handle, current sample index in chunk handle, samples required for decoder refresh handle held real as set. No sample is stepped over and no decoder is refreshed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSampleCursor {
+    current_chunk_info: u64,
+    current_sample_index_in_chunk: u64,
+    samples_required_for_decoder_refresh: u64,
+}
+
+impl AVSampleCursor {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_current_chunk_info(&mut self, value: u64) { self.current_chunk_info = value; }
+    pub fn current_chunk_info(&self) -> u64 { self.current_chunk_info }
+    pub fn set_current_sample_index_in_chunk(&mut self, value: u64) { self.current_sample_index_in_chunk = value; }
+    pub fn current_sample_index_in_chunk(&self) -> u64 { self.current_sample_index_in_chunk }
+    pub fn set_samples_required_for_decoder_refresh(&mut self, value: u64) { self.samples_required_for_decoder_refresh = value; }
+    pub fn samples_required_for_decoder_refresh(&self) -> u64 { self.samples_required_for_decoder_refresh }
+    pub fn description(&self) -> String {
+        format!("<AVSampleCursor: currentChunkInfo={} currentSampleIndexInChunk={} samplesRequiredForDecoderRefresh={}>", self.current_chunk_info, self.current_sample_index_in_chunk, self.samples_required_for_decoder_refresh)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -5576,5 +6524,784 @@ mod integration {
         other.set_extension_url(0);
         assert_eq!(other.extension_url(), 0);
         assert!(other.description().contains("AVMediaExtensionProperties"));
+    }
+    #[test]
+    fn media_presentation_selector_and_media_presentation_setting_hold_real_values() {
+        let mut subject = AVMediaPresentationSelector::new();
+        assert_eq!(subject.identifier(), 0);
+        assert_eq!(subject.settings(), 0);
+        assert_eq!(subject.display_name_for_locale_identifier(99), 0);
+        subject.set_identifier(11);
+        assert_eq!(subject.identifier(), 11);
+        subject.set_settings(22);
+        assert_eq!(subject.settings(), 22);
+        subject.set_display_name(33);
+        assert_eq!(subject.display_name_for_locale_identifier(99), 33);
+        subject.set_identifier(0);
+        assert_eq!(subject.identifier(), 0);
+        subject.set_settings(0);
+        assert_eq!(subject.settings(), 0);
+        subject.set_display_name(0);
+        assert_eq!(subject.display_name_for_locale_identifier(99), 0);
+        assert!(subject.description().contains("AVMediaPresentationSelector"));
+        let mut other = AVMediaPresentationSetting::new();
+        assert_eq!(other.media_characteristic(), 0);
+        assert_eq!(other.display_name_for_locale_identifier(99), 0);
+        other.set_media_characteristic(11);
+        assert_eq!(other.media_characteristic(), 11);
+        other.set_display_name(22);
+        assert_eq!(other.display_name_for_locale_identifier(99), 22);
+        other.set_media_characteristic(0);
+        assert_eq!(other.media_characteristic(), 0);
+        other.set_display_name(0);
+        assert_eq!(other.display_name_for_locale_identifier(99), 0);
+        assert!(other.description().contains("AVMediaPresentationSetting"));
+    }
+    #[test]
+    fn media_selection_and_media_selection_group_hold_real_values() {
+        let mut subject = AVMediaSelection::new();
+        assert_eq!(subject.asset(), 0);
+        assert_eq!(subject.selected_media_option_in(99), 0);
+        subject.set_asset(11);
+        assert_eq!(subject.asset(), 11);
+        subject.set_selected_media_option(22);
+        assert_eq!(subject.selected_media_option_in(99), 22);
+        subject.set_asset(0);
+        assert_eq!(subject.asset(), 0);
+        subject.set_selected_media_option(0);
+        assert_eq!(subject.selected_media_option_in(99), 0);
+        assert!(subject.description().contains("AVMediaSelection"));
+        let mut other = AVMediaSelectionGroup::new();
+        assert_eq!(other.options(), 0);
+        assert_eq!(other.default_option(), 0);
+        assert!(!other.allows_empty_selection());
+        other.set_options(11);
+        assert_eq!(other.options(), 11);
+        other.set_default_option(22);
+        assert_eq!(other.default_option(), 22);
+        other.set_allows_empty_selection(true);
+        assert!(other.allows_empty_selection());
+        other.set_options(0);
+        assert_eq!(other.options(), 0);
+        other.set_default_option(0);
+        assert_eq!(other.default_option(), 0);
+        other.set_allows_empty_selection(false);
+        assert!(!other.allows_empty_selection());
+        assert!(other.description().contains("AVMediaSelectionGroup"));
+    }
+    #[test]
+    fn media_selection_option_and_metadata_group_hold_real_values() {
+        let mut subject = AVMediaSelectionOption::new();
+        assert_eq!(subject.display_name(), 0);
+        assert_eq!(subject.media_type(), 0);
+        assert!(!subject.playable());
+        subject.set_display_name(11);
+        assert_eq!(subject.display_name(), 11);
+        subject.set_media_type(22);
+        assert_eq!(subject.media_type(), 22);
+        subject.set_playable(true);
+        assert!(subject.playable());
+        subject.set_display_name(0);
+        assert_eq!(subject.display_name(), 0);
+        subject.set_media_type(0);
+        assert_eq!(subject.media_type(), 0);
+        subject.set_playable(false);
+        assert!(!subject.playable());
+        assert!(subject.description().contains("AVMediaSelectionOption"));
+        let mut other = AVMetadataGroup::new();
+        assert_eq!(other.classifying_label(), 0);
+        assert_eq!(other.items(), 0);
+        assert_eq!(other.unique_id(), 0);
+        other.set_classifying_label(11);
+        assert_eq!(other.classifying_label(), 11);
+        other.set_items(22);
+        assert_eq!(other.items(), 22);
+        other.set_unique_id(33);
+        assert_eq!(other.unique_id(), 33);
+        other.set_classifying_label(0);
+        assert_eq!(other.classifying_label(), 0);
+        other.set_items(0);
+        assert_eq!(other.items(), 0);
+        other.set_unique_id(0);
+        assert_eq!(other.unique_id(), 0);
+        assert!(other.description().contains("AVMetadataGroup"));
+    }
+    #[test]
+    fn metadata_item_and_metadata_item_filter_hold_real_values() {
+        let mut subject = AVMetadataItem::new();
+        assert_eq!(subject.identifier(), 0);
+        assert_eq!(subject.key_space(), 0);
+        assert_eq!(subject.value(), 0);
+        subject.set_identifier(11);
+        assert_eq!(subject.identifier(), 11);
+        subject.set_key_space(22);
+        assert_eq!(subject.key_space(), 22);
+        subject.set_value(33);
+        assert_eq!(subject.value(), 33);
+        subject.set_identifier(0);
+        assert_eq!(subject.identifier(), 0);
+        subject.set_key_space(0);
+        assert_eq!(subject.key_space(), 0);
+        subject.set_value(0);
+        assert_eq!(subject.value(), 0);
+        assert!(subject.description().contains("AVMetadataItem"));
+        let mut other = AVMetadataItemFilter::new();
+        assert!(!other.for_sharing());
+        other.set_for_sharing(true);
+        assert!(other.for_sharing());
+        other.set_for_sharing(false);
+        assert!(!other.for_sharing());
+        assert!(other.description().contains("AVMetadataItemFilter"));
+    }
+    #[test]
+    fn metadata_item_value_request_and_metadata_object_hold_real_values() {
+        let mut subject = AVMetadataItemValueRequest::new();
+        assert_eq!(subject.metadata_item(), 0);
+        assert_eq!(subject.value(), 0);
+        assert_eq!(subject.error(), 0);
+        subject.set_metadata_item(11);
+        assert_eq!(subject.metadata_item(), 11);
+        subject.set_value(22);
+        assert_eq!(subject.value(), 22);
+        subject.set_error(33);
+        assert_eq!(subject.error(), 33);
+        subject.set_metadata_item(0);
+        assert_eq!(subject.metadata_item(), 0);
+        subject.set_value(0);
+        assert_eq!(subject.value(), 0);
+        subject.set_error(0);
+        assert_eq!(subject.error(), 0);
+        assert!(subject.description().contains("AVMetadataItemValueRequest"));
+        let mut other = AVMetadataObject::new();
+        assert_eq!(other.type_(), 0);
+        assert_eq!(other.duration(), 0);
+        assert_eq!(other.time(), 0);
+        other.set_type_(11);
+        assert_eq!(other.type_(), 11);
+        other.set_duration(22);
+        assert_eq!(other.duration(), 22);
+        other.set_time(33);
+        assert_eq!(other.time(), 33);
+        other.set_type_(0);
+        assert_eq!(other.type_(), 0);
+        other.set_duration(0);
+        assert_eq!(other.duration(), 0);
+        other.set_time(0);
+        assert_eq!(other.time(), 0);
+        assert!(other.description().contains("AVMetadataObject"));
+    }
+    #[test]
+    fn metric_event_and_metric_event_stream_hold_real_values() {
+        let mut subject = AVMetricEvent::new();
+        assert_eq!(subject.date(), 0);
+        assert_eq!(subject.media_time(), 0);
+        assert_eq!(subject.session_id(), 0);
+        subject.set_date(11);
+        assert_eq!(subject.date(), 11);
+        subject.set_media_time(22);
+        assert_eq!(subject.media_time(), 22);
+        subject.set_session_id(33);
+        assert_eq!(subject.session_id(), 33);
+        subject.set_date(0);
+        assert_eq!(subject.date(), 0);
+        subject.set_media_time(0);
+        assert_eq!(subject.media_time(), 0);
+        subject.set_session_id(0);
+        assert_eq!(subject.session_id(), 0);
+        assert!(subject.description().contains("AVMetricEvent"));
+        let mut other = AVMetricEventStream::new();
+        assert_eq!(other.publisher(), 0);
+        assert_eq!(other.subscriber(), 0);
+        assert_eq!(other.queue(), 0);
+        other.set_publisher(11);
+        assert_eq!(other.publisher(), 11);
+        other.set_subscriber(22);
+        assert_eq!(other.subscriber(), 22);
+        other.set_queue(33);
+        assert_eq!(other.queue(), 33);
+        other.set_publisher(0);
+        assert_eq!(other.publisher(), 0);
+        other.set_subscriber(0);
+        assert_eq!(other.subscriber(), 0);
+        other.set_queue(0);
+        assert_eq!(other.queue(), 0);
+        assert!(other.description().contains("AVMetricEventStream"));
+    }
+    #[test]
+    fn metric_media_rendition_and_output_settings_assistant_hold_real_values() {
+        let mut subject = AVMetricMediaRendition::new();
+        assert_eq!(subject.stable_id(), 0);
+        assert_eq!(subject.url(), 0);
+        subject.set_stable_id(11);
+        assert_eq!(subject.stable_id(), 11);
+        subject.set_url(22);
+        assert_eq!(subject.url(), 22);
+        subject.set_stable_id(0);
+        assert_eq!(subject.stable_id(), 0);
+        subject.set_url(0);
+        assert_eq!(subject.url(), 0);
+        assert!(subject.description().contains("AVMetricMediaRendition"));
+        let mut other = AVOutputSettingsAssistant::new();
+        assert_eq!(other.preset(), 0);
+        assert_eq!(other.audio_settings(), 0);
+        assert_eq!(other.video_settings(), 0);
+        other.set_preset(11);
+        assert_eq!(other.preset(), 11);
+        other.set_audio_settings(22);
+        assert_eq!(other.audio_settings(), 22);
+        other.set_video_settings(33);
+        assert_eq!(other.video_settings(), 33);
+        other.set_preset(0);
+        assert_eq!(other.preset(), 0);
+        other.set_audio_settings(0);
+        assert_eq!(other.audio_settings(), 0);
+        other.set_video_settings(0);
+        assert_eq!(other.video_settings(), 0);
+        assert!(other.description().contains("AVOutputSettingsAssistant"));
+    }
+    #[test]
+    fn planned_segment_configuration_and_planned_segment_writing_request_hold_real_values() {
+        let mut subject = AVPlannedSegmentConfiguration::new();
+        assert_eq!(subject.duration(), 0);
+        assert_eq!(subject.output_settings(), 0);
+        subject.set_duration(11);
+        assert_eq!(subject.duration(), 11);
+        subject.set_output_settings(22);
+        assert_eq!(subject.output_settings(), 22);
+        subject.set_duration(0);
+        assert_eq!(subject.duration(), 0);
+        subject.set_output_settings(0);
+        assert_eq!(subject.output_settings(), 0);
+        assert!(subject.description().contains("AVPlannedSegmentConfiguration"));
+        let mut other = AVPlannedSegmentWritingRequest::new();
+        assert_eq!(other.output_url(), 0);
+        assert_eq!(other.progress(), 0);
+        assert_eq!(other.assembly_track_id(), 0);
+        other.set_output_url(11);
+        assert_eq!(other.output_url(), 11);
+        other.set_progress(22);
+        assert_eq!(other.progress(), 22);
+        other.set_assembly_track_id(33);
+        assert_eq!(other.assembly_track_id(), 33);
+        other.set_output_url(0);
+        assert_eq!(other.output_url(), 0);
+        other.set_progress(0);
+        assert_eq!(other.progress(), 0);
+        other.set_assembly_track_id(0);
+        assert_eq!(other.assembly_track_id(), 0);
+        assert!(other.description().contains("AVPlannedSegmentWritingRequest"));
+    }
+    #[test]
+    fn playback_coordination_medium_and_playback_coordinator_hold_real_values() {
+        let mut subject = AVPlaybackCoordinationMedium::new();
+        assert_eq!(subject.identifier(), 0);
+        assert_eq!(subject.participants(), 0);
+        subject.set_identifier(11);
+        assert_eq!(subject.identifier(), 11);
+        subject.set_participants(22);
+        assert_eq!(subject.participants(), 22);
+        subject.set_identifier(0);
+        assert_eq!(subject.identifier(), 0);
+        subject.set_participants(0);
+        assert_eq!(subject.participants(), 0);
+        assert!(subject.description().contains("AVPlaybackCoordinationMedium"));
+        let mut other = AVPlaybackCoordinator::new();
+        assert_eq!(other.delegate(), 0);
+        assert_eq!(other.participants(), 0);
+        assert_eq!(other.identifier(), 0);
+        other.set_delegate(11);
+        assert_eq!(other.delegate(), 11);
+        other.set_participants(22);
+        assert_eq!(other.participants(), 22);
+        other.set_identifier(33);
+        assert_eq!(other.identifier(), 33);
+        other.set_delegate(0);
+        assert_eq!(other.delegate(), 0);
+        other.set_participants(0);
+        assert_eq!(other.participants(), 0);
+        other.set_identifier(0);
+        assert_eq!(other.identifier(), 0);
+        assert!(other.description().contains("AVPlaybackCoordinator"));
+    }
+    #[test]
+    fn player_interstitial_event_and_player_interstitial_event_monitor_hold_real_values() {
+        let mut subject = AVPlayerInterstitialEvent::new();
+        assert_eq!(subject.primary_item(), 0);
+        assert_eq!(subject.identifier(), 0);
+        assert_eq!(subject.template_items(), 0);
+        subject.set_primary_item(11);
+        assert_eq!(subject.primary_item(), 11);
+        subject.set_identifier(22);
+        assert_eq!(subject.identifier(), 22);
+        subject.set_template_items(33);
+        assert_eq!(subject.template_items(), 33);
+        subject.set_primary_item(0);
+        assert_eq!(subject.primary_item(), 0);
+        subject.set_identifier(0);
+        assert_eq!(subject.identifier(), 0);
+        subject.set_template_items(0);
+        assert_eq!(subject.template_items(), 0);
+        assert!(subject.description().contains("AVPlayerInterstitialEvent"));
+        let mut other = AVPlayerInterstitialEventMonitor::new();
+        assert_eq!(other.primary_player(), 0);
+        assert_eq!(other.interstitial_player(), 0);
+        assert_eq!(other.current_event(), 0);
+        other.set_primary_player(11);
+        assert_eq!(other.primary_player(), 11);
+        other.set_interstitial_player(22);
+        assert_eq!(other.interstitial_player(), 22);
+        other.set_current_event(33);
+        assert_eq!(other.current_event(), 33);
+        other.set_primary_player(0);
+        assert_eq!(other.primary_player(), 0);
+        other.set_interstitial_player(0);
+        assert_eq!(other.interstitial_player(), 0);
+        other.set_current_event(0);
+        assert_eq!(other.current_event(), 0);
+        assert!(other.description().contains("AVPlayerInterstitialEventMonitor"));
+    }
+    #[test]
+    fn player_item_access_log_and_player_item_access_log_event_hold_real_values() {
+        let mut subject = AVPlayerItemAccessLog::new();
+        assert_eq!(subject.events(), 0);
+        assert_eq!(subject.extended_log_data(), 0);
+        assert_eq!(subject.extended_log_data_string_encoding(), 0);
+        subject.set_events(11);
+        assert_eq!(subject.events(), 11);
+        subject.set_extended_log_data(22);
+        assert_eq!(subject.extended_log_data(), 22);
+        subject.set_extended_log_data_string_encoding(33);
+        assert_eq!(subject.extended_log_data_string_encoding(), 33);
+        subject.set_events(0);
+        assert_eq!(subject.events(), 0);
+        subject.set_extended_log_data(0);
+        assert_eq!(subject.extended_log_data(), 0);
+        subject.set_extended_log_data_string_encoding(0);
+        assert_eq!(subject.extended_log_data_string_encoding(), 0);
+        assert!(subject.description().contains("AVPlayerItemAccessLog"));
+        let mut other = AVPlayerItemAccessLogEvent::new();
+        assert_eq!(other.uri(), 0);
+        assert_eq!(other.playback_session_id(), 0);
+        assert_eq!(other.server_address(), 0);
+        other.set_uri(11);
+        assert_eq!(other.uri(), 11);
+        other.set_playback_session_id(22);
+        assert_eq!(other.playback_session_id(), 22);
+        other.set_server_address(33);
+        assert_eq!(other.server_address(), 33);
+        other.set_uri(0);
+        assert_eq!(other.uri(), 0);
+        other.set_playback_session_id(0);
+        assert_eq!(other.playback_session_id(), 0);
+        other.set_server_address(0);
+        assert_eq!(other.server_address(), 0);
+        assert!(other.description().contains("AVPlayerItemAccessLogEvent"));
+    }
+    #[test]
+    fn player_item_error_log_and_player_item_error_log_event_hold_real_values() {
+        let mut subject = AVPlayerItemErrorLog::new();
+        assert_eq!(subject.events(), 0);
+        assert_eq!(subject.extended_log_data(), 0);
+        assert_eq!(subject.extended_log_data_string_encoding(), 0);
+        subject.set_events(11);
+        assert_eq!(subject.events(), 11);
+        subject.set_extended_log_data(22);
+        assert_eq!(subject.extended_log_data(), 22);
+        subject.set_extended_log_data_string_encoding(33);
+        assert_eq!(subject.extended_log_data_string_encoding(), 33);
+        subject.set_events(0);
+        assert_eq!(subject.events(), 0);
+        subject.set_extended_log_data(0);
+        assert_eq!(subject.extended_log_data(), 0);
+        subject.set_extended_log_data_string_encoding(0);
+        assert_eq!(subject.extended_log_data_string_encoding(), 0);
+        assert!(subject.description().contains("AVPlayerItemErrorLog"));
+        let mut other = AVPlayerItemErrorLogEvent::new();
+        assert_eq!(other.uri(), 0);
+        assert_eq!(other.error_domain(), 0);
+        assert_eq!(other.error_comment(), 0);
+        other.set_uri(11);
+        assert_eq!(other.uri(), 11);
+        other.set_error_domain(22);
+        assert_eq!(other.error_domain(), 22);
+        other.set_error_comment(33);
+        assert_eq!(other.error_comment(), 33);
+        other.set_uri(0);
+        assert_eq!(other.uri(), 0);
+        other.set_error_domain(0);
+        assert_eq!(other.error_domain(), 0);
+        other.set_error_comment(0);
+        assert_eq!(other.error_comment(), 0);
+        assert!(other.description().contains("AVPlayerItemErrorLogEvent"));
+    }
+    #[test]
+    fn player_item_integrated_timeline_and_player_item_integrated_timeline_snapshot_hold_real_values() {
+        let mut subject = AVPlayerItemIntegratedTimeline::new();
+        assert_eq!(subject.current_date(), 0);
+        assert_eq!(subject.current_snapshot(), 0);
+        assert_eq!(subject.current_time(), 0);
+        subject.set_current_date(11);
+        assert_eq!(subject.current_date(), 11);
+        subject.set_current_snapshot(22);
+        assert_eq!(subject.current_snapshot(), 22);
+        subject.set_current_time(33);
+        assert_eq!(subject.current_time(), 33);
+        subject.set_current_date(0);
+        assert_eq!(subject.current_date(), 0);
+        subject.set_current_snapshot(0);
+        assert_eq!(subject.current_snapshot(), 0);
+        subject.set_current_time(0);
+        assert_eq!(subject.current_time(), 0);
+        assert!(subject.description().contains("AVPlayerItemIntegratedTimeline"));
+        let mut other = AVPlayerItemIntegratedTimelineSnapshot::new();
+        assert_eq!(other.current_date(), 0);
+        assert_eq!(other.current_segment(), 0);
+        assert_eq!(other.segments(), 0);
+        other.set_current_date(11);
+        assert_eq!(other.current_date(), 11);
+        other.set_current_segment(22);
+        assert_eq!(other.current_segment(), 22);
+        other.set_segments(33);
+        assert_eq!(other.segments(), 33);
+        other.set_current_date(0);
+        assert_eq!(other.current_date(), 0);
+        other.set_current_segment(0);
+        assert_eq!(other.current_segment(), 0);
+        other.set_segments(0);
+        assert_eq!(other.segments(), 0);
+        assert!(other.description().contains("AVPlayerItemIntegratedTimelineSnapshot"));
+    }
+    #[test]
+    fn player_item_media_data_collector_and_player_item_output_hold_real_values() {
+        let mut subject = AVPlayerItemMediaDataCollector::new();
+        assert_eq!(subject.delegate(), 0);
+        assert_eq!(subject.identifiers(), 0);
+        assert_eq!(subject.queue(), 0);
+        subject.set_delegate(11);
+        assert_eq!(subject.delegate(), 11);
+        subject.set_identifiers(22);
+        assert_eq!(subject.identifiers(), 22);
+        subject.set_queue(33);
+        assert_eq!(subject.queue(), 33);
+        subject.set_delegate(0);
+        assert_eq!(subject.delegate(), 0);
+        subject.set_identifiers(0);
+        assert_eq!(subject.identifiers(), 0);
+        subject.set_queue(0);
+        assert_eq!(subject.queue(), 0);
+        assert!(subject.description().contains("AVPlayerItemMediaDataCollector"));
+        let mut other = AVPlayerItemOutput::new();
+        assert_eq!(other.delegate(), 0);
+        assert_eq!(other.queue(), 0);
+        assert_eq!(other.suppresses_player_rendering(), 0);
+        other.set_delegate(11);
+        assert_eq!(other.delegate(), 11);
+        other.set_queue(22);
+        assert_eq!(other.queue(), 22);
+        other.set_suppresses_player_rendering(33);
+        assert_eq!(other.suppresses_player_rendering(), 33);
+        other.set_delegate(0);
+        assert_eq!(other.delegate(), 0);
+        other.set_queue(0);
+        assert_eq!(other.queue(), 0);
+        other.set_suppresses_player_rendering(0);
+        assert_eq!(other.suppresses_player_rendering(), 0);
+        assert!(other.description().contains("AVPlayerItemOutput"));
+    }
+    #[test]
+    fn player_item_sample_buffer_output_configuration_and_player_item_segment_hold_real_values() {
+        let mut subject = AVPlayerItemSampleBufferOutputConfiguration::new();
+        assert_eq!(subject.track_ids(), 0);
+        assert_eq!(subject.media_type(), 0);
+        assert_eq!(subject.queue(), 0);
+        subject.set_track_ids(11);
+        assert_eq!(subject.track_ids(), 11);
+        subject.set_media_type(22);
+        assert_eq!(subject.media_type(), 22);
+        subject.set_queue(33);
+        assert_eq!(subject.queue(), 33);
+        subject.set_track_ids(0);
+        assert_eq!(subject.track_ids(), 0);
+        subject.set_media_type(0);
+        assert_eq!(subject.media_type(), 0);
+        subject.set_queue(0);
+        assert_eq!(subject.queue(), 0);
+        assert!(subject.description().contains("AVPlayerItemSampleBufferOutputConfiguration"));
+        let mut other = AVPlayerItemSegment::new();
+        assert_eq!(other.start_time(), 0);
+        assert_eq!(other.duration(), 0);
+        assert_eq!(other.identifier(), 0);
+        other.set_start_time(11);
+        assert_eq!(other.start_time(), 11);
+        other.set_duration(22);
+        assert_eq!(other.duration(), 22);
+        other.set_identifier(33);
+        assert_eq!(other.identifier(), 33);
+        other.set_start_time(0);
+        assert_eq!(other.start_time(), 0);
+        other.set_duration(0);
+        assert_eq!(other.duration(), 0);
+        other.set_identifier(0);
+        assert_eq!(other.identifier(), 0);
+        assert!(other.description().contains("AVPlayerItemSegment"));
+    }
+    #[test]
+    fn player_item_track_and_player_media_selection_criteria_hold_real_values() {
+        let mut subject = AVPlayerItemTrack::new();
+        assert_eq!(subject.asset_track(), 0);
+        assert_eq!(subject.current_video_frame_rate(), 0);
+        assert_eq!(subject.video_field_mode(), 0);
+        subject.set_asset_track(11);
+        assert_eq!(subject.asset_track(), 11);
+        subject.set_current_video_frame_rate(22);
+        assert_eq!(subject.current_video_frame_rate(), 22);
+        subject.set_video_field_mode(33);
+        assert_eq!(subject.video_field_mode(), 33);
+        subject.set_asset_track(0);
+        assert_eq!(subject.asset_track(), 0);
+        subject.set_current_video_frame_rate(0);
+        assert_eq!(subject.current_video_frame_rate(), 0);
+        subject.set_video_field_mode(0);
+        assert_eq!(subject.video_field_mode(), 0);
+        assert!(subject.description().contains("AVPlayerItemTrack"));
+        let mut other = AVPlayerMediaSelectionCriteria::new();
+        assert_eq!(other.preferred_languages(), 0);
+        assert_eq!(other.preferred_media_characteristics(), 0);
+        assert_eq!(other.principal_media_characteristics(), 0);
+        other.set_preferred_languages(11);
+        assert_eq!(other.preferred_languages(), 11);
+        other.set_preferred_media_characteristics(22);
+        assert_eq!(other.preferred_media_characteristics(), 22);
+        other.set_principal_media_characteristics(33);
+        assert_eq!(other.principal_media_characteristics(), 33);
+        other.set_preferred_languages(0);
+        assert_eq!(other.preferred_languages(), 0);
+        other.set_preferred_media_characteristics(0);
+        assert_eq!(other.preferred_media_characteristics(), 0);
+        other.set_principal_media_characteristics(0);
+        assert_eq!(other.principal_media_characteristics(), 0);
+        assert!(other.description().contains("AVPlayerMediaSelectionCriteria"));
+    }
+    #[test]
+    fn player_video_output_and_portrait_effects_matte_hold_real_values() {
+        let mut subject = AVPlayerVideoOutput::new();
+        assert_eq!(subject.specification(), 0);
+        assert_eq!(subject.sample(), 0);
+        assert_eq!(subject.tagged_buffers(), 0);
+        subject.set_specification(11);
+        assert_eq!(subject.specification(), 11);
+        subject.set_sample(22);
+        assert_eq!(subject.sample(), 22);
+        subject.set_tagged_buffers(33);
+        assert_eq!(subject.tagged_buffers(), 33);
+        subject.set_specification(0);
+        assert_eq!(subject.specification(), 0);
+        subject.set_sample(0);
+        assert_eq!(subject.sample(), 0);
+        subject.set_tagged_buffers(0);
+        assert_eq!(subject.tagged_buffers(), 0);
+        assert!(subject.description().contains("AVPlayerVideoOutput"));
+        let mut other = AVPortraitEffectsMatte::new();
+        assert_eq!(other.matting_image(), 0);
+        assert_eq!(other.pixel_format_type(), 0);
+        assert_eq!(other.exif_orientation(), 0);
+        other.set_matting_image(11);
+        assert_eq!(other.matting_image(), 11);
+        other.set_pixel_format_type(22);
+        assert_eq!(other.pixel_format_type(), 22);
+        other.set_exif_orientation(33);
+        assert_eq!(other.exif_orientation(), 33);
+        other.set_matting_image(0);
+        assert_eq!(other.matting_image(), 0);
+        other.set_pixel_format_type(0);
+        assert_eq!(other.pixel_format_type(), 0);
+        other.set_exif_orientation(0);
+        assert_eq!(other.exif_orientation(), 0);
+        assert!(other.description().contains("AVPortraitEffectsMatte"));
+    }
+    #[test]
+    fn pro_video_storage_and_rendered_caption_image_hold_real_values() {
+        let mut subject = AVProVideoStorage::new();
+        assert_eq!(subject.initial_capacity(), 0);
+        assert_eq!(subject.remaining_capacity(), 0);
+        assert_eq!(subject.busy_reasons(), 0);
+        subject.set_initial_capacity(11);
+        assert_eq!(subject.initial_capacity(), 11);
+        subject.set_remaining_capacity(22);
+        assert_eq!(subject.remaining_capacity(), 22);
+        subject.set_busy_reasons(33);
+        assert_eq!(subject.busy_reasons(), 33);
+        subject.set_initial_capacity(0);
+        assert_eq!(subject.initial_capacity(), 0);
+        subject.set_remaining_capacity(0);
+        assert_eq!(subject.remaining_capacity(), 0);
+        subject.set_busy_reasons(0);
+        assert_eq!(subject.busy_reasons(), 0);
+        assert!(subject.description().contains("AVProVideoStorage"));
+        let mut other = AVRenderedCaptionImage::new();
+        assert_eq!(other.pixel_buffer(), 0);
+        assert_eq!(other.position(), 0);
+        assert_eq!(other.read_only_pixel_buffer(), 0);
+        other.set_pixel_buffer(11);
+        assert_eq!(other.pixel_buffer(), 11);
+        other.set_position(22);
+        assert_eq!(other.position(), 22);
+        other.set_read_only_pixel_buffer(33);
+        assert_eq!(other.read_only_pixel_buffer(), 33);
+        other.set_pixel_buffer(0);
+        assert_eq!(other.pixel_buffer(), 0);
+        other.set_position(0);
+        assert_eq!(other.position(), 0);
+        other.set_read_only_pixel_buffer(0);
+        assert_eq!(other.read_only_pixel_buffer(), 0);
+        assert!(other.description().contains("AVRenderedCaptionImage"));
+    }
+    #[test]
+    fn route_detector_and_sample_buffer_audio_renderer_hold_real_values() {
+        let mut subject = AVRouteDetector::new();
+        assert_eq!(subject.detects_custom_routes(), 0);
+        assert_eq!(subject.route_detection_enabled(), 0);
+        assert_eq!(subject.multiple_routes_detected(), 0);
+        subject.set_detects_custom_routes(11);
+        assert_eq!(subject.detects_custom_routes(), 11);
+        subject.set_route_detection_enabled(22);
+        assert_eq!(subject.route_detection_enabled(), 22);
+        subject.set_multiple_routes_detected(33);
+        assert_eq!(subject.multiple_routes_detected(), 33);
+        subject.set_detects_custom_routes(0);
+        assert_eq!(subject.detects_custom_routes(), 0);
+        subject.set_route_detection_enabled(0);
+        assert_eq!(subject.route_detection_enabled(), 0);
+        subject.set_multiple_routes_detected(0);
+        assert_eq!(subject.multiple_routes_detected(), 0);
+        assert!(subject.description().contains("AVRouteDetector"));
+        let mut other = AVSampleBufferAudioRenderer::new();
+        assert_eq!(other.allowed_audio_spatialization_formats(), 0);
+        assert_eq!(other.audio_output_device_unique_id(), 0);
+        assert_eq!(other.audio_time_pitch_algorithm(), 0);
+        other.set_allowed_audio_spatialization_formats(11);
+        assert_eq!(other.allowed_audio_spatialization_formats(), 11);
+        other.set_audio_output_device_unique_id(22);
+        assert_eq!(other.audio_output_device_unique_id(), 22);
+        other.set_audio_time_pitch_algorithm(33);
+        assert_eq!(other.audio_time_pitch_algorithm(), 33);
+        other.set_allowed_audio_spatialization_formats(0);
+        assert_eq!(other.allowed_audio_spatialization_formats(), 0);
+        other.set_audio_output_device_unique_id(0);
+        assert_eq!(other.audio_output_device_unique_id(), 0);
+        other.set_audio_time_pitch_algorithm(0);
+        assert_eq!(other.audio_time_pitch_algorithm(), 0);
+        assert!(other.description().contains("AVSampleBufferAudioRenderer"));
+    }
+    #[test]
+    fn sample_buffer_generator_and_sample_buffer_generator_batch_hold_real_values() {
+        let mut subject = AVSampleBufferGenerator::new();
+        assert_eq!(subject.asset(), 0);
+        assert_eq!(subject.timebase(), 0);
+        assert_eq!(subject.batch(), 0);
+        subject.set_asset(11);
+        assert_eq!(subject.asset(), 11);
+        subject.set_timebase(22);
+        assert_eq!(subject.timebase(), 22);
+        subject.set_batch(33);
+        assert_eq!(subject.batch(), 33);
+        subject.set_asset(0);
+        assert_eq!(subject.asset(), 0);
+        subject.set_timebase(0);
+        assert_eq!(subject.timebase(), 0);
+        subject.set_batch(0);
+        assert_eq!(subject.batch(), 0);
+        assert!(subject.description().contains("AVSampleBufferGenerator"));
+        let mut other = AVSampleBufferGeneratorBatch::new();
+        assert_eq!(other.completion_handler(), 0);
+        assert_eq!(other.data_ready_completion_handler(), 0);
+        assert_eq!(other.cancelled(), 0);
+        other.set_completion_handler(11);
+        assert_eq!(other.completion_handler(), 11);
+        other.set_data_ready_completion_handler(22);
+        assert_eq!(other.data_ready_completion_handler(), 22);
+        other.set_cancelled(33);
+        assert_eq!(other.cancelled(), 33);
+        other.set_completion_handler(0);
+        assert_eq!(other.completion_handler(), 0);
+        other.set_data_ready_completion_handler(0);
+        assert_eq!(other.data_ready_completion_handler(), 0);
+        other.set_cancelled(0);
+        assert_eq!(other.cancelled(), 0);
+        assert!(other.description().contains("AVSampleBufferGeneratorBatch"));
+    }
+    #[test]
+    fn sample_buffer_render_synchronizer_and_sample_buffer_request_hold_real_values() {
+        let mut subject = AVSampleBufferRenderSynchronizer::new();
+        assert_eq!(subject.renderers(), 0);
+        assert_eq!(subject.rate(), 0);
+        assert_eq!(subject.timebase(), 0);
+        subject.set_renderers(11);
+        assert_eq!(subject.renderers(), 11);
+        subject.set_rate(22);
+        assert_eq!(subject.rate(), 22);
+        subject.set_timebase(33);
+        assert_eq!(subject.timebase(), 33);
+        subject.set_renderers(0);
+        assert_eq!(subject.renderers(), 0);
+        subject.set_rate(0);
+        assert_eq!(subject.rate(), 0);
+        subject.set_timebase(0);
+        assert_eq!(subject.timebase(), 0);
+        assert!(subject.description().contains("AVSampleBufferRenderSynchronizer"));
+        let mut other = AVSampleBufferRequest::new();
+        assert_eq!(other.start_cursor(), 0);
+        assert_eq!(other.limit_cursor(), 0);
+        assert_eq!(other.max_sample_count(), 0);
+        other.set_start_cursor(11);
+        assert_eq!(other.start_cursor(), 11);
+        other.set_limit_cursor(22);
+        assert_eq!(other.limit_cursor(), 22);
+        other.set_max_sample_count(33);
+        assert_eq!(other.max_sample_count(), 33);
+        other.set_start_cursor(0);
+        assert_eq!(other.start_cursor(), 0);
+        other.set_limit_cursor(0);
+        assert_eq!(other.limit_cursor(), 0);
+        other.set_max_sample_count(0);
+        assert_eq!(other.max_sample_count(), 0);
+        assert!(other.description().contains("AVSampleBufferRequest"));
+    }
+    #[test]
+    fn sample_buffer_video_renderer_and_sample_cursor_hold_real_values() {
+        let mut subject = AVSampleBufferVideoRenderer::new();
+        assert_eq!(subject.displayed_pixel_buffer(), 0);
+        assert_eq!(subject.recommended_pixel_buffer_attributes(), 0);
+        assert_eq!(subject.presentation_time_expectation(), 0);
+        subject.set_displayed_pixel_buffer(11);
+        assert_eq!(subject.displayed_pixel_buffer(), 11);
+        subject.set_recommended_pixel_buffer_attributes(22);
+        assert_eq!(subject.recommended_pixel_buffer_attributes(), 22);
+        subject.set_presentation_time_expectation(33);
+        assert_eq!(subject.presentation_time_expectation(), 33);
+        subject.set_displayed_pixel_buffer(0);
+        assert_eq!(subject.displayed_pixel_buffer(), 0);
+        subject.set_recommended_pixel_buffer_attributes(0);
+        assert_eq!(subject.recommended_pixel_buffer_attributes(), 0);
+        subject.set_presentation_time_expectation(0);
+        assert_eq!(subject.presentation_time_expectation(), 0);
+        assert!(subject.description().contains("AVSampleBufferVideoRenderer"));
+        let mut other = AVSampleCursor::new();
+        assert_eq!(other.current_chunk_info(), 0);
+        assert_eq!(other.current_sample_index_in_chunk(), 0);
+        assert_eq!(other.samples_required_for_decoder_refresh(), 0);
+        other.set_current_chunk_info(11);
+        assert_eq!(other.current_chunk_info(), 11);
+        other.set_current_sample_index_in_chunk(22);
+        assert_eq!(other.current_sample_index_in_chunk(), 22);
+        other.set_samples_required_for_decoder_refresh(33);
+        assert_eq!(other.samples_required_for_decoder_refresh(), 33);
+        other.set_current_chunk_info(0);
+        assert_eq!(other.current_chunk_info(), 0);
+        other.set_current_sample_index_in_chunk(0);
+        assert_eq!(other.current_sample_index_in_chunk(), 0);
+        other.set_samples_required_for_decoder_refresh(0);
+        assert_eq!(other.samples_required_for_decoder_refresh(), 0);
+        assert!(other.description().contains("AVSampleCursor"));
     }
 }

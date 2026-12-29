@@ -2583,3 +2583,824 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVMediaExtensionProperties: containingBundleName=%p containingBundleURL=%p extensionIdentifier=%p extensionName=%p extensionURL=%p>", _containingBundleName, _containingBundleURL, _extensionIdentifier, _extensionName, _extensionURL];
 }
 @end
+
+
+
+@implementation AVMediaPresentationSelector
+// identifier handle, settings handle and display name handle held real as set. No media presentation is selected and no locale is resolved.
+- (id)init {
+    self = [super init];
+    if (self) { _identifier = nil; _settings = nil; _displayName = nil; }
+    return self;
+}
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (id)settings { return _settings; }
+- (void)setSettings:(id)value { _settings = value; }
+- (void)setDisplayName:(id)value { _displayName = value; }
+- (id)displayNameForLocaleIdentifier:(id)value { (void)value; return _displayName; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMediaPresentationSelector: identifier=%p settings=%p displayName=%p>", _identifier, _settings, _displayName];
+}
+@end
+
+
+@implementation AVMediaPresentationSetting
+// media characteristic handle and display name handle held real as set. No media presentation setting is applied and no locale is resolved.
+- (id)init {
+    self = [super init];
+    if (self) { _mediaCharacteristic = nil; _displayName = nil; }
+    return self;
+}
+- (id)mediaCharacteristic { return _mediaCharacteristic; }
+- (void)setMediaCharacteristic:(id)value { _mediaCharacteristic = value; }
+- (void)setDisplayName:(id)value { _displayName = value; }
+- (id)displayNameForLocaleIdentifier:(id)value { (void)value; return _displayName; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMediaPresentationSetting: mediaCharacteristic=%p displayName=%p>", _mediaCharacteristic, _displayName];
+}
+@end
+
+
+@implementation AVMediaSelection
+// asset handle and selected media option handle held real as set. No media selection is applied and no asset is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _asset = nil; _selectedMediaOption = nil; }
+    return self;
+}
+- (id)asset { return _asset; }
+- (void)setAsset:(id)value { _asset = value; }
+- (void)setSelectedMediaOption:(id)value { _selectedMediaOption = value; }
+- (id)selectedMediaOptionIn:(id)value { (void)value; return _selectedMediaOption; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMediaSelection: asset=%p selectedMediaOption=%p>", _asset, _selectedMediaOption];
+}
+@end
+
+
+@implementation AVMediaSelectionGroup
+// options handle, default option handle and allows empty selection flag held real as set. No media selection group is resolved and no option is selected.
+- (id)init {
+    self = [super init];
+    if (self) { _options = nil; _defaultOption = nil; _allowsEmptySelection = NO; }
+    return self;
+}
+- (id)options { return _options; }
+- (void)setOptions:(id)value { _options = value; }
+- (id)defaultOption { return _defaultOption; }
+- (void)setDefaultOption:(id)value { _defaultOption = value; }
+- (BOOL)allowsEmptySelection { return _allowsEmptySelection; }
+- (void)setAllowsEmptySelection:(BOOL)value { _allowsEmptySelection = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMediaSelectionGroup: options=%p defaultOption=%p allowsEmptySelection=%d>", _options, _defaultOption, (int)_allowsEmptySelection];
+}
+@end
+
+@implementation AVMediaSelectionOption
+// display name handle, media type handle and playable flag held real as set. No media selection option is applied and no media is played.
+- (id)init {
+    self = [super init];
+    if (self) { _displayName = nil; _mediaType = nil; _playable = NO; }
+    return self;
+}
+- (id)displayName { return _displayName; }
+- (void)setDisplayName:(id)value { _displayName = value; }
+- (id)mediaType { return _mediaType; }
+- (void)setMediaType:(id)value { _mediaType = value; }
+- (BOOL)playable { return _playable; }
+- (void)setPlayable:(BOOL)value { _playable = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMediaSelectionOption: displayName=%p mediaType=%p playable=%d>", _displayName, _mediaType, (int)_playable];
+}
+@end
+
+
+@implementation AVMetadataGroup
+// classifying label handle, items handle and unique id handle held real as set. No metadata group is resolved and no metadata item is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _classifyingLabel = nil; _items = nil; _uniqueID = nil; }
+    return self;
+}
+- (id)classifyingLabel { return _classifyingLabel; }
+- (void)setClassifyingLabel:(id)value { _classifyingLabel = value; }
+- (id)items { return _items; }
+- (void)setItems:(id)value { _items = value; }
+- (id)uniqueID { return _uniqueID; }
+- (void)setUniqueID:(id)value { _uniqueID = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMetadataGroup: classifyingLabel=%p items=%p uniqueID=%p>", _classifyingLabel, _items, _uniqueID];
+}
+@end
+
+@implementation AVMetadataItem
+// identifier handle, key space handle and value handle held real as set. No metadata item value is loaded and no metadata is resolved.
+- (id)init {
+    self = [super init];
+    if (self) { _identifier = nil; _keySpace = nil; _value = nil; }
+    return self;
+}
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (id)keySpace { return _keySpace; }
+- (void)setKeySpace:(id)value { _keySpace = value; }
+- (id)value { return _value; }
+- (void)setValue:(id)value { _value = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMetadataItem: identifier=%p keySpace=%p value=%p>", _identifier, _keySpace, _value];
+}
+@end
+
+
+@implementation AVMetadataItemFilter
+// for sharing flag held real as set. No metadata item is filtered and no sharing filter is applied.
+- (id)init {
+    self = [super init];
+    if (self) { _forSharing = NO; }
+    return self;
+}
+- (BOOL)forSharing { return _forSharing; }
+- (void)setForSharing:(BOOL)value { _forSharing = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMetadataItemFilter: forSharing=%d>", (int)_forSharing];
+}
+@end
+
+
+@implementation AVMetadataItemValueRequest
+// metadata item handle, value handle and error handle held real as set. No metadata value request is answered and no value is loaded.
+- (id)init {
+    self = [super init];
+    if (self) { _metadataItem = nil; _value = nil; _error = nil; }
+    return self;
+}
+- (id)metadataItem { return _metadataItem; }
+- (void)setMetadataItem:(id)value { _metadataItem = value; }
+- (id)value { return _value; }
+- (void)setValue:(id)value { _value = value; }
+- (id)error { return _error; }
+- (void)setError:(id)value { _error = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMetadataItemValueRequest: metadataItem=%p value=%p error=%p>", _metadataItem, _value, _error];
+}
+@end
+
+
+@implementation AVMetadataObject
+// type handle, duration handle and time handle held real as set. No metadata object is detected and no bounds are computed.
+- (id)init {
+    self = [super init];
+    if (self) { _type = nil; _duration = nil; _time = nil; }
+    return self;
+}
+- (id)type { return _type; }
+- (void)setType:(id)value { _type = value; }
+- (id)duration { return _duration; }
+- (void)setDuration:(id)value { _duration = value; }
+- (id)time { return _time; }
+- (void)setTime:(id)value { _time = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMetadataObject: type=%p duration=%p time=%p>", _type, _duration, _time];
+}
+@end
+
+
+@implementation AVMetricEvent
+// date handle, media time handle and session id handle held real as set. No metric event is recorded and no session is tracked.
+- (id)init {
+    self = [super init];
+    if (self) { _date = nil; _mediaTime = nil; _sessionID = nil; }
+    return self;
+}
+- (id)date { return _date; }
+- (void)setDate:(id)value { _date = value; }
+- (id)mediaTime { return _mediaTime; }
+- (void)setMediaTime:(id)value { _mediaTime = value; }
+- (id)sessionID { return _sessionID; }
+- (void)setSessionID:(id)value { _sessionID = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMetricEvent: date=%p mediaTime=%p sessionID=%p>", _date, _mediaTime, _sessionID];
+}
+@end
+
+
+@implementation AVMetricEventStream
+// publisher handle, subscriber handle and queue handle held real as set. No metric event is published and no subscription is delivered.
+- (id)init {
+    self = [super init];
+    if (self) { _publisher = nil; _subscriber = nil; _queue = nil; }
+    return self;
+}
+- (id)publisher { return _publisher; }
+- (void)setPublisher:(id)value { _publisher = value; }
+- (id)subscriber { return _subscriber; }
+- (void)setSubscriber:(id)value { _subscriber = value; }
+- (id)queue { return _queue; }
+- (void)setQueue:(id)value { _queue = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMetricEventStream: publisher=%p subscriber=%p queue=%p>", _publisher, _subscriber, _queue];
+}
+@end
+
+
+@implementation AVMetricMediaRendition
+// stable id handle and url handle held real as set. No media rendition is resolved and no url is fetched.
+- (id)init {
+    self = [super init];
+    if (self) { _stableID = nil; _url = nil; }
+    return self;
+}
+- (id)stableID { return _stableID; }
+- (void)setStableID:(id)value { _stableID = value; }
+- (id)url { return _url; }
+- (void)setUrl:(id)value { _url = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVMetricMediaRendition: stableID=%p url=%p>", _stableID, _url];
+}
+@end
+
+
+@implementation AVOutputSettingsAssistant
+// preset handle, audio settings handle and video settings handle held real as set. No output settings are applied and no export is configured.
+- (id)init {
+    self = [super init];
+    if (self) { _preset = nil; _audioSettings = nil; _videoSettings = nil; }
+    return self;
+}
+- (id)preset { return _preset; }
+- (void)setPreset:(id)value { _preset = value; }
+- (id)audioSettings { return _audioSettings; }
+- (void)setAudioSettings:(id)value { _audioSettings = value; }
+- (id)videoSettings { return _videoSettings; }
+- (void)setVideoSettings:(id)value { _videoSettings = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVOutputSettingsAssistant: preset=%p audioSettings=%p videoSettings=%p>", _preset, _audioSettings, _videoSettings];
+}
+@end
+
+
+@implementation AVPlannedSegmentConfiguration
+// duration handle and output settings handle held real as set. No segment is planned and no output settings are applied.
+- (id)init {
+    self = [super init];
+    if (self) { _duration = nil; _outputSettings = nil; }
+    return self;
+}
+- (id)duration { return _duration; }
+- (void)setDuration:(id)value { _duration = value; }
+- (id)outputSettings { return _outputSettings; }
+- (void)setOutputSettings:(id)value { _outputSettings = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlannedSegmentConfiguration: duration=%p outputSettings=%p>", _duration, _outputSettings];
+}
+@end
+
+
+@implementation AVPlannedSegmentWritingRequest
+// output url handle, progress handle and assembly track id handle held real as set. No segment file is written and no request is finished.
+- (id)init {
+    self = [super init];
+    if (self) { _outputURL = nil; _progress = nil; _assemblyTrackID = nil; }
+    return self;
+}
+- (id)outputURL { return _outputURL; }
+- (void)setOutputURL:(id)value { _outputURL = value; }
+- (id)progress { return _progress; }
+- (void)setProgress:(id)value { _progress = value; }
+- (id)assemblyTrackID { return _assemblyTrackID; }
+- (void)setAssemblyTrackID:(id)value { _assemblyTrackID = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlannedSegmentWritingRequest: outputURL=%p progress=%p assemblyTrackID=%p>", _outputURL, _progress, _assemblyTrackID];
+}
+@end
+
+
+@implementation AVPlaybackCoordinationMedium
+// identifier handle and participants handle held real as set. No coordination medium is joined and no participant is contacted.
+- (id)init {
+    self = [super init];
+    if (self) { _identifier = nil; _participants = nil; }
+    return self;
+}
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (id)participants { return _participants; }
+- (void)setParticipants:(id)value { _participants = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlaybackCoordinationMedium: identifier=%p participants=%p>", _identifier, _participants];
+}
+@end
+
+
+@implementation AVPlaybackCoordinator
+// delegate handle, participants handle and identifier handle held real as set. No playback is coordinated and no participant is contacted.
+- (id)init {
+    self = [super init];
+    if (self) { _delegate = nil; _participants = nil; _identifier = nil; }
+    return self;
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (id)participants { return _participants; }
+- (void)setParticipants:(id)value { _participants = value; }
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlaybackCoordinator: delegate=%p participants=%p identifier=%p>", _delegate, _participants, _identifier];
+}
+@end
+
+
+@implementation AVPlayerInterstitialEvent
+// primary item handle, identifier handle, and template items handle held real as set. No interstitial event is scheduled and no primary item is played.
+- (id)init {
+    self = [super init];
+    if (self) { _primaryItem = nil; _identifier = nil; _templateItems = nil; }
+    return self;
+}
+- (id)primaryItem { return _primaryItem; }
+- (void)setPrimaryItem:(id)value { _primaryItem = value; }
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (id)templateItems { return _templateItems; }
+- (void)setTemplateItems:(id)value { _templateItems = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerInterstitialEvent: primaryItem=%p identifier=%p templateItems=%p>", _primaryItem, _identifier, _templateItems];
+}
+@end
+
+
+@implementation AVPlayerInterstitialEventMonitor
+// primary player handle, interstitial player handle, and current event handle held real as set. No interstitial event is monitored and no player is observed.
+- (id)init {
+    self = [super init];
+    if (self) { _primaryPlayer = nil; _interstitialPlayer = nil; _currentEvent = nil; }
+    return self;
+}
+- (id)primaryPlayer { return _primaryPlayer; }
+- (void)setPrimaryPlayer:(id)value { _primaryPlayer = value; }
+- (id)interstitialPlayer { return _interstitialPlayer; }
+- (void)setInterstitialPlayer:(id)value { _interstitialPlayer = value; }
+- (id)currentEvent { return _currentEvent; }
+- (void)setCurrentEvent:(id)value { _currentEvent = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerInterstitialEventMonitor: primaryPlayer=%p interstitialPlayer=%p currentEvent=%p>", _primaryPlayer, _interstitialPlayer, _currentEvent];
+}
+@end
+
+
+@implementation AVPlayerItemAccessLog
+// events handle, extended log data handle, and extended log data string encoding handle held real as set. No access log is collected and no event is recorded.
+- (id)init {
+    self = [super init];
+    if (self) { _events = nil; _extendedLogData = nil; _extendedLogDataStringEncoding = nil; }
+    return self;
+}
+- (id)events { return _events; }
+- (void)setEvents:(id)value { _events = value; }
+- (id)extendedLogData { return _extendedLogData; }
+- (void)setExtendedLogData:(id)value { _extendedLogData = value; }
+- (id)extendedLogDataStringEncoding { return _extendedLogDataStringEncoding; }
+- (void)setExtendedLogDataStringEncoding:(id)value { _extendedLogDataStringEncoding = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemAccessLog: events=%p extendedLogData=%p extendedLogDataStringEncoding=%p>", _events, _extendedLogData, _extendedLogDataStringEncoding];
+}
+@end
+
+
+@implementation AVPlayerItemAccessLogEvent
+// uri handle, playback session id handle, and server address handle held real as set. No access log event is recorded and no server is contacted.
+- (id)init {
+    self = [super init];
+    if (self) { _URI = nil; _playbackSessionID = nil; _serverAddress = nil; }
+    return self;
+}
+- (id)URI { return _URI; }
+- (void)setURI:(id)value { _URI = value; }
+- (id)playbackSessionID { return _playbackSessionID; }
+- (void)setPlaybackSessionID:(id)value { _playbackSessionID = value; }
+- (id)serverAddress { return _serverAddress; }
+- (void)setServerAddress:(id)value { _serverAddress = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemAccessLogEvent: URI=%p playbackSessionID=%p serverAddress=%p>", _URI, _playbackSessionID, _serverAddress];
+}
+@end
+
+
+@implementation AVPlayerItemErrorLog
+// events handle, extended log data handle, and extended log data string encoding handle held real as set. No error log is collected and no event is recorded.
+- (id)init {
+    self = [super init];
+    if (self) { _events = nil; _extendedLogData = nil; _extendedLogDataStringEncoding = nil; }
+    return self;
+}
+- (id)events { return _events; }
+- (void)setEvents:(id)value { _events = value; }
+- (id)extendedLogData { return _extendedLogData; }
+- (void)setExtendedLogData:(id)value { _extendedLogData = value; }
+- (id)extendedLogDataStringEncoding { return _extendedLogDataStringEncoding; }
+- (void)setExtendedLogDataStringEncoding:(id)value { _extendedLogDataStringEncoding = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemErrorLog: events=%p extendedLogData=%p extendedLogDataStringEncoding=%p>", _events, _extendedLogData, _extendedLogDataStringEncoding];
+}
+@end
+
+
+@implementation AVPlayerItemErrorLogEvent
+// uri handle, error domain handle, and error comment handle held real as set. No error log event is recorded and no server is contacted.
+- (id)init {
+    self = [super init];
+    if (self) { _URI = nil; _errorDomain = nil; _errorComment = nil; }
+    return self;
+}
+- (id)URI { return _URI; }
+- (void)setURI:(id)value { _URI = value; }
+- (id)errorDomain { return _errorDomain; }
+- (void)setErrorDomain:(id)value { _errorDomain = value; }
+- (id)errorComment { return _errorComment; }
+- (void)setErrorComment:(id)value { _errorComment = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemErrorLogEvent: URI=%p errorDomain=%p errorComment=%p>", _URI, _errorDomain, _errorComment];
+}
+@end
+
+
+@implementation AVPlayerItemIntegratedTimeline
+// current date handle, current snapshot handle, and current time handle held real as set. No timeline is tracked and no snapshot is taken.
+- (id)init {
+    self = [super init];
+    if (self) { _currentDate = nil; _currentSnapshot = nil; _currentTime = nil; }
+    return self;
+}
+- (id)currentDate { return _currentDate; }
+- (void)setCurrentDate:(id)value { _currentDate = value; }
+- (id)currentSnapshot { return _currentSnapshot; }
+- (void)setCurrentSnapshot:(id)value { _currentSnapshot = value; }
+- (id)currentTime { return _currentTime; }
+- (void)setCurrentTime:(id)value { _currentTime = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemIntegratedTimeline: currentDate=%p currentSnapshot=%p currentTime=%p>", _currentDate, _currentSnapshot, _currentTime];
+}
+@end
+
+
+@implementation AVPlayerItemIntegratedTimelineSnapshot
+// current date handle, current segment handle, and segments handle held real as set. No snapshot is taken and no segment is played.
+- (id)init {
+    self = [super init];
+    if (self) { _currentDate = nil; _currentSegment = nil; _segments = nil; }
+    return self;
+}
+- (id)currentDate { return _currentDate; }
+- (void)setCurrentDate:(id)value { _currentDate = value; }
+- (id)currentSegment { return _currentSegment; }
+- (void)setCurrentSegment:(id)value { _currentSegment = value; }
+- (id)segments { return _segments; }
+- (void)setSegments:(id)value { _segments = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemIntegratedTimelineSnapshot: currentDate=%p currentSegment=%p segments=%p>", _currentDate, _currentSegment, _segments];
+}
+@end
+
+
+@implementation AVPlayerItemMediaDataCollector
+// delegate handle, identifiers handle, queue handle held real as set. No media data is collected and no delegate is called.
+- (id)init {
+    self = [super init];
+    if (self) { _delegate = nil; _identifiers = nil; _queue = nil; }
+    return self;
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (id)identifiers { return _identifiers; }
+- (void)setIdentifiers:(id)value { _identifiers = value; }
+- (id)queue { return _queue; }
+- (void)setQueue:(id)value { _queue = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemMediaDataCollector: delegate=%p identifiers=%p queue=%p>", _delegate, _identifiers, _queue];
+}
+@end
+
+
+@implementation AVPlayerItemOutput
+// delegate handle, queue handle, suppresses player rendering handle held real as set. No output is produced and no rendering is suppressed.
+- (id)init {
+    self = [super init];
+    if (self) { _delegate = nil; _queue = nil; _suppressesPlayerRendering = nil; }
+    return self;
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (id)queue { return _queue; }
+- (void)setQueue:(id)value { _queue = value; }
+- (id)suppressesPlayerRendering { return _suppressesPlayerRendering; }
+- (void)setSuppressesPlayerRendering:(id)value { _suppressesPlayerRendering = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemOutput: delegate=%p queue=%p suppressesPlayerRendering=%p>", _delegate, _queue, _suppressesPlayerRendering];
+}
+@end
+
+
+@implementation AVPlayerItemSampleBufferOutputConfiguration
+// track ids handle, media type handle, queue handle held real as set. No sample buffer output is configured and no samples are delivered.
+- (id)init {
+    self = [super init];
+    if (self) { _trackIDs = nil; _mediaType = nil; _queue = nil; }
+    return self;
+}
+- (id)trackIDs { return _trackIDs; }
+- (void)setTrackIDs:(id)value { _trackIDs = value; }
+- (id)mediaType { return _mediaType; }
+- (void)setMediaType:(id)value { _mediaType = value; }
+- (id)queue { return _queue; }
+- (void)setQueue:(id)value { _queue = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemSampleBufferOutputConfiguration: trackIDs=%p mediaType=%p queue=%p>", _trackIDs, _mediaType, _queue];
+}
+@end
+
+
+@implementation AVPlayerItemSegment
+// start time handle, duration handle, identifier handle held real as set. No segment is played and no time is mapped.
+- (id)init {
+    self = [super init];
+    if (self) { _startTime = nil; _duration = nil; _identifier = nil; }
+    return self;
+}
+- (id)startTime { return _startTime; }
+- (void)setStartTime:(id)value { _startTime = value; }
+- (id)duration { return _duration; }
+- (void)setDuration:(id)value { _duration = value; }
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemSegment: startTime=%p duration=%p identifier=%p>", _startTime, _duration, _identifier];
+}
+@end
+
+
+@implementation AVPlayerItemTrack
+// asset track handle, current video frame rate handle, video field mode handle held real as set. No track is played and no frame rate is measured.
+- (id)init {
+    self = [super init];
+    if (self) { _assetTrack = nil; _currentVideoFrameRate = nil; _videoFieldMode = nil; }
+    return self;
+}
+- (id)assetTrack { return _assetTrack; }
+- (void)setAssetTrack:(id)value { _assetTrack = value; }
+- (id)currentVideoFrameRate { return _currentVideoFrameRate; }
+- (void)setCurrentVideoFrameRate:(id)value { _currentVideoFrameRate = value; }
+- (id)videoFieldMode { return _videoFieldMode; }
+- (void)setVideoFieldMode:(id)value { _videoFieldMode = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerItemTrack: assetTrack=%p currentVideoFrameRate=%p videoFieldMode=%p>", _assetTrack, _currentVideoFrameRate, _videoFieldMode];
+}
+@end
+
+
+@implementation AVPlayerMediaSelectionCriteria
+// preferred languages handle, preferred media characteristics handle, principal media characteristics handle held real as set. No media selection is made and no option is chosen.
+- (id)init {
+    self = [super init];
+    if (self) { _preferredLanguages = nil; _preferredMediaCharacteristics = nil; _principalMediaCharacteristics = nil; }
+    return self;
+}
+- (id)preferredLanguages { return _preferredLanguages; }
+- (void)setPreferredLanguages:(id)value { _preferredLanguages = value; }
+- (id)preferredMediaCharacteristics { return _preferredMediaCharacteristics; }
+- (void)setPreferredMediaCharacteristics:(id)value { _preferredMediaCharacteristics = value; }
+- (id)principalMediaCharacteristics { return _principalMediaCharacteristics; }
+- (void)setPrincipalMediaCharacteristics:(id)value { _principalMediaCharacteristics = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerMediaSelectionCriteria: preferredLanguages=%p preferredMediaCharacteristics=%p principalMediaCharacteristics=%p>", _preferredLanguages, _preferredMediaCharacteristics, _principalMediaCharacteristics];
+}
+@end
+
+
+@implementation AVPlayerVideoOutput
+// specification handle, sample handle, tagged buffers handle held real as set. No video output is produced and no sample is copied.
+- (id)init {
+    self = [super init];
+    if (self) { _specification = nil; _sample = nil; _taggedBuffers = nil; }
+    return self;
+}
+- (id)specification { return _specification; }
+- (void)setSpecification:(id)value { _specification = value; }
+- (id)sample { return _sample; }
+- (void)setSample:(id)value { _sample = value; }
+- (id)taggedBuffers { return _taggedBuffers; }
+- (void)setTaggedBuffers:(id)value { _taggedBuffers = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlayerVideoOutput: specification=%p sample=%p taggedBuffers=%p>", _specification, _sample, _taggedBuffers];
+}
+@end
+
+
+@implementation AVPortraitEffectsMatte
+// matting image handle, pixel format type handle, exif orientation handle held real as set. No matte is generated and no image is matted.
+- (id)init {
+    self = [super init];
+    if (self) { _mattingImage = nil; _pixelFormatType = nil; _exifOrientation = nil; }
+    return self;
+}
+- (id)mattingImage { return _mattingImage; }
+- (void)setMattingImage:(id)value { _mattingImage = value; }
+- (id)pixelFormatType { return _pixelFormatType; }
+- (void)setPixelFormatType:(id)value { _pixelFormatType = value; }
+- (id)exifOrientation { return _exifOrientation; }
+- (void)setExifOrientation:(id)value { _exifOrientation = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPortraitEffectsMatte: mattingImage=%p pixelFormatType=%p exifOrientation=%p>", _mattingImage, _pixelFormatType, _exifOrientation];
+}
+@end
+
+
+@implementation AVProVideoStorage
+// initial capacity handle, remaining capacity handle, busy reasons handle held real as set. No storage is adjusted and no capacity is replenished.
+- (id)init {
+    self = [super init];
+    if (self) { _initialCapacity = nil; _remainingCapacity = nil; _busyReasons = nil; }
+    return self;
+}
+- (id)initialCapacity { return _initialCapacity; }
+- (void)setInitialCapacity:(id)value { _initialCapacity = value; }
+- (id)remainingCapacity { return _remainingCapacity; }
+- (void)setRemainingCapacity:(id)value { _remainingCapacity = value; }
+- (id)busyReasons { return _busyReasons; }
+- (void)setBusyReasons:(id)value { _busyReasons = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVProVideoStorage: initialCapacity=%p remainingCapacity=%p busyReasons=%p>", _initialCapacity, _remainingCapacity, _busyReasons];
+}
+@end
+
+
+@implementation AVRenderedCaptionImage
+// pixel buffer handle, position handle, read only pixel buffer handle held real as set. No caption is rendered and no image is produced.
+- (id)init {
+    self = [super init];
+    if (self) { _pixelBuffer = nil; _position = nil; _readOnlyPixelBuffer = nil; }
+    return self;
+}
+- (id)pixelBuffer { return _pixelBuffer; }
+- (void)setPixelBuffer:(id)value { _pixelBuffer = value; }
+- (id)position { return _position; }
+- (void)setPosition:(id)value { _position = value; }
+- (id)readOnlyPixelBuffer { return _readOnlyPixelBuffer; }
+- (void)setReadOnlyPixelBuffer:(id)value { _readOnlyPixelBuffer = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVRenderedCaptionImage: pixelBuffer=%p position=%p readOnlyPixelBuffer=%p>", _pixelBuffer, _position, _readOnlyPixelBuffer];
+}
+@end
+
+
+@implementation AVRouteDetector
+// detects custom routes handle, route detection enabled handle, multiple routes detected handle held real as set. No route is detected and no detection is enabled.
+- (id)init {
+    self = [super init];
+    if (self) { _detectsCustomRoutes = nil; _routeDetectionEnabled = nil; _multipleRoutesDetected = nil; }
+    return self;
+}
+- (id)detectsCustomRoutes { return _detectsCustomRoutes; }
+- (void)setDetectsCustomRoutes:(id)value { _detectsCustomRoutes = value; }
+- (id)routeDetectionEnabled { return _routeDetectionEnabled; }
+- (void)setRouteDetectionEnabled:(id)value { _routeDetectionEnabled = value; }
+- (id)multipleRoutesDetected { return _multipleRoutesDetected; }
+- (void)setMultipleRoutesDetected:(id)value { _multipleRoutesDetected = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVRouteDetector: detectsCustomRoutes=%p routeDetectionEnabled=%p multipleRoutesDetected=%p>", _detectsCustomRoutes, _routeDetectionEnabled, _multipleRoutesDetected];
+}
+@end
+
+
+@implementation AVSampleBufferAudioRenderer
+// allowed audio spatialization formats handle, audio output device unique id handle, audio time pitch algorithm handle held real as set. No audio is rendered and no sample buffer is enqueued.
+- (id)init {
+    self = [super init];
+    if (self) { _allowedAudioSpatializationFormats = nil; _audioOutputDeviceUniqueID = nil; _audioTimePitchAlgorithm = nil; }
+    return self;
+}
+- (id)allowedAudioSpatializationFormats { return _allowedAudioSpatializationFormats; }
+- (void)setAllowedAudioSpatializationFormats:(id)value { _allowedAudioSpatializationFormats = value; }
+- (id)audioOutputDeviceUniqueID { return _audioOutputDeviceUniqueID; }
+- (void)setAudioOutputDeviceUniqueID:(id)value { _audioOutputDeviceUniqueID = value; }
+- (id)audioTimePitchAlgorithm { return _audioTimePitchAlgorithm; }
+- (void)setAudioTimePitchAlgorithm:(id)value { _audioTimePitchAlgorithm = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSampleBufferAudioRenderer: allowedAudioSpatializationFormats=%p audioOutputDeviceUniqueID=%p audioTimePitchAlgorithm=%p>", _allowedAudioSpatializationFormats, _audioOutputDeviceUniqueID, _audioTimePitchAlgorithm];
+}
+@end
+
+
+@implementation AVSampleBufferGenerator
+// asset handle, timebase handle, batch handle held real as set. No sample buffer is generated and no batch is made.
+- (id)init {
+    self = [super init];
+    if (self) { _asset = nil; _timebase = nil; _batch = nil; }
+    return self;
+}
+- (id)asset { return _asset; }
+- (void)setAsset:(id)value { _asset = value; }
+- (id)timebase { return _timebase; }
+- (void)setTimebase:(id)value { _timebase = value; }
+- (id)batch { return _batch; }
+- (void)setBatch:(id)value { _batch = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSampleBufferGenerator: asset=%p timebase=%p batch=%p>", _asset, _timebase, _batch];
+}
+@end
+
+
+@implementation AVSampleBufferGeneratorBatch
+// completion handler handle, data ready completion handler handle, cancelled handle held real as set. No data is made ready and nothing is cancelled.
+- (id)init {
+    self = [super init];
+    if (self) { _completionHandler = nil; _dataReadyCompletionHandler = nil; _cancelled = nil; }
+    return self;
+}
+- (id)completionHandler { return _completionHandler; }
+- (void)setCompletionHandler:(id)value { _completionHandler = value; }
+- (id)dataReadyCompletionHandler { return _dataReadyCompletionHandler; }
+- (void)setDataReadyCompletionHandler:(id)value { _dataReadyCompletionHandler = value; }
+- (id)cancelled { return _cancelled; }
+- (void)setCancelled:(id)value { _cancelled = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSampleBufferGeneratorBatch: completionHandler=%p dataReadyCompletionHandler=%p cancelled=%p>", _completionHandler, _dataReadyCompletionHandler, _cancelled];
+}
+@end
+
+
+@implementation AVSampleBufferRenderSynchronizer
+// renderers handle, rate handle, timebase handle held real as set. No renderer is synchronized and no rate is applied.
+- (id)init {
+    self = [super init];
+    if (self) { _renderers = nil; _rate = nil; _timebase = nil; }
+    return self;
+}
+- (id)renderers { return _renderers; }
+- (void)setRenderers:(id)value { _renderers = value; }
+- (id)rate { return _rate; }
+- (void)setRate:(id)value { _rate = value; }
+- (id)timebase { return _timebase; }
+- (void)setTimebase:(id)value { _timebase = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSampleBufferRenderSynchronizer: renderers=%p rate=%p timebase=%p>", _renderers, _rate, _timebase];
+}
+@end
+
+
+@implementation AVSampleBufferRequest
+// start cursor handle, limit cursor handle, max sample count handle held real as set. No sample buffer is requested and no cursor is advanced.
+- (id)init {
+    self = [super init];
+    if (self) { _startCursor = nil; _limitCursor = nil; _maxSampleCount = nil; }
+    return self;
+}
+- (id)startCursor { return _startCursor; }
+- (void)setStartCursor:(id)value { _startCursor = value; }
+- (id)limitCursor { return _limitCursor; }
+- (void)setLimitCursor:(id)value { _limitCursor = value; }
+- (id)maxSampleCount { return _maxSampleCount; }
+- (void)setMaxSampleCount:(id)value { _maxSampleCount = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSampleBufferRequest: startCursor=%p limitCursor=%p maxSampleCount=%p>", _startCursor, _limitCursor, _maxSampleCount];
+}
+@end
+
+
+@implementation AVSampleBufferVideoRenderer
+// displayed pixel buffer handle, recommended pixel buffer attributes handle, presentation time expectation handle held real as set. No video is rendered and no pixel buffer is displayed.
+- (id)init {
+    self = [super init];
+    if (self) { _displayedPixelBuffer = nil; _recommendedPixelBufferAttributes = nil; _presentationTimeExpectation = nil; }
+    return self;
+}
+- (id)displayedPixelBuffer { return _displayedPixelBuffer; }
+- (void)setDisplayedPixelBuffer:(id)value { _displayedPixelBuffer = value; }
+- (id)recommendedPixelBufferAttributes { return _recommendedPixelBufferAttributes; }
+- (void)setRecommendedPixelBufferAttributes:(id)value { _recommendedPixelBufferAttributes = value; }
+- (id)presentationTimeExpectation { return _presentationTimeExpectation; }
+- (void)setPresentationTimeExpectation:(id)value { _presentationTimeExpectation = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSampleBufferVideoRenderer: displayedPixelBuffer=%p recommendedPixelBufferAttributes=%p presentationTimeExpectation=%p>", _displayedPixelBuffer, _recommendedPixelBufferAttributes, _presentationTimeExpectation];
+}
+@end
+
+
+@implementation AVSampleCursor
+// current chunk info handle, current sample index in chunk handle, samples required for decoder refresh handle held real as set. No sample is stepped over and no decoder is refreshed.
+- (id)init {
+    self = [super init];
+    if (self) { _currentChunkInfo = nil; _currentSampleIndexInChunk = nil; _samplesRequiredForDecoderRefresh = nil; }
+    return self;
+}
+- (id)currentChunkInfo { return _currentChunkInfo; }
+- (void)setCurrentChunkInfo:(id)value { _currentChunkInfo = value; }
+- (id)currentSampleIndexInChunk { return _currentSampleIndexInChunk; }
+- (void)setCurrentSampleIndexInChunk:(id)value { _currentSampleIndexInChunk = value; }
+- (id)samplesRequiredForDecoderRefresh { return _samplesRequiredForDecoderRefresh; }
+- (void)setSamplesRequiredForDecoderRefresh:(id)value { _samplesRequiredForDecoderRefresh = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSampleCursor: currentChunkInfo=%p currentSampleIndexInChunk=%p samplesRequiredForDecoderRefresh=%p>", _currentChunkInfo, _currentSampleIndexInChunk, _samplesRequiredForDecoderRefresh];
+}
+@end
