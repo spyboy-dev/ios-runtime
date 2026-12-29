@@ -7735,7 +7735,25 @@ pub mod libsys_fn {
     pub const VOUCHER_MACH_MSG_ADOPT: u32 = 2772;
     pub const VOUCHER_MACH_MSG_CLEAR: u32 = 2773;
     pub const VOUCHER_MACH_MSG_REVERT: u32 = 2774;
-    pub const LAST: u32 = 2774;
+    // Next in registry order past
+    // voucher_mach_msg_revert,
+    // re-verified registry-only and
+    // unwired (not in guest_libsystem,
+    // not in objc-runtime direct):
+    // voucher_mach_msg_set, vscanf,
+    // vsscanf, vswprintf, vswscanf,
+    // vsxprintf.
+    // Skipped already wired between
+    // them: vprintf, vsnprintf.
+    // Handlers follow next; nothing
+    // faked.
+    pub const VOUCHER_MACH_MSG_SET: u32 = 2775;
+    pub const VSCANF: u32 = 2776;
+    pub const VSSCANF: u32 = 2777;
+    pub const VSWPRINTF: u32 = 2778;
+    pub const VSWSCANF: u32 = 2779;
+    pub const VSXPRINTF: u32 = 2780;
+    pub const LAST: u32 = 2780;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9967,6 +9985,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::VOUCHER_MACH_MSG_CLEAR,
         "_voucher_mach_msg_revert" =>
             f::VOUCHER_MACH_MSG_REVERT,
+        "_voucher_mach_msg_set" =>
+            f::VOUCHER_MACH_MSG_SET,
+        "_vscanf" => f::VSCANF,
+        "_vsscanf" => f::VSSCANF,
+        "_vswprintf" => f::VSWPRINTF,
+        "_vswscanf" => f::VSWSCANF,
+        "_vsxprintf" => f::VSXPRINTF,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
