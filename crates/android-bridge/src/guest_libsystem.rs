@@ -7524,7 +7524,27 @@ pub mod libsys_fn {
     pub const TASK_SET_EXC_GUARD_BEHAVIOR: u32 = 2712;
     pub const TASK_SET_PHYS_FOOTPRINT_LIMIT: u32 = 2713;
     pub const TASK_SET_POLICY: u32 = 2714;
-    pub const LAST: u32 = 2714;
+    // Next in registry order past
+    // task_set_policy, re-verified
+    // registry-only and unwired (not
+    // in guest_libsystem, not in
+    // objc-runtime direct):
+    // task_set_port_space,
+    // task_set_ras_pc,
+    // task_set_special_port,
+    // task_set_state, task_suspend2,
+    // task_swap_exception_ports.
+    // Skipped already wired between
+    // them: task_suspend.
+    // Handlers follow next; nothing
+    // faked.
+    pub const TASK_SET_PORT_SPACE: u32 = 2715;
+    pub const TASK_SET_RAS_PC: u32 = 2716;
+    pub const TASK_SET_SPECIAL_PORT: u32 = 2717;
+    pub const TASK_SET_STATE: u32 = 2718;
+    pub const TASK_SUSPEND2: u32 = 2719;
+    pub const TASK_SWAP_EXCEPTION_PORTS: u32 = 2720;
+    pub const LAST: u32 = 2720;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -9677,6 +9697,15 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_task_set_phys_footprint_limit" =>
             f::TASK_SET_PHYS_FOOTPRINT_LIMIT,
         "_task_set_policy" => f::TASK_SET_POLICY,
+        "_task_set_port_space" =>
+            f::TASK_SET_PORT_SPACE,
+        "_task_set_ras_pc" => f::TASK_SET_RAS_PC,
+        "_task_set_special_port" =>
+            f::TASK_SET_SPECIAL_PORT,
+        "_task_set_state" => f::TASK_SET_STATE,
+        "_task_suspend2" => f::TASK_SUSPEND2,
+        "_task_swap_exception_ports" =>
+            f::TASK_SWAP_EXCEPTION_PORTS,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
