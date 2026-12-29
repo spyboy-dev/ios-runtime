@@ -3556,3 +3556,39 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
     return [NSString stringWithFormat:@"<AVVideoCompositionRenderContext: size=%p renderScale=%p videoComposition=%p>", _size, _renderScale, _videoComposition];
 }
 @end
+
+
+@implementation AVVideoCompositionRenderHint
+// start composition time handle, end composition time handle held real as set. No hint is rendered and no composition is timed.
+- (id)init {
+    self = [super init];
+    if (self) { _startCompositionTime = nil; _endCompositionTime = nil; }
+    return self;
+}
+- (id)startCompositionTime { return _startCompositionTime; }
+- (void)setStartCompositionTime:(id)value { _startCompositionTime = value; }
+- (id)endCompositionTime { return _endCompositionTime; }
+- (void)setEndCompositionTime:(id)value { _endCompositionTime = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVVideoCompositionRenderHint: startCompositionTime=%p endCompositionTime=%p>", _startCompositionTime, _endCompositionTime];
+}
+@end
+
+
+@implementation AVVideoOutputSpecification
+// default output settings handle, default pixel buffer attributes handle, preferred tag collections handle held real as set. No output is specified and no settings are applied.
+- (id)init {
+    self = [super init];
+    if (self) { _defaultOutputSettings = nil; _defaultPixelBufferAttributes = nil; _preferredTagCollections = nil; }
+    return self;
+}
+- (id)defaultOutputSettings { return _defaultOutputSettings; }
+- (void)setDefaultOutputSettings:(id)value { _defaultOutputSettings = value; }
+- (id)defaultPixelBufferAttributes { return _defaultPixelBufferAttributes; }
+- (void)setDefaultPixelBufferAttributes:(id)value { _defaultPixelBufferAttributes = value; }
+- (id)preferredTagCollections { return _preferredTagCollections; }
+- (void)setPreferredTagCollections:(id)value { _preferredTagCollections = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVVideoOutputSpecification: defaultOutputSettings=%p defaultPixelBufferAttributes=%p preferredTagCollections=%p>", _defaultOutputSettings, _defaultPixelBufferAttributes, _preferredTagCollections];
+}
+@end

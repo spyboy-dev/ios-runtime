@@ -3964,6 +3964,47 @@ impl AVVideoCompositionRenderContext {
     }
 }
 
+
+/// `AVVideoCompositionRenderHint`: start composition time handle, end composition time handle held real as set. No hint is rendered and no composition is timed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVVideoCompositionRenderHint {
+    start_composition_time: u64,
+    end_composition_time: u64,
+}
+
+impl AVVideoCompositionRenderHint {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_start_composition_time(&mut self, value: u64) { self.start_composition_time = value; }
+    pub fn start_composition_time(&self) -> u64 { self.start_composition_time }
+    pub fn set_end_composition_time(&mut self, value: u64) { self.end_composition_time = value; }
+    pub fn end_composition_time(&self) -> u64 { self.end_composition_time }
+    pub fn description(&self) -> String {
+        format!("<AVVideoCompositionRenderHint: startCompositionTime={} endCompositionTime={}>", self.start_composition_time, self.end_composition_time)
+    }
+}
+
+
+/// `AVVideoOutputSpecification`: default output settings handle, default pixel buffer attributes handle, preferred tag collections handle held real as set. No output is specified and no settings are applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVVideoOutputSpecification {
+    default_output_settings: u64,
+    default_pixel_buffer_attributes: u64,
+    preferred_tag_collections: u64,
+}
+
+impl AVVideoOutputSpecification {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_default_output_settings(&mut self, value: u64) { self.default_output_settings = value; }
+    pub fn default_output_settings(&self) -> u64 { self.default_output_settings }
+    pub fn set_default_pixel_buffer_attributes(&mut self, value: u64) { self.default_pixel_buffer_attributes = value; }
+    pub fn default_pixel_buffer_attributes(&self) -> u64 { self.default_pixel_buffer_attributes }
+    pub fn set_preferred_tag_collections(&mut self, value: u64) { self.preferred_tag_collections = value; }
+    pub fn preferred_tag_collections(&self) -> u64 { self.preferred_tag_collections }
+    pub fn description(&self) -> String {
+        format!("<AVVideoOutputSpecification: defaultOutputSettings={} defaultPixelBufferAttributes={} preferredTagCollections={}>", self.default_output_settings, self.default_pixel_buffer_attributes, self.preferred_tag_collections)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Unknown,
@@ -7627,5 +7668,37 @@ mod integration {
         other.set_video_composition(0);
         assert_eq!(other.video_composition(), 0);
         assert!(other.description().contains("AVVideoCompositionRenderContext"));
+    }
+    #[test]
+    fn video_composition_render_hint_and_video_output_specification_hold_real_values() {
+        let mut subject = AVVideoCompositionRenderHint::new();
+        assert_eq!(subject.start_composition_time(), 0);
+        assert_eq!(subject.end_composition_time(), 0);
+        subject.set_start_composition_time(11);
+        assert_eq!(subject.start_composition_time(), 11);
+        subject.set_end_composition_time(22);
+        assert_eq!(subject.end_composition_time(), 22);
+        subject.set_start_composition_time(0);
+        assert_eq!(subject.start_composition_time(), 0);
+        subject.set_end_composition_time(0);
+        assert_eq!(subject.end_composition_time(), 0);
+        assert!(subject.description().contains("AVVideoCompositionRenderHint"));
+        let mut other = AVVideoOutputSpecification::new();
+        assert_eq!(other.default_output_settings(), 0);
+        assert_eq!(other.default_pixel_buffer_attributes(), 0);
+        assert_eq!(other.preferred_tag_collections(), 0);
+        other.set_default_output_settings(11);
+        assert_eq!(other.default_output_settings(), 11);
+        other.set_default_pixel_buffer_attributes(22);
+        assert_eq!(other.default_pixel_buffer_attributes(), 22);
+        other.set_preferred_tag_collections(33);
+        assert_eq!(other.preferred_tag_collections(), 33);
+        other.set_default_output_settings(0);
+        assert_eq!(other.default_output_settings(), 0);
+        other.set_default_pixel_buffer_attributes(0);
+        assert_eq!(other.default_pixel_buffer_attributes(), 0);
+        other.set_preferred_tag_collections(0);
+        assert_eq!(other.preferred_tag_collections(), 0);
+        assert!(other.description().contains("AVVideoOutputSpecification"));
     }
 }

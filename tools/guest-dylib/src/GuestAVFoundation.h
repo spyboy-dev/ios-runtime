@@ -2775,4 +2775,35 @@ extern AVAudioSessionCategory const AVAudioSessionCategoryAmbient;
 @end
 
 
+@interface AVVideoCompositionRenderHint : NSObject {
+@public
+    id _startCompositionTime;
+    id _endCompositionTime;
+}
+- (id)init;
+- (id)startCompositionTime;
+- (void)setStartCompositionTime:(id)value;
+- (id)endCompositionTime;
+- (void)setEndCompositionTime:(id)value;
+- (NSString *)description;
+@end
+
+
+@interface AVVideoOutputSpecification : NSObject {
+@public
+    id _defaultOutputSettings;
+    id _defaultPixelBufferAttributes;
+    id _preferredTagCollections;
+}
+- (id)init;
+- (id)defaultOutputSettings;
+- (void)setDefaultOutputSettings:(id)value;
+- (id)defaultPixelBufferAttributes;
+- (void)setDefaultPixelBufferAttributes:(id)value;
+- (id)preferredTagCollections;
+- (void)setPreferredTagCollections:(id)value;
+- (NSString *)description;
+@end
+
+
 #endif
