@@ -21582,12 +21582,26 @@ fn wait_guest(index: u32, x: &[u64]) -> Result<i64, i32> {
     const WNOHANG: i32 = 1;
     const WUNTRACED: i32 = 2;
     const WCONTINUED: i32 = 0x10;
+    // waitid(idtype, id, infop,
+    // options): idtype P_ALL/P_PID/
+    // P_PGID (0/1/2) else EINVAL,
+    // WNOWAIT (0x20) also valid;
+    // infop untouched on ECHILD.
+    if index == f::WAITID && !(0..=2).contains(&(x[0] as i32)) {
+        return Err(EINVAL);
+    }
     let options = match index {
         f::WAIT => 0,
         f::WAIT3 => x[1] as i32,
+        f::WAITID => x[3] as i32,
         _ => x[2] as i32,
     };
-    if options & !(WNOHANG | WUNTRACED | WCONTINUED) != 0 {
+    let valid = if index == f::WAITID {
+        WNOHANG | WUNTRACED | WCONTINUED | 0x20
+    } else {
+        WNOHANG | WUNTRACED | WCONTINUED
+    };
+    if options & !valid != 0 {
         Err(EINVAL)
     } else {
         Err(ECHILD)
@@ -49512,7 +49526,7 @@ fn call_libsys_fn_tail(
                 Err(e) => fail(core, &mut state, gate, e),
             }
         }
-        f::WAIT | f::WAITPID | f::WAIT3 | f::WAIT4 => {
+        f::WAIT | f::WAITPID | f::WAIT3 | f::WAIT4 | f::WAITID => {
             let mut state = cell.borrow_mut();
             match wait_guest(index, &x) {
                 Ok(value) => ret_i64(gate, value),
@@ -68209,6 +68223,218 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+        f::VSXPRINTF_EXEC | f::VWPRINTF
+        | f::VWSCANF | f::VXPRINTF
+        | f::VXPRINTF_EXEC => {
+            // vsxprintf_exec(str, size,
+            // comp, ap) and
+            // vxprintf_exec(comp, ap)
+            // execute a printf_comp_t; no
+            // new_printf_comp is wired,
+            // so every comp fails
+            // -1/EINVAL, nothing written.
+            // vwprintf(format, ap):
+            // wprintf with ap, same
+            // prepare_fwprintf/
+            // format_c_str path to
+            // stdout, wide-char count
+            // return, byte-oriented
+            // stdout -1/EINVAL, NULL
+            // format or ap -1/EFAULT,
+            // invalid wide format or
+            // argument -1/EILSEQ.
+            // vwscanf(format, ap):
+            // wscanf with ap, same wide
+            // fscanf_guest core on stdin;
+            // NULL format or ap
+            // EOF/EFAULT, invalid wide
+            // format EOF/EILSEQ,
+            // byte-oriented stdin
+            // EOF/EINVAL.
+            // vxprintf(domain, loc,
+            // format, ap): xprintf with
+            // ap to stdout; NULL domain
+            // runs standard conversions,
+            // non-NULL -1/ENOTSUP, loc
+            // must be NULL,
+            // LC_GLOBAL_LOCALE, or a C
+            // locale else -1/EINVAL,
+            // NULL/unmapped format or
+            // NULL ap -1/EFAULT; return
+            // is bytes written.
+            // waitid rides wait_guest
+            // with the wait family.
+            match index {
+                f::VSXPRINTF_EXEC
+                | f::VXPRINTF_EXEC => {
+                    let mut state =
+                        cell.borrow_mut();
+                    fail(core, &mut state,
+                         gate, EINVAL);
+                }
+                f::VWPRINTF => {
+                    let mut state =
+                        cell.borrow_mut();
+                    state.libsys.ensure_files(core);
+                    let stdout =
+                        state.libsys.stdout_file;
+                    let format = if x[0] == 0
+                        || x[1] == 0
+                    {
+                        Err(EFAULT)
+                    } else {
+                        read_wide_cstr(core, x[0])
+                            .ok_or(EILSEQ)
+                    };
+                    let prepared =
+                        format.and_then(|fmt| {
+                            prepare_fwprintf(
+                                core, &fmt, x[1])
+                        });
+                    match prepared {
+                        Err(e) => fail(
+                            core, &mut state,
+                            gate, e),
+                        Ok(_) if state.libsys
+                            .file_orientation
+                            .get(&stdout)
+                            == Some(&-1) =>
+                        {
+                            fail(core, &mut state,
+                                 gate, EINVAL)
+                        }
+                        Ok(fmt) => {
+                            state.libsys
+                                .file_orientation
+                                .entry(stdout)
+                                .or_insert(1);
+                            drop(state);
+                            let text =
+                                format_c_str(
+                                    core, &fmt,
+                                    x[1]);
+                            let chars = text
+                                .chars().count()
+                                as i64;
+                            let mut state =
+                                cell.borrow_mut();
+                            match write_file_bytes_errno(
+                                &mut state, stdout,
+                                text.as_bytes(),
+                            ) {
+                                Ok(n) if n
+                                    == text.len() =>
+                                {
+                                    ret_i64(
+                                        gate, chars)
+                                }
+                                Ok(_) => fail(
+                                    core,
+                                    &mut state,
+                                    gate, EIO),
+                                Err(e) => fail(
+                                    core,
+                                    &mut state,
+                                    gate, e),
+                            }
+                        }
+                    }
+                }
+                f::VWSCANF => {
+                    let mut state =
+                        cell.borrow_mut();
+                    state.libsys.ensure_files(core);
+                    let stdin =
+                        state.libsys.stdin_file;
+                    let format = if x[0] == 0
+                        || x[1] == 0
+                    {
+                        Err(EFAULT)
+                    } else {
+                        read_wide_cstr(core, x[0])
+                            .ok_or(EILSEQ)
+                    };
+                    match format {
+                        Err(e) => fail(
+                            core, &mut state,
+                            gate, e),
+                        Ok(_) if state.libsys
+                            .file_orientation
+                            .get(&stdin)
+                            == Some(&-1) =>
+                        {
+                            fail(core, &mut state,
+                                 gate, EINVAL)
+                        }
+                        Ok(format) => {
+                            state.libsys
+                                .file_orientation
+                                .entry(stdin)
+                                .or_insert(1);
+                            let mut shifted =
+                                [0u64; 9];
+                            shifted[0] = stdin;
+                            shifted[1] = x[0];
+                            match fscanf_guest(
+                                &mut state, core,
+                                x[1], &shifted,
+                                &format, true,
+                            ) {
+                                Ok(value) =>
+                                    ret_i64(
+                                        gate, value),
+                                Err(e) => fail(
+                                    core,
+                                    &mut state,
+                                    gate, e),
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    // VXPRINTF
+                    let mut state =
+                        cell.borrow_mut();
+                    state.libsys.ensure_files(core);
+                    let stdout =
+                        state.libsys.stdout_file;
+                    if x[0] != 0 {
+                        fail(core, &mut state,
+                             gate, ENOTSUP);
+                    } else if x[1] != 0
+                        && x[1] != u64::MAX
+                        && guest_bytes(core, x[1], 8)
+                            != b"ioslocC\0"
+                    {
+                        fail(core, &mut state,
+                             gate, EINVAL);
+                    } else if x[2] == 0
+                        || core.read_bytes(x[2], 1)
+                            .is_err()
+                        || x[3] == 0
+                    {
+                        fail(core, &mut state,
+                             gate, EFAULT);
+                    } else {
+                        drop(state);
+                        let text = format_c(
+                            core, x[2], x[3]);
+                        let mut state =
+                            cell.borrow_mut();
+                        match write_file_bytes_errno(
+                            &mut state, stdout,
+                            text.as_bytes(),
+                        ) {
+                            Ok(n) => ret_i64(
+                                gate, n as i64),
+                            Err(e) => fail(
+                                core, &mut state,
+                                gate, e),
+                        }
+                    }
+                }
+            }
+        }
         f::CLOCK_GET_TIME => {
             // (clock_serv, &mach_timespec_t): two u32.
             let (port, outp) = (x[0] as u32, x[1]);
@@ -81731,13 +81957,16 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        // Child creation and waitid stay unmapped
+        // Child creation stays unmapped
         // ENOSYS, which is what makes ECHILD true.
+        // waitid is wired (2786) on the same
+        // ECHILD model.
+        assert_eq!(libsys_fn_for_symbol("_waitid"),
+                   Some(libsys_fn::WAITID));
         for symbol in [
             "_fork",
             "_vfork",
             "_system",
-            "_waitid",
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), None, "{symbol}");
         }
@@ -127948,8 +128177,7 @@ mod tests {
             assert!(objc_runtime::direct::stub_for_symbol(
                 symbol).is_none(), "{symbol}");
         }
-        assert_eq!(f::LAST, f::VSXPRINTF);
-        assert_eq!(f::LAST, 2780);
+        assert!(f::LAST >= f::VSXPRINTF);
         // Skipped between them: already wired.
         for symbol in ["_vprintf", "_vsnprintf"] {
             assert!(libsys_fn_for_symbol(symbol).is_some(),
@@ -128156,6 +128384,188 @@ mod tests {
             assert_eq!(call(&mut core, f::VSXPRINTF, x),
                        -1);
             assert_eq!(errno(&mut core), 14); // EFAULT
+        }
+    }
+
+    #[test]
+    fn vsxprintf_exec_vwprintf_vwscanf_vxprintf_vxprintf_exec_waitid_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_vsxprintf_exec", f::VSXPRINTF_EXEC),
+            ("_vwprintf", f::VWPRINTF),
+            ("_vwscanf", f::VWSCANF),
+            ("_vxprintf", f::VXPRINTF),
+            ("_vxprintf_exec", f::VXPRINTF_EXEC),
+            ("_waitid", f::WAITID),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+            assert!(objc_runtime::direct::stub_for_symbol(
+                symbol).is_none(), "{symbol}");
+        }
+        assert_eq!(f::LAST, f::WAITID);
+        assert_eq!(f::LAST, 2786);
+        // Skipped between them: already wired.
+        for symbol in ["_vsyslog", "_vwarn", "_vwarnc",
+                       "_vwarnx", "_wait", "_wait3",
+                       "_wait4"] {
+            assert!(libsys_fn_for_symbol(symbol).is_some(),
+                    "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(
+            HleState::new()));
+        let call = |core: &mut BridgeCore,
+                    index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let out = core.data_alloc(8192, 8);
+        let cstr = |core: &mut BridgeCore, at: u64,
+                    text: &str| {
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(at, &bytes).unwrap();
+            at
+        };
+        let wstr = |core: &mut BridgeCore, at: u64,
+                    text: &str| {
+            let mut bytes = Vec::new();
+            for ch in text.chars() {
+                bytes.extend_from_slice(
+                    &(ch as u32).to_le_bytes());
+            }
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            core.write_bytes(at, &bytes).unwrap();
+            at
+        };
+        let units = |core: &BridgeCore, at: u64,
+                     n: usize| -> Vec<u32> {
+            core.read_bytes(at, n * 4).unwrap()
+                .chunks_exact(4)
+                .map(|b| u32::from_le_bytes(
+                    b.try_into().unwrap()))
+                .collect()
+        };
+        // vsxprintf_exec / vxprintf_exec: no
+        // printf_comp exists, -1/EINVAL.
+        let buf = out;
+        core.write_bytes(buf, &[0xa5u8; 32]).unwrap();
+        let ap = out + 256;
+        core.write_u64(ap, 7);
+        assert_eq!(call(&mut core, f::VSXPRINTF_EXEC,
+            [buf, 32, 0x1234, ap, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), 22); // EINVAL
+        assert_eq!(core.read_bytes(buf, 32).unwrap(),
+                   vec![0xa5u8; 32]);
+        assert_eq!(call(&mut core, f::VXPRINTF_EXEC,
+            [0x1234, ap, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), 22); // EINVAL
+        // vwprintf: wide stdout through ap,
+        // NULL format/ap -1/EFAULT.
+        let wfmt = wstr(&mut core, out + 512,
+                        "hi %ls %d\n");
+        let wword = wstr(&mut core, out + 768, "wide");
+        let wap = out + 1024;
+        core.write_u64(wap, wword);
+        core.write_u64(wap + 8, 7);
+        assert_eq!(call(&mut core, f::VWPRINTF,
+            [wfmt, wap, 0, 0, 0, 0, 0, 0, 0]), 10);
+        assert!(cell.borrow().log_lines.iter()
+            .any(|l| l.contains("hi wide 7")),
+            "{:?}", cell.borrow().log_lines);
+        for x in [[0, wap, 0, 0, 0, 0, 0, 0, 0],
+                  [wfmt, 0, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::VWPRINTF, x),
+                       -1);
+            assert_eq!(errno(&mut core), 14); // EFAULT
+        }
+        // vwscanf: wide stdin through ap, %s
+        // stores wchar units, NULL ap
+        // EOF/EFAULT.
+        {
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(&mut core);
+            let stdin = state.libsys.stdin_file;
+            state.libsys.file_pushback.insert(
+                stdin, b"9 wide tail".to_vec());
+        }
+        let wscan_fmt = wstr(&mut core, out + 1280,
+                             "%d %s");
+        let int_slot = out + 1536;
+        let str_slot = out + 1792;
+        let sap = out + 2048;
+        core.write_u64(sap, int_slot);
+        core.write_u64(sap + 8, str_slot);
+        assert_eq!(call(&mut core, f::VWSCANF,
+            [wscan_fmt, sap, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(core.read_bytes(int_slot, 4).unwrap(),
+                   9i32.to_le_bytes());
+        assert_eq!(units(&core, str_slot, 5),
+                   [b'w' as u32, b'i' as u32,
+                    b'd' as u32, b'e' as u32, 0]);
+        for x in [[0, sap, 0, 0, 0, 0, 0, 0, 0],
+                  [wscan_fmt, 0, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::VWSCANF, x),
+                       -1);
+            assert_eq!(errno(&mut core), 14); // EFAULT
+        }
+        // vxprintf: NULL domain to stdout
+        // through ap, domain ENOTSUP, bad
+        // loc EINVAL, NULL format/ap EFAULT.
+        let xfmt = cstr(&mut core, out + 2304, "x=%d\n");
+        let xap = out + 2560;
+        core.write_u64(xap, 123);
+        assert_eq!(call(&mut core, f::VXPRINTF,
+            [0, 0, xfmt, xap, 0, 0, 0, 0, 0]), 6);
+        assert!(cell.borrow().log_lines.iter()
+            .any(|l| l.contains("x=123")),
+            "{:?}", cell.borrow().log_lines);
+        assert_eq!(call(&mut core, f::VXPRINTF,
+            [0x1234, 0, xfmt, xap, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), 45); // ENOTSUP
+        assert_eq!(call(&mut core, f::VXPRINTF,
+            [0, out + 2816, xfmt, xap, 0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), 22); // EINVAL
+        for x in [[0, 0, 0, xap, 0, 0, 0, 0, 0],
+                  [0, 0, xfmt, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::VXPRINTF, x),
+                       -1);
+            assert_eq!(errno(&mut core), 14); // EFAULT
+        }
+        // waitid: no children, -1/ECHILD for
+        // every idtype/options incl WNOHANG
+        // and WNOWAIT, infop untouched; bad
+        // idtype/options -1/EINVAL.
+        let info = out + 3072;
+        core.write_bytes(info, &[0xa5u8; 64]).unwrap();
+        for idtype in [0u64, 1, 2] {
+            for options in [0u64, 1, 2, 0x10, 0x20,
+                            0x33] {
+                assert_eq!(call(&mut core, f::WAITID,
+                    [idtype, 501, info, options,
+                     0, 0, 0, 0, 0]), -1);
+                assert_eq!(errno(&mut core), 10);
+            }
+        }
+        assert_eq!(core.read_bytes(info, 64).unwrap(),
+                   vec![0xa5u8; 64]);
+        for x in [[3u64, 501, info, 0, 0, 0, 0, 0, 0],
+                  [0, 0, info, 0x40, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::WAITID, x),
+                       -1);
+            assert_eq!(errno(&mut core), 22); // EINVAL
         }
     }
 }
