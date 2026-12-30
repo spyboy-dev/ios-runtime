@@ -229,4 +229,30 @@
 - (NSString *)description;
 @end
 
+@interface AVNavigationMarkersGroup : NSObject {
+@public
+    id _title;
+    id _timedNavigationMarkers;
+}
+- (id)init;
+- (id)title;
+- (void)setTitle:(id)value;
+- (id)timedNavigationMarkers;
+- (void)setTimedNavigationMarkers:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPictureInPictureControllerContentSource : NSObject {
+@public
+    id _activeVideoCallSourceView;
+    id _activeVideoCallContentViewController;
+}
+- (id)init;
+- (id)activeVideoCallSourceView;
+- (void)setActiveVideoCallSourceView:(id)value;
+- (id)activeVideoCallContentViewController;
+- (void)setActiveVideoCallContentViewController:(id)value;
+- (NSString *)description;
+@end
+
 #endif
