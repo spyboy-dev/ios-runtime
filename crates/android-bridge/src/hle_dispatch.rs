@@ -1722,6 +1722,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVPictureInPictureControllerContentSource" => "NSObject",
         "AVPlaybackSpeed" => "NSObject",
         "AVPlaybackUserInterfaceContentArtwork" => "NSObject",
+        "AVPlaybackUserInterfaceContentMetadata" => "NSObject",
+        "AVPlaybackUserInterfaceContentMetadataTemplate" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",
