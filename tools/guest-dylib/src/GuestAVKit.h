@@ -255,4 +255,30 @@
 - (NSString *)description;
 @end
 
+@interface AVPlaybackSpeed : NSObject {
+@public
+    id _localizedName;
+    id _localizedNumericName;
+}
+- (id)init;
+- (id)localizedName;
+- (void)setLocalizedName:(id)value;
+- (id)localizedNumericName;
+- (void)setLocalizedNumericName:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlaybackUserInterfaceContentArtwork : NSObject {
+@public
+    id _artworkUrl;
+    id _contentType;
+}
+- (id)init;
+- (id)artworkUrl;
+- (void)setArtworkUrl:(id)value;
+- (id)contentType;
+- (void)setContentType:(id)value;
+- (NSString *)description;
+@end
+
 #endif

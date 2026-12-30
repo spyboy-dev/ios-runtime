@@ -578,6 +578,42 @@ impl AVPictureInPictureControllerContentSource {
     }
 }
 
+/// `AVPlaybackSpeed`: localized name handle, localized numeric name handle held real as set. No playback speed is applied and no playback is controlled.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlaybackSpeed {
+    localized_name: u64,
+    localized_numeric_name: u64,
+}
+
+impl AVPlaybackSpeed {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_localized_name(&mut self, value: u64) { self.localized_name = value; }
+    pub fn localized_name(&self) -> u64 { self.localized_name }
+    pub fn set_localized_numeric_name(&mut self, value: u64) { self.localized_numeric_name = value; }
+    pub fn localized_numeric_name(&self) -> u64 { self.localized_numeric_name }
+    pub fn description(&self) -> String {
+        format!("<AVPlaybackSpeed: localizedName={} localizedNumericName={}>", self.localized_name, self.localized_numeric_name)
+    }
+}
+
+/// `AVPlaybackUserInterfaceContentArtwork`: artwork url handle, content type handle held real as set. No artwork is loaded and no image is shown.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlaybackUserInterfaceContentArtwork {
+    artwork_url: u64,
+    content_type: u64,
+}
+
+impl AVPlaybackUserInterfaceContentArtwork {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_artwork_url(&mut self, value: u64) { self.artwork_url = value; }
+    pub fn artwork_url(&self) -> u64 { self.artwork_url }
+    pub fn set_content_type(&mut self, value: u64) { self.content_type = value; }
+    pub fn content_type(&self) -> u64 { self.content_type }
+    pub fn description(&self) -> String {
+        format!("<AVPlaybackUserInterfaceContentArtwork: artworkUrl={} contentType={}>", self.artwork_url, self.content_type)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -965,6 +1001,34 @@ mod tests {
         other.set_active_video_call_content_view_controller(0);
         assert_eq!(other.active_video_call_content_view_controller(), 0);
         assert!(other.description().contains("AVPictureInPictureControllerContentSource"));
+    }
+
+    #[test]
+    fn playback_speed_and_playback_user_interface_content_artwork_hold_real_values() {
+        let mut subject = AVPlaybackSpeed::new();
+        assert_eq!(subject.localized_name(), 0);
+        assert_eq!(subject.localized_numeric_name(), 0);
+        subject.set_localized_name(11);
+        assert_eq!(subject.localized_name(), 11);
+        subject.set_localized_numeric_name(22);
+        assert_eq!(subject.localized_numeric_name(), 22);
+        subject.set_localized_name(0);
+        assert_eq!(subject.localized_name(), 0);
+        subject.set_localized_numeric_name(0);
+        assert_eq!(subject.localized_numeric_name(), 0);
+        assert!(subject.description().contains("AVPlaybackSpeed"));
+        let mut other = AVPlaybackUserInterfaceContentArtwork::new();
+        assert_eq!(other.artwork_url(), 0);
+        assert_eq!(other.content_type(), 0);
+        other.set_artwork_url(11);
+        assert_eq!(other.artwork_url(), 11);
+        other.set_content_type(22);
+        assert_eq!(other.content_type(), 22);
+        other.set_artwork_url(0);
+        assert_eq!(other.artwork_url(), 0);
+        other.set_content_type(0);
+        assert_eq!(other.content_type(), 0);
+        assert!(other.description().contains("AVPlaybackUserInterfaceContentArtwork"));
     }
 
 }
