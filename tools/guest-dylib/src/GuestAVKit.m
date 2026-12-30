@@ -275,3 +275,37 @@
     return [NSString stringWithFormat:@"<AVLegibleMediaOptionsMenuController: player=%p delegate=%p>", _player, _delegate];
 }
 @end
+
+@implementation AVNavigationMarkersGroup
+// title handle, timed navigation markers handle held real as set. No navigation markers are shown and no playback is controlled.
+- (id)init {
+    self = [super init];
+    if (self) { _title = nil; _timedNavigationMarkers = nil; }
+    return self;
+}
+- (id)title { return _title; }
+- (void)setTitle:(id)value { _title = value; }
+- (id)timedNavigationMarkers { return _timedNavigationMarkers; }
+- (void)setTimedNavigationMarkers:(id)value { _timedNavigationMarkers = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVNavigationMarkersGroup: title=%p timedNavigationMarkers=%p>", _title, _timedNavigationMarkers];
+}
+@end
+
+
+@implementation AVPictureInPictureControllerContentSource
+// active video call source view handle, active video call content view controller handle held real as set. No picture in picture is started and no video call is presented.
+- (id)init {
+    self = [super init];
+    if (self) { _activeVideoCallSourceView = nil; _activeVideoCallContentViewController = nil; }
+    return self;
+}
+- (id)activeVideoCallSourceView { return _activeVideoCallSourceView; }
+- (void)setActiveVideoCallSourceView:(id)value { _activeVideoCallSourceView = value; }
+- (id)activeVideoCallContentViewController { return _activeVideoCallContentViewController; }
+- (void)setActiveVideoCallContentViewController:(id)value { _activeVideoCallContentViewController = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPictureInPictureControllerContentSource: activeVideoCallSourceView=%p activeVideoCallContentViewController=%p>", _activeVideoCallSourceView, _activeVideoCallContentViewController];
+}
+@end
+

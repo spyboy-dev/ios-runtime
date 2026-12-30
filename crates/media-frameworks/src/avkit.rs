@@ -542,6 +542,42 @@ impl AVLegibleMediaOptionsMenuController {
     }
 }
 
+/// `AVNavigationMarkersGroup`: title handle, timed navigation markers handle held real as set. No navigation markers are shown and no playback is controlled.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVNavigationMarkersGroup {
+    title: u64,
+    timed_navigation_markers: u64,
+}
+
+impl AVNavigationMarkersGroup {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_title(&mut self, value: u64) { self.title = value; }
+    pub fn title(&self) -> u64 { self.title }
+    pub fn set_timed_navigation_markers(&mut self, value: u64) { self.timed_navigation_markers = value; }
+    pub fn timed_navigation_markers(&self) -> u64 { self.timed_navigation_markers }
+    pub fn description(&self) -> String {
+        format!("<AVNavigationMarkersGroup: title={} timedNavigationMarkers={}>", self.title, self.timed_navigation_markers)
+    }
+}
+
+/// `AVPictureInPictureControllerContentSource`: active video call source view handle, active video call content view controller handle held real as set. No picture in picture is started and no video call is presented.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPictureInPictureControllerContentSource {
+    active_video_call_source_view: u64,
+    active_video_call_content_view_controller: u64,
+}
+
+impl AVPictureInPictureControllerContentSource {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_active_video_call_source_view(&mut self, value: u64) { self.active_video_call_source_view = value; }
+    pub fn active_video_call_source_view(&self) -> u64 { self.active_video_call_source_view }
+    pub fn set_active_video_call_content_view_controller(&mut self, value: u64) { self.active_video_call_content_view_controller = value; }
+    pub fn active_video_call_content_view_controller(&self) -> u64 { self.active_video_call_content_view_controller }
+    pub fn description(&self) -> String {
+        format!("<AVPictureInPictureControllerContentSource: activeVideoCallSourceView={} activeVideoCallContentViewController={}>", self.active_video_call_source_view, self.active_video_call_content_view_controller)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -901,6 +937,34 @@ mod tests {
         other.set_delegate(0);
         assert_eq!(other.delegate(), 0);
         assert!(other.description().contains("AVLegibleMediaOptionsMenuController"));
+    }
+
+    #[test]
+    fn navigation_markers_group_and_picture_in_picture_controller_content_source_hold_real_values() {
+        let mut subject = AVNavigationMarkersGroup::new();
+        assert_eq!(subject.title(), 0);
+        assert_eq!(subject.timed_navigation_markers(), 0);
+        subject.set_title(11);
+        assert_eq!(subject.title(), 11);
+        subject.set_timed_navigation_markers(22);
+        assert_eq!(subject.timed_navigation_markers(), 22);
+        subject.set_title(0);
+        assert_eq!(subject.title(), 0);
+        subject.set_timed_navigation_markers(0);
+        assert_eq!(subject.timed_navigation_markers(), 0);
+        assert!(subject.description().contains("AVNavigationMarkersGroup"));
+        let mut other = AVPictureInPictureControllerContentSource::new();
+        assert_eq!(other.active_video_call_source_view(), 0);
+        assert_eq!(other.active_video_call_content_view_controller(), 0);
+        other.set_active_video_call_source_view(11);
+        assert_eq!(other.active_video_call_source_view(), 11);
+        other.set_active_video_call_content_view_controller(22);
+        assert_eq!(other.active_video_call_content_view_controller(), 22);
+        other.set_active_video_call_source_view(0);
+        assert_eq!(other.active_video_call_source_view(), 0);
+        other.set_active_video_call_content_view_controller(0);
+        assert_eq!(other.active_video_call_content_view_controller(), 0);
+        assert!(other.description().contains("AVPictureInPictureControllerContentSource"));
     }
 
 }
