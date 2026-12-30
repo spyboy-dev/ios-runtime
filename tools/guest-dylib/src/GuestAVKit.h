@@ -203,4 +203,30 @@
 - (NSString *)description;
 @end
 
+@interface AVInterstitialTimeRange : NSObject {
+@public
+    id _timeRange;
+    id _identifier;
+}
+- (id)init;
+- (id)timeRange;
+- (void)setTimeRange:(id)value;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVLegibleMediaOptionsMenuController : NSObject {
+@public
+    id _player;
+    id _delegate;
+}
+- (id)init;
+- (id)player;
+- (void)setPlayer:(id)value;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (NSString *)description;
+@end
+
 #endif

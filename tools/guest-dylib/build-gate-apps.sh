@@ -1101,3 +1101,5 @@ build_one avinterfacemediaselectionoptionsource GateAVInterfaceMediaSelectionOpt
 build_one avinterfacemetadata GateAVInterfaceMetadataApp com.example.gate.avinterfacemetadata arm64 "-framework AVKit"
 build_one avinterfacemetadatatemplate GateAVInterfaceMetadataTemplateApp com.example.gate.avinterfacemetadatatemplate arm64 "-framework AVKit"
 build_one avinterfacetimelinesegment GateAVInterfaceTimelineSegmentApp com.example.gate.avinterfacetimelinesegment arm64 "-framework AVKit"
+build_one avinterstitialtimerange GateAVInterstitialTimeRangeApp com.example.gate.avinterstitialtimerange arm64 "-framework AVKit"
+build_one avlegiblemediaoptionsmenucontroller GateAVLegibleMediaOptionsMenuControllerApp com.example.gate.avlegiblemediaoptionsmenucontroller arm64 "-framework AVKit"
