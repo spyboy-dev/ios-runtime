@@ -341,3 +341,35 @@
     return [NSString stringWithFormat:@"<AVPlaybackUserInterfaceContentArtwork: artworkUrl=%p contentType=%p>", _artworkUrl, _contentType];
 }
 @end
+
+@implementation AVPlaybackUserInterfaceContentMetadata
+// title handle, subtitle handle held real as set. No metadata is shown and no playback interface is presented.
+- (id)init {
+    self = [super init];
+    if (self) { _title = nil; _subtitle = nil; }
+    return self;
+}
+- (id)title { return _title; }
+- (void)setTitle:(id)value { _title = value; }
+- (id)subtitle { return _subtitle; }
+- (void)setSubtitle:(id)value { _subtitle = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlaybackUserInterfaceContentMetadata: title=%p subtitle=%p>", _title, _subtitle];
+}
+@end
+
+@implementation AVPlaybackUserInterfaceContentMetadataTemplate
+// artworkRepresentations handle, videoProperties handle held real as set. No template is applied and no metadata is shown.
+- (id)init {
+    self = [super init];
+    if (self) { _artworkRepresentations = nil; _videoProperties = nil; }
+    return self;
+}
+- (id)artworkRepresentations { return _artworkRepresentations; }
+- (void)setArtworkRepresentations:(id)value { _artworkRepresentations = value; }
+- (id)videoProperties { return _videoProperties; }
+- (void)setVideoProperties:(id)value { _videoProperties = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlaybackUserInterfaceContentMetadataTemplate: artworkRepresentations=%p videoProperties=%p>", _artworkRepresentations, _videoProperties];
+}
+@end

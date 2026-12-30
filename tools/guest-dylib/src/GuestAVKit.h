@@ -281,4 +281,30 @@
 - (NSString *)description;
 @end
 
+@interface AVPlaybackUserInterfaceContentMetadata : NSObject {
+@public
+    id _title;
+    id _subtitle;
+}
+- (id)init;
+- (id)title;
+- (void)setTitle:(id)value;
+- (id)subtitle;
+- (void)setSubtitle:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlaybackUserInterfaceContentMetadataTemplate : NSObject {
+@public
+    id _artworkRepresentations;
+    id _videoProperties;
+}
+- (id)init;
+- (id)artworkRepresentations;
+- (void)setArtworkRepresentations:(id)value;
+- (id)videoProperties;
+- (void)setVideoProperties:(id)value;
+- (NSString *)description;
+@end
+
 #endif

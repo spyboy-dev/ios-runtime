@@ -614,6 +614,42 @@ impl AVPlaybackUserInterfaceContentArtwork {
     }
 }
 
+/// `AVPlaybackUserInterfaceContentMetadata`: title handle, subtitle handle held real as set. No metadata is shown and no playback interface is presented.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlaybackUserInterfaceContentMetadata {
+    title: u64,
+    subtitle: u64,
+}
+
+impl AVPlaybackUserInterfaceContentMetadata {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_title(&mut self, value: u64) { self.title = value; }
+    pub fn title(&self) -> u64 { self.title }
+    pub fn set_subtitle(&mut self, value: u64) { self.subtitle = value; }
+    pub fn subtitle(&self) -> u64 { self.subtitle }
+    pub fn description(&self) -> String {
+        format!("<AVPlaybackUserInterfaceContentMetadata: title={} subtitle={}>", self.title, self.subtitle)
+    }
+}
+
+/// `AVPlaybackUserInterfaceContentMetadataTemplate`: artworkRepresentations handle, videoProperties handle held real as set. No template is applied and no metadata is shown.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlaybackUserInterfaceContentMetadataTemplate {
+    artwork_representations: u64,
+    video_properties: u64,
+}
+
+impl AVPlaybackUserInterfaceContentMetadataTemplate {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_artwork_representations(&mut self, value: u64) { self.artwork_representations = value; }
+    pub fn artwork_representations(&self) -> u64 { self.artwork_representations }
+    pub fn set_video_properties(&mut self, value: u64) { self.video_properties = value; }
+    pub fn video_properties(&self) -> u64 { self.video_properties }
+    pub fn description(&self) -> String {
+        format!("<AVPlaybackUserInterfaceContentMetadataTemplate: artworkRepresentations={} videoProperties={}>", self.artwork_representations, self.video_properties)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1029,6 +1065,35 @@ mod tests {
         other.set_content_type(0);
         assert_eq!(other.content_type(), 0);
         assert!(other.description().contains("AVPlaybackUserInterfaceContentArtwork"));
+    }
+
+
+    #[test]
+    fn playback_user_interface_content_metadata_and_playback_user_interface_content_metadata_template_hold_real_values() {
+        let mut subject = AVPlaybackUserInterfaceContentMetadata::new();
+        assert_eq!(subject.title(), 0);
+        assert_eq!(subject.subtitle(), 0);
+        subject.set_title(11);
+        assert_eq!(subject.title(), 11);
+        subject.set_subtitle(22);
+        assert_eq!(subject.subtitle(), 22);
+        subject.set_title(0);
+        assert_eq!(subject.title(), 0);
+        subject.set_subtitle(0);
+        assert_eq!(subject.subtitle(), 0);
+        assert!(subject.description().contains("AVPlaybackUserInterfaceContentMetadata"));
+        let mut other = AVPlaybackUserInterfaceContentMetadataTemplate::new();
+        assert_eq!(other.artwork_representations(), 0);
+        assert_eq!(other.video_properties(), 0);
+        other.set_artwork_representations(11);
+        assert_eq!(other.artwork_representations(), 11);
+        other.set_video_properties(22);
+        assert_eq!(other.video_properties(), 22);
+        other.set_artwork_representations(0);
+        assert_eq!(other.artwork_representations(), 0);
+        other.set_video_properties(0);
+        assert_eq!(other.video_properties(), 0);
+        assert!(other.description().contains("AVPlaybackUserInterfaceContentMetadataTemplate"));
     }
 
 }
