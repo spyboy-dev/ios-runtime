@@ -324,6 +324,44 @@ fn swiftui_fixture_runs_on_guest_components() {
             "0 unknown dispatches after tap: {:?}",
             session.unknown_dispatches()
         );
+        // Second tap mid-animation: v0.283.0 tester crashed
+        // (SIGSEGV in IAGGraphGetValue -> Graph::index_of_input
+        // on a PROT_NONE graph-data page) on tap2 touch-up,
+        // executed after only a few post-tap1 frames on a slow
+        // worker, while v0.281.0/v0.282.0 passed Count 3. Tap
+        // again after 4 frames, before the touch window ends,
+        // so a repeat crash kills this test process instead of
+        // only showing on the emulator.
+        let mut frame_mid = frame2.clone();
+        for _ in 0..4 {
+            let (_wm, _hm, next) = session.render_frame(780, 1688).expect("mid-animation frame");
+            frame_mid = next;
+        }
+        tap(&mut session, cx, cy);
+        let (_w3, _h3, frame3) = session.render_frame(780, 1688).expect("second tapped frame");
+        let changed2 = frame_mid
+            .iter()
+            .zip(frame3.iter())
+            .filter(|(a, b)| a != b)
+            .count();
+        eprintln!(
+            "after tap2: guest presses {}, changed bytes {}, labels {:?}",
+            session.guest_presses(),
+            changed2,
+            session.ui_stats().label_texts
+        );
+        let clusters3 = dark_clusters(_w3, _h3, &frame3);
+        eprintln!("dark clusters after tap2: {clusters3:?}");
+        assert_eq!(
+            clusters3.len(),
+            clusters.len(),
+            "Increment label row persists after tap2: before {clusters:?} after {clusters3:?}"
+        );
+        assert!(
+            session.unknown_dispatches().is_empty(),
+            "0 unknown dispatches after tap2: {:?}",
+            session.unknown_dispatches()
+        );
         // Full-fidelity hosting: the guest window reports a
         // foreground UIWindowScene (_windowHostingScene), so
         // SwiftUI creates its CADisplayLink update cycle
@@ -331,7 +369,7 @@ fn swiftui_fixture_runs_on_guest_components() {
         // the Increment label on device (v0.248.0 tester:
         // display_links=0 in every run-loop turn). Present
         // the touch window out and the label row must stay.
-        let mut frame_n = frame2;
+        let mut frame_n = frame3;
         for _ in 0..18 {
             let (_wn, _hn, next) = session.render_frame(780, 1688).expect("touch window frame");
             frame_n = next;
@@ -348,6 +386,27 @@ fn swiftui_fixture_runs_on_guest_components() {
             clusters_n.len(),
             clusters.len(),
             "Increment label row persists through touch window: before {clusters:?} after {clusters_n:?}"
+        );
+        // Third tap after the touch window, matching the
+        // tester Count 3 sequence.
+        tap(&mut session, cx, cy);
+        let (_w4, _h4, frame4) = session.render_frame(780, 1688).expect("third tapped frame");
+        eprintln!(
+            "after tap3: guest presses {}, labels {:?}",
+            session.guest_presses(),
+            session.ui_stats().label_texts
+        );
+        let clusters4 = dark_clusters(_w4, _h4, &frame4);
+        eprintln!("dark clusters after tap3: {clusters4:?}");
+        assert_eq!(
+            clusters4.len(),
+            clusters.len(),
+            "Increment label row persists after tap3: before {clusters:?} after {clusters4:?}"
+        );
+        assert!(
+            session.unknown_dispatches().is_empty(),
+            "0 unknown dispatches after tap3: {:?}",
+            session.unknown_dispatches()
         );
         eprintln!(
             "SwiftUI execution proof: {} dispatches, {} guest IMP calls",
