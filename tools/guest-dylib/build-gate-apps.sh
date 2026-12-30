@@ -1105,3 +1105,5 @@ build_one avinterstitialtimerange GateAVInterstitialTimeRangeApp com.example.gat
 build_one avlegiblemediaoptionsmenucontroller GateAVLegibleMediaOptionsMenuControllerApp com.example.gate.avlegiblemediaoptionsmenucontroller arm64 "-framework AVKit"
 build_one avnavigationmarkersgroup GateAVNavigationMarkersGroupApp com.example.gate.avnavigationmarkersgroup arm64 "-framework AVKit"
 build_one avpictureinpicturecontrollercontentsource GateAVPictureInPictureControllerContentSourceApp com.example.gate.avpictureinpicturecontrollercontentsource arm64 "-framework AVKit"
+build_one avplaybackspeed GateAVPlaybackSpeedApp com.example.gate.avplaybackspeed arm64 "-framework AVKit"
+build_one avplaybackuserinterfacecontentartwork GateAVPlaybackUserInterfaceContentArtworkApp com.example.gate.avplaybackuserinterfacecontentartwork arm64 "-framework AVKit"

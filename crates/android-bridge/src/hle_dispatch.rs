@@ -1720,6 +1720,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVLegibleMediaOptionsMenuController" => "NSObject",
         "AVNavigationMarkersGroup" => "NSObject",
         "AVPictureInPictureControllerContentSource" => "NSObject",
+        "AVPlaybackSpeed" => "NSObject",
+        "AVPlaybackUserInterfaceContentArtwork" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

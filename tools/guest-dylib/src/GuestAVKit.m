@@ -309,3 +309,35 @@
 }
 @end
 
+@implementation AVPlaybackSpeed
+// localized name handle, localized numeric name handle held real as set. No playback speed is applied and no playback is controlled.
+- (id)init {
+    self = [super init];
+    if (self) { _localizedName = nil; _localizedNumericName = nil; }
+    return self;
+}
+- (id)localizedName { return _localizedName; }
+- (void)setLocalizedName:(id)value { _localizedName = value; }
+- (id)localizedNumericName { return _localizedNumericName; }
+- (void)setLocalizedNumericName:(id)value { _localizedNumericName = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlaybackSpeed: localizedName=%p localizedNumericName=%p>", _localizedName, _localizedNumericName];
+}
+@end
+
+
+@implementation AVPlaybackUserInterfaceContentArtwork
+// artwork url handle, content type handle held real as set. No artwork is loaded and no image is shown.
+- (id)init {
+    self = [super init];
+    if (self) { _artworkUrl = nil; _contentType = nil; }
+    return self;
+}
+- (id)artworkUrl { return _artworkUrl; }
+- (void)setArtworkUrl:(id)value { _artworkUrl = value; }
+- (id)contentType { return _contentType; }
+- (void)setContentType:(id)value { _contentType = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlaybackUserInterfaceContentArtwork: artworkUrl=%p contentType=%p>", _artworkUrl, _contentType];
+}
+@end
