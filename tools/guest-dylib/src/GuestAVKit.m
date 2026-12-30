@@ -243,3 +243,35 @@
     return [NSString stringWithFormat:@"<AVInterfaceTimelineSegment: identifier=%p auxiliaryContent=%p>", _identifier, _auxiliaryContent];
 }
 @end
+
+@implementation AVInterstitialTimeRange
+// time range handle, identifier handle held real as set. No interstitial is scheduled and no playback is controlled.
+- (id)init {
+    self = [super init];
+    if (self) { _timeRange = nil; _identifier = nil; }
+    return self;
+}
+- (id)timeRange { return _timeRange; }
+- (void)setTimeRange:(id)value { _timeRange = value; }
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVInterstitialTimeRange: timeRange=%p identifier=%p>", _timeRange, _identifier];
+}
+@end
+
+@implementation AVLegibleMediaOptionsMenuController
+// player handle, delegate handle held real as set. No menu is presented and no option is selected.
+- (id)init {
+    self = [super init];
+    if (self) { _player = nil; _delegate = nil; }
+    return self;
+}
+- (id)player { return _player; }
+- (void)setPlayer:(id)value { _player = value; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVLegibleMediaOptionsMenuController: player=%p delegate=%p>", _player, _delegate];
+}
+@end

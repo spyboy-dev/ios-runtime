@@ -1952,6 +1952,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVInterfaceMetadata" => "NSObject",
         "AVInterfaceMetadataTemplate" => "NSObject",
         "AVInterfaceTimelineSegment" => "NSObject",
+        "AVInterstitialTimeRange" => "NSObject",
+        "AVLegibleMediaOptionsMenuController" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

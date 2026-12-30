@@ -506,6 +506,42 @@ impl AVInterfaceTimelineSegment {
     }
 }
 
+/// `AVInterstitialTimeRange`: time range handle, identifier handle held real as set. No interstitial is scheduled and no playback is controlled.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVInterstitialTimeRange {
+    time_range: u64,
+    identifier: u64,
+}
+
+impl AVInterstitialTimeRange {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_time_range(&mut self, value: u64) { self.time_range = value; }
+    pub fn time_range(&self) -> u64 { self.time_range }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn description(&self) -> String {
+        format!("<AVInterstitialTimeRange: timeRange={} identifier={}>", self.time_range, self.identifier)
+    }
+}
+
+/// `AVLegibleMediaOptionsMenuController`: player handle, delegate handle held real as set. No menu is presented and no option is selected.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVLegibleMediaOptionsMenuController {
+    player: u64,
+    delegate: u64,
+}
+
+impl AVLegibleMediaOptionsMenuController {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_player(&mut self, value: u64) { self.player = value; }
+    pub fn player(&self) -> u64 { self.player }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn description(&self) -> String {
+        format!("<AVLegibleMediaOptionsMenuController: player={} delegate={}>", self.player, self.delegate)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -836,6 +872,35 @@ mod tests {
         other.set_auxiliary_content(0);
         assert_eq!(other.auxiliary_content(), 0);
         assert!(other.description().contains("AVInterfaceTimelineSegment"));
+    }
+
+
+    #[test]
+    fn interstitial_time_range_and_legible_media_options_menu_controller_hold_real_values() {
+        let mut subject = AVInterstitialTimeRange::new();
+        assert_eq!(subject.time_range(), 0);
+        assert_eq!(subject.identifier(), 0);
+        subject.set_time_range(11);
+        assert_eq!(subject.time_range(), 11);
+        subject.set_identifier(22);
+        assert_eq!(subject.identifier(), 22);
+        subject.set_time_range(0);
+        assert_eq!(subject.time_range(), 0);
+        subject.set_identifier(0);
+        assert_eq!(subject.identifier(), 0);
+        assert!(subject.description().contains("AVInterstitialTimeRange"));
+        let mut other = AVLegibleMediaOptionsMenuController::new();
+        assert_eq!(other.player(), 0);
+        assert_eq!(other.delegate(), 0);
+        other.set_player(11);
+        assert_eq!(other.player(), 11);
+        other.set_delegate(22);
+        assert_eq!(other.delegate(), 22);
+        other.set_player(0);
+        assert_eq!(other.player(), 0);
+        other.set_delegate(0);
+        assert_eq!(other.delegate(), 0);
+        assert!(other.description().contains("AVLegibleMediaOptionsMenuController"));
     }
 
 }
