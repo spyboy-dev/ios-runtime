@@ -30,6 +30,7 @@ mkdir -p "$WORK/stub-libs/GuestFoundation.framework" \
   "$WORK/stub-libs/AVFAudio.framework" \
   "$WORK/stub-libs/AVFoundation.framework" \
   "$WORK/stub-libs/AVKit.framework" \
+  "$WORK/stub-libs/AVRouting.framework" \
   "$WORK/stub-libs/CoreFoundation.framework" \
   "$WORK/stub-libs/Foundation.framework"
 cp "$DIR/stub-libs/GuestFoundation.tbd" "$WORK/stub-libs/GuestFoundation.framework/GuestFoundation.tbd"
@@ -49,6 +50,7 @@ cp "$DIR/stub-libs/ARKit.tbd" "$WORK/stub-libs/ARKit.framework/ARKit.tbd"
 cp "$DIR/stub-libs/AVFAudio.tbd" "$WORK/stub-libs/AVFAudio.framework/AVFAudio.tbd"
 cp "$DIR/stub-libs/AVFoundation.tbd" "$WORK/stub-libs/AVFoundation.framework/AVFoundation.tbd"
 cp "$DIR/stub-libs/AVKit.tbd" "$WORK/stub-libs/AVKit.framework/AVKit.tbd"
+cp "$DIR/stub-libs/AVRouting.tbd" "$WORK/stub-libs/AVRouting.framework/AVRouting.tbd"
 cp "$DIR/../build-calculator/stub-libs/CoreFoundation.tbd" "$WORK/stub-libs/CoreFoundation.framework/CoreFoundation.tbd"
 cp "$DIR/../build-calculator/stub-libs/Foundation.tbd" "$WORK/stub-libs/Foundation.framework/Foundation.tbd"
 if ! grep -q "OBJC_CLASS_\$_NSURLRequest," "$WORK/stub-libs/Foundation.framework/Foundation.tbd"; then
@@ -1115,3 +1117,5 @@ build_one avplaybackuserinterfaceplaybackposition GateAVPlaybackUserInterfacePla
 build_one avplaybackuserinterfacetimelinesegment GateAVPlaybackUserInterfaceTimelineSegmentApp com.example.gate.avplaybackuserinterfacetimelinesegment arm64 "-framework AVKit"
 build_one avportalviewport GateAVPortalViewportApp com.example.gate.avportalviewport arm64 "-framework AVKit"
 build_one avviewport GateAVViewportApp com.example.gate.avviewport arm64 "-framework AVKit"
+build_one avcustomdeviceroute GateAVCustomDeviceRouteApp com.example.gate.avcustomdeviceroute arm64 "-framework AVRouting"
+build_one avcustomroutingactionitem GateAVCustomRoutingActionItemApp com.example.gate.avcustomroutingactionitem arm64 "-framework AVRouting"

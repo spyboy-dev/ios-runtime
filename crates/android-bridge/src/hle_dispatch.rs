@@ -1966,6 +1966,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVPlaybackUserInterfaceTimelineSegment" => "NSObject",
         "AVPortalViewport" => "NSObject",
         "AVViewport" => "NSObject",
+        "AVCustomDeviceRoute" => "NSObject",
+        "AVCustomRoutingActionItem" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",
