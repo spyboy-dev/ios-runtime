@@ -4,5 +4,5 @@ targets: [ arm64-ios ]
 install-name: '/System/Library/Frameworks/AVRouting.framework/AVRouting'
 exports:
   - targets: [ arm64-ios ]
-    symbols: [ _OBJC_CLASS_$_AVCustomDeviceRoute, _OBJC_METACLASS_$_AVCustomDeviceRoute, _OBJC_CLASS_$_AVCustomRoutingActionItem, _OBJC_METACLASS_$_AVCustomRoutingActionItem ]
+    symbols: [ _OBJC_CLASS_$_AVCustomDeviceRoute, _OBJC_METACLASS_$_AVCustomDeviceRoute, _OBJC_CLASS_$_AVCustomRoutingActionItem, _OBJC_METACLASS_$_AVCustomRoutingActionItem, _OBJC_CLASS_$_AVCustomRoutingController, _OBJC_METACLASS_$_AVCustomRoutingController, _OBJC_CLASS_$_AVCustomRoutingEvent, _OBJC_METACLASS_$_AVCustomRoutingEvent, _OBJC_CLASS_$_AVCustomRoutingPartialIP, _OBJC_METACLASS_$_AVCustomRoutingPartialIP, _OBJC_CLASS_$_AVRoutingPlaybackArbiter, _OBJC_METACLASS_$_AVRoutingPlaybackArbiter ]
 ...

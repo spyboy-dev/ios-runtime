@@ -20,7 +20,7 @@ pub mod round2;
 pub mod round3;
 
 pub use avkit::{AVCaptureDeviceDescriptor, AVCaptureDeviceDirectionCoordinator, AVCaptureDeviceDirectionMap, AVCaptureEvent, AVCaptureEventInteraction, AVCaptureEventSound, AVContentProposal, AVDisplayManager, AVGroupExperienceCoordinator, AVInputPickerInteraction, AVInterfaceAlbumArtwork, AVInterfaceMediaSelectionOptionSource, AVInterfaceMetadata, AVInterfaceMetadataTemplate, AVInterfaceTimelineSegment, AVInterstitialTimeRange, AVLegibleMediaOptionsMenuController, AVNavigationMarkersGroup, AVPictureInPictureController, AVPictureInPictureControllerContentSource, AVPlaybackSpeed, AVPlaybackUserInterfaceContentArtwork, AVPlaybackUserInterfaceContentMetadata, AVPlaybackUserInterfaceContentMetadataTemplate, AVPlaybackUserInterfaceContentVideoProperties, AVPlaybackUserInterfaceMediaSelectionOption, AVPlaybackUserInterfacePlaybackPosition, AVPlaybackUserInterfaceTimelineSegment, AVPortalViewport, AVViewport, AVPlayerViewController, VideoGravity};
-pub use avrouting::{AVCustomDeviceRoute, AVCustomRoutingActionItem};
+pub use avrouting::{AVCustomDeviceRoute, AVCustomRoutingActionItem, AVCustomRoutingController, AVCustomRoutingEvent, AVCustomRoutingPartialIP, AVRoutingPlaybackArbiter};
 pub use coreimage::{CIContext, CIImage, CIFilter};
 pub use round2::{
     crop_image, FilterChain, FilterPreset, ImageHistogram, PiPSession, PiPSessionTracker,
