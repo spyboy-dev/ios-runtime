@@ -1,0 +1,8 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-ios ]
+install-name: '/System/Library/Frameworks/AVSystemRouting.framework/AVSystemRouting'
+exports:
+  - targets: [ arm64-ios ]
+    symbols: [ _OBJC_CLASS_$_AVSystemRoute, _OBJC_METACLASS_$_AVSystemRoute, _OBJC_CLASS_$_AVSystemRouteController, _OBJC_METACLASS_$_AVSystemRouteController ]
+...
