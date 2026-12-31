@@ -307,4 +307,30 @@
 - (NSString *)description;
 @end
 
+@interface AVPlaybackUserInterfaceContentVideoProperties : NSObject {
+@public
+    id _presentationWidth;
+    id _presentationHeight;
+}
+- (id)init;
+- (id)presentationWidth;
+- (void)setPresentationWidth:(id)value;
+- (id)presentationHeight;
+- (void)setPresentationHeight:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlaybackUserInterfaceMediaSelectionOption : NSObject {
+@public
+    id _displayName;
+    id _identifier;
+}
+- (id)init;
+- (id)displayName;
+- (void)setDisplayName:(id)value;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (NSString *)description;
+@end
+
 #endif

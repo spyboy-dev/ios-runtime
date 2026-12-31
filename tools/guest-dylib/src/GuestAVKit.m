@@ -373,3 +373,35 @@
     return [NSString stringWithFormat:@"<AVPlaybackUserInterfaceContentMetadataTemplate: artworkRepresentations=%p videoProperties=%p>", _artworkRepresentations, _videoProperties];
 }
 @end
+
+@implementation AVPlaybackUserInterfaceContentVideoProperties
+// presentationWidth handle, presentationHeight handle held real as set. No video is shown and no playback interface is presented.
+- (id)init {
+    self = [super init];
+    if (self) { _presentationWidth = nil; _presentationHeight = nil; }
+    return self;
+}
+- (id)presentationWidth { return _presentationWidth; }
+- (void)setPresentationWidth:(id)value { _presentationWidth = value; }
+- (id)presentationHeight { return _presentationHeight; }
+- (void)setPresentationHeight:(id)value { _presentationHeight = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlaybackUserInterfaceContentVideoProperties: presentationWidth=%p presentationHeight=%p>", _presentationWidth, _presentationHeight];
+}
+@end
+
+@implementation AVPlaybackUserInterfaceMediaSelectionOption
+// displayName handle, identifier handle held real as set. No media selection is shown and no option is chosen.
+- (id)init {
+    self = [super init];
+    if (self) { _displayName = nil; _identifier = nil; }
+    return self;
+}
+- (id)displayName { return _displayName; }
+- (void)setDisplayName:(id)value { _displayName = value; }
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlaybackUserInterfaceMediaSelectionOption: displayName=%p identifier=%p>", _displayName, _identifier];
+}
+@end

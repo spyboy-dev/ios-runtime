@@ -650,6 +650,42 @@ impl AVPlaybackUserInterfaceContentMetadataTemplate {
     }
 }
 
+/// `AVPlaybackUserInterfaceContentVideoProperties`: presentationWidth handle, presentationHeight handle held real as set. No video is shown and no playback interface is presented.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlaybackUserInterfaceContentVideoProperties {
+    presentation_width: u64,
+    presentation_height: u64,
+}
+
+impl AVPlaybackUserInterfaceContentVideoProperties {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_presentation_width(&mut self, value: u64) { self.presentation_width = value; }
+    pub fn presentation_width(&self) -> u64 { self.presentation_width }
+    pub fn set_presentation_height(&mut self, value: u64) { self.presentation_height = value; }
+    pub fn presentation_height(&self) -> u64 { self.presentation_height }
+    pub fn description(&self) -> String {
+        format!("<AVPlaybackUserInterfaceContentVideoProperties: presentationWidth={} presentationHeight={}>", self.presentation_width, self.presentation_height)
+    }
+}
+
+/// `AVPlaybackUserInterfaceMediaSelectionOption`: displayName handle, identifier handle held real as set. No media selection is shown and no option is chosen.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlaybackUserInterfaceMediaSelectionOption {
+    display_name: u64,
+    identifier: u64,
+}
+
+impl AVPlaybackUserInterfaceMediaSelectionOption {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_display_name(&mut self, value: u64) { self.display_name = value; }
+    pub fn display_name(&self) -> u64 { self.display_name }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn description(&self) -> String {
+        format!("<AVPlaybackUserInterfaceMediaSelectionOption: displayName={} identifier={}>", self.display_name, self.identifier)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1094,6 +1130,35 @@ mod tests {
         other.set_video_properties(0);
         assert_eq!(other.video_properties(), 0);
         assert!(other.description().contains("AVPlaybackUserInterfaceContentMetadataTemplate"));
+    }
+
+
+    #[test]
+    fn playback_user_interface_content_video_properties_and_playback_user_interface_media_selection_option_hold_real_values() {
+        let mut subject = AVPlaybackUserInterfaceContentVideoProperties::new();
+        assert_eq!(subject.presentation_width(), 0);
+        assert_eq!(subject.presentation_height(), 0);
+        subject.set_presentation_width(11);
+        assert_eq!(subject.presentation_width(), 11);
+        subject.set_presentation_height(22);
+        assert_eq!(subject.presentation_height(), 22);
+        subject.set_presentation_width(0);
+        assert_eq!(subject.presentation_width(), 0);
+        subject.set_presentation_height(0);
+        assert_eq!(subject.presentation_height(), 0);
+        assert!(subject.description().contains("AVPlaybackUserInterfaceContentVideoProperties"));
+        let mut other = AVPlaybackUserInterfaceMediaSelectionOption::new();
+        assert_eq!(other.display_name(), 0);
+        assert_eq!(other.identifier(), 0);
+        other.set_display_name(11);
+        assert_eq!(other.display_name(), 11);
+        other.set_identifier(22);
+        assert_eq!(other.identifier(), 22);
+        other.set_display_name(0);
+        assert_eq!(other.display_name(), 0);
+        other.set_identifier(0);
+        assert_eq!(other.identifier(), 0);
+        assert!(other.description().contains("AVPlaybackUserInterfaceMediaSelectionOption"));
     }
 
 }
