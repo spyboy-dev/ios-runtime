@@ -373,3 +373,95 @@
     return [NSString stringWithFormat:@"<AVPlaybackUserInterfaceContentMetadataTemplate: artworkRepresentations=%p videoProperties=%p>", _artworkRepresentations, _videoProperties];
 }
 @end
+
+@implementation AVPlaybackUserInterfaceContentVideoProperties
+// presentationWidth handle, presentationHeight handle held real as set. No video is shown and no playback interface is presented.
+- (id)init {
+    self = [super init];
+    if (self) { _presentationWidth = nil; _presentationHeight = nil; }
+    return self;
+}
+- (id)presentationWidth { return _presentationWidth; }
+- (void)setPresentationWidth:(id)value { _presentationWidth = value; }
+- (id)presentationHeight { return _presentationHeight; }
+- (void)setPresentationHeight:(id)value { _presentationHeight = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlaybackUserInterfaceContentVideoProperties: presentationWidth=%p presentationHeight=%p>", _presentationWidth, _presentationHeight];
+}
+@end
+
+@implementation AVPlaybackUserInterfaceMediaSelectionOption
+// displayName handle, identifier handle held real as set. No media selection is shown and no option is chosen.
+- (id)init {
+    self = [super init];
+    if (self) { _displayName = nil; _identifier = nil; }
+    return self;
+}
+- (id)displayName { return _displayName; }
+- (void)setDisplayName:(id)value { _displayName = value; }
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlaybackUserInterfaceMediaSelectionOption: displayName=%p identifier=%p>", _displayName, _identifier];
+}
+@end
+
+@implementation AVPlaybackUserInterfacePlaybackPosition
+// position handle, hostTime handle held real as set. No playback position is shown and no playback is moved.
+- (id)init {
+    self = [super init];
+    if (self) { _position = nil; _hostTime = nil; }
+    return self;
+}
+- (id)position { return _position; }
+- (void)setPosition:(id)value { _position = value; }
+- (id)hostTime { return _hostTime; }
+- (void)setHostTime:(id)value { _hostTime = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlaybackUserInterfacePlaybackPosition: position=%p hostTime=%p>", _position, _hostTime];
+}
+@end
+
+@implementation AVPlaybackUserInterfaceTimelineSegment
+// timeRange handle, identifier handle held real as set. No timeline segment is shown and no segment is marked.
+- (id)init {
+    self = [super init];
+    if (self) { _timeRange = nil; _identifier = nil; }
+    return self;
+}
+- (id)timeRange { return _timeRange; }
+- (void)setTimeRange:(id)value { _timeRange = value; }
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlaybackUserInterfaceTimelineSegment: timeRange=%p identifier=%p>", _timeRange, _identifier];
+}
+@end
+
+@implementation AVPortalViewport
+// aspectRatio handle held real as set. No portal viewport is shown and no portal is opened.
+- (id)init {
+    self = [super init];
+    if (self) { _aspectRatio = nil; }
+    return self;
+}
+- (id)aspectRatio { return _aspectRatio; }
+- (void)setAspectRatio:(id)value { _aspectRatio = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPortalViewport: aspectRatio=%p>", _aspectRatio];
+}
+@end
+
+@implementation AVViewport
+// portal handle held real as set. No viewport is shown and no portal is opened.
+- (id)init {
+    self = [super init];
+    if (self) { _portal = nil; }
+    return self;
+}
+- (id)portal { return _portal; }
+- (void)setPortal:(id)value { _portal = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVViewport: portal=%p>", _portal];
+}
+@end

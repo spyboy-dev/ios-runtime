@@ -650,6 +650,108 @@ impl AVPlaybackUserInterfaceContentMetadataTemplate {
     }
 }
 
+/// `AVPlaybackUserInterfaceContentVideoProperties`: presentationWidth handle, presentationHeight handle held real as set. No video is shown and no playback interface is presented.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlaybackUserInterfaceContentVideoProperties {
+    presentation_width: u64,
+    presentation_height: u64,
+}
+
+impl AVPlaybackUserInterfaceContentVideoProperties {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_presentation_width(&mut self, value: u64) { self.presentation_width = value; }
+    pub fn presentation_width(&self) -> u64 { self.presentation_width }
+    pub fn set_presentation_height(&mut self, value: u64) { self.presentation_height = value; }
+    pub fn presentation_height(&self) -> u64 { self.presentation_height }
+    pub fn description(&self) -> String {
+        format!("<AVPlaybackUserInterfaceContentVideoProperties: presentationWidth={} presentationHeight={}>", self.presentation_width, self.presentation_height)
+    }
+}
+
+/// `AVPlaybackUserInterfaceMediaSelectionOption`: displayName handle, identifier handle held real as set. No media selection is shown and no option is chosen.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlaybackUserInterfaceMediaSelectionOption {
+    display_name: u64,
+    identifier: u64,
+}
+
+impl AVPlaybackUserInterfaceMediaSelectionOption {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_display_name(&mut self, value: u64) { self.display_name = value; }
+    pub fn display_name(&self) -> u64 { self.display_name }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn description(&self) -> String {
+        format!("<AVPlaybackUserInterfaceMediaSelectionOption: displayName={} identifier={}>", self.display_name, self.identifier)
+    }
+}
+
+/// `AVPlaybackUserInterfacePlaybackPosition`: position handle, hostTime handle held real as set. No playback position is shown and no playback is moved.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlaybackUserInterfacePlaybackPosition {
+    position: u64,
+    host_time: u64,
+}
+
+impl AVPlaybackUserInterfacePlaybackPosition {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_position(&mut self, value: u64) { self.position = value; }
+    pub fn position(&self) -> u64 { self.position }
+    pub fn set_host_time(&mut self, value: u64) { self.host_time = value; }
+    pub fn host_time(&self) -> u64 { self.host_time }
+    pub fn description(&self) -> String {
+        format!("<AVPlaybackUserInterfacePlaybackPosition: position={} hostTime={}>", self.position, self.host_time)
+    }
+}
+
+/// `AVPlaybackUserInterfaceTimelineSegment`: timeRange handle, identifier handle held real as set. No timeline segment is shown and no segment is marked.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlaybackUserInterfaceTimelineSegment {
+    time_range: u64,
+    identifier: u64,
+}
+
+impl AVPlaybackUserInterfaceTimelineSegment {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_time_range(&mut self, value: u64) { self.time_range = value; }
+    pub fn time_range(&self) -> u64 { self.time_range }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn description(&self) -> String {
+        format!("<AVPlaybackUserInterfaceTimelineSegment: timeRange={} identifier={}>", self.time_range, self.identifier)
+    }
+}
+
+/// `AVPortalViewport`: aspectRatio handle held real as set. No portal viewport is shown and no portal is opened.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPortalViewport {
+    aspect_ratio: u64,
+}
+
+impl AVPortalViewport {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_aspect_ratio(&mut self, value: u64) { self.aspect_ratio = value; }
+    pub fn aspect_ratio(&self) -> u64 { self.aspect_ratio }
+    pub fn description(&self) -> String {
+        format!("<AVPortalViewport: aspectRatio={}>", self.aspect_ratio)
+    }
+}
+
+/// `AVViewport`: portal handle held real as set. No viewport is shown and no portal is opened.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVViewport {
+    portal: u64,
+}
+
+impl AVViewport {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_portal(&mut self, value: u64) { self.portal = value; }
+    pub fn portal(&self) -> u64 { self.portal }
+    pub fn description(&self) -> String {
+        format!("<AVViewport: portal={}>", self.portal)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1094,6 +1196,81 @@ mod tests {
         other.set_video_properties(0);
         assert_eq!(other.video_properties(), 0);
         assert!(other.description().contains("AVPlaybackUserInterfaceContentMetadataTemplate"));
+    }
+
+
+    #[test]
+    fn playback_user_interface_content_video_properties_and_playback_user_interface_media_selection_option_hold_real_values() {
+        let mut subject = AVPlaybackUserInterfaceContentVideoProperties::new();
+        assert_eq!(subject.presentation_width(), 0);
+        assert_eq!(subject.presentation_height(), 0);
+        subject.set_presentation_width(11);
+        assert_eq!(subject.presentation_width(), 11);
+        subject.set_presentation_height(22);
+        assert_eq!(subject.presentation_height(), 22);
+        subject.set_presentation_width(0);
+        assert_eq!(subject.presentation_width(), 0);
+        subject.set_presentation_height(0);
+        assert_eq!(subject.presentation_height(), 0);
+        assert!(subject.description().contains("AVPlaybackUserInterfaceContentVideoProperties"));
+        let mut other = AVPlaybackUserInterfaceMediaSelectionOption::new();
+        assert_eq!(other.display_name(), 0);
+        assert_eq!(other.identifier(), 0);
+        other.set_display_name(11);
+        assert_eq!(other.display_name(), 11);
+        other.set_identifier(22);
+        assert_eq!(other.identifier(), 22);
+        other.set_display_name(0);
+        assert_eq!(other.display_name(), 0);
+        other.set_identifier(0);
+        assert_eq!(other.identifier(), 0);
+        assert!(other.description().contains("AVPlaybackUserInterfaceMediaSelectionOption"));
+    }
+
+    #[test]
+    fn playback_user_interface_playback_position_and_playback_user_interface_timeline_segment_hold_real_values() {
+        let mut subject = AVPlaybackUserInterfacePlaybackPosition::new();
+        assert_eq!(subject.position(), 0);
+        assert_eq!(subject.host_time(), 0);
+        subject.set_position(11);
+        assert_eq!(subject.position(), 11);
+        subject.set_host_time(22);
+        assert_eq!(subject.host_time(), 22);
+        subject.set_position(0);
+        assert_eq!(subject.position(), 0);
+        subject.set_host_time(0);
+        assert_eq!(subject.host_time(), 0);
+        assert!(subject.description().contains("AVPlaybackUserInterfacePlaybackPosition"));
+        let mut other = AVPlaybackUserInterfaceTimelineSegment::new();
+        assert_eq!(other.time_range(), 0);
+        assert_eq!(other.identifier(), 0);
+        other.set_time_range(11);
+        assert_eq!(other.time_range(), 11);
+        other.set_identifier(22);
+        assert_eq!(other.identifier(), 22);
+        other.set_time_range(0);
+        assert_eq!(other.time_range(), 0);
+        other.set_identifier(0);
+        assert_eq!(other.identifier(), 0);
+        assert!(other.description().contains("AVPlaybackUserInterfaceTimelineSegment"));
+    }
+
+    #[test]
+    fn portal_viewport_and_viewport_hold_real_values() {
+        let mut subject = AVPortalViewport::new();
+        assert_eq!(subject.aspect_ratio(), 0);
+        subject.set_aspect_ratio(11);
+        assert_eq!(subject.aspect_ratio(), 11);
+        subject.set_aspect_ratio(0);
+        assert_eq!(subject.aspect_ratio(), 0);
+        assert!(subject.description().contains("AVPortalViewport"));
+        let mut other = AVViewport::new();
+        assert_eq!(other.portal(), 0);
+        other.set_portal(22);
+        assert_eq!(other.portal(), 22);
+        other.set_portal(0);
+        assert_eq!(other.portal(), 0);
+        assert!(other.description().contains("AVViewport"));
     }
 
 }

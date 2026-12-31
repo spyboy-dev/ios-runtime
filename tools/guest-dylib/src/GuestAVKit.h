@@ -307,4 +307,76 @@
 - (NSString *)description;
 @end
 
+@interface AVPlaybackUserInterfaceContentVideoProperties : NSObject {
+@public
+    id _presentationWidth;
+    id _presentationHeight;
+}
+- (id)init;
+- (id)presentationWidth;
+- (void)setPresentationWidth:(id)value;
+- (id)presentationHeight;
+- (void)setPresentationHeight:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlaybackUserInterfaceMediaSelectionOption : NSObject {
+@public
+    id _displayName;
+    id _identifier;
+}
+- (id)init;
+- (id)displayName;
+- (void)setDisplayName:(id)value;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlaybackUserInterfacePlaybackPosition : NSObject {
+@public
+    id _position;
+    id _hostTime;
+}
+- (id)init;
+- (id)position;
+- (void)setPosition:(id)value;
+- (id)hostTime;
+- (void)setHostTime:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlaybackUserInterfaceTimelineSegment : NSObject {
+@public
+    id _timeRange;
+    id _identifier;
+}
+- (id)init;
+- (id)timeRange;
+- (void)setTimeRange:(id)value;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPortalViewport : NSObject {
+@public
+    id _aspectRatio;
+}
+- (id)init;
+- (id)aspectRatio;
+- (void)setAspectRatio:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVViewport : NSObject {
+@public
+    id _portal;
+}
+- (id)init;
+- (id)portal;
+- (void)setPortal:(id)value;
+- (NSString *)description;
+@end
+
 #endif
