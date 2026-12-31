@@ -437,3 +437,31 @@
     return [NSString stringWithFormat:@"<AVPlaybackUserInterfaceTimelineSegment: timeRange=%p identifier=%p>", _timeRange, _identifier];
 }
 @end
+
+@implementation AVPortalViewport
+// aspectRatio handle held real as set. No portal viewport is shown and no portal is opened.
+- (id)init {
+    self = [super init];
+    if (self) { _aspectRatio = nil; }
+    return self;
+}
+- (id)aspectRatio { return _aspectRatio; }
+- (void)setAspectRatio:(id)value { _aspectRatio = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPortalViewport: aspectRatio=%p>", _aspectRatio];
+}
+@end
+
+@implementation AVViewport
+// portal handle held real as set. No viewport is shown and no portal is opened.
+- (id)init {
+    self = [super init];
+    if (self) { _portal = nil; }
+    return self;
+}
+- (id)portal { return _portal; }
+- (void)setPortal:(id)value { _portal = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVViewport: portal=%p>", _portal];
+}
+@end

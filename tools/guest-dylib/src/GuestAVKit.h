@@ -359,4 +359,24 @@
 - (NSString *)description;
 @end
 
+@interface AVPortalViewport : NSObject {
+@public
+    id _aspectRatio;
+}
+- (id)init;
+- (id)aspectRatio;
+- (void)setAspectRatio:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVViewport : NSObject {
+@public
+    id _portal;
+}
+- (id)init;
+- (id)portal;
+- (void)setPortal:(id)value;
+- (NSString *)description;
+@end
+
 #endif

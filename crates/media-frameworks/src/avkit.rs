@@ -722,6 +722,36 @@ impl AVPlaybackUserInterfaceTimelineSegment {
     }
 }
 
+/// `AVPortalViewport`: aspectRatio handle held real as set. No portal viewport is shown and no portal is opened.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPortalViewport {
+    aspect_ratio: u64,
+}
+
+impl AVPortalViewport {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_aspect_ratio(&mut self, value: u64) { self.aspect_ratio = value; }
+    pub fn aspect_ratio(&self) -> u64 { self.aspect_ratio }
+    pub fn description(&self) -> String {
+        format!("<AVPortalViewport: aspectRatio={}>", self.aspect_ratio)
+    }
+}
+
+/// `AVViewport`: portal handle held real as set. No viewport is shown and no portal is opened.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVViewport {
+    portal: u64,
+}
+
+impl AVViewport {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_portal(&mut self, value: u64) { self.portal = value; }
+    pub fn portal(&self) -> u64 { self.portal }
+    pub fn description(&self) -> String {
+        format!("<AVViewport: portal={}>", self.portal)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1223,6 +1253,24 @@ mod tests {
         other.set_identifier(0);
         assert_eq!(other.identifier(), 0);
         assert!(other.description().contains("AVPlaybackUserInterfaceTimelineSegment"));
+    }
+
+    #[test]
+    fn portal_viewport_and_viewport_hold_real_values() {
+        let mut subject = AVPortalViewport::new();
+        assert_eq!(subject.aspect_ratio(), 0);
+        subject.set_aspect_ratio(11);
+        assert_eq!(subject.aspect_ratio(), 11);
+        subject.set_aspect_ratio(0);
+        assert_eq!(subject.aspect_ratio(), 0);
+        assert!(subject.description().contains("AVPortalViewport"));
+        let mut other = AVViewport::new();
+        assert_eq!(other.portal(), 0);
+        other.set_portal(22);
+        assert_eq!(other.portal(), 22);
+        other.set_portal(0);
+        assert_eq!(other.portal(), 0);
+        assert!(other.description().contains("AVViewport"));
     }
 
 }
