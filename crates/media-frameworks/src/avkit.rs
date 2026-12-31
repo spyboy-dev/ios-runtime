@@ -686,6 +686,42 @@ impl AVPlaybackUserInterfaceMediaSelectionOption {
     }
 }
 
+/// `AVPlaybackUserInterfacePlaybackPosition`: position handle, hostTime handle held real as set. No playback position is shown and no playback is moved.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlaybackUserInterfacePlaybackPosition {
+    position: u64,
+    host_time: u64,
+}
+
+impl AVPlaybackUserInterfacePlaybackPosition {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_position(&mut self, value: u64) { self.position = value; }
+    pub fn position(&self) -> u64 { self.position }
+    pub fn set_host_time(&mut self, value: u64) { self.host_time = value; }
+    pub fn host_time(&self) -> u64 { self.host_time }
+    pub fn description(&self) -> String {
+        format!("<AVPlaybackUserInterfacePlaybackPosition: position={} hostTime={}>", self.position, self.host_time)
+    }
+}
+
+/// `AVPlaybackUserInterfaceTimelineSegment`: timeRange handle, identifier handle held real as set. No timeline segment is shown and no segment is marked.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVPlaybackUserInterfaceTimelineSegment {
+    time_range: u64,
+    identifier: u64,
+}
+
+impl AVPlaybackUserInterfaceTimelineSegment {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_time_range(&mut self, value: u64) { self.time_range = value; }
+    pub fn time_range(&self) -> u64 { self.time_range }
+    pub fn set_identifier(&mut self, value: u64) { self.identifier = value; }
+    pub fn identifier(&self) -> u64 { self.identifier }
+    pub fn description(&self) -> String {
+        format!("<AVPlaybackUserInterfaceTimelineSegment: timeRange={} identifier={}>", self.time_range, self.identifier)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1159,6 +1195,34 @@ mod tests {
         other.set_identifier(0);
         assert_eq!(other.identifier(), 0);
         assert!(other.description().contains("AVPlaybackUserInterfaceMediaSelectionOption"));
+    }
+
+    #[test]
+    fn playback_user_interface_playback_position_and_playback_user_interface_timeline_segment_hold_real_values() {
+        let mut subject = AVPlaybackUserInterfacePlaybackPosition::new();
+        assert_eq!(subject.position(), 0);
+        assert_eq!(subject.host_time(), 0);
+        subject.set_position(11);
+        assert_eq!(subject.position(), 11);
+        subject.set_host_time(22);
+        assert_eq!(subject.host_time(), 22);
+        subject.set_position(0);
+        assert_eq!(subject.position(), 0);
+        subject.set_host_time(0);
+        assert_eq!(subject.host_time(), 0);
+        assert!(subject.description().contains("AVPlaybackUserInterfacePlaybackPosition"));
+        let mut other = AVPlaybackUserInterfaceTimelineSegment::new();
+        assert_eq!(other.time_range(), 0);
+        assert_eq!(other.identifier(), 0);
+        other.set_time_range(11);
+        assert_eq!(other.time_range(), 11);
+        other.set_identifier(22);
+        assert_eq!(other.identifier(), 22);
+        other.set_time_range(0);
+        assert_eq!(other.time_range(), 0);
+        other.set_identifier(0);
+        assert_eq!(other.identifier(), 0);
+        assert!(other.description().contains("AVPlaybackUserInterfaceTimelineSegment"));
     }
 
 }

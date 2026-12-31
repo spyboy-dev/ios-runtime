@@ -333,4 +333,30 @@
 - (NSString *)description;
 @end
 
+@interface AVPlaybackUserInterfacePlaybackPosition : NSObject {
+@public
+    id _position;
+    id _hostTime;
+}
+- (id)init;
+- (id)position;
+- (void)setPosition:(id)value;
+- (id)hostTime;
+- (void)setHostTime:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVPlaybackUserInterfaceTimelineSegment : NSObject {
+@public
+    id _timeRange;
+    id _identifier;
+}
+- (id)init;
+- (id)timeRange;
+- (void)setTimeRange:(id)value;
+- (id)identifier;
+- (void)setIdentifier:(id)value;
+- (NSString *)description;
+@end
+
 #endif

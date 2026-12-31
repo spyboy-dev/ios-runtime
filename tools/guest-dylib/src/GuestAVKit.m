@@ -405,3 +405,35 @@
     return [NSString stringWithFormat:@"<AVPlaybackUserInterfaceMediaSelectionOption: displayName=%p identifier=%p>", _displayName, _identifier];
 }
 @end
+
+@implementation AVPlaybackUserInterfacePlaybackPosition
+// position handle, hostTime handle held real as set. No playback position is shown and no playback is moved.
+- (id)init {
+    self = [super init];
+    if (self) { _position = nil; _hostTime = nil; }
+    return self;
+}
+- (id)position { return _position; }
+- (void)setPosition:(id)value { _position = value; }
+- (id)hostTime { return _hostTime; }
+- (void)setHostTime:(id)value { _hostTime = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlaybackUserInterfacePlaybackPosition: position=%p hostTime=%p>", _position, _hostTime];
+}
+@end
+
+@implementation AVPlaybackUserInterfaceTimelineSegment
+// timeRange handle, identifier handle held real as set. No timeline segment is shown and no segment is marked.
+- (id)init {
+    self = [super init];
+    if (self) { _timeRange = nil; _identifier = nil; }
+    return self;
+}
+- (id)timeRange { return _timeRange; }
+- (void)setTimeRange:(id)value { _timeRange = value; }
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)value { _identifier = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVPlaybackUserInterfaceTimelineSegment: timeRange=%p identifier=%p>", _timeRange, _identifier];
+}
+@end
