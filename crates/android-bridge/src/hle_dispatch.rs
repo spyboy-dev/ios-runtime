@@ -23475,6 +23475,25 @@ fn patch_guest_swiftui_dict_grow_tagged(install_name: &str, bytes: &mut [u8]) ->
 }
 
 /// +0x32dabc, which null-checks the same return.
+///
+/// The v0.290.0 tester tap dies at the same load
+/// (libswiftCore+0x32cbe0, return +0x32d73c in the
+/// superclass walk) with x0 = 0x2100085 after Count
+/// reaches 1: that is the Mach-O header flags word of a
+/// libswift* dylib, where the v0.171.0/v0.211.0 bogus
+/// superclass was 0x100085, the flags word of a guest
+/// framework. Adding the AVRouting guest framework in
+/// v0.290.0 shifted every later system image by one
+/// 256 MiB slide step and the walk now surfaces the
+/// larger flags word, which passes the old guard
+/// threshold (cmp against 0xff_0000). Every real guest
+/// metadata/descriptor pointer lives at or above
+/// 0x1_0000_0000 (main executable and heap there,
+/// shipped images above 0x3_0000_0000, system images
+/// above 0x5_0000_0000, HLE objects near 0xf0_0000_0000),
+/// so the guard now tests the high 32 bits instead:
+/// a value with no bit at or above bit 32 is bogus,
+/// whatever header word it came from.
 fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u8]) -> bool {
     // (site, site word, cave)
     const SITES: [(usize, u32, usize); 10] = [
@@ -23500,13 +23519,14 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
         // (returned-superclass guard, v0.211.0 centre tap)
         (0x32cc4c, 0xa941_7bfd, 0x4a3140),
     ];
-    // cmp x0, #0xff0, lsl #12 ; b.hs +0x10 ; mov x0, #0 ;
-    // mov x1, #0 ; ret
-    const GUARD: [u32; 5] = [0xf17f_c01f, 0x5400_0082, 0xd280_0000, 0xd280_0001, 0xd65f_03c0];
-    // tst x0, #3 ; b.ne +0xc ; cmp x0, #0xff0, lsl #12 ;
-    // b.hs +0x10 ; mov x0, #0 ; mov x1, #0 ; ret
+    // tst x0, #0xffffffff00000000 ; b.ne +0x10 ;
+    // mov x0, #0 ; mov x1, #0 ; ret
+    const GUARD: [u32; 5] = [0xf260_7c1f, 0x5400_0081, 0xd280_0000, 0xd280_0001, 0xd65f_03c0];
+    // tst x0, #3 ; b.ne +0xc ;
+    // tst x0, #0xffffffff00000000 ; b.ne +0x10 ;
+    // mov x0, #0 ; mov x1, #0 ; ret
     const DESCRIPTOR_GUARD: [u32; 7] = [
-        0xf240_041f, 0x5400_0061, 0xf17f_c01f, 0x5400_0082, 0xd280_0000, 0xd280_0001, 0xd65f_03c0,
+        0xf240_041f, 0x5400_0061, 0xf260_7c1f, 0x5400_0081, 0xd280_0000, 0xd280_0001, 0xd65f_03c0,
     ];
     if !install_name.ends_with("/libswiftCore.dylib") {
         return false;
@@ -23544,21 +23564,22 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
     for (index, (site, site_word, cave)) in SITES.iter().enumerate() {
         if index >= 7 {
             // Parent-load guards. Index 7: tst x20, #3 ;
-            // b.ne bad ; cmp x20, #0xff0, lsl #12 ; b.hs
-            // good ; bad: mov w8, #0 ; b +0x312a90 ; good:
-            // ldr w9, [x20] ; b +0x312a20. Index 8: tst
-            // x10, #3 ; b.ne bad ; cmp x10, #0xff0, lsl
-            // #12 ; b.hs good ; bad: b +0x31a494 (the
-            // null-parent path) ; good: ldr w12, [x10] ;
-            // b +0x31a490. Index 9: cmp x0, #0xff0, lsl
-            // #12 ; b.hs good ; mov x0, #0 ; good: replay
+            // b.ne bad ; tst x20, #0xffffffff00000000 ;
+            // b.ne good ; bad: mov w8, #0 ; b +0x312a90 ;
+            // good: ldr w9, [x20] ; b +0x312a20. Index 8:
+            // tst x10, #3 ; b.ne bad ;
+            // tst x10, #0xffffffff00000000 ; b.ne good ;
+            // bad: b +0x31a494 (the null-parent path) ;
+            // good: ldr w12, [x10] ; b +0x31a490. Index 9:
+            // tst x0, #0xffffffff00000000 ; b.ne good ;
+            // mov x0, #0 ; good: replay
             // epilogue ldp x29, x30, [sp, #16] ; b
             // +0x32cc50. A small returned superclass
             // becomes null; x1 is preserved.
             let words: [u32; 8] = if index == 9 {
                 [
-                    0xf17f_c01f,
-                    0x5400_0042,
+                    0xf260_7c1f,
+                    0x5400_0041,
                     0xd280_0000,
                     *site_word,
                     branch(cave + 0x10, 0x32cc50),
@@ -23570,8 +23591,8 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
                 [
                     0xf240_069f,
                     0x5400_0061,
-                    0xf17f_c29f,
-                    0x5400_0062,
+                    0xf260_7e9f,
+                    0x5400_0061,
                     0x5280_0008,
                     branch(cave + 0x14, 0x312a90),
                     *site_word,
@@ -23581,8 +23602,8 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
                 [
                     0xf240_055f,
                     0x5400_0061,
-                    0xf17f_c15f,
-                    0x5400_0042,
+                    0xf260_7d5f,
+                    0x5400_0041,
                     branch(cave + 0x10, 0x31a494),
                     *site_word,
                     branch(cave + 0x18, 0x31a490),
@@ -34614,8 +34635,8 @@ mod tests {
         // getSuperclassForMaybeIncompleteMetadata branches to
         // its cave; the cave guards, replays, and returns.
         assert_eq!(at(0x32cbd4), 0x1405_d90b);
-        assert_eq!(at(0x4a3000), 0xf17f_c01f);
-        assert_eq!(at(0x4a3004), 0x5400_0082);
+        assert_eq!(at(0x4a3000), 0xf260_7c1f);
+        assert_eq!(at(0x4a3004), 0x5400_0081);
         assert_eq!(at(0x4a3008), 0xd280_0000);
         assert_eq!(at(0x4a300c), 0xd280_0001);
         assert_eq!(at(0x4a3010), 0xd65f_03c0);
@@ -34627,8 +34648,8 @@ mod tests {
         // and branch back.
         assert_eq!(at(0x4a30a0), 0xf240_041f);
         assert_eq!(at(0x4a30a4), 0x5400_0061);
-        assert_eq!(at(0x4a30a8), 0xf17f_c01f);
-        assert_eq!(at(0x4a30ac), 0x5400_0082);
+        assert_eq!(at(0x4a30a8), 0xf260_7c1f);
+        assert_eq!(at(0x4a30ac), 0x5400_0081);
         assert_eq!(at(0x4a30b0), 0xd280_0000);
         assert_eq!(at(0x4a30b4), 0xd280_0001);
         assert_eq!(at(0x4a30b8), 0xd65f_03c0);
@@ -34641,8 +34662,8 @@ mod tests {
         assert_eq!(at(0x312a1c), 0x1406_41b9);
         assert_eq!(at(0x4a3100), 0xf240_069f);
         assert_eq!(at(0x4a3104), 0x5400_0061);
-        assert_eq!(at(0x4a3108), 0xf17f_c29f);
-        assert_eq!(at(0x4a310c), 0x5400_0062);
+        assert_eq!(at(0x4a3108), 0xf260_7e9f);
+        assert_eq!(at(0x4a310c), 0x5400_0061);
         assert_eq!(at(0x4a3110), 0x5280_0008);
         assert_eq!(at(0x4a3114), 0x17f9_be5f);
         assert_eq!(at(0x4a3118), 0xb940_0289);
@@ -34654,8 +34675,8 @@ mod tests {
         assert_eq!(at(0x31a48c), 0x1406_2325);
         assert_eq!(at(0x4a3120), 0xf240_055f);
         assert_eq!(at(0x4a3124), 0x5400_0061);
-        assert_eq!(at(0x4a3128), 0xf17f_c15f);
-        assert_eq!(at(0x4a312c), 0x5400_0042);
+        assert_eq!(at(0x4a3128), 0xf260_7d5f);
+        assert_eq!(at(0x4a312c), 0x5400_0041);
         assert_eq!(at(0x4a3130), 0x17f9_dcd9);
         assert_eq!(at(0x4a3134), 0xb940_014c);
         assert_eq!(at(0x4a3138), 0x17f9_dcd6);
@@ -34666,8 +34687,8 @@ mod tests {
         // +0x32cc50 (v0.211.0 centre-tap crash at
         // +0x32bfa4 on returned superclass 0x100085).
         assert_eq!(at(0x32cc4c), 0x1405_d93d);
-        assert_eq!(at(0x4a3140), 0xf17f_c01f);
-        assert_eq!(at(0x4a3144), 0x5400_0042);
+        assert_eq!(at(0x4a3140), 0xf260_7c1f);
+        assert_eq!(at(0x4a3144), 0x5400_0041);
         assert_eq!(at(0x4a3148), 0xd280_0000);
         assert_eq!(at(0x4a314c), 0xa941_7bfd);
         assert_eq!(at(0x4a3150), 0x17fa_26c0);
