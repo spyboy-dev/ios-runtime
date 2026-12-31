@@ -1,0 +1,8 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-ios ]
+install-name: '/System/Library/Frameworks/AVRouting.framework/AVRouting'
+exports:
+  - targets: [ arm64-ios ]
+    symbols: [ _OBJC_CLASS_$_AVCustomDeviceRoute, _OBJC_METACLASS_$_AVCustomDeviceRoute, _OBJC_CLASS_$_AVCustomRoutingActionItem, _OBJC_METACLASS_$_AVCustomRoutingActionItem ]
+...
