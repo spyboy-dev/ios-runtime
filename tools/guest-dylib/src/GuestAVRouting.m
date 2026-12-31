@@ -31,3 +31,37 @@
     return [NSString stringWithFormat:@"<AVCustomRoutingActionItem: overrideTitle=%p type=%p>", _overrideTitle, _type];
 }
 @end
+
+@implementation AVCustomRoutingController
+// customActionItems handle, knownRouteIPs handle held real as set. No custom routing controller is started and no route is authorized.
+- (id)init {
+    self = [super init];
+    if (self) { _customActionItems = nil; _knownRouteIPs = nil; }
+    return self;
+}
+- (id)customActionItems { return _customActionItems; }
+- (void)setCustomActionItems:(id)value { _customActionItems = value; }
+- (id)knownRouteIPs { return _knownRouteIPs; }
+- (void)setKnownRouteIPs:(id)value { _knownRouteIPs = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCustomRoutingController: customActionItems=%p knownRouteIPs=%p>", _customActionItems, _knownRouteIPs];
+}
+@end
+
+
+@implementation AVCustomRoutingEvent
+// reason handle, route handle held real as set. No custom routing event is delivered and no route is selected.
+- (id)init {
+    self = [super init];
+    if (self) { _reason = nil; _route = nil; }
+    return self;
+}
+- (id)reason { return _reason; }
+- (void)setReason:(id)value { _reason = value; }
+- (id)route { return _route; }
+- (void)setRoute:(id)value { _route = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCustomRoutingEvent: reason=%p route=%p>", _reason, _route];
+}
+@end
+

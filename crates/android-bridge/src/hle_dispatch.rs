@@ -1732,6 +1732,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVViewport" => "NSObject",
         "AVCustomDeviceRoute" => "NSObject",
         "AVCustomRoutingActionItem" => "NSObject",
+        "AVCustomRoutingController" => "NSObject",
+        "AVCustomRoutingEvent" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

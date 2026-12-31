@@ -28,4 +28,30 @@
 - (NSString *)description;
 @end
 
+@interface AVCustomRoutingController : NSObject {
+@public
+    id _customActionItems;
+    id _knownRouteIPs;
+}
+- (id)init;
+- (id)customActionItems;
+- (void)setCustomActionItems:(id)value;
+- (id)knownRouteIPs;
+- (void)setKnownRouteIPs:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVCustomRoutingEvent : NSObject {
+@public
+    id _reason;
+    id _route;
+}
+- (id)init;
+- (id)reason;
+- (void)setReason:(id)value;
+- (id)route;
+- (void)setRoute:(id)value;
+- (NSString *)description;
+@end
+
 #endif

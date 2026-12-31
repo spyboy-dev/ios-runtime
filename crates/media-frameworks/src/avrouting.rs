@@ -44,6 +44,42 @@ impl AVCustomRoutingActionItem {
     }
 }
 
+/// `AVCustomRoutingController`: customActionItems handle and knownRouteIPs handle held real as set. No custom routing controller is started and no route is authorized.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCustomRoutingController {
+    custom_action_items: u64,
+    known_route_ips: u64,
+}
+
+impl AVCustomRoutingController {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_custom_action_items(&mut self, value: u64) { self.custom_action_items = value; }
+    pub fn custom_action_items(&self) -> u64 { self.custom_action_items }
+    pub fn set_known_route_ips(&mut self, value: u64) { self.known_route_ips = value; }
+    pub fn known_route_ips(&self) -> u64 { self.known_route_ips }
+    pub fn description(&self) -> String {
+        format!("<AVCustomRoutingController: customActionItems={} knownRouteIPs={}>", self.custom_action_items, self.known_route_ips)
+    }
+}
+
+/// `AVCustomRoutingEvent`: reason handle and route handle held real as set. No custom routing event is delivered and no route is selected.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCustomRoutingEvent {
+    reason: u64,
+    route: u64,
+}
+
+impl AVCustomRoutingEvent {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_reason(&mut self, value: u64) { self.reason = value; }
+    pub fn reason(&self) -> u64 { self.reason }
+    pub fn set_route(&mut self, value: u64) { self.route = value; }
+    pub fn route(&self) -> u64 { self.route }
+    pub fn description(&self) -> String {
+        format!("<AVCustomRoutingEvent: reason={} route={}>", self.reason, self.route)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,5 +110,32 @@ mod tests {
         assert_eq!(other.override_title(), 0);
         assert_eq!(other.item_type(), 0);
         assert!(other.description().contains("AVCustomRoutingActionItem"));
+    }
+    #[test]
+    fn custom_routing_controller_and_custom_routing_event_hold_real_values() {
+        let mut subject = AVCustomRoutingController::new();
+        assert_eq!(subject.custom_action_items(), 0);
+        assert_eq!(subject.known_route_ips(), 0);
+        subject.set_custom_action_items(11);
+        subject.set_known_route_ips(22);
+        assert_eq!(subject.custom_action_items(), 11);
+        assert_eq!(subject.known_route_ips(), 22);
+        subject.set_custom_action_items(0);
+        subject.set_known_route_ips(0);
+        assert_eq!(subject.custom_action_items(), 0);
+        assert_eq!(subject.known_route_ips(), 0);
+        assert!(subject.description().contains("AVCustomRoutingController"));
+        let mut other = AVCustomRoutingEvent::new();
+        assert_eq!(other.reason(), 0);
+        assert_eq!(other.route(), 0);
+        other.set_reason(33);
+        other.set_route(44);
+        assert_eq!(other.reason(), 33);
+        assert_eq!(other.route(), 44);
+        other.set_reason(0);
+        other.set_route(0);
+        assert_eq!(other.reason(), 0);
+        assert_eq!(other.route(), 0);
+        assert!(other.description().contains("AVCustomRoutingEvent"));
     }
 }
