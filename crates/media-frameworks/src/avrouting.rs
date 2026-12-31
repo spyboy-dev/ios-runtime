@@ -80,6 +80,42 @@ impl AVCustomRoutingEvent {
     }
 }
 
+/// `AVCustomRoutingPartialIP`: address handle and mask handle held real as set. No partial IP route is matched and no route is selected.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVCustomRoutingPartialIP {
+    address: u64,
+    mask: u64,
+}
+
+impl AVCustomRoutingPartialIP {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_address(&mut self, value: u64) { self.address = value; }
+    pub fn address(&self) -> u64 { self.address }
+    pub fn set_mask(&mut self, value: u64) { self.mask = value; }
+    pub fn mask(&self) -> u64 { self.mask }
+    pub fn description(&self) -> String {
+        format!("<AVCustomRoutingPartialIP: address={} mask={}>", self.address, self.mask)
+    }
+}
+
+/// `AVRoutingPlaybackArbiter`: participant handle and route handle held real as set. No playback is arbitrated and no route is selected.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVRoutingPlaybackArbiter {
+    participant: u64,
+    route: u64,
+}
+
+impl AVRoutingPlaybackArbiter {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_participant(&mut self, value: u64) { self.participant = value; }
+    pub fn participant(&self) -> u64 { self.participant }
+    pub fn set_route(&mut self, value: u64) { self.route = value; }
+    pub fn route(&self) -> u64 { self.route }
+    pub fn description(&self) -> String {
+        format!("<AVRoutingPlaybackArbiter: participant={} route={}>", self.participant, self.route)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,5 +173,33 @@ mod tests {
         assert_eq!(other.reason(), 0);
         assert_eq!(other.route(), 0);
         assert!(other.description().contains("AVCustomRoutingEvent"));
+    }
+
+    #[test]
+    fn custom_routing_partial_ip_and_routing_playback_arbiter_hold_real_values() {
+        let mut subject = AVCustomRoutingPartialIP::new();
+        assert_eq!(subject.address(), 0);
+        assert_eq!(subject.mask(), 0);
+        subject.set_address(11);
+        subject.set_mask(22);
+        assert_eq!(subject.address(), 11);
+        assert_eq!(subject.mask(), 22);
+        subject.set_address(0);
+        subject.set_mask(0);
+        assert_eq!(subject.address(), 0);
+        assert_eq!(subject.mask(), 0);
+        assert!(subject.description().contains("AVCustomRoutingPartialIP"));
+        let mut other = AVRoutingPlaybackArbiter::new();
+        assert_eq!(other.participant(), 0);
+        assert_eq!(other.route(), 0);
+        other.set_participant(33);
+        other.set_route(44);
+        assert_eq!(other.participant(), 33);
+        assert_eq!(other.route(), 44);
+        other.set_participant(0);
+        other.set_route(0);
+        assert_eq!(other.participant(), 0);
+        assert_eq!(other.route(), 0);
+        assert!(other.description().contains("AVRoutingPlaybackArbiter"));
     }
 }

@@ -1121,3 +1121,5 @@ build_one avcustomdeviceroute GateAVCustomDeviceRouteApp com.example.gate.avcust
 build_one avcustomroutingactionitem GateAVCustomRoutingActionItemApp com.example.gate.avcustomroutingactionitem arm64 "-framework AVRouting"
 build_one avcustomroutingcontroller GateAVCustomRoutingControllerApp com.example.gate.avcustomroutingcontroller arm64 "-framework AVRouting"
 build_one avcustomroutingevent GateAVCustomRoutingEventApp com.example.gate.avcustomroutingevent arm64 "-framework AVRouting"
+build_one avcustomroutingpartialip GateAVCustomRoutingPartialIPApp com.example.gate.avcustomroutingpartialip arm64 "-framework AVRouting"
+build_one avroutingplaybackarbiter GateAVRoutingPlaybackArbiterApp com.example.gate.avroutingplaybackarbiter arm64 "-framework AVRouting"

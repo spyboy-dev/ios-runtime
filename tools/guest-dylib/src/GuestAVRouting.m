@@ -65,3 +65,35 @@
 }
 @end
 
+@implementation AVCustomRoutingPartialIP
+// address handle, mask handle held real as set. No partial IP route is matched and no route is selected.
+- (id)init {
+    self = [super init];
+    if (self) { _address = nil; _mask = nil; }
+    return self;
+}
+- (id)address { return _address; }
+- (void)setAddress:(id)value { _address = value; }
+- (id)mask { return _mask; }
+- (void)setMask:(id)value { _mask = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVCustomRoutingPartialIP: address=%p mask=%p>", _address, _mask];
+}
+@end
+
+
+@implementation AVRoutingPlaybackArbiter
+// participant handle, route handle held real as set. No playback is arbitrated and no route is selected.
+- (id)init {
+    self = [super init];
+    if (self) { _participant = nil; _route = nil; }
+    return self;
+}
+- (id)participant { return _participant; }
+- (void)setParticipant:(id)value { _participant = value; }
+- (id)route { return _route; }
+- (void)setRoute:(id)value { _route = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVRoutingPlaybackArbiter: participant=%p route=%p>", _participant, _route];
+}
+@end
