@@ -54,4 +54,30 @@
 - (NSString *)description;
 @end
 
+@interface AVSystemRouteMediaSession : NSObject {
+@public
+    id _dataChannel;
+    id _playbackControl;
+}
+- (id)init;
+- (id)dataChannel;
+- (void)setDataChannel:(id)value;
+- (id)playbackControl;
+- (void)setPlaybackControl:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVSystemRouteSession : NSObject {
+@public
+    id _url;
+    id _mode;
+}
+- (id)init;
+- (id)url;
+- (void)setUrl:(id)value;
+- (id)mode;
+- (void)setMode:(id)value;
+- (NSString *)description;
+@end
+
 #endif

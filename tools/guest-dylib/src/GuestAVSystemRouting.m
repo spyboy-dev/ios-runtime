@@ -66,3 +66,37 @@
     return [NSString stringWithFormat:@"<AVSystemRouteEvent: reason=%p route=%p>", _reason, _route];
 }
 @end
+
+
+@implementation AVSystemRouteMediaSession
+// dataChannel handle, playbackControl handle held real as set. No media session is activated and no playback is controlled.
+- (id)init {
+    self = [super init];
+    if (self) { _dataChannel = nil; _playbackControl = nil; }
+    return self;
+}
+- (id)dataChannel { return _dataChannel; }
+- (void)setDataChannel:(id)value { _dataChannel = value; }
+- (id)playbackControl { return _playbackControl; }
+- (void)setPlaybackControl:(id)value { _playbackControl = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSystemRouteMediaSession: dataChannel=%p playbackControl=%p>", _dataChannel, _playbackControl];
+}
+@end
+
+
+@implementation AVSystemRouteSession
+// url handle, mode handle held real as set. No system route session is started and no session is stopped.
+- (id)init {
+    self = [super init];
+    if (self) { _url = nil; _mode = nil; }
+    return self;
+}
+- (id)url { return _url; }
+- (void)setUrl:(id)value { _url = value; }
+- (id)mode { return _mode; }
+- (void)setMode:(id)value { _mode = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSystemRouteSession: url=%p mode=%p>", _url, _mode];
+}
+@end

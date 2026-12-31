@@ -1129,3 +1129,5 @@ build_one avsystemroute GateAVSystemRouteApp com.example.gate.avsystemroute arm6
 build_one avsystemroutecontroller GateAVSystemRouteControllerApp com.example.gate.avsystemroutecontroller arm64 "-framework AVSystemRouting"
 build_one avsystemroutedatachannel GateAVSystemRouteDataChannelApp com.example.gate.avsystemroutedatachannel arm64 "-framework AVSystemRouting"
 build_one avsystemrouteevent GateAVSystemRouteEventApp com.example.gate.avsystemrouteevent arm64 "-framework AVSystemRouting"
+build_one avsystemroutemediasession GateAVSystemRouteMediaSessionApp com.example.gate.avsystemroutemediasession arm64 "-framework AVSystemRouting"
+build_one avsystemroutesession GateAVSystemRouteSessionApp com.example.gate.avsystemroutesession arm64 "-framework AVSystemRouting"
