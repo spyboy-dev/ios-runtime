@@ -41,6 +41,42 @@ impl AVSystemRouteController {
     }
 }
 
+/// `AVSystemRouteDataChannel`: delegate handle and route handle held real as set. No data channel is opened and no data is received.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSystemRouteDataChannel {
+    delegate: u64,
+    route: u64,
+}
+
+impl AVSystemRouteDataChannel {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn set_route(&mut self, value: u64) { self.route = value; }
+    pub fn route(&self) -> u64 { self.route }
+    pub fn description(&self) -> String {
+        format!("<AVSystemRouteDataChannel: delegate={} route={}>", self.delegate, self.route)
+    }
+}
+
+/// `AVSystemRouteEvent`: reason handle and route handle held real as set. No system route event is activated and no event is delivered.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AVSystemRouteEvent {
+    reason: u64,
+    route: u64,
+}
+
+impl AVSystemRouteEvent {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_reason(&mut self, value: u64) { self.reason = value; }
+    pub fn reason(&self) -> u64 { self.reason }
+    pub fn set_route(&mut self, value: u64) { self.route = value; }
+    pub fn route(&self) -> u64 { self.route }
+    pub fn description(&self) -> String {
+        format!("<AVSystemRouteEvent: reason={} route={}>", self.reason, self.route)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,4 +108,32 @@ mod tests {
         assert_eq!(other.supported_extension_available(), 0);
         assert!(other.description().contains("AVSystemRouteController"));
     }
+    #[test]
+    fn system_route_data_channel_and_system_route_event_hold_real_values() {
+        let mut subject = AVSystemRouteDataChannel::new();
+        assert_eq!(subject.delegate(), 0);
+        assert_eq!(subject.route(), 0);
+        subject.set_delegate(11);
+        subject.set_route(22);
+        assert_eq!(subject.delegate(), 11);
+        assert_eq!(subject.route(), 22);
+        subject.set_delegate(0);
+        subject.set_route(0);
+        assert_eq!(subject.delegate(), 0);
+        assert_eq!(subject.route(), 0);
+        assert!(subject.description().contains("AVSystemRouteDataChannel"));
+        let mut other = AVSystemRouteEvent::new();
+        assert_eq!(other.reason(), 0);
+        assert_eq!(other.route(), 0);
+        other.set_reason(33);
+        other.set_route(44);
+        assert_eq!(other.reason(), 33);
+        assert_eq!(other.route(), 44);
+        other.set_reason(0);
+        other.set_route(0);
+        assert_eq!(other.reason(), 0);
+        assert_eq!(other.route(), 0);
+        assert!(other.description().contains("AVSystemRouteEvent"));
+    }
+
 }

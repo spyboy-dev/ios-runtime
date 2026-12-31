@@ -28,4 +28,30 @@
 - (NSString *)description;
 @end
 
+@interface AVSystemRouteDataChannel : NSObject {
+@public
+    id _delegate;
+    id _route;
+}
+- (id)init;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (id)route;
+- (void)setRoute:(id)value;
+- (NSString *)description;
+@end
+
+@interface AVSystemRouteEvent : NSObject {
+@public
+    id _reason;
+    id _route;
+}
+- (id)init;
+- (id)reason;
+- (void)setReason:(id)value;
+- (id)route;
+- (void)setRoute:(id)value;
+- (NSString *)description;
+@end
+
 #endif

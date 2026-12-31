@@ -1738,6 +1738,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVRoutingPlaybackArbiter" => "NSObject",
         "AVSystemRoute" => "NSObject",
         "AVSystemRouteController" => "NSObject",
+        "AVSystemRouteDataChannel" => "NSObject",
+        "AVSystemRouteEvent" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

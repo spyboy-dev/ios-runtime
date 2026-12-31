@@ -32,3 +32,37 @@
     return [NSString stringWithFormat:@"<AVSystemRouteController: observer=%p supportedExtensionAvailable=%p>", _observer, _supportedExtensionAvailable];
 }
 @end
+
+
+@implementation AVSystemRouteDataChannel
+// delegate handle, route handle held real as set. No data channel is opened and no data is received.
+- (id)init {
+    self = [super init];
+    if (self) { _delegate = nil; _route = nil; }
+    return self;
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (id)route { return _route; }
+- (void)setRoute:(id)value { _route = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSystemRouteDataChannel: delegate=%p route=%p>", _delegate, _route];
+}
+@end
+
+
+@implementation AVSystemRouteEvent
+// reason handle, route handle held real as set. No system route event is activated and no event is delivered.
+- (id)init {
+    self = [super init];
+    if (self) { _reason = nil; _route = nil; }
+    return self;
+}
+- (id)reason { return _reason; }
+- (void)setReason:(id)value { _reason = value; }
+- (id)route { return _route; }
+- (void)setRoute:(id)value { _route = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AVSystemRouteEvent: reason=%p route=%p>", _reason, _route];
+}
+@end
