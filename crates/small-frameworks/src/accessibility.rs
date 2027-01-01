@@ -2,13 +2,16 @@
 //! `AXBrailleTranslationResult`, `AXBrailleTranslator`,
 //! `AXCategoricalDataAxisDescriptor`, `AXChartDescriptor`,
 //! `AXCustomContent`, `AXDataPoint`,
-//! `AXDataPointValue` and `AXDataSeriesDescriptor`.
+//! `AXDataPointValue`, `AXDataSeriesDescriptor`,
+//! `AXFeatureOverrideSession` and
+//! `AXFeatureOverrideSessionManager`.
 //!
 //! Handles are held real as set. No braille map is
 //! presented, no braille table is loaded, no translation
 //! service runs, no chart is described to VoiceOver, no
 //! custom content is presented, no data series is
-//! described and no braille hardware or
+//! described, no feature override session is started
+//! and no braille hardware or
 //! session is activated.
 
 /// `AXBrailleMap`: dimensions handle and image handle held real as set. No braille map is presented and no braille hardware is activated.
@@ -191,6 +194,42 @@ impl AXDataSeriesDescriptor {
     }
 }
 
+/// `AXFeatureOverrideSession`: feature handle and options handle held real as set. No feature override session is started and no accessibility session is started.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AXFeatureOverrideSession {
+    feature: u64,
+    options: u64,
+}
+
+impl AXFeatureOverrideSession {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_feature(&mut self, value: u64) { self.feature = value; }
+    pub fn feature(&self) -> u64 { self.feature }
+    pub fn set_options(&mut self, value: u64) { self.options = value; }
+    pub fn options(&self) -> u64 { self.options }
+    pub fn description(&self) -> String {
+        format!("<AXFeatureOverrideSession: feature={} options={}>", self.feature, self.options)
+    }
+}
+
+/// `AXFeatureOverrideSessionManager`: sessions handle and delegate handle held real as set. No feature override session is started and no accessibility session is started.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AXFeatureOverrideSessionManager {
+    sessions: u64,
+    delegate: u64,
+}
+
+impl AXFeatureOverrideSessionManager {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_sessions(&mut self, value: u64) { self.sessions = value; }
+    pub fn sessions(&self) -> u64 { self.sessions }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn description(&self) -> String {
+        format!("<AXFeatureOverrideSessionManager: sessions={} delegate={}>", self.sessions, self.delegate)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -332,5 +371,33 @@ mod tests {
         assert_eq!(other.name(), 0);
         assert_eq!(other.data_points(), 0);
         assert!(other.description().contains("AXDataSeriesDescriptor"));
+    }
+
+    #[test]
+    fn feature_override_session_and_feature_override_session_manager_hold_real_values() {
+        let mut subject = AXFeatureOverrideSession::new();
+        assert_eq!(subject.feature(), 0);
+        assert_eq!(subject.options(), 0);
+        subject.set_feature(11);
+        subject.set_options(22);
+        assert_eq!(subject.feature(), 11);
+        assert_eq!(subject.options(), 22);
+        subject.set_feature(0);
+        subject.set_options(0);
+        assert_eq!(subject.feature(), 0);
+        assert_eq!(subject.options(), 0);
+        assert!(subject.description().contains("AXFeatureOverrideSession"));
+        let mut other = AXFeatureOverrideSessionManager::new();
+        assert_eq!(other.sessions(), 0);
+        assert_eq!(other.delegate(), 0);
+        other.set_sessions(33);
+        other.set_delegate(44);
+        assert_eq!(other.sessions(), 33);
+        assert_eq!(other.delegate(), 44);
+        other.set_sessions(0);
+        other.set_delegate(0);
+        assert_eq!(other.sessions(), 0);
+        assert_eq!(other.delegate(), 0);
+        assert!(other.description().contains("AXFeatureOverrideSessionManager"));
     }
 }

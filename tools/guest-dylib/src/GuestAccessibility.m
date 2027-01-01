@@ -168,3 +168,37 @@
     return [NSString stringWithFormat:@"<AXDataSeriesDescriptor: name=%p dataPoints=%p>", _name, _dataPoints];
 }
 @end
+
+
+@implementation AXFeatureOverrideSession
+// feature handle, options handle held real as set. No feature override session is started and no accessibility session is started.
+- (id)init {
+    self = [super init];
+    if (self) { _feature = nil; _options = nil; }
+    return self;
+}
+- (id)feature { return _feature; }
+- (void)setFeature:(id)value { _feature = value; }
+- (id)options { return _options; }
+- (void)setOptions:(id)value { _options = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AXFeatureOverrideSession: feature=%p options=%p>", _feature, _options];
+}
+@end
+
+
+@implementation AXFeatureOverrideSessionManager
+// sessions handle, delegate handle held real as set. No feature override session is started and no accessibility session is started.
+- (id)init {
+    self = [super init];
+    if (self) { _sessions = nil; _delegate = nil; }
+    return self;
+}
+- (id)sessions { return _sessions; }
+- (void)setSessions:(id)value { _sessions = value; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AXFeatureOverrideSessionManager: sessions=%p delegate=%p>", _sessions, _delegate];
+}
+@end

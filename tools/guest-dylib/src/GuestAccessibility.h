@@ -132,4 +132,30 @@
 - (NSString *)description;
 @end
 
+@interface AXFeatureOverrideSession : NSObject {
+@public
+    id _feature;
+    id _options;
+}
+- (id)init;
+- (id)feature;
+- (void)setFeature:(id)value;
+- (id)options;
+- (void)setOptions:(id)value;
+- (NSString *)description;
+@end
+
+@interface AXFeatureOverrideSessionManager : NSObject {
+@public
+    id _sessions;
+    id _delegate;
+}
+- (id)init;
+- (id)sessions;
+- (void)setSessions:(id)value;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (NSString *)description;
+@end
+
 #endif
