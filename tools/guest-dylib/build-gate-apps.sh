@@ -1135,3 +1135,5 @@ build_one avsystemroutemediasession GateAVSystemRouteMediaSessionApp com.example
 build_one avsystemroutesession GateAVSystemRouteSessionApp com.example.gate.avsystemroutesession arm64 "-framework AVSystemRouting"
 build_one axbraillemap GateAXBrailleMapApp com.example.gate.axbraillemap arm64 "-framework Accessibility"
 build_one axbrailletable GateAXBrailleTableApp com.example.gate.axbrailletable arm64 "-framework Accessibility"
+build_one axbrailletranslationresult GateAXBrailleTranslationResultApp com.example.gate.axbrailletranslationresult arm64 "-framework Accessibility"
+build_one axbrailletranslator GateAXBrailleTranslatorApp com.example.gate.axbrailletranslator arm64 "-framework Accessibility"

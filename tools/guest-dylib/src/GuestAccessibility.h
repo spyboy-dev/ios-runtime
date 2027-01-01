@@ -28,4 +28,30 @@
 - (NSString *)description;
 @end
 
+@interface AXBrailleTranslationResult : NSObject {
+@public
+    id _translatedText;
+    id _originalText;
+}
+- (id)init;
+- (id)translatedText;
+- (void)setTranslatedText:(id)value;
+- (id)originalText;
+- (void)setOriginalText:(id)value;
+- (NSString *)description;
+@end
+
+@interface AXBrailleTranslator : NSObject {
+@public
+    id _table;
+    id _language;
+}
+- (id)init;
+- (id)table;
+- (void)setTable:(id)value;
+- (id)language;
+- (void)setLanguage:(id)value;
+- (NSString *)description;
+@end
+
 #endif
