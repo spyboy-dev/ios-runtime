@@ -80,4 +80,30 @@
 - (NSString *)description;
 @end
 
+@interface AXCustomContent : NSObject {
+@public
+    id _label;
+    id _value;
+}
+- (id)init;
+- (id)label;
+- (void)setLabel:(id)value;
+- (id)value;
+- (void)setValue:(id)value;
+- (NSString *)description;
+@end
+
+@interface AXDataPoint : NSObject {
+@public
+    id _label;
+    id _additionalValues;
+}
+- (id)init;
+- (id)label;
+- (void)setLabel:(id)value;
+- (id)additionalValues;
+- (void)setAdditionalValues:(id)value;
+- (NSString *)description;
+@end
+
 #endif

@@ -100,3 +100,37 @@
     return [NSString stringWithFormat:@"<AXChartDescriptor: title=%p summary=%p>", _title, _summary];
 }
 @end
+
+
+@implementation AXCustomContent
+// label handle, value handle held real as set. No custom content is presented to VoiceOver and no accessibility session is started.
+- (id)init {
+    self = [super init];
+    if (self) { _label = nil; _value = nil; }
+    return self;
+}
+- (id)label { return _label; }
+- (void)setLabel:(id)value { _label = value; }
+- (id)value { return _value; }
+- (void)setValue:(id)value { _value = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AXCustomContent: label=%p value=%p>", _label, _value];
+}
+@end
+
+
+@implementation AXDataPoint
+// label handle, additionalValues handle held real as set. No data point is described to VoiceOver and no accessibility session is started.
+- (id)init {
+    self = [super init];
+    if (self) { _label = nil; _additionalValues = nil; }
+    return self;
+}
+- (id)label { return _label; }
+- (void)setLabel:(id)value { _label = value; }
+- (id)additionalValues { return _additionalValues; }
+- (void)setAdditionalValues:(id)value { _additionalValues = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AXDataPoint: label=%p additionalValues=%p>", _label, _additionalValues];
+}
+@end

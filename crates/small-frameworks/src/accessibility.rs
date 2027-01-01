@@ -1,11 +1,13 @@
 //! Accessibility: `AXBrailleMap`, `AXBrailleTable`,
 //! `AXBrailleTranslationResult`, `AXBrailleTranslator`,
-//! `AXCategoricalDataAxisDescriptor` and `AXChartDescriptor`.
+//! `AXCategoricalDataAxisDescriptor`, `AXChartDescriptor`,
+//! `AXCustomContent` and `AXDataPoint`.
 //!
 //! Handles are held real as set. No braille map is
 //! presented, no braille table is loaded, no translation
-//! service runs, no chart is described to VoiceOver and no
-//! braille hardware or session is activated.
+//! service runs, no chart is described to VoiceOver, no
+//! custom content is presented and no braille hardware or
+//! session is activated.
 
 /// `AXBrailleMap`: dimensions handle and image handle held real as set. No braille map is presented and no braille hardware is activated.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -115,6 +117,42 @@ impl AXChartDescriptor {
     }
 }
 
+/// `AXCustomContent`: label handle and value handle held real as set. No custom content is presented to VoiceOver and no accessibility session is started.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AXCustomContent {
+    label: u64,
+    value: u64,
+}
+
+impl AXCustomContent {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_label(&mut self, value: u64) { self.label = value; }
+    pub fn label(&self) -> u64 { self.label }
+    pub fn set_value(&mut self, value: u64) { self.value = value; }
+    pub fn value(&self) -> u64 { self.value }
+    pub fn description(&self) -> String {
+        format!("<AXCustomContent: label={} value={}>", self.label, self.value)
+    }
+}
+
+/// `AXDataPoint`: label handle and additionalValues handle held real as set. No data point is described to VoiceOver and no accessibility session is started.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AXDataPoint {
+    label: u64,
+    additional_values: u64,
+}
+
+impl AXDataPoint {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_label(&mut self, value: u64) { self.label = value; }
+    pub fn label(&self) -> u64 { self.label }
+    pub fn set_additional_values(&mut self, value: u64) { self.additional_values = value; }
+    pub fn additional_values(&self) -> u64 { self.additional_values }
+    pub fn description(&self) -> String {
+        format!("<AXDataPoint: label={} additionalValues={}>", self.label, self.additional_values)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,5 +238,33 @@ mod tests {
         assert_eq!(other.title(), 0);
         assert_eq!(other.summary(), 0);
         assert!(other.description().contains("AXChartDescriptor"));
+    }
+
+    #[test]
+    fn custom_content_and_data_point_hold_real_values() {
+        let mut subject = AXCustomContent::new();
+        assert_eq!(subject.label(), 0);
+        assert_eq!(subject.value(), 0);
+        subject.set_label(11);
+        subject.set_value(22);
+        assert_eq!(subject.label(), 11);
+        assert_eq!(subject.value(), 22);
+        subject.set_label(0);
+        subject.set_value(0);
+        assert_eq!(subject.label(), 0);
+        assert_eq!(subject.value(), 0);
+        assert!(subject.description().contains("AXCustomContent"));
+        let mut other = AXDataPoint::new();
+        assert_eq!(other.label(), 0);
+        assert_eq!(other.additional_values(), 0);
+        other.set_label(33);
+        other.set_additional_values(44);
+        assert_eq!(other.label(), 33);
+        assert_eq!(other.additional_values(), 44);
+        other.set_label(0);
+        other.set_additional_values(0);
+        assert_eq!(other.label(), 0);
+        assert_eq!(other.additional_values(), 0);
+        assert!(other.description().contains("AXDataPoint"));
     }
 }

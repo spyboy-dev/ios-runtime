@@ -1139,3 +1139,5 @@ build_one axbrailletranslationresult GateAXBrailleTranslationResultApp com.examp
 build_one axbrailletranslator GateAXBrailleTranslatorApp com.example.gate.axbrailletranslator arm64 "-framework Accessibility"
 build_one axcategoricaldataaxisdescriptor GateAXCategoricalDataAxisDescriptorApp com.example.gate.axcategoricaldataaxisdescriptor arm64 "-framework Accessibility"
 build_one axchartdescriptor GateAXChartDescriptorApp com.example.gate.axchartdescriptor arm64 "-framework Accessibility"
+build_one axcustomcontent GateAXCustomContentApp com.example.gate.axcustomcontent arm64 "-framework Accessibility"
+build_one axdatapoint GateAXDataPointApp com.example.gate.axdatapoint arm64 "-framework Accessibility"
