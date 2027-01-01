@@ -24,6 +24,7 @@ pub mod xctest;
 pub mod iad_os;
 pub mod arkit;
 pub mod avfaudio;
+pub mod accessibility;
 
 pub use adsupport::IdentifierManager;
 pub use localauth::{AuthContext, AuthPolicy};
@@ -95,6 +96,7 @@ pub use xctest::{
 pub use iad_os::{ADClient, OSLog, OSObject};
 pub use arkit::{ARAnchor, ARBody2D, ARCamera, ARCollaborationData, ARConfiguration, ARDepthData, ARFaceGeometry, ARFrame, ARGeoTrackingStatus, ARGeometryElement, ARGeometrySource, ARHitTestResult, ARLightEstimate, ARMatteGenerator, ARMeshGeometry, ARPlaneExtent, ARPlaneGeometry, ARPointCloud, ARQuickLookPreviewItem, ARRaycastQuery, ARRaycastResult, ARReferenceImage, ARReferenceObject, ARSession, ARSkeleton, ARSkeletonDefinition, ARTrackedRaycast, ARVideoFormat, ARWorldMap};
 pub use avfaudio::{AVAudioApplication, AVAudioBuffer, AVAudioChannelLayout, AVAudioConnectionPoint, AVAudioConverter, AVAudioEnvironmentDistanceAttenuationParameters, AVAudioEnvironmentReverbParameters, AVAudioFile, AVAudioFormat, AVAudioMixingDestination, AVAudioNode, AVAudioRecorder, AVAudioRoutingArbiter, AVAudioSequencer, AVAudioSessionCapability, AVAudioSessionChannelDescription, AVAudioSessionDataSourceDescription, AVAudioSessionPortDescription, AVAudioSessionPortExtensionBluetoothMicrophone, AVAudioSessionRouteDescription, AVAudioTime, AVAudioUnitComponent, AVAudioUnitComponentManager, AVAudioUnitEQFilterParameters, AVMIDIPlayer, AVMusicEvent, AVMusicTrack, AVSpeechSynthesisMarker, AVSpeechSynthesisProviderRequest, AVSpeechSynthesisProviderVoice};
+pub use accessibility::{AXBrailleMap, AXBrailleTable};
 pub use video_subscriber::{
     VSUserAccountManager,
     VSSubscriptionRegistrationCenter, VSUserAccount,

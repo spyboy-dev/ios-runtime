@@ -1742,6 +1742,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AVSystemRouteEvent" => "NSObject",
         "AVSystemRouteMediaSession" => "NSObject",
         "AVSystemRouteSession" => "NSObject",
+        "AXBrailleMap" => "NSObject",
+        "AXBrailleTable" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

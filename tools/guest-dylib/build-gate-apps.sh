@@ -32,6 +32,7 @@ mkdir -p "$WORK/stub-libs/GuestFoundation.framework" \
   "$WORK/stub-libs/AVKit.framework" \
   "$WORK/stub-libs/AVRouting.framework" \
   "$WORK/stub-libs/AVSystemRouting.framework" \
+  "$WORK/stub-libs/Accessibility.framework" \
   "$WORK/stub-libs/CoreFoundation.framework" \
   "$WORK/stub-libs/Foundation.framework"
 cp "$DIR/stub-libs/GuestFoundation.tbd" "$WORK/stub-libs/GuestFoundation.framework/GuestFoundation.tbd"
@@ -53,6 +54,7 @@ cp "$DIR/stub-libs/AVFoundation.tbd" "$WORK/stub-libs/AVFoundation.framework/AVF
 cp "$DIR/stub-libs/AVKit.tbd" "$WORK/stub-libs/AVKit.framework/AVKit.tbd"
 cp "$DIR/stub-libs/AVRouting.tbd" "$WORK/stub-libs/AVRouting.framework/AVRouting.tbd"
 cp "$DIR/stub-libs/AVSystemRouting.tbd" "$WORK/stub-libs/AVSystemRouting.framework/AVSystemRouting.tbd"
+cp "$DIR/stub-libs/Accessibility.tbd" "$WORK/stub-libs/Accessibility.framework/Accessibility.tbd"
 cp "$DIR/../build-calculator/stub-libs/CoreFoundation.tbd" "$WORK/stub-libs/CoreFoundation.framework/CoreFoundation.tbd"
 cp "$DIR/../build-calculator/stub-libs/Foundation.tbd" "$WORK/stub-libs/Foundation.framework/Foundation.tbd"
 if ! grep -q "OBJC_CLASS_\$_NSURLRequest," "$WORK/stub-libs/Foundation.framework/Foundation.tbd"; then
@@ -1131,3 +1133,5 @@ build_one avsystemroutedatachannel GateAVSystemRouteDataChannelApp com.example.g
 build_one avsystemrouteevent GateAVSystemRouteEventApp com.example.gate.avsystemrouteevent arm64 "-framework AVSystemRouting"
 build_one avsystemroutemediasession GateAVSystemRouteMediaSessionApp com.example.gate.avsystemroutemediasession arm64 "-framework AVSystemRouting"
 build_one avsystemroutesession GateAVSystemRouteSessionApp com.example.gate.avsystemroutesession arm64 "-framework AVSystemRouting"
+build_one axbraillemap GateAXBrailleMapApp com.example.gate.axbraillemap arm64 "-framework Accessibility"
+build_one axbrailletable GateAXBrailleTableApp com.example.gate.axbrailletable arm64 "-framework Accessibility"
