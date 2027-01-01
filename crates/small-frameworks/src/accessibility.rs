@@ -1,9 +1,11 @@
 //! Accessibility: `AXBrailleMap`, `AXBrailleTable`,
-//! `AXBrailleTranslationResult` and `AXBrailleTranslator`.
+//! `AXBrailleTranslationResult`, `AXBrailleTranslator`,
+//! `AXCategoricalDataAxisDescriptor` and `AXChartDescriptor`.
 //!
 //! Handles are held real as set. No braille map is
 //! presented, no braille table is loaded, no translation
-//! service runs and no braille hardware or session is activated.
+//! service runs, no chart is described to VoiceOver and no
+//! braille hardware or session is activated.
 
 /// `AXBrailleMap`: dimensions handle and image handle held real as set. No braille map is presented and no braille hardware is activated.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -77,6 +79,42 @@ impl AXBrailleTranslator {
     }
 }
 
+/// `AXCategoricalDataAxisDescriptor`: title handle and categoryOrder handle held real as set. No chart axis is described to VoiceOver and no accessibility session is started.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AXCategoricalDataAxisDescriptor {
+    title: u64,
+    category_order: u64,
+}
+
+impl AXCategoricalDataAxisDescriptor {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_title(&mut self, value: u64) { self.title = value; }
+    pub fn title(&self) -> u64 { self.title }
+    pub fn set_category_order(&mut self, value: u64) { self.category_order = value; }
+    pub fn category_order(&self) -> u64 { self.category_order }
+    pub fn description(&self) -> String {
+        format!("<AXCategoricalDataAxisDescriptor: title={} categoryOrder={}>", self.title, self.category_order)
+    }
+}
+
+/// `AXChartDescriptor`: title handle and summary handle held real as set. No chart is described to VoiceOver and no accessibility session is started.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AXChartDescriptor {
+    title: u64,
+    summary: u64,
+}
+
+impl AXChartDescriptor {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_title(&mut self, value: u64) { self.title = value; }
+    pub fn title(&self) -> u64 { self.title }
+    pub fn set_summary(&mut self, value: u64) { self.summary = value; }
+    pub fn summary(&self) -> u64 { self.summary }
+    pub fn description(&self) -> String {
+        format!("<AXChartDescriptor: title={} summary={}>", self.title, self.summary)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,5 +172,33 @@ mod tests {
         assert_eq!(other.table(), 0);
         assert_eq!(other.language(), 0);
         assert!(other.description().contains("AXBrailleTranslator"));
+    }
+
+    #[test]
+    fn categorical_data_axis_descriptor_and_chart_descriptor_hold_real_values() {
+        let mut subject = AXCategoricalDataAxisDescriptor::new();
+        assert_eq!(subject.title(), 0);
+        assert_eq!(subject.category_order(), 0);
+        subject.set_title(11);
+        subject.set_category_order(22);
+        assert_eq!(subject.title(), 11);
+        assert_eq!(subject.category_order(), 22);
+        subject.set_title(0);
+        subject.set_category_order(0);
+        assert_eq!(subject.title(), 0);
+        assert_eq!(subject.category_order(), 0);
+        assert!(subject.description().contains("AXCategoricalDataAxisDescriptor"));
+        let mut other = AXChartDescriptor::new();
+        assert_eq!(other.title(), 0);
+        assert_eq!(other.summary(), 0);
+        other.set_title(33);
+        other.set_summary(44);
+        assert_eq!(other.title(), 33);
+        assert_eq!(other.summary(), 44);
+        other.set_title(0);
+        other.set_summary(0);
+        assert_eq!(other.title(), 0);
+        assert_eq!(other.summary(), 0);
+        assert!(other.description().contains("AXChartDescriptor"));
     }
 }

@@ -66,3 +66,37 @@
     return [NSString stringWithFormat:@"<AXBrailleTranslator: table=%p language=%p>", _table, _language];
 }
 @end
+
+
+@implementation AXCategoricalDataAxisDescriptor
+// title handle, categoryOrder handle held real as set. No chart axis is described to VoiceOver and no accessibility session is started.
+- (id)init {
+    self = [super init];
+    if (self) { _title = nil; _categoryOrder = nil; }
+    return self;
+}
+- (id)title { return _title; }
+- (void)setTitle:(id)value { _title = value; }
+- (id)categoryOrder { return _categoryOrder; }
+- (void)setCategoryOrder:(id)value { _categoryOrder = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AXCategoricalDataAxisDescriptor: title=%p categoryOrder=%p>", _title, _categoryOrder];
+}
+@end
+
+
+@implementation AXChartDescriptor
+// title handle, summary handle held real as set. No chart is described to VoiceOver and no accessibility session is started.
+- (id)init {
+    self = [super init];
+    if (self) { _title = nil; _summary = nil; }
+    return self;
+}
+- (id)title { return _title; }
+- (void)setTitle:(id)value { _title = value; }
+- (id)summary { return _summary; }
+- (void)setSummary:(id)value { _summary = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AXChartDescriptor: title=%p summary=%p>", _title, _summary];
+}
+@end

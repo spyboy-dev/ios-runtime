@@ -4,5 +4,5 @@ targets: [ arm64-ios ]
 install-name: '/System/Library/Frameworks/Accessibility.framework/Accessibility'
 exports:
   - targets: [ arm64-ios ]
-    symbols: [ _OBJC_CLASS_$_AXBrailleMap, _OBJC_METACLASS_$_AXBrailleMap, _OBJC_CLASS_$_AXBrailleTable, _OBJC_METACLASS_$_AXBrailleTable, _OBJC_CLASS_$_AXBrailleTranslationResult, _OBJC_METACLASS_$_AXBrailleTranslationResult, _OBJC_CLASS_$_AXBrailleTranslator, _OBJC_METACLASS_$_AXBrailleTranslator ]
+    symbols: [ _OBJC_CLASS_$_AXBrailleMap, _OBJC_METACLASS_$_AXBrailleMap, _OBJC_CLASS_$_AXBrailleTable, _OBJC_METACLASS_$_AXBrailleTable, _OBJC_CLASS_$_AXBrailleTranslationResult, _OBJC_METACLASS_$_AXBrailleTranslationResult, _OBJC_CLASS_$_AXBrailleTranslator, _OBJC_METACLASS_$_AXBrailleTranslator, _OBJC_CLASS_$_AXCategoricalDataAxisDescriptor, _OBJC_METACLASS_$_AXCategoricalDataAxisDescriptor, _OBJC_CLASS_$_AXChartDescriptor, _OBJC_METACLASS_$_AXChartDescriptor ]
 ...

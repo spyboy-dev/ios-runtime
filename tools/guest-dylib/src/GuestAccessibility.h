@@ -54,4 +54,30 @@
 - (NSString *)description;
 @end
 
+@interface AXCategoricalDataAxisDescriptor : NSObject {
+@public
+    id _title;
+    id _categoryOrder;
+}
+- (id)init;
+- (id)title;
+- (void)setTitle:(id)value;
+- (id)categoryOrder;
+- (void)setCategoryOrder:(id)value;
+- (NSString *)description;
+@end
+
+@interface AXChartDescriptor : NSObject {
+@public
+    id _title;
+    id _summary;
+}
+- (id)init;
+- (id)title;
+- (void)setTitle:(id)value;
+- (id)summary;
+- (void)setSummary:(id)value;
+- (NSString *)description;
+@end
+
 #endif

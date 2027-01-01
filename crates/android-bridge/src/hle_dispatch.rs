@@ -1746,6 +1746,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AXBrailleTable" => "NSObject",
         "AXBrailleTranslationResult" => "NSObject",
         "AXBrailleTranslator" => "NSObject",
+        "AXCategoricalDataAxisDescriptor" => "NSObject",
+        "AXChartDescriptor" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",
