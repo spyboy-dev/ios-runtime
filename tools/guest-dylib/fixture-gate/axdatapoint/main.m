@@ -69,7 +69,7 @@ static BOOL doubleEq(double a, double b) {
                        action:(SEL)action inView:(UIView *)view {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
     [button setFrame:CGRectMake(x, 550, 110, 50)];
-    [button setLabel:title forState:UIControlStateNormal];
+    [button setTitle:title forState:UIControlStateNormal];
     [button addTarget:self action:action
         forControlEvents:UIControlEventTouchUpInside];
     [view addSubview:button];
