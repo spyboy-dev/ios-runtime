@@ -319,3 +319,51 @@ fn sample_photogrid_opens_detail() {
     assert!(blue > 50_000, "detail image renders blue");
     finish("photogrid", &session);
 }
+
+// v0.291 utility tester regression: its PhotoGrid tap landed
+// above the first cell (white gap), so no detail pushed and
+// the run read as a didSelect failure. Pin both halves: a
+// tap above the cell selects nothing, a tap on the first
+// cell center dispatches didSelect and pushes Photo 0.
+#[test]
+fn sample_photogrid_first_cell_opens_detail() {
+    let _guard = session_lock();
+    clean_sandbox();
+    let mut session = launch("photogrid");
+    if !session.report().executed {
+        return;
+    }
+    let (w, h, rgba) = session.render_frame(780, 1688).expect("frame");
+    let mut bbox: Option<(u32, u32, u32, u32)> = None;
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 4) as usize;
+            if rgba[i] > 231 && rgba[i + 1] < 24 && rgba[i + 2] < 24 {
+                bbox = Some(match bbox {
+                    None => (x, y, x, y),
+                    Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
+                });
+            }
+        }
+    }
+    let (x0, y0, x1, y1) = bbox.expect("red cell rendered in grid");
+    let (cx, cy) = ((x0 + x1) / 2, (y0 + y1) / 2);
+    println!("photogrid red cell bbox: ({x0},{y0})-({x1},{y1}) center ({cx},{cy})");
+    assert!(x1 - x0 >= 200 && y1 - y0 >= 200, "red cell is cell-sized");
+    assert!(!has_label(&session, "Photo 0"), "no detail before tap");
+    // Tap in the gap above the cell: no selection, no push.
+    tap(&mut session, cx as f32 / 2.0, y0 as f32 / 2.0 - 30.0);
+    assert!(
+        !has_label(&session, "Photo 0"),
+        "tap above cell must not push detail; labels: {:?}",
+        session.ui_stats().label_texts
+    );
+    // Tap the cell center (frame px -> window points).
+    tap(&mut session, cx as f32 / 2.0, cy as f32 / 2.0);
+    assert!(
+        has_label(&session, "Photo 0"),
+        "detail label after first-cell tap; labels: {:?}",
+        session.ui_stats().label_texts
+    );
+    finish("photogrid-first-cell", &session);
+}
