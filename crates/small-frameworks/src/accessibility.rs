@@ -1,12 +1,14 @@
 //! Accessibility: `AXBrailleMap`, `AXBrailleTable`,
 //! `AXBrailleTranslationResult`, `AXBrailleTranslator`,
 //! `AXCategoricalDataAxisDescriptor`, `AXChartDescriptor`,
-//! `AXCustomContent` and `AXDataPoint`.
+//! `AXCustomContent`, `AXDataPoint`,
+//! `AXDataPointValue` and `AXDataSeriesDescriptor`.
 //!
 //! Handles are held real as set. No braille map is
 //! presented, no braille table is loaded, no translation
 //! service runs, no chart is described to VoiceOver, no
-//! custom content is presented and no braille hardware or
+//! custom content is presented, no data series is
+//! described and no braille hardware or
 //! session is activated.
 
 /// `AXBrailleMap`: dimensions handle and image handle held real as set. No braille map is presented and no braille hardware is activated.
@@ -153,6 +155,42 @@ impl AXDataPoint {
     }
 }
 
+/// `AXDataPointValue`: category handle and number handle held real as set. No data point value is described to VoiceOver and no accessibility session is started.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AXDataPointValue {
+    category: u64,
+    number: u64,
+}
+
+impl AXDataPointValue {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_category(&mut self, value: u64) { self.category = value; }
+    pub fn category(&self) -> u64 { self.category }
+    pub fn set_number(&mut self, value: u64) { self.number = value; }
+    pub fn number(&self) -> u64 { self.number }
+    pub fn description(&self) -> String {
+        format!("<AXDataPointValue: category={} number={}>", self.category, self.number)
+    }
+}
+
+/// `AXDataSeriesDescriptor`: name handle and dataPoints handle held real as set. No data series is described to VoiceOver and no accessibility session is started.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AXDataSeriesDescriptor {
+    name: u64,
+    data_points: u64,
+}
+
+impl AXDataSeriesDescriptor {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_name(&mut self, value: u64) { self.name = value; }
+    pub fn name(&self) -> u64 { self.name }
+    pub fn set_data_points(&mut self, value: u64) { self.data_points = value; }
+    pub fn data_points(&self) -> u64 { self.data_points }
+    pub fn description(&self) -> String {
+        format!("<AXDataSeriesDescriptor: name={} dataPoints={}>", self.name, self.data_points)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,5 +304,33 @@ mod tests {
         assert_eq!(other.label(), 0);
         assert_eq!(other.additional_values(), 0);
         assert!(other.description().contains("AXDataPoint"));
+    }
+
+    #[test]
+    fn data_point_value_and_data_series_descriptor_hold_real_values() {
+        let mut subject = AXDataPointValue::new();
+        assert_eq!(subject.category(), 0);
+        assert_eq!(subject.number(), 0);
+        subject.set_category(11);
+        subject.set_number(22);
+        assert_eq!(subject.category(), 11);
+        assert_eq!(subject.number(), 22);
+        subject.set_category(0);
+        subject.set_number(0);
+        assert_eq!(subject.category(), 0);
+        assert_eq!(subject.number(), 0);
+        assert!(subject.description().contains("AXDataPointValue"));
+        let mut other = AXDataSeriesDescriptor::new();
+        assert_eq!(other.name(), 0);
+        assert_eq!(other.data_points(), 0);
+        other.set_name(33);
+        other.set_data_points(44);
+        assert_eq!(other.name(), 33);
+        assert_eq!(other.data_points(), 44);
+        other.set_name(0);
+        other.set_data_points(0);
+        assert_eq!(other.name(), 0);
+        assert_eq!(other.data_points(), 0);
+        assert!(other.description().contains("AXDataSeriesDescriptor"));
     }
 }

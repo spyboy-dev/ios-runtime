@@ -134,3 +134,37 @@
     return [NSString stringWithFormat:@"<AXDataPoint: label=%p additionalValues=%p>", _label, _additionalValues];
 }
 @end
+
+
+@implementation AXDataPointValue
+// category handle, number handle held real as set. No data point value is described to VoiceOver and no accessibility session is started.
+- (id)init {
+    self = [super init];
+    if (self) { _category = nil; _number = nil; }
+    return self;
+}
+- (id)category { return _category; }
+- (void)setCategory:(id)value { _category = value; }
+- (id)number { return _number; }
+- (void)setNumber:(id)value { _number = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AXDataPointValue: category=%p number=%p>", _category, _number];
+}
+@end
+
+
+@implementation AXDataSeriesDescriptor
+// name handle, dataPoints handle held real as set. No data series is described to VoiceOver and no accessibility session is started.
+- (id)init {
+    self = [super init];
+    if (self) { _name = nil; _dataPoints = nil; }
+    return self;
+}
+- (id)name { return _name; }
+- (void)setName:(id)value { _name = value; }
+- (id)dataPoints { return _dataPoints; }
+- (void)setDataPoints:(id)value { _dataPoints = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AXDataSeriesDescriptor: name=%p dataPoints=%p>", _name, _dataPoints];
+}
+@end

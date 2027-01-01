@@ -1750,6 +1750,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AXChartDescriptor" => "NSObject",
         "AXCustomContent" => "NSObject",
         "AXDataPoint" => "NSObject",
+        "AXDataPointValue" => "NSObject",
+        "AXDataSeriesDescriptor" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",

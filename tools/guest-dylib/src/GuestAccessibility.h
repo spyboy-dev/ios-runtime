@@ -106,4 +106,30 @@
 - (NSString *)description;
 @end
 
+@interface AXDataPointValue : NSObject {
+@public
+    id _category;
+    id _number;
+}
+- (id)init;
+- (id)category;
+- (void)setCategory:(id)value;
+- (id)number;
+- (void)setNumber:(id)value;
+- (NSString *)description;
+@end
+
+@interface AXDataSeriesDescriptor : NSObject {
+@public
+    id _name;
+    id _dataPoints;
+}
+- (id)init;
+- (id)name;
+- (void)setName:(id)value;
+- (id)dataPoints;
+- (void)setDataPoints:(id)value;
+- (NSString *)description;
+@end
+
 #endif

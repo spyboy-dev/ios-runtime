@@ -1141,3 +1141,5 @@ build_one axcategoricaldataaxisdescriptor GateAXCategoricalDataAxisDescriptorApp
 build_one axchartdescriptor GateAXChartDescriptorApp com.example.gate.axchartdescriptor arm64 "-framework Accessibility"
 build_one axcustomcontent GateAXCustomContentApp com.example.gate.axcustomcontent arm64 "-framework Accessibility"
 build_one axdatapoint GateAXDataPointApp com.example.gate.axdatapoint arm64 "-framework Accessibility"
+build_one axdatapointvalue GateAXDataPointValueApp com.example.gate.axdatapointvalue arm64 "-framework Accessibility"
+build_one axdataseriesdescriptor GateAXDataSeriesDescriptorApp com.example.gate.axdataseriesdescriptor arm64 "-framework Accessibility"
