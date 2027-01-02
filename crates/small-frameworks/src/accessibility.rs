@@ -3,15 +3,17 @@
 //! `AXCategoricalDataAxisDescriptor`, `AXChartDescriptor`,
 //! `AXCustomContent`, `AXDataPoint`,
 //! `AXDataPointValue`, `AXDataSeriesDescriptor`,
-//! `AXFeatureOverrideSession` and
-//! `AXFeatureOverrideSessionManager`.
+//! `AXFeatureOverrideSession`,
+//! `AXFeatureOverrideSessionManager`, `AXLiveAudioGraph`
+//! and `AXMathExpression`.
 //!
 //! Handles are held real as set. No braille map is
 //! presented, no braille table is loaded, no translation
 //! service runs, no chart is described to VoiceOver, no
 //! custom content is presented, no data series is
-//! described, no feature override session is started
-//! and no braille hardware or
+//! described, no feature override session is started,
+//! no live audio graph is started, no math expression
+//! is spoken and no braille hardware or
 //! session is activated.
 
 /// `AXBrailleMap`: dimensions handle and image handle held real as set. No braille map is presented and no braille hardware is activated.
@@ -230,6 +232,42 @@ impl AXFeatureOverrideSessionManager {
     }
 }
 
+/// `AXLiveAudioGraph`: configuration handle and delegate handle held real as set. No live audio graph is started and no audio is played.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AXLiveAudioGraph {
+    configuration: u64,
+    delegate: u64,
+}
+
+impl AXLiveAudioGraph {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_configuration(&mut self, value: u64) { self.configuration = value; }
+    pub fn configuration(&self) -> u64 { self.configuration }
+    pub fn set_delegate(&mut self, value: u64) { self.delegate = value; }
+    pub fn delegate(&self) -> u64 { self.delegate }
+    pub fn description(&self) -> String {
+        format!("<AXLiveAudioGraph: configuration={} delegate={}>", self.configuration, self.delegate)
+    }
+}
+
+/// `AXMathExpression`: children handle and label handle held real as set. No math expression is spoken and no accessibility session is started.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AXMathExpression {
+    children: u64,
+    label: u64,
+}
+
+impl AXMathExpression {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_children(&mut self, value: u64) { self.children = value; }
+    pub fn children(&self) -> u64 { self.children }
+    pub fn set_label(&mut self, value: u64) { self.label = value; }
+    pub fn label(&self) -> u64 { self.label }
+    pub fn description(&self) -> String {
+        format!("<AXMathExpression: children={} label={}>", self.children, self.label)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -399,5 +437,33 @@ mod tests {
         assert_eq!(other.sessions(), 0);
         assert_eq!(other.delegate(), 0);
         assert!(other.description().contains("AXFeatureOverrideSessionManager"));
+    }
+
+    #[test]
+    fn live_audio_graph_and_math_expression_hold_real_values() {
+        let mut subject = AXLiveAudioGraph::new();
+        assert_eq!(subject.configuration(), 0);
+        assert_eq!(subject.delegate(), 0);
+        subject.set_configuration(11);
+        subject.set_delegate(22);
+        assert_eq!(subject.configuration(), 11);
+        assert_eq!(subject.delegate(), 22);
+        subject.set_configuration(0);
+        subject.set_delegate(0);
+        assert_eq!(subject.configuration(), 0);
+        assert_eq!(subject.delegate(), 0);
+        assert!(subject.description().contains("AXLiveAudioGraph"));
+        let mut other = AXMathExpression::new();
+        assert_eq!(other.children(), 0);
+        assert_eq!(other.label(), 0);
+        other.set_children(33);
+        other.set_label(44);
+        assert_eq!(other.children(), 33);
+        assert_eq!(other.label(), 44);
+        other.set_children(0);
+        other.set_label(0);
+        assert_eq!(other.children(), 0);
+        assert_eq!(other.label(), 0);
+        assert!(other.description().contains("AXMathExpression"));
     }
 }

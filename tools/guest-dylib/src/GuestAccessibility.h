@@ -158,4 +158,30 @@
 - (NSString *)description;
 @end
 
+@interface AXLiveAudioGraph : NSObject {
+@public
+    id _configuration;
+    id _delegate;
+}
+- (id)init;
+- (id)configuration;
+- (void)setConfiguration:(id)value;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (NSString *)description;
+@end
+
+@interface AXMathExpression : NSObject {
+@public
+    id _children;
+    id _label;
+}
+- (id)init;
+- (id)children;
+- (void)setChildren:(id)value;
+- (id)label;
+- (void)setLabel:(id)value;
+- (NSString *)description;
+@end
+
 #endif

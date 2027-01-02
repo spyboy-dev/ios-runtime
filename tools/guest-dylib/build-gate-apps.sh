@@ -1145,3 +1145,5 @@ build_one axdatapointvalue GateAXDataPointValueApp com.example.gate.axdatapointv
 build_one axdataseriesdescriptor GateAXDataSeriesDescriptorApp com.example.gate.axdataseriesdescriptor arm64 "-framework Accessibility"
 build_one axfeatureoverridesession GateAXFeatureOverrideSessionApp com.example.gate.axfeatureoverridesession arm64 "-framework Accessibility"
 build_one axfeatureoverridesessionmanager GateAXFeatureOverrideSessionManagerApp com.example.gate.axfeatureoverridesessionmanager arm64 "-framework Accessibility"
+build_one axliveaudiograph GateAXLiveAudioGraphApp com.example.gate.axliveaudiograph arm64 "-framework Accessibility"
+build_one axmathexpression GateAXMathExpressionApp com.example.gate.axmathexpression arm64 "-framework Accessibility"

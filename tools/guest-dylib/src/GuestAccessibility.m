@@ -202,3 +202,37 @@
     return [NSString stringWithFormat:@"<AXFeatureOverrideSessionManager: sessions=%p delegate=%p>", _sessions, _delegate];
 }
 @end
+
+
+@implementation AXLiveAudioGraph
+// configuration handle, delegate handle held real as set. No live audio graph is started and no audio is played.
+- (id)init {
+    self = [super init];
+    if (self) { _configuration = nil; _delegate = nil; }
+    return self;
+}
+- (id)configuration { return _configuration; }
+- (void)setConfiguration:(id)value { _configuration = value; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AXLiveAudioGraph: configuration=%p delegate=%p>", _configuration, _delegate];
+}
+@end
+
+
+@implementation AXMathExpression
+// children handle, label handle held real as set. No math expression is spoken and no accessibility session is started.
+- (id)init {
+    self = [super init];
+    if (self) { _children = nil; _label = nil; }
+    return self;
+}
+- (id)children { return _children; }
+- (void)setChildren:(id)value { _children = value; }
+- (id)label { return _label; }
+- (void)setLabel:(id)value { _label = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AXMathExpression: children=%p label=%p>", _children, _label];
+}
+@end

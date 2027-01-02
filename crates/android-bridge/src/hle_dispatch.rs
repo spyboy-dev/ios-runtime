@@ -1754,6 +1754,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AXDataSeriesDescriptor" => "NSObject",
         "AXFeatureOverrideSession" => "NSObject",
         "AXFeatureOverrideSessionManager" => "NSObject",
+        "AXLiveAudioGraph" => "NSObject",
+        "AXMathExpression" => "NSObject",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",
