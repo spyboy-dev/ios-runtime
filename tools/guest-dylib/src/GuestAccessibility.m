@@ -270,3 +270,37 @@
     return [NSString stringWithFormat:@"<AXMathExpressionFraction: numerator=%p denominator=%p>", _numerator, _denominator];
 }
 @end
+
+
+@implementation AXMathExpressionIdentifier
+// name handle, kind handle held real as set. No identifier expression is spoken and no accessibility session is started.
+- (id)init {
+    self = [super init];
+    if (self) { _name = nil; _kind = nil; }
+    return self;
+}
+- (id)name { return _name; }
+- (void)setName:(id)value { _name = value; }
+- (id)kind { return _kind; }
+- (void)setKind:(id)value { _kind = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AXMathExpressionIdentifier: name=%p kind=%p>", _name, _kind];
+}
+@end
+
+
+@implementation AXMathExpressionMultiscript
+// base handle, scripts handle held real as set. No multiscript expression is spoken and no accessibility session is started.
+- (id)init {
+    self = [super init];
+    if (self) { _base = nil; _scripts = nil; }
+    return self;
+}
+- (id)base { return _base; }
+- (void)setBase:(id)value { _base = value; }
+- (id)scripts { return _scripts; }
+- (void)setScripts:(id)value { _scripts = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AXMathExpressionMultiscript: base=%p scripts=%p>", _base, _scripts];
+}
+@end

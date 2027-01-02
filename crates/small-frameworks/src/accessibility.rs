@@ -5,8 +5,10 @@
 //! `AXDataPointValue`, `AXDataSeriesDescriptor`,
 //! `AXFeatureOverrideSession`,
 //! `AXFeatureOverrideSessionManager`, `AXLiveAudioGraph`,
-//! `AXMathExpression`, `AXMathExpressionFenced`
-//! and `AXMathExpressionFraction`.
+//! `AXMathExpression`, `AXMathExpressionFenced`,
+//! `AXMathExpressionFraction`,
+//! `AXMathExpressionIdentifier`
+//! and `AXMathExpressionMultiscript`.
 //!
 //! Handles are held real as set. No braille map is
 //! presented, no braille table is loaded, no translation
@@ -15,7 +17,9 @@
 //! described, no feature override session is started,
 //! no live audio graph is started, no math expression
 //! is spoken, no fenced expression is spoken, no
-//! fraction is spoken and no braille hardware or
+//! fraction is spoken, no identifier expression is
+//! spoken, no multiscript expression is spoken and
+//! no braille hardware or
 //! session is activated.
 
 /// `AXBrailleMap`: dimensions handle and image handle held real as set. No braille map is presented and no braille hardware is activated.
@@ -306,6 +310,42 @@ impl AXMathExpressionFraction {
     }
 }
 
+/// `AXMathExpressionIdentifier`: name handle and kind handle held real as set. No identifier expression is spoken and no accessibility session is started.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AXMathExpressionIdentifier {
+    name: u64,
+    kind: u64,
+}
+
+impl AXMathExpressionIdentifier {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_name(&mut self, value: u64) { self.name = value; }
+    pub fn name(&self) -> u64 { self.name }
+    pub fn set_kind(&mut self, value: u64) { self.kind = value; }
+    pub fn kind(&self) -> u64 { self.kind }
+    pub fn description(&self) -> String {
+        format!("<AXMathExpressionIdentifier: name={} kind={}>", self.name, self.kind)
+    }
+}
+
+/// `AXMathExpressionMultiscript`: base handle and scripts handle held real as set. No multiscript expression is spoken and no accessibility session is started.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AXMathExpressionMultiscript {
+    base: u64,
+    scripts: u64,
+}
+
+impl AXMathExpressionMultiscript {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_base(&mut self, value: u64) { self.base = value; }
+    pub fn base(&self) -> u64 { self.base }
+    pub fn set_scripts(&mut self, value: u64) { self.scripts = value; }
+    pub fn scripts(&self) -> u64 { self.scripts }
+    pub fn description(&self) -> String {
+        format!("<AXMathExpressionMultiscript: base={} scripts={}>", self.base, self.scripts)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,5 +571,33 @@ mod tests {
         assert_eq!(other.numerator(), 0);
         assert_eq!(other.denominator(), 0);
         assert!(other.description().contains("AXMathExpressionFraction"));
+    }
+
+    #[test]
+    fn math_expression_identifier_and_math_expression_multiscript_hold_real_values() {
+        let mut subject = AXMathExpressionIdentifier::new();
+        assert_eq!(subject.name(), 0);
+        assert_eq!(subject.kind(), 0);
+        subject.set_name(11);
+        subject.set_kind(22);
+        assert_eq!(subject.name(), 11);
+        assert_eq!(subject.kind(), 22);
+        subject.set_name(0);
+        subject.set_kind(0);
+        assert_eq!(subject.name(), 0);
+        assert_eq!(subject.kind(), 0);
+        assert!(subject.description().contains("AXMathExpressionIdentifier"));
+        let mut other = AXMathExpressionMultiscript::new();
+        assert_eq!(other.base(), 0);
+        assert_eq!(other.scripts(), 0);
+        other.set_base(33);
+        other.set_scripts(44);
+        assert_eq!(other.base(), 33);
+        assert_eq!(other.scripts(), 44);
+        other.set_base(0);
+        other.set_scripts(0);
+        assert_eq!(other.base(), 0);
+        assert_eq!(other.scripts(), 0);
+        assert!(other.description().contains("AXMathExpressionMultiscript"));
     }
 }

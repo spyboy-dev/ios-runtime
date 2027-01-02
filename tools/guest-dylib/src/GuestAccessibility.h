@@ -210,4 +210,30 @@
 - (NSString *)description;
 @end
 
+@interface AXMathExpressionIdentifier : AXMathExpression {
+@public
+    id _name;
+    id _kind;
+}
+- (id)init;
+- (id)name;
+- (void)setName:(id)value;
+- (id)kind;
+- (void)setKind:(id)value;
+- (NSString *)description;
+@end
+
+@interface AXMathExpressionMultiscript : AXMathExpression {
+@public
+    id _base;
+    id _scripts;
+}
+- (id)init;
+- (id)base;
+- (void)setBase:(id)value;
+- (id)scripts;
+- (void)setScripts:(id)value;
+- (NSString *)description;
+@end
+
 #endif

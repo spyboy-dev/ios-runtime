@@ -1149,3 +1149,5 @@ build_one axliveaudiograph GateAXLiveAudioGraphApp com.example.gate.axliveaudiog
 build_one axmathexpression GateAXMathExpressionApp com.example.gate.axmathexpression arm64 "-framework Accessibility"
 build_one axmathexpressionfenced GateAXMathExpressionFencedApp com.example.gate.axmathexpressionfenced arm64 "-framework Accessibility"
 build_one axmathexpressionfraction GateAXMathExpressionFractionApp com.example.gate.axmathexpressionfraction arm64 "-framework Accessibility"
+build_one axmathexpressionidentifier GateAXMathExpressionIdentifierApp com.example.gate.axmathexpressionidentifier arm64 "-framework Accessibility"
+build_one axmathexpressionmultiscript GateAXMathExpressionMultiscriptApp com.example.gate.axmathexpressionmultiscript arm64 "-framework Accessibility"

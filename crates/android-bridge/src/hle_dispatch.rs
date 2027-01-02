@@ -1758,6 +1758,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "AXMathExpression" => "NSObject",
         "AXMathExpressionFenced" => "AXMathExpression",
         "AXMathExpressionFraction" => "AXMathExpression",
+        "AXMathExpressionIdentifier" => "AXMathExpression",
+        "AXMathExpressionMultiscript" => "AXMathExpression",
         "AVAudioSession" => "NSObject",
         "AVPlayer" => "NSObject",
         "AVPlayerItem" => "NSObject",
