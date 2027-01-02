@@ -1147,3 +1147,5 @@ build_one axfeatureoverridesession GateAXFeatureOverrideSessionApp com.example.g
 build_one axfeatureoverridesessionmanager GateAXFeatureOverrideSessionManagerApp com.example.gate.axfeatureoverridesessionmanager arm64 "-framework Accessibility"
 build_one axliveaudiograph GateAXLiveAudioGraphApp com.example.gate.axliveaudiograph arm64 "-framework Accessibility"
 build_one axmathexpression GateAXMathExpressionApp com.example.gate.axmathexpression arm64 "-framework Accessibility"
+build_one axmathexpressionfenced GateAXMathExpressionFencedApp com.example.gate.axmathexpressionfenced arm64 "-framework Accessibility"
+build_one axmathexpressionfraction GateAXMathExpressionFractionApp com.example.gate.axmathexpressionfraction arm64 "-framework Accessibility"

@@ -236,3 +236,37 @@
     return [NSString stringWithFormat:@"<AXMathExpression: children=%p label=%p>", _children, _label];
 }
 @end
+
+
+@implementation AXMathExpressionFenced
+// opening handle, closing handle held real as set. No fenced expression is spoken and no accessibility session is started.
+- (id)init {
+    self = [super init];
+    if (self) { _opening = nil; _closing = nil; }
+    return self;
+}
+- (id)opening { return _opening; }
+- (void)setOpening:(id)value { _opening = value; }
+- (id)closing { return _closing; }
+- (void)setClosing:(id)value { _closing = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AXMathExpressionFenced: opening=%p closing=%p>", _opening, _closing];
+}
+@end
+
+
+@implementation AXMathExpressionFraction
+// numerator handle, denominator handle held real as set. No fraction is spoken and no accessibility session is started.
+- (id)init {
+    self = [super init];
+    if (self) { _numerator = nil; _denominator = nil; }
+    return self;
+}
+- (id)numerator { return _numerator; }
+- (void)setNumerator:(id)value { _numerator = value; }
+- (id)denominator { return _denominator; }
+- (void)setDenominator:(id)value { _denominator = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<AXMathExpressionFraction: numerator=%p denominator=%p>", _numerator, _denominator];
+}
+@end

@@ -184,4 +184,30 @@
 - (NSString *)description;
 @end
 
+@interface AXMathExpressionFenced : AXMathExpression {
+@public
+    id _opening;
+    id _closing;
+}
+- (id)init;
+- (id)opening;
+- (void)setOpening:(id)value;
+- (id)closing;
+- (void)setClosing:(id)value;
+- (NSString *)description;
+@end
+
+@interface AXMathExpressionFraction : AXMathExpression {
+@public
+    id _numerator;
+    id _denominator;
+}
+- (id)init;
+- (id)numerator;
+- (void)setNumerator:(id)value;
+- (id)denominator;
+- (void)setDenominator:(id)value;
+- (NSString *)description;
+@end
+
 #endif

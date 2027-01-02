@@ -4,8 +4,9 @@
 //! `AXCustomContent`, `AXDataPoint`,
 //! `AXDataPointValue`, `AXDataSeriesDescriptor`,
 //! `AXFeatureOverrideSession`,
-//! `AXFeatureOverrideSessionManager`, `AXLiveAudioGraph`
-//! and `AXMathExpression`.
+//! `AXFeatureOverrideSessionManager`, `AXLiveAudioGraph`,
+//! `AXMathExpression`, `AXMathExpressionFenced`
+//! and `AXMathExpressionFraction`.
 //!
 //! Handles are held real as set. No braille map is
 //! presented, no braille table is loaded, no translation
@@ -13,7 +14,8 @@
 //! custom content is presented, no data series is
 //! described, no feature override session is started,
 //! no live audio graph is started, no math expression
-//! is spoken and no braille hardware or
+//! is spoken, no fenced expression is spoken, no
+//! fraction is spoken and no braille hardware or
 //! session is activated.
 
 /// `AXBrailleMap`: dimensions handle and image handle held real as set. No braille map is presented and no braille hardware is activated.
@@ -268,6 +270,42 @@ impl AXMathExpression {
     }
 }
 
+/// `AXMathExpressionFenced`: opening handle and closing handle held real as set. No fenced expression is spoken and no accessibility session is started.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AXMathExpressionFenced {
+    opening: u64,
+    closing: u64,
+}
+
+impl AXMathExpressionFenced {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_opening(&mut self, value: u64) { self.opening = value; }
+    pub fn opening(&self) -> u64 { self.opening }
+    pub fn set_closing(&mut self, value: u64) { self.closing = value; }
+    pub fn closing(&self) -> u64 { self.closing }
+    pub fn description(&self) -> String {
+        format!("<AXMathExpressionFenced: opening={} closing={}>", self.opening, self.closing)
+    }
+}
+
+/// `AXMathExpressionFraction`: numerator handle and denominator handle held real as set. No fraction is spoken and no accessibility session is started.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AXMathExpressionFraction {
+    numerator: u64,
+    denominator: u64,
+}
+
+impl AXMathExpressionFraction {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_numerator(&mut self, value: u64) { self.numerator = value; }
+    pub fn numerator(&self) -> u64 { self.numerator }
+    pub fn set_denominator(&mut self, value: u64) { self.denominator = value; }
+    pub fn denominator(&self) -> u64 { self.denominator }
+    pub fn description(&self) -> String {
+        format!("<AXMathExpressionFraction: numerator={} denominator={}>", self.numerator, self.denominator)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -465,5 +503,33 @@ mod tests {
         assert_eq!(other.children(), 0);
         assert_eq!(other.label(), 0);
         assert!(other.description().contains("AXMathExpression"));
+    }
+
+    #[test]
+    fn math_expression_fenced_and_math_expression_fraction_hold_real_values() {
+        let mut subject = AXMathExpressionFenced::new();
+        assert_eq!(subject.opening(), 0);
+        assert_eq!(subject.closing(), 0);
+        subject.set_opening(11);
+        subject.set_closing(22);
+        assert_eq!(subject.opening(), 11);
+        assert_eq!(subject.closing(), 22);
+        subject.set_opening(0);
+        subject.set_closing(0);
+        assert_eq!(subject.opening(), 0);
+        assert_eq!(subject.closing(), 0);
+        assert!(subject.description().contains("AXMathExpressionFenced"));
+        let mut other = AXMathExpressionFraction::new();
+        assert_eq!(other.numerator(), 0);
+        assert_eq!(other.denominator(), 0);
+        other.set_numerator(33);
+        other.set_denominator(44);
+        assert_eq!(other.numerator(), 33);
+        assert_eq!(other.denominator(), 44);
+        other.set_numerator(0);
+        other.set_denominator(0);
+        assert_eq!(other.numerator(), 0);
+        assert_eq!(other.denominator(), 0);
+        assert!(other.description().contains("AXMathExpressionFraction"));
     }
 }
