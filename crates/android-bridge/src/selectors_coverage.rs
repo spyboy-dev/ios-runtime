@@ -62,7 +62,7 @@ use objc_runtime::direct::MsgCall;
 #[derive(Default)]
 pub(crate) struct CoverageObjectState {
     pub(crate) stored: HashMap<String, (u64, f64)>,
-    pub(crate) last_args: HashMap<String, Vec<u64>>,
+    pub(crate) last_args: HashMap<String, [u64; 6]>,
     pub(crate) sends: u64,
 }
 
@@ -70,9 +70,55 @@ pub(crate) struct CoverageObjectState {
 /// class-method singletons.
 #[derive(Default)]
 pub(crate) struct CoverageStorage {
-    pub(crate) objects: HashMap<(u64, String), CoverageObjectState>,
-    pub(crate) singletons: HashMap<(String, String), u64>,
+    /// Two-level maps so repeat sends look up by `&str`
+    /// without allocating an owned key every dispatch.
+    pub(crate) objects: HashMap<u64, HashMap<String, CoverageObjectState>>,
+    pub(crate) singletons: HashMap<String, HashMap<String, u64>>,
     pub(crate) next_handle: u64,
+}
+
+/// Per-(receiver, class) state, allocating the class key
+/// only on first sight.
+fn object_state<'a>(
+    storage: &'a mut CoverageStorage,
+    addr: u64,
+    class: &str,
+) -> &'a mut CoverageObjectState {
+    if !storage
+        .objects
+        .get(&addr)
+        .is_some_and(|by_class| by_class.contains_key(class))
+    {
+        storage
+            .objects
+            .entry(addr)
+            .or_default()
+            .insert(class.to_string(), CoverageObjectState::default());
+    }
+    storage
+        .objects
+        .get_mut(&addr)
+        .expect("inserted above")
+        .get_mut(class)
+        .expect("inserted above")
+}
+
+/// Record arguments without allocating on repeat sends.
+fn record_args(state: &mut CoverageObjectState, selector: &str, args: [u64; 6]) {
+    if let Some(slot) = state.last_args.get_mut(selector) {
+        *slot = args;
+    } else {
+        state.last_args.insert(selector.to_string(), args);
+    }
+}
+
+/// Store a value without allocating on repeat sends.
+fn store_value(state: &mut CoverageObjectState, key: &str, value: (u64, f64)) {
+    if let Some(slot) = state.stored.get_mut(key) {
+        *slot = value;
+    } else {
+        state.stored.insert(key.to_string(), value);
+    }
 }
 
 /// Every registry (class, selector) pair, for declaration
@@ -127,36 +173,80 @@ fn is_basic(selector: &str) -> bool {
     )
 }
 
+/// ASCII case-insensitive substring check, no allocation.
+/// `needle` must already be lowercase.
+fn contains_ignore_case(haystack: &str, needle: &str) -> bool {
+    let (h, n) = (haystack.as_bytes(), needle.as_bytes());
+    !n.is_empty()
+        && h.len() >= n.len()
+        && h.windows(n.len())
+            .any(|window| window.eq_ignore_ascii_case(n))
+}
+
+/// Lowercase `first` into a stack buffer (selector heads
+/// are short; longer names fall back to per-needle
+/// case-insensitive scans). Returns the filled length.
+fn lower_stack(first: &str, buf: &mut [u8; 96]) -> Option<usize> {
+    let bytes = first.as_bytes();
+    if bytes.len() > buf.len() {
+        return None;
+    }
+    for (dst, src) in buf.iter_mut().zip(bytes) {
+        *dst = src.to_ascii_lowercase();
+    }
+    Some(bytes.len())
+}
+
+fn contains_lower(first: &str, needles: &[&str]) -> bool {
+    let mut buf = [0u8; 96];
+    match lower_stack(first, &mut buf) {
+        Some(len) => {
+            let lower = &buf[..len];
+            needles.iter().any(|needle| {
+                let n = needle.as_bytes();
+                lower.len() >= n.len() && lower.windows(n.len()).any(|window| window == n)
+            })
+        }
+        None => needles
+            .iter()
+            .any(|needle| contains_ignore_case(first, needle)),
+    }
+}
+
+fn ends_ignore_case(haystack: &str, needle: &str) -> bool {
+    let (h, n) = (haystack.as_bytes(), needle.as_bytes());
+    h.len() >= n.len() && h[h.len() - n.len()..].eq_ignore_ascii_case(n)
+}
+
 /// Struct-valued selector names: excluded, see module docs.
 fn is_struct_selector(selector: &str) -> bool {
     let first = selector.split(':').next().unwrap_or(selector);
-    let lower = first.to_ascii_lowercase();
-    [
-        "rect",
-        "bounds",
-        "frame",
-        "transform",
-        "coordinate",
-        "region",
-        "insets",
-        "matrix",
-        "extent",
-        "affine",
-        "vector",
-        "quaternion",
-        "euler",
-        "rotation",
-        "translation",
-        "scale3d",
-    ]
-    .iter()
-    .any(|needle| lower.contains(needle))
-        || lower.ends_with("range")
-        || lower == "size"
-        || lower == "point"
-        || lower.ends_with("size")
-        || lower.ends_with("point")
-        || lower.ends_with("offset")
+    contains_lower(
+        first,
+        &[
+            "rect",
+            "bounds",
+            "frame",
+            "transform",
+            "coordinate",
+            "region",
+            "insets",
+            "matrix",
+            "extent",
+            "affine",
+            "vector",
+            "quaternion",
+            "euler",
+            "rotation",
+            "translation",
+            "scale3d",
+        ],
+    ) || ends_ignore_case(first, "range")
+        || first.eq_ignore_ascii_case("size")
+        || first.eq_ignore_ascii_case("point")
+        || ends_ignore_case(first, "size")
+        || ends_ignore_case(first, "point")
+        || ends_ignore_case(first, "offset")
 }
 
 /// Block-handler selectors that are not trailing
@@ -188,8 +278,29 @@ fn covered_elsewhere(class: &str, selector: &str) -> bool {
 }
 
 /// Whether this (class, selector) is a round 4 remaining-
-/// family selector with host behavior behind it.
+/// family selector with host behavior behind it. The
+/// answer is a pure function of the registry pair, so it
+/// is memoized in a set built once: the Phase 4d walk
+/// asks this per superclass on every fallback send, and
+/// the unmemoized chain (eleven batch checks, several
+/// allocating) measured ~5.4 us per ask.
 pub(crate) fn coverage_covers(class: &str, selector: &str) -> bool {
+    covered_set().contains(&(class, selector))
+}
+
+/// Every covered registry pair, built once.
+fn covered_set() -> &'static HashSet<(&'static str, &'static str)> {
+    static SET: OnceLock<HashSet<(&'static str, &'static str)>> = OnceLock::new();
+    SET.get_or_init(|| {
+        api_registry::SELECTORS
+            .iter()
+            .map(|(_, class, selector, _)| (*class, *selector))
+            .filter(|(class, selector)| coverage_covers_slow(class, selector))
+            .collect()
+    })
+}
+
+fn coverage_covers_slow(class: &str, selector: &str) -> bool {
     if is_protocol_class(class)
         || is_basic(selector)
         || selector.contains('_')
@@ -199,7 +310,12 @@ pub(crate) fn coverage_covers(class: &str, selector: &str) -> bool {
         return false;
     }
     let first = selector.split(':').next().unwrap_or(selector);
-    if first.is_empty() || !first.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+    if first.is_empty()
+        || !first
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic())
+    {
         return false;
     }
     if covered_elsewhere(class, selector) {
@@ -250,76 +366,76 @@ fn is_count(first: &str, selector: &str) -> bool {
 }
 
 fn is_float_name(first: &str) -> bool {
-    let lower = first.to_ascii_lowercase();
-    [
-        "timeinterval",
-        "rate",
-        "volume",
-        "level",
-        "gain",
-        "pitch",
-        "speed",
-        "opacity",
-        "progress",
-        "fraction",
-        "angle",
-        "frequency",
-        "duration",
-        "interval",
-        "timestamp",
-        "latitude",
-        "longitude",
-        "altitude",
-        "distance",
-        "weight",
-        "height",
-        "width",
-        "radius",
-        "diameter",
-        "scale",
-        "factor",
-        "ratio",
-        "percent",
-        "amount",
-        "price",
-        "balance",
-        "score",
-        "temperature",
-        "threshold",
-        "accuracy",
-        "confidence",
-        "velocity",
-        "acceleration",
-        "mass",
-        "density",
-        "alpha",
-        "zoom",
-        "delay",
-        "exposure",
-        "quality",
-        "bitrate",
-        "framerate",
-        "samplerate",
-        "amplitude",
-        "multiplier",
-        "constant",
-        "priority",
-        "span",
-        "delta",
-        "padding",
-        "margin",
-        "spacing",
-        "linewidth",
-        "blur",
-        "corner",
-        "tint",
-        "saturation",
-        "brightness",
-        "contrast",
-        "sharpness",
-    ]
-    .iter()
-    .any(|needle| lower.contains(needle))
+    contains_lower(
+        first,
+        &[
+            "timeinterval",
+            "rate",
+            "volume",
+            "level",
+            "gain",
+            "pitch",
+            "speed",
+            "opacity",
+            "progress",
+            "fraction",
+            "angle",
+            "frequency",
+            "duration",
+            "interval",
+            "timestamp",
+            "latitude",
+            "longitude",
+            "altitude",
+            "distance",
+            "weight",
+            "height",
+            "width",
+            "radius",
+            "diameter",
+            "scale",
+            "factor",
+            "ratio",
+            "percent",
+            "amount",
+            "price",
+            "balance",
+            "score",
+            "temperature",
+            "threshold",
+            "accuracy",
+            "confidence",
+            "velocity",
+            "acceleration",
+            "mass",
+            "density",
+            "alpha",
+            "zoom",
+            "delay",
+            "exposure",
+            "quality",
+            "bitrate",
+            "framerate",
+            "samplerate",
+            "amplitude",
+            "multiplier",
+            "constant",
+            "priority",
+            "span",
+            "delta",
+            "padding",
+            "margin",
+            "spacing",
+            "linewidth",
+            "blur",
+            "corner",
+            "tint",
+            "saturation",
+            "brightness",
+            "contrast",
+            "sharpness",
+        ],
+    )
 }
 
 fn is_void_verb(first: &str) -> bool {
@@ -485,17 +601,14 @@ pub(crate) fn coverage_dispatch(
     }
     let selector = call.selector.as_str();
     let first = selector.split(':').next().unwrap_or(selector);
-    let args: Vec<u64> = call.args.ints.to_vec();
+    let args: [u64; 6] = call.args.ints;
     let arg0 = args.first().copied().unwrap_or(0);
 
     // Init family: keep the arguments, return receiver.
     if starts_with_verb(first, "init") && !call.is_class_method {
-        let state = storage
-            .objects
-            .entry((call.object_addr, class.to_string()))
-            .or_default();
+        let state = object_state(storage, call.object_addr, class);
         state.sends += 1;
-        state.last_args.insert(selector.to_string(), args);
+        record_args(state, selector, args);
         return Some(Ok(MsgSendResult::Value(call.object_addr)));
     }
 
@@ -514,8 +627,11 @@ pub(crate) fn coverage_dispatch(
             return Some(Ok(MsgSendResult::Void));
         }
         if is_singleton_name(first) {
-            let key = (class.to_string(), selector.to_string());
-            if let Some(handle) = storage.singletons.get(&key) {
+            if let Some(handle) = storage
+                .singletons
+                .get(class)
+                .and_then(|by_selector| by_selector.get(selector))
+            {
                 return Some(Ok(MsgSendResult::Object {
                     class: class.to_string(),
                     handle: *handle,
@@ -523,7 +639,11 @@ pub(crate) fn coverage_dispatch(
             }
             storage.next_handle += 1;
             let handle = 0x636f_7665_7261_0000 | storage.next_handle;
-            storage.singletons.insert(key, handle);
+            storage
+                .singletons
+                .entry(class.to_string())
+                .or_default()
+                .insert(selector.to_string(), handle);
             return Some(Ok(MsgSendResult::Object {
                 class: class.to_string(),
                 handle,
@@ -537,22 +657,24 @@ pub(crate) fn coverage_dispatch(
         }));
     }
 
-    let state = storage
-        .objects
-        .entry((call.object_addr, class.to_string()))
-        .or_default();
+    let state = object_state(storage, call.object_addr, class);
     state.sends += 1;
 
     // Write-only setter: store both lanes, return void.
     if selector.matches(':').count() == 1 {
-        if let Some(property) = setter_property(selector) {
+        if setter_property(selector).is_some() {
             let value = (arg0, call.args.double(0));
-            // Acronym spelling too: setURL: also stores URL.
-            if let Some(rest) = selector.strip_prefix("set").and_then(|s| s.strip_suffix(':')) {
-                state.stored.insert(rest.to_string(), value);
+            // Store under the setter rest spelling only
+            // (`setURL:` -> `URL`, `setEnabled:` ->
+            // `Enabled`); the getter tries the upper-first
+            // spelling too, so both read back the same.
+            if let Some(rest) = selector
+                .strip_prefix("set")
+                .and_then(|s| s.strip_suffix(':'))
+            {
+                store_value(state, rest, value);
             }
-            state.stored.insert(property, value);
-            state.last_args.insert(selector.to_string(), args);
+            record_args(state, selector, args);
             return Some(Ok(MsgSendResult::Void));
         }
     }
@@ -563,20 +685,35 @@ pub(crate) fn coverage_dispatch(
         // Storage keys: the selector itself (acronym getter
         // `URL` stored by `setURL:` under `uRL` and `URL`),
         // the lower-first spelling, and the isX base name.
-        let mut keys = vec![selector.to_string()];
-        let mut chars = selector.chars();
-        if let Some(head) = chars.next() {
-            keys.push(format!("{}{}", head.to_ascii_lowercase(), chars.as_str()));
-        }
-        if let Some(rest) = selector.strip_prefix("is") {
-            if rest.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
-                let mut chars = rest.chars();
-                let head = chars.next().unwrap().to_ascii_lowercase();
-                keys.push(format!("{head}{}", chars.as_str()));
-                keys.push(rest.to_string());
+        // Same key order as before, allocating only for
+        // spellings that differ from the selector itself.
+        let mut stored = state.stored.get(selector).copied();
+        if stored.is_none() {
+            let mut chars = selector.chars();
+            if let Some(head) = chars.next() {
+                if head.is_ascii_uppercase() {
+                    let key = format!("{}{}", head.to_ascii_lowercase(), chars.as_str());
+                    stored = state.stored.get(&key).copied();
+                } else if head.is_ascii_lowercase() {
+                    let key = format!("{}{}", head.to_ascii_uppercase(), chars.as_str());
+                    stored = state.stored.get(&key).copied();
+                }
             }
         }
-        let stored = keys.iter().find_map(|key| state.stored.get(key).copied());
+        if stored.is_none() {
+            if let Some(rest) = selector.strip_prefix("is") {
+                if rest.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+                    let mut chars = rest.chars();
+                    let head = chars.next().unwrap().to_ascii_lowercase();
+                    let key = format!("{head}{}", chars.as_str());
+                    stored = state
+                        .stored
+                        .get(&key)
+                        .or_else(|| state.stored.get(rest))
+                        .copied();
+                }
+            }
+        }
         if let Some((int_lane, float_lane)) = stored {
             if is_float_name(first) {
                 return Some(Ok(MsgSendResult::Double(float_lane)));
@@ -590,7 +727,7 @@ pub(crate) fn coverage_dispatch(
             return Some(Ok(MsgSendResult::Double(0.0)));
         }
         if is_void_verb(first) {
-            state.last_args.insert(selector.to_string(), args);
+            record_args(state, selector, args);
             return Some(Ok(MsgSendResult::Void));
         }
         return Some(Ok(MsgSendResult::Value(0)));
@@ -606,7 +743,7 @@ pub(crate) fn coverage_dispatch(
                 .values()
                 .any(|recorded| recorded.contains(&arg0))
             || state.stored.values().any(|(word, _)| *word == arg0));
-    state.last_args.insert(selector.to_string(), args);
+    record_args(state, selector, args);
     if starts_with_verb(first, "isEqual")
         || starts_with_verb(first, "contains")
         || starts_with_verb(first, "has")
@@ -671,7 +808,10 @@ mod tests {
         // Exclusions hold.
         assert!(!coverage_covers("UIView", "frame"));
         assert!(!coverage_covers("NSObject", "description"));
-        assert!(!coverage_covers("UITableViewDelegate", "tableView:didSelectRowAtIndexPath:"));
+        assert!(!coverage_covers(
+            "UITableViewDelegate",
+            "tableView:didSelectRowAtIndexPath:"
+        ));
     }
 
     #[test]
@@ -709,6 +849,78 @@ mod tests {
             Some(Ok(MsgSendResult::Double(value))) => assert_eq!(value, 0.0),
             other => panic!("expected typed zero, got {other:?}"),
         }
+    }
+
+    /// Profile bench (fast-anything method: measure, edit,
+    /// re-measure same command, same result). Run with:
+    /// cargo test --release -p android-bridge --lib
+    ///   coverage_bench -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn coverage_bench() {
+        use std::hint::black_box;
+        use std::time::Instant;
+        // Warm once-locks, then time the covers check over
+        // every registry pair (the Phase 4d walk cost).
+        let pairs: Vec<(&str, &str)> = api_registry::SELECTORS
+            .iter()
+            .map(|(_, class, selector, _)| (*class, *selector))
+            .collect();
+        let mut hits = 0usize;
+        for (class, selector) in &pairs {
+            hits += usize::from(coverage_covers(class, selector));
+        }
+        // Best of 5 rounds: the VM runs parallel streams,
+        // single-round timings swing several x.
+        let mut covers_ns = f64::MAX;
+        for _ in 0..5 {
+            let start = Instant::now();
+            for (class, selector) in &pairs {
+                black_box(coverage_covers(black_box(class), black_box(selector)));
+            }
+            covers_ns = covers_ns.min(start.elapsed().as_nanos() as f64 / pairs.len() as f64);
+        }
+        println!(
+            "bench coverage_covers: {covers_ns:.1} ns/op over {} pairs, hits {hits}",
+            pairs.len()
+        );
+        // Getter/setter dispatch roundtrip on a covered pair.
+        let covered = coverage_covered();
+        let set: HashSet<(String, String)> = covered.iter().cloned().collect();
+        let mut found = None;
+        for (class, selector) in &covered {
+            if let Some(property) = setter_property(selector) {
+                if set.contains(&(class.clone(), property.clone())) {
+                    found = Some((class.clone(), selector.clone(), property));
+                    break;
+                }
+            }
+        }
+        let (class, setter, getter) = found.expect("covered pair");
+        let mut storage = CoverageStorage::default();
+        let set_call = call(&class, 0x1000, &setter, false, 42, 0.0);
+        let get_call = call(&class, 0x1000, &getter, false, 0, 0.0);
+        let iters = 200_000;
+        let mut dispatch_ns = f64::MAX;
+        for _ in 0..5 {
+            let start = Instant::now();
+            for _ in 0..iters {
+                black_box(coverage_dispatch(&mut storage, &class, &set_call));
+                black_box(coverage_dispatch(&mut storage, &class, &get_call));
+            }
+            dispatch_ns =
+                dispatch_ns.min(start.elapsed().as_nanos() as f64 / (2 * iters) as f64);
+        }
+        println!(
+            "bench coverage_dispatch set+get: {dispatch_ns:.1} ns/op ({class} {setter}/{getter})"
+        );
+        let start = Instant::now();
+        let covered = coverage_covered();
+        println!(
+            "bench coverage_covered: {:.1} ms, {} pairs",
+            start.elapsed().as_secs_f64() * 1e3,
+            covered.len()
+        );
     }
 
     #[test]
